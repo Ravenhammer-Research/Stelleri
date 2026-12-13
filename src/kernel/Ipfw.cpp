@@ -253,6 +253,82 @@ Result<> IpfwSocket::deleteSet(std::uint8_t set)
     return {};
 }
 
+Result<std::vector<IpfwRuleState>> IpfwSocket::listRules()
+{
+    // Reply layout (see ip_fw_sockopt.c "dump_config"):
+    //   ipfw_cfg_lheader
+    //   [ ipfw_obj_ctlv(IPFW_TLV_TBLNAME_LIST) ... ]
+    //   [ ipfw_obj_ctlv(IPFW_TLV_RULE_LIST)
+    //       ipfw_obj_tlv(IPFW_TLV_RULE_ENT) ip_fw_bcounter ip_fw_rule ] ...
+    std::vector<std::uint8_t> buffer(64 * 1024);
+    socklen_t length = static_cast<socklen_t>(buffer.size());
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        std::fill(buffer.begin(), buffer.end(), 0);
+        auto* header = reinterpret_cast<ipfw_cfg_lheader*>(buffer.data());
+        header->flags = IPFW_CFG_GET_STATIC | IPFW_CFG_GET_COUNTERS;
+        header->start_rule = 0;
+        header->end_rule = IPFW_DEFAULT_RULE;
+        length = static_cast<socklen_t>(buffer.size());
+
+        if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, buffer.data(), &length) == 0) {
+            break;
+        }
+        if (errno != ENOMEM || attempt == 7) {
+            return fail(errnoError("ipfw list rules").message, errno);
+        }
+        const auto needed = reinterpret_cast<ipfw_cfg_lheader*>(buffer.data())->size;
+        buffer.resize(std::max<std::size_t>(buffer.size() * 2, needed));
+    }
+
+    std::vector<IpfwRuleState> result;
+    auto* header = reinterpret_cast<ipfw_cfg_lheader*>(buffer.data());
+    auto* cursor = reinterpret_cast<std::uint8_t*>(header + 1);
+    auto* end = buffer.data() + length;
+
+    if (cursor + sizeof(ipfw_obj_ctlv) > end) {
+        return result;
+    }
+    auto* ctlv = reinterpret_cast<ipfw_obj_ctlv*>(cursor);
+    if (ctlv->head.type == IPFW_TLV_TBLNAME_LIST) {
+        cursor += ctlv->head.length;
+        if (cursor + sizeof(ipfw_obj_ctlv) > end) {
+            return result;
+        }
+        ctlv = reinterpret_cast<ipfw_obj_ctlv*>(cursor);
+    }
+    if (!(header->flags & IPFW_CFG_GET_STATIC) || ctlv->head.type != IPFW_TLV_RULE_LIST) {
+        return result;
+    }
+
+    auto* entry = reinterpret_cast<ipfw_obj_tlv*>(ctlv + 1);
+    for (std::uint32_t i = 0; i < ctlv->count; ++i) {
+        if (reinterpret_cast<std::uint8_t*>(entry) + sizeof(ipfw_obj_tlv) > end || entry->type != IPFW_TLV_RULE_ENT) {
+            return fail("malformed ipfw rule list reply");
+        }
+        auto* counter = reinterpret_cast<ip_fw_bcounter*>(entry + 1);
+        if (counter->size < sizeof(ip_fw_bcounter)) {
+            return fail("malformed ipfw counter block");
+        }
+        auto* rule = reinterpret_cast<ip_fw_rule*>(reinterpret_cast<std::uint8_t*>(counter) + counter->size);
+        if (reinterpret_cast<std::uint8_t*>(rule) + sizeof(ip_fw_rule) > reinterpret_cast<std::uint8_t*>(entry) + entry->length) {
+            return fail("malformed ipfw rule entry");
+        }
+
+        IpfwRuleState state;
+        state.number = rule->rulenum;
+        state.set = rule->set;
+        state.packets = counter->pcnt;
+        state.bytes = counter->bcnt;
+        state.actionOffset = rule->act_ofs;
+        state.words.assign(reinterpret_cast<const std::uint32_t*>(rule->cmd),
+            reinterpret_cast<const std::uint32_t*>(rule->cmd) + rule->cmd_len);
+        result.push_back(std::move(state));
+
+        entry = reinterpret_cast<ipfw_obj_tlv*>(reinterpret_cast<std::uint8_t*>(entry) + entry->length);
+    }
+    return result;
+}
+
 Result<> IpfwSocket::deleteAll()
 {
     ipfw_range_header header{};

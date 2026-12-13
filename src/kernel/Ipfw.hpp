@@ -39,6 +39,16 @@ struct EncodedRule {
     std::uint16_t actionOffset = 0;
 };
 
+/// One rule as reported by the kernel.
+struct IpfwRuleState {
+    std::uint32_t number = 0;
+    std::uint8_t set = 0;
+    std::uint64_t packets = 0;
+    std::uint64_t bytes = 0;
+    std::vector<std::uint32_t> words;
+    std::uint16_t actionOffset = 0;
+};
+
 /// Pure encoder, unit-testable without root.
 Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule);
 
@@ -55,6 +65,7 @@ public:
     Result<> addRule(const IpfwRule& rule);
     Result<> deleteSet(std::uint8_t set);
     Result<> deleteAll();
+    Result<std::vector<IpfwRuleState>> listRules();
 
 private:
     explicit IpfwSocket(UniqueFd fd)

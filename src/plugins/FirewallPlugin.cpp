@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <map>
@@ -284,9 +285,57 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
     return {};
 }
 
-Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>&, libyang::Context&)
+Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context&)
 {
-    // TODO: expose ipfw counters through the ACL statistics nodes.
+    auto acls = yang::subtree(root, "/ietf-access-control-list:acls");
+    if (!acls) {
+        return {};
+    }
+
+    // Without privileges there are no counters to read; operational reads
+    // should still succeed, so treat an unavailable socket as "no statistics".
+    auto socket = kernel::IpfwSocket::open();
+    if (!socket) {
+        return {};
+    }
+    auto rules = socket->listRules();
+    if (!rules) {
+        return {};
+    }
+    std::sort(rules->begin(), rules->end(), [](const auto& a, const auto& b) {
+        return a.number < b.number;
+    });
+
+    for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
+        const auto set = yang::u16(acl, "ipfw-set", "netrepo");
+        if (!set) {
+            continue;
+        }
+        std::vector<const kernel::IpfwRuleState*> setRules;
+        for (const auto& rule : *rules) {
+            if (rule.set == *set && rule.number != 65535) {
+                setRules.push_back(&rule);
+            }
+        }
+
+        auto aces = yang::child(acl, "aces");
+        if (!aces) {
+            continue;
+        }
+        std::size_t index = 0;
+        for (auto ace : yang::children(*aces, "ace")) {
+            if (index >= setRules.size()) {
+                break;
+            }
+            const auto* rule = setRules[index++];
+            if (!yang::child(ace, "statistics")) {
+                ace.newPath("ietf-access-control-list:statistics/matched-packets",
+                    std::to_string(rule->packets));
+                ace.newPath("ietf-access-control-list:statistics/matched-octets",
+                    std::to_string(rule->bytes));
+            }
+        }
+    }
     return {};
 }
 

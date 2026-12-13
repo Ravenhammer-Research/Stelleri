@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/ip_fw.h>
 #include <unistd.h>
 
 #include <sys/socket.h>
@@ -93,5 +95,17 @@ TEST(PrivilegedKernel, IpfwSetRoundTrip)
     rule.action = IpfwAction::Count;
     rule.family = AF_INET;
     ASSERT_TRUE(socket->addRule(rule).has_value());
+
+    auto rules = socket->listRules();
+    ASSERT_TRUE(rules.has_value()) << rules.error().message;
+    const auto found = std::find_if(rules->begin(), rules->end(), [](const IpfwRuleState& state) {
+        return state.set == 30;
+    });
+    ASSERT_NE(found, rules->end());
+    EXPECT_EQ(found->number, 65534u);
+    ASSERT_GT(found->words.size(), found->actionOffset);
+    const auto* action = reinterpret_cast<const ipfw_insn*>(found->words.data() + found->actionOffset);
+    EXPECT_EQ(action->opcode, O_COUNT);
+
     EXPECT_TRUE(socket->deleteSet(30).has_value());
 }

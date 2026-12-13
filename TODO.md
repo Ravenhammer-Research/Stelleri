@@ -26,8 +26,9 @@
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
 - [x] Routing plugin: static routes per FIB via PF_ROUTE
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules
-- [x] Operational data: interface oper-status and if-index
-- [ ] Operational data: routes, ipfw counters and ACL statistics
+- [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
+- [x] Operational data: ipfw counters mapped to ACL statistics
+- [ ] Operational data: kernel routes
 - [ ] Route notifications through the routing socket
 - [ ] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
