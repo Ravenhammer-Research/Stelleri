@@ -1,0 +1,23 @@
+- project:
+    check:
+      jobs:
+        - f38-gcc-cover:
+            required-projects:
+              - name: github/CESNET/libyang
+                override-checkout: devel
+              - name: github/doctest/doctest
+                override-checkout: v2.3.6
+        - f38-clang-asan-ubsan:
+            required-projects: &projects
+              - name: github/CESNET/libyang
+                override-checkout: devel
+              - name: github/doctest/doctest
+                override-checkout: v2.4.11
+        - f38-clang-tsan:
+            required-projects: *projects
+        - clang-format:
+            voting: false
+        - f38-cpp-coverage-diff:
+            voting: false
+        - f38-gcc-cover-previous:
+            required-projects: *projects
