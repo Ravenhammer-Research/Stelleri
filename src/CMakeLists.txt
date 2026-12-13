@@ -1,5 +1,6 @@
 add_library(netrepo-core STATIC
     core/Datastore.cpp
+    core/Nacm.cpp
     core/SchemaContext.cpp
 )
 target_include_directories(netrepo-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

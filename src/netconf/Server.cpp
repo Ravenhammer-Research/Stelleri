@@ -1,5 +1,6 @@
 #include "netconf/Server.hpp"
 
+#include "core/Nacm.hpp"
 #include "core/YangUtils.hpp"
 #include "netconf/Filter.hpp"
 
@@ -284,6 +285,16 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     const auto module = rpc.schema().module().name();
     const auto sessionId = nc_session_get_id(session);
     const auto* ctx = nc_session_get_ctx(session);
+
+    const auto subject = Nacm::subjectForUser(nc_session_get_username(session));
+    const auto nacmData = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto permitted = Nacm::checkExec(nacmData, subject, module, name);
+    if (!permitted) {
+        return errorReply(ctx, "NACM evaluation failed: " + permitted.error().message);
+    }
+    if (!*permitted) {
+        return errorReply(ctx, "access denied by NACM for " + module + ":" + name, NC_ERR_ACCESS_DENIED);
+    }
 
     if (module == "ietf-netconf") {
         if (name == "get") {

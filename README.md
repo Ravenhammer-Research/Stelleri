@@ -19,7 +19,7 @@ are not used).
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | Operational data | interfaces only |
-| NACM enforcement | not yet |
+| NACM enforcement | protocol-operation (exec) rules; data-node rules not yet |
 | Schema-mount `vrf-root` | not yet (use `netrepo:fib-root`) |
 
 See `TODO.md` for the full list.
@@ -250,8 +250,8 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
 ## Security notes
 
 - NETCONF access is gated by SSH public-key authentication only.
-- NACM is loaded but not enforced yet; do not expose the server to untrusted
-  users until it is.
+- NACM protocol-operation rules are enforced, but data-node read/write rules
+  are not yet; do not expose the server to untrusted users until they are.
 - The daemon needs root for kernel configuration; it currently does not drop
   privileges.
 - The ipfw plugin flushes the configured set on every relevant commit.

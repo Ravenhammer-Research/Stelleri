@@ -19,7 +19,8 @@
 - [x] Subtree filtering
 - [ ] with-defaults handling
 - [ ] kill-session and session limits
-- [ ] NACM enforcement (ietf-netconf-acm)
+- [x] NACM protocol-operation (exec) enforcement
+- [ ] NACM data-node read/write enforcement
 - [ ] TLS transport
 
 ## Kernel and plugins
