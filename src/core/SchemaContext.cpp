@@ -41,6 +41,9 @@ std::vector<std::string> featuresFor(std::string_view module)
     if (module == "ietf-netconf-nmda") {
         return {"origin", "with-defaults"};
     }
+    if (module == "ietf-interfaces") {
+        return {"if-mib"};
+    }
     if (module == "ietf-routing") {
         return {"multiple-ribs"};
     }

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <string>
@@ -80,6 +81,16 @@ std::map<std::string, std::vector<kernel::Address>> configuredAddresses(
         }
     }
     return result;
+}
+
+std::string formatTime(std::uint64_t epochSeconds)
+{
+    const auto time = static_cast<std::time_t>(epochSeconds);
+    std::tm brokenDown{};
+    ::gmtime_r(&time, &brokenDown);
+    char buffer[32] = {};
+    ::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &brokenDown);
+    return buffer;
 }
 
 bool contains(const std::vector<kernel::Address>& addresses, const kernel::Address& address)
@@ -194,11 +205,28 @@ Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& 
             iface.newPath("ietf-interfaces:oper-status", status);
         }
 
-        if (!yang::child(iface, "if-index", "ietf-interfaces")) {
-            const auto index = ::if_nametoindex(name->c_str());
-            if (index != 0) {
-                iface.newPath("ietf-interfaces:if-index", std::to_string(index));
-            }
+        if (!yang::child(iface, "if-index", "ietf-interfaces") && state->ifIndex != 0) {
+            iface.newPath("ietf-interfaces:if-index", std::to_string(state->ifIndex));
+        }
+        if (!yang::child(iface, "phys-address", "ietf-interfaces") && !state->physAddress.empty()) {
+            iface.newPath("ietf-interfaces:phys-address", state->physAddress);
+        }
+        if (!yang::child(iface, "speed", "ietf-interfaces") && state->speed != 0) {
+            iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
+        }
+        if (!yang::child(iface, "statistics", "ietf-interfaces")) {
+            const auto& counters = state->counters;
+            iface.newPath("ietf-interfaces:statistics/discontinuity-time",
+                formatTime(counters.discontinuityTime));
+            iface.newPath("ietf-interfaces:statistics/in-octets", std::to_string(counters.inOctets));
+            iface.newPath("ietf-interfaces:statistics/in-multicast-pkts", std::to_string(counters.inMulticast));
+            iface.newPath("ietf-interfaces:statistics/in-discards", std::to_string(counters.inDrops));
+            iface.newPath("ietf-interfaces:statistics/in-errors", std::to_string(counters.inErrors));
+            iface.newPath("ietf-interfaces:statistics/in-unknown-protos", std::to_string(counters.unknownProtocols));
+            iface.newPath("ietf-interfaces:statistics/out-octets", std::to_string(counters.outOctets));
+            iface.newPath("ietf-interfaces:statistics/out-multicast-pkts", std::to_string(counters.outMulticast));
+            iface.newPath("ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
+            iface.newPath("ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
         }
     }
     return {};

@@ -18,12 +18,32 @@ struct Address {
     bool operator==(const Address&) const = default;
 };
 
+struct InterfaceCounters {
+    std::uint64_t inOctets = 0;
+    std::uint64_t outOctets = 0;
+    std::uint64_t inPackets = 0;
+    std::uint64_t outPackets = 0;
+    std::uint64_t inMulticast = 0;
+    std::uint64_t outMulticast = 0;
+    std::uint64_t inErrors = 0;
+    std::uint64_t outErrors = 0;
+    std::uint64_t inDrops = 0;
+    std::uint64_t outDrops = 0;
+    std::uint64_t unknownProtocols = 0;
+    std::uint64_t collisions = 0;
+    std::uint64_t discontinuityTime = 0; // epoch seconds when counters were reset
+};
+
 struct InterfaceState {
     std::string name;
     unsigned flags = 0;
     unsigned mtu = 0;
+    unsigned ifIndex = 0;
+    std::uint64_t speed = 0; // bits per second
+    std::string physAddress;
     std::string description;
     std::vector<Address> addresses;
+    InterfaceCounters counters;
 
     bool enabled() const;
 };

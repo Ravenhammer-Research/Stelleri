@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <net/if_dl.h>
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
 #include <sys/ioctl.h>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <sstream>
@@ -331,9 +333,39 @@ Result<InterfaceState> Interface::get(const std::string& name)
     if (::getifaddrs(&ifap) != 0) {
         return std::unexpected(errnoError("getifaddrs"));
     }
+    state.ifIndex = ::if_nametoindex(name.c_str());
     for (auto* ifa = ifap; ifa; ifa = ifa->ifa_next) {
         if (!ifa->ifa_addr || name != ifa->ifa_name) {
             continue;
+        }
+        if (ifa->ifa_addr->sa_family == AF_LINK && ifa->ifa_data) {
+            const auto* data = static_cast<const if_data*>(ifa->ifa_data);
+            state.speed = data->ifi_baudrate;
+            state.counters.inOctets = data->ifi_ibytes;
+            state.counters.outOctets = data->ifi_obytes;
+            state.counters.inPackets = data->ifi_ipackets;
+            state.counters.outPackets = data->ifi_opackets;
+            state.counters.inMulticast = data->ifi_imcasts;
+            state.counters.outMulticast = data->ifi_omcasts;
+            state.counters.inErrors = data->ifi_ierrors;
+            state.counters.outErrors = data->ifi_oerrors;
+            state.counters.inDrops = data->ifi_iqdrops;
+            state.counters.outDrops = data->ifi_oqdrops;
+            state.counters.unknownProtocols = data->ifi_noproto;
+            state.counters.collisions = data->ifi_collisions;
+            state.counters.discontinuityTime = data->ifi_epoch;
+
+            const auto* sdl = reinterpret_cast<const sockaddr_dl*>(ifa->ifa_addr);
+            if (sdl->sdl_alen > 0) {
+                const auto* mac = reinterpret_cast<const unsigned char*>(LLADDR(sdl));
+                char buffer[64] = {};
+                std::size_t offset = 0;
+                for (int i = 0; i < sdl->sdl_alen && offset + 4 < sizeof(buffer); ++i) {
+                    offset += std::snprintf(buffer + offset, sizeof(buffer) - offset,
+                        i ? ":%02x" : "%02x", mac[i]);
+                }
+                state.physAddress = buffer;
+            }
         }
         if (ifa->ifa_addr->sa_family == AF_INET || ifa->ifa_addr->sa_family == AF_INET6) {
             auto addr = addressFromSockaddr(ifa->ifa_addr, ifa->ifa_netmask);
