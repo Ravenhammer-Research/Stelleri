@@ -1,28 +1,54 @@
 # TODO
 
 ## Foundation
-- [ ] Vendor libyang, libyang-cpp, libnetconf2, libnetconf2-cpp as subtrees
-- [ ] Top-level CMake build with C++26, presets, install rules
-- [ ] YANG module bundle (IETF/IANA) and schema context loading
-- [ ] Datastore: running/startup/candidate, locking, edit-config, commit
-- [ ] Subscription API for operational data and configuration callbacks
-- [ ] Persistence of the startup datastore
+- [x] Vendor libyang, libyang-cpp, libnetconf2, libnetconf2-cpp as subtrees
+- [x] Top-level CMake build with C++26, presets, install rules
+- [x] YANG module bundle (IETF/IANA/libyang/libnetconf2) and schema context loading
+- [x] Datastore: running/startup/candidate, locking, edit-config, commit
+- [x] Subscription API for operational data and configuration callbacks
+- [x] Persistence of the startup datastore
+- [ ] Confirmed commit / rollback-on-error with full plugin rollback
+- [ ] Partial locks and validate RPC
+- [ ] Datastore notifications (sysrepo-style subscriptions)
 
 ## NETCONF
-- [ ] Server on libnetconf2 over SSH and TLS
-- [ ] get, get-config, get-data, edit-config, edit-data, commit, discard, lock
-- [ ] Capabilities and ietf-yang-library reporting
+- [x] Server on libnetconf2 over SSH
+- [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
+- [ ] edit-data (NMDA)
+- [ ] Subtree filtering
+- [ ] with-defaults handling
+- [ ] kill-session and session limits
 - [ ] NACM enforcement (ietf-netconf-acm)
+- [ ] TLS transport
 
 ## Kernel and plugins
-- [ ] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
-- [ ] Routing plugin: routes and FIB-backed network instances via PF_ROUTE
-- [ ] Firewall plugin: ietf-access-control-list to ipfw rules
-- [ ] Operational data: interface state, routes, ipfw counters
-- [ ] Notification stream for kernel events
+- [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
+- [x] Routing plugin: static routes per FIB via PF_ROUTE
+- [x] Firewall plugin: ietf-access-control-list to ipfw rules
+- [x] Operational data: interface oper-status and if-index
+- [ ] Operational data: routes, ipfw counters and ACL statistics
+- [ ] Route notifications through the routing socket
+- [ ] Create/destroy clone interfaces (epair, vlan, ...) from YANG
+- [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
+- [ ] Schema-mount support for vrf-root / vsi-root / vv-root
+- [ ] ipfw NAT and dummynet mapping
+- [ ] ACL ingress/egress attachment points
 
 ## Daemon and ops
-- [ ] netrepod config file, logging, privileges
-- [ ] rc.d script
-- [ ] Documentation and examples
-- [ ] Privileged integration test suite
+- [x] netrepod, CLI flags and graceful shutdown
+- [x] rc.d script
+- [x] README, TODO, AGENTS.md
+- [ ] Config file (currently flags only)
+- [ ] Privilege separation (NETCONF as unprivileged user, kernel worker as root)
+- [ ] Logging to syslog with levels
+- [ ] Packaging files for FreeBSD ports
+- [ ] Example NETCONF sessions and YANG payloads under examples/
+
+## Testing
+- [x] Datastore unit tests
+- [x] ipfw encoder unit tests
+- [x] Interface read-only tests
+- [x] Network-instance FIB mapping test
+- [x] Opt-in privileged kernel tests
+- [ ] NETCONF end-to-end test harness
+- [ ] Fuzzing of YANG/NETCONF input

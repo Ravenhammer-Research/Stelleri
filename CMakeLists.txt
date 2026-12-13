@@ -28,4 +28,4 @@ add_subdirectory(tests)
 
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/netrepo/yang)
 
-install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/netrepo/yang)
+install(PROGRAMS rc.d/netrepod DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/rc.d)

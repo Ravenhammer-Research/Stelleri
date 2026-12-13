@@ -14,7 +14,9 @@ Guidance for anyone (human or agent) working on netrepo.
   submodules. Do not hand-edit vendored code; patch upstream instead or wrap it.
 - Prefer the `-cpp` bindings (`libyang-cpp`, `libnetconf2-cpp`). If a binding is
   missing, isolate the C API use in a small wrapper with a comment explaining
-  why.
+  why. Known gaps: libnetconf2-cpp only binds the NETCONF client (the server in
+  `src/netconf/` wraps the C API), and replies need libyang's C API for RPC
+  output nodes.
 - Do not read or write configuration by running `ifconfig`, `route`, `ipfw`,
   `sysrc`, or similar tools.
 
@@ -24,7 +26,8 @@ Guidance for anyone (human or agent) working on netrepo.
 - `src/netconf/` - NETCONF server and client glue
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
 - `src/plugins/` - YANG-to-kernel providers (interfaces, routing, firewall)
-- `yang/` - bundled models; `yang/ietf` and `yang/iana` are upstream copies
+- `yang/` - bundled models; `ietf/`, `iana/`, `libyang/` and `libnetconf2/`
+  are upstream copies, `netrepo@*.yang` holds local augmentations
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 
 ## Build and test
@@ -36,7 +39,23 @@ ctest --preset default
 ```
 
 Privileged tests (they change interfaces, routes and firewall state) are only
-run when `NETREPO_PRIVILEGED_TESTS=1` and the test runs as root.
+run when `NETREPO_PRIVILEGED_TESTS=1` and the test runs as root:
+
+```sh
+sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
+```
+
+## Design notes worth knowing
+
+- FreeBSD stores the FIB per process, not per socket. All `setfib()` calls go
+  through `FibScope` in `src/kernel/Route.cpp`; any new socket creation that
+  cares about FIB must use the same path.
+- Network instances use `netrepo:fib-root`, a local case of the mandatory
+  `root-type` choice. Schema-mount cases (`vrf-root`, ...) are not supported
+  yet; do not enable cwd search in libyang to make them "work".
+- ipfw sets named by `netrepo:ipfw-set` are owned by netrepo and rebuilt on
+  commit. Never point two ACLs at one set.
+- Dependencies are pinned upstream tags. Update with `git subtree pull`.
 
 ## Style
 

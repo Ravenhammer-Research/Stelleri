@@ -1,54 +1,258 @@
 # netrepo
 
 A sysrepo-style YANG configuration datastore and NETCONF server for FreeBSD
-system networking, built in C++26.
+system networking, written in C++26.
 
 netrepo stores configuration described by IETF and IANA YANG models and applies
 it to the running system through kernel interfaces only: `ioctl(2)`, the
-`PF_ROUTE` routing socket, and the `ipfw` raw-socket control interface. It never
-forks, executes, or pipes to external programs.
+`PF_ROUTE` routing socket, and the `ipfw` control socket. It never forks,
+executes, or pipes to external programs (`ifconfig`, `route`, `ipfw` and friends
+are not used).
 
-## Scope
+## Status
 
-- Interfaces and addresses: `ietf-interfaces`, `ietf-ip`, `iana-if-type`
-- Routing and network instances: `ietf-routing`, `ietf-ipv4-unicast-routing`,
-  `ietf-ipv6-unicast-routing`, `ietf-network-instance`, `iana-routing-types`
-- Firewall: `ietf-access-control-list`, `ietf-packet-fields` mapped to `ipfw`
-- NETCONF access over SSH/TLS through libnetconf2
+| Area | State |
+| --- | --- |
+| YANG datastore (running/candidate/startup, locks, edit-config, commit, discard, persistence) | working |
+| NETCONF over SSH (get, get-config, get-data, edit-config, commit, discard, lock/unlock, copy-config) | working subset |
+| Interfaces plugin (`ietf-interfaces`, `ietf-ip`) via ioctl | working |
+| Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
+| Firewall plugin (`ietf-access-control-list`) via ipfw | working |
+| Operational data | interfaces only |
+| NACM enforcement | not yet |
+| Schema-mount `vrf-root` | not yet (use `netrepo:fib-root`) |
+
+See `TODO.md` for the full list.
 
 ## Architecture
 
 ```
 3rdparty/        vendored dependencies (git subtrees)
-yang/            IETF/IANA models plus netrepo-specific models
-src/core/        schema context, datastores, sessions, subscriptions
-src/netconf/     NETCONF server on libnetconf2
+yang/            IETF/IANA/libyang/libnetconf2 models + netrepo augmentations
+src/core/        schema context, datastore, sessions, subscriptions
+src/netconf/     NETCONF server built on libnetconf2
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket)
-src/plugins/     interfaces, routing, firewall providers
-src/daemon/      netrepod entry point and configuration
-tests/           unit and integration tests
-rc.d/            FreeBSD service scripts
+src/plugins/     interfaces, routing and firewall providers
+src/daemon/      netrepod entry point
+tests/           GoogleTest unit tests and opt-in privileged tests
+rc.d/            FreeBSD service script example
 ```
 
-The datastore keeps `running`, `startup` and `candidate` trees of libyang data
-with per-session locking, edit-config via libyang operations, commit through
-plugin subscriptions, and operational data pulled from the kernel on demand.
+The datastore keeps libyang data trees for `running`, `candidate` and
+`startup`. Sessions edit the candidate through NETCONF `edit-config`; `commit`
+validates it and reconciles the candidate into the kernel through the plugins.
+A failed plugin aborts the commit and the running datastore is left unchanged.
+Plugins are reconciliation-oriented: they receive the whole candidate tree and
+the previously running tree, so they can remove only state they created.
+
+The plugin mapping:
+
+| YANG | FreeBSD mechanism |
+| --- | --- |
+| `ietf-interfaces:interfaces/interface` | `SIOCSIFFLAGS`, `SIOCSIFMTU`, `SIOCSIFDESCR` |
+| `ietf-ip:ipv4/ipv6 address` | `SIOCAIFADDR`, `SIOCAIFADDR_IN6`, `SIOCDIFADDR*` |
+| `ietf-network-instance:network-instance` + `netrepo:fib` | FIB number; `SIOCSIFFIB` for interfaces bound to it |
+| `ietf-routing` static routes | `PF_ROUTE` (`RTM_ADD`/`RTM_DELETE`) per FIB |
+| `ietf-access-control-list` + `netrepo:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
 
 ## Building
 
-Requirements: FreeBSD 15/16, Clang 18+ (C++26), CMake 3.25+, Ninja, pkg-config,
-PCRE2, OpenSSL and libssh.
+Requirements: FreeBSD 15/16, Clang 18+ (C++26), CMake 3.31+, Ninja,
+pkg-config, PCRE2, OpenSSL and libssh.
 
 ```sh
 cmake --preset default
 cmake --build --preset default
 ```
 
-## Design rules
+The four dependencies are built from `3rdparty/` as part of the same CMake
+tree; nothing is installed system-wide. GoogleTest is needed for the test
+build.
 
-- No `exec`, `system`, `popen`, or shelling out, ever.
-- Kernel interaction uses `ioctl`, `PF_ROUTE` sockets and the `ipfw` control
-  socket, with system headers.
-- The C++ bindings (`libyang-cpp`, `libnetconf2-cpp`) are the primary API;
-  the C libraries are used only where the bindings expose no equivalent.
-- Dependencies are vendored with `git subtree`, never submodules.
+## Running
+
+As root (kernel configuration needs it):
+
+```sh
+netrepod \
+  --startup /var/db/netrepo/startup.json \
+  --ssh-address 0.0.0.0 --ssh-port 830 \
+  --ssh-hostkey /usr/local/etc/netrepo/ssh_host_rsa_key \
+  --ssh-user admin \
+  --ssh-authorized-keys '/home/%u/.ssh/authorized_keys'
+```
+
+`--no-netconf` runs the datastore without a NETCONF listener. The SSH host key
+must be RSA or ECDSA (libssh limitation); Ed25519 host keys are rejected.
+
+For development on a non-root account, use a high port and a temporary
+datastore:
+
+```sh
+netrepod --no-netconf --startup /tmp/netrepo.json
+```
+
+The `rc.d/netrepod` script shows the rc.conf integration.
+
+## Configuring
+
+Everything is configured over NETCONF (or through the C++ `Datastore` API).
+
+### Interfaces
+
+```xml
+<edit-config>
+  <target><candidate/></target>
+  <config>
+    <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+      <interface>
+        <name>em0</name>
+        <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
+        <enabled>true</enabled>
+        <description>uplink</description>
+        <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ip">
+          <address><ip>192.0.2.10</ip><prefix-length>24</prefix-length></address>
+        </ipv4>
+      </interface>
+    </interfaces>
+  </config>
+</edit-config>
+```
+
+`netrepo:managed` (default `true`) controls whether netrepo owns an
+interface. Addresses removed from the YANG tree are removed from the kernel
+only if they were present in the previously committed configuration.
+
+### Network instances and routing
+
+```xml
+<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
+  <network-instance>
+    <name>red</name>
+    <netrepo:fib-root xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/>
+    <netrepo:fib xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo">10</netrepo:fib>
+  </network-instance>
+</network-instances>
+```
+
+`fib-root` is netrepo's own case of the mandatory `root-type` choice: it
+declares a FIB-backed instance without mounting a schema. `vrf-root` and the
+other mount-point cases are not implemented yet. Interface binding uses
+`netrepo:network-instance` under `ietf-interfaces:interface`.
+
+Static routes live below `ietf-routing:routing/routing-instance`, whose name
+selects the FIB from the matching network instance:
+
+```xml
+<routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
+  <routing-instance>
+    <name>red</name>
+    <control-plane-protocols>
+      <control-plane-protocol>
+        <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
+        <name>static</name>
+        <static-routes>
+          <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
+            <route>
+              <destination-prefix>198.51.100.0/24</destination-prefix>
+              <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
+            </route>
+          </ipv4>
+        </static-routes>
+      </control-plane-protocol>
+    </control-plane-protocols>
+  </routing-instance>
+</routing>
+```
+
+### Firewall
+
+ACLs are mapped to ipfw rule sets. `netrepo:ipfw-set` is mandatory for an ACL
+to be applied, and netrepo owns that set: it is flushed and rebuilt on every
+relevant commit. Do not point it at a set that contains rules managed by
+anything else.
+
+```xml
+<acls xmlns="urn:ietf:params:xml:ns:yang:ietf-access-control-list">
+  <acl>
+    <name>wan-in</name>
+    <type>ipv4</type>
+    <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</ipfw-set>
+    <aces>
+      <ace>
+        <name>allow-ssh</name>
+        <matches>
+          <l3><ipv4>
+            <protocol>6</protocol>
+            <destination-ipv4-network>192.0.2.10/32</destination-ipv4-network>
+          </ipv4></l3>
+          <l4><tcp>
+            <destination-port><port>22</port></destination-port>
+          </tcp></l4>
+        </matches>
+        <actions>
+          <forwarding xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:accept</forwarding>
+        </actions>
+      </ace>
+    </aces>
+  </acl>
+</acls>
+```
+
+Supported ACE fields: IPv4/IPv6 protocol, source/destination prefix, TCP/UDP
+source/destination port ranges (or `operator eq` with a single port), and the
+`accept`/`drop`/`reject` forwarding actions plus logging. Other match fields
+are ignored for now.
+
+## YANG modules
+
+Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
+`ietf-ipv4-unicast-routing`, `ietf-ipv6-unicast-routing`,
+`ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
+NETCONF/NMDA/datastore/yang-library modules, `iana-if-type`,
+`iana-routing-types`, the modules required by libyang and libnetconf2, and
+`netrepo@2026-12-13.yang` with the local augmentations. The daemon never reads
+modules from the host: it disables libyang's default search paths and searches
+only the bundled directories.
+
+## Dependencies
+
+All dependencies are git subtrees, never submodules, pinned to upstream tags:
+
+| Directory | Upstream | Tag |
+| --- | --- | --- |
+| `3rdparty/libyang` | CESNET/libyang | v6.4.13 |
+| `3rdparty/libnetconf2` | CESNET/libnetconf2 | v4.6.4 |
+| `3rdparty/libyang-cpp` | CESNET/libyang-cpp | v12 |
+| `3rdparty/libnetconf2-cpp` | CESNET/libnetconf2-cpp | v6 |
+
+Update one with:
+
+```sh
+git subtree pull --prefix=3rdparty/libyang https://github.com/CESNET/libyang.git vNEW --squash
+```
+
+Note: libnetconf2-cpp upstream binds only the NETCONF client. The server in
+`src/netconf/` is our own RAII wrapper over libnetconf2's C server API.
+
+## Testing
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Privileged kernel tests (they add and remove a loopback address, a route and
+an ipfw set) run only when explicitly enabled as root:
+
+```sh
+sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
+```
+
+## Security notes
+
+- NETCONF access is gated by SSH public-key authentication only.
+- NACM is loaded but not enforced yet; do not expose the server to untrusted
+  users until it is.
+- The daemon needs root for kernel configuration; it currently does not drop
+  privileges.
+- The ipfw plugin flushes the configured set on every relevant commit.

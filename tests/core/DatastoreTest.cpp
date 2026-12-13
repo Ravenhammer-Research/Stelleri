@@ -3,6 +3,7 @@
 #include "core/SchemaContext.hpp"
 
 #include <gtest/gtest.h>
+#include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
 
@@ -35,7 +36,22 @@ public:
         return {};
     }
 
-    Result<> provideOperational(std::optional<libyang::DataNode>&, libyang::Context&) override { return {}; }
+    Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context&) override
+    {
+        if (!root) {
+            return {};
+        }
+        auto interfaces = root->findPath("/ietf-interfaces:interfaces");
+        if (!interfaces) {
+            return {};
+        }
+        for (auto iface : interfaces->immediateChildren()) {
+            if (iface.schema().name() == "interface" && !iface.findPath("ietf-interfaces:oper-status")) {
+                iface.newPath("ietf-interfaces:oper-status", "up");
+            }
+        }
+        return {};
+    }
 
     int applied = 0;
     bool failApply = false;
@@ -128,6 +144,31 @@ TEST_F(DatastoreTest, DeleteEditRemovesNode)
     auto res = datastore.editConfig(1, deleteEdit);
     ASSERT_TRUE(res.has_value()) << res.error().message;
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, OperationalDataIsMerged)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+
+    auto data = datastore.getData("/ietf-interfaces:interfaces/interface[name='em0']");
+    ASSERT_TRUE(data.has_value()) << data.error().message;
+    ASSERT_TRUE(data->has_value());
+    const auto json = (*data)->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings).value_or("");
+    EXPECT_NE(json.find("oper-status"), std::string::npos);
+    EXPECT_NE(json.find("\"up\""), std::string::npos);
+}
+
+TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
+{
+    Datastore persistent(schema, pluginList, startupPath, true);
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.commit(1).has_value());
+
+    Datastore reloaded(schema, pluginList, startupPath, false);
+    ASSERT_TRUE(reloaded.loadStartup().has_value());
+    EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
 }
 
 TEST_F(DatastoreTest, LocksAreExclusive)

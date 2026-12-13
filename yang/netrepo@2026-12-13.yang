@@ -41,6 +41,17 @@ module netrepo {
     }
   }
 
+  augment "/ni:network-instances/ni:network-instance/ni:root-type" {
+    case fib-root {
+      container fib-root {
+        presence "A FreeBSD FIB-backed network instance root.";
+        description
+          "A network instance backed directly by a FreeBSD FIB. No schema
+           is mounted below this root.";
+      }
+    }
+  }
+
   augment "/ni:network-instances/ni:network-instance" {
     leaf fib {
       type uint32;

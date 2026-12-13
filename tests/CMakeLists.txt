@@ -8,10 +8,16 @@ find_package(GTest REQUIRED)
 
 add_executable(netrepo-tests
     core/DatastoreTest.cpp
+    kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
+    plugins/NetworkInstanceTest.cpp
 )
 target_link_libraries(netrepo-tests PRIVATE netrepo-kernel GTest::gtest_main)
 target_compile_definitions(netrepo-tests PRIVATE NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang")
 
 include(GoogleTest)
 gtest_discover_tests(netrepo-tests)
+
+add_executable(netrepo-privileged-tests privileged/KernelTest.cpp)
+target_link_libraries(netrepo-privileged-tests PRIVATE netrepo-kernel GTest::gtest_main)
+gtest_discover_tests(netrepo-privileged-tests)
