@@ -4,7 +4,9 @@
 
 #include <libyang-cpp/DataNode.hpp>
 
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,10 +17,38 @@ struct NacmSubject {
     std::vector<std::string> transportGroups;
 };
 
-/// Access-control evaluation for ietf-netconf-acm.
+enum class NacmOperation {
+    Exec,
+    Read,
+    Write,
+};
+
+/// Access-control evaluation for ietf-netconf-acm against a data tree.
 ///
-/// Only protocol-operation ("exec") checks are implemented so far; data-node
-/// read/write rules are evaluated neither for datastores nor for replies.
+/// Data-node rules use their XPath `path` leaf, evaluated against the tree
+/// passed to the constructor. A rule applies when it selects the checked node
+/// or one of its ancestors.
+class NacmEvaluator {
+public:
+    NacmEvaluator(const libyang::DataNode& nacm,
+        NacmSubject subject,
+        const std::optional<libyang::DataNode>& data);
+
+    bool check(NacmOperation operation, const libyang::DataNode& node) const;
+    bool check(NacmOperation operation, const std::string& module, const std::string& path,
+        const std::optional<std::string>& rpcName = std::nullopt) const;
+
+private:
+    std::vector<std::string> selectedPaths(const std::string& xpath) const;
+
+    libyang::DataNode m_nacm;
+    NacmSubject m_subject;
+    std::optional<libyang::DataNode> m_data;
+    std::set<std::string> m_groups;
+    mutable std::map<std::string, std::vector<std::string>> m_pathCache;
+};
+
+/// Access-control evaluation for ietf-netconf-acm.
 class Nacm {
 public:
     /// Groups for a user: system groups from the password database.
@@ -32,6 +62,23 @@ public:
         const NacmSubject& subject,
         const std::string& module,
         const std::string& rpcName);
+
+    /// Remove all nodes the subject may not read. Returns nullopt when
+    /// nothing remains.
+    static std::optional<libyang::DataNode> filterReadable(
+        const std::optional<libyang::DataNode>& data,
+        const libyang::DataNode& nacm,
+        const NacmSubject& subject);
+
+    /// Check write access for every node of an edit tree. Returns the first
+    /// denied path.
+    static Result<> checkWritable(const libyang::DataNode& edit,
+        const libyang::DataNode& nacm,
+        const NacmSubject& subject);
+
+    /// True when the nacm subtree contains actual configuration rather than
+    /// only libyang-created defaults.
+    static bool isConfigured(const libyang::DataNode& nacm);
 };
 
 } // namespace netrepo

@@ -50,12 +50,15 @@ public:
 private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
-    nc_server_reply* handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc);
-    nc_server_reply* handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc);
-    nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    nc_server_reply* handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
-    nc_server_reply* handleEditData(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
+
+    std::optional<libyang::DataNode> filterRead(const std::optional<libyang::DataNode>& data, nc_session* session);
+    Result<> checkWriteAccess(const std::string& xml, nc_session* session);
 
     SchemaContext& m_schema;
     Datastore& m_datastore;

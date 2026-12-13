@@ -21,7 +21,8 @@
 - [ ] with-defaults handling
 - [ ] kill-session and session limits
 - [x] NACM protocol-operation (exec) enforcement
-- [ ] NACM data-node read/write enforcement
+- [x] NACM data-node read/write enforcement
+- [ ] NACM notification filtering
 - [ ] TLS transport
 
 ## Kernel and plugins

@@ -104,7 +104,9 @@ lyd_node* duplicateSiblings(const std::optional<libyang::DataNode>& tree)
 nc_server_reply* errorReply(const ly_ctx* ctx, const std::string& message, NC_ERR tag = NC_ERR_OP_FAILED)
 {
     lyd_node* error = nullptr;
-    if (tag == NC_ERR_OP_FAILED) {
+    // These tags carry an error-type argument even though the public header
+    // only documents it for operation-failed.
+    if (tag == NC_ERR_OP_FAILED || tag == NC_ERR_ACCESS_DENIED || tag == NC_ERR_OP_NOT_SUPPORTED) {
         error = nc_err(ctx, tag, NC_ERR_TYPE_APP);
     } else {
         error = nc_err(ctx, tag);
@@ -309,13 +311,13 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
 
     if (module == "ietf-netconf") {
         if (name == "get") {
-            return handleGet(rpcRaw, rpc);
+            return handleGet(rpcRaw, rpc, session);
         }
         if (name == "get-config") {
-            return handleGetConfig(rpcRaw, rpc);
+            return handleGetConfig(rpcRaw, rpc, session);
         }
         if (name == "edit-config") {
-            return handleEditConfig(rpc, sessionId);
+            return handleEditConfig(rpc, session);
         }
         if (name == "commit") {
             CommitOptions options;
@@ -375,10 +377,10 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
 
     if (module == "ietf-netconf-nmda") {
         if (name == "get-data") {
-            return handleGet(rpcRaw, rpc);
+            return handleGet(rpcRaw, rpc, session);
         }
         if (name == "edit-data") {
-            return handleEditData(rpc, sessionId);
+            return handleEditData(rpc, session);
         }
     }
 
@@ -428,7 +430,7 @@ void NetconfServer::sendNotification(const std::string& notificationXml)
     }
 }
 
-nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc)
+nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
 {
     auto* ctx = retrieveContext(m_schema.context());
     const auto filter = parseFilter(m_schema.context(), rpc);
@@ -450,7 +452,7 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
         }
         if (type && *type != DatastoreType::Running) {
             return dataReply(ctx, rpcRaw,
-                applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()));
+                filterRead(applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()), session));
         }
     }
 
@@ -458,10 +460,10 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    return dataReply(ctx, rpcRaw, applySubtree(*data, filter, m_schema.context()));
+    return dataReply(ctx, rpcRaw, filterRead(applySubtree(*data, filter, m_schema.context()), session));
 }
 
-nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc)
+nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
 {
     auto source = yang::child(rpc, "source");
     auto datastore = datastoreFrom(source);
@@ -470,12 +472,14 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
     }
     const auto filter = parseFilter(m_schema.context(), rpc);
     auto data = m_datastore.getConfig(*datastore, filter.xpath);
-    return dataReply(retrieveContext(m_schema.context()), rpcRaw, applySubtree(data, filter, m_schema.context()));
+    return dataReply(retrieveContext(m_schema.context()), rpcRaw,
+        filterRead(applySubtree(data, filter, m_schema.context()), session));
 }
 
-nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId)
+nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, nc_session* session)
 {
     auto* ctx = retrieveContext(m_schema.context());
+    const auto sessionId = nc_session_get_id(session);
     auto target = datastoreFrom(yang::child(rpc, "target"));
     if (target != DatastoreType::Candidate) {
         return errorReply(ctx, "only the candidate datastore is supported for edit-config",
@@ -492,6 +496,11 @@ nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, s
     }
     std::string xml(value);
     free(value);
+
+    auto access = checkWriteAccess(xml, session);
+    if (!access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+    }
 
     auto res = m_datastore.editConfig(sessionId, xml);
     if (!res) {
@@ -517,9 +526,10 @@ nc_server_reply* NetconfServer::handleLock(const libyang::DataNode& rpc, std::ui
     return nc_server_reply_ok();
 }
 
-nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, std::uint32_t sessionId)
+nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_session* session)
 {
     auto* ctx = retrieveContext(m_schema.context());
+    const auto sessionId = nc_session_get_id(session);
     auto datastore = yang::value(rpc, "datastore");
     if (datastore) {
         auto name = *datastore;
@@ -543,11 +553,52 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, std
     std::string xml(value);
     free(value);
 
+    auto access = checkWriteAccess(xml, session);
+    if (!access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+    }
+
     auto res = m_datastore.editConfig(sessionId, xml);
     if (!res) {
         return errorReply(ctx, res.error().message);
     }
     return nc_server_reply_ok();
+}
+
+Result<> NetconfServer::checkWriteAccess(const std::string& xml, nc_session* session)
+{
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm)) {
+        return {};
+    }
+    try {
+        auto edit = m_schema.context().parseData(xml,
+            libyang::DataFormat::XML,
+            libyang::ParseOptions::ParseOnly | libyang::ParseOptions::NoState,
+            libyang::ValidationOptions::NoState);
+        if (!edit) {
+            return {};
+        }
+        return Nacm::checkWritable(*edit, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
+    } catch (const std::exception& e) {
+        return fail(std::string("NACM write check failed: ") + e.what());
+    }
+}
+
+std::optional<libyang::DataNode> NetconfServer::filterRead(const std::optional<libyang::DataNode>& data, nc_session* session)
+{
+    if (!data) {
+        return std::nullopt;
+    }
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm)) {
+        return data;
+    }
+    try {
+        return Nacm::filterReadable(data, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
+    } catch (const std::exception&) {
+        return data;
+    }
 }
 
 nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t)

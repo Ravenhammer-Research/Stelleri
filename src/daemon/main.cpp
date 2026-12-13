@@ -156,10 +156,10 @@ int main(int argc, char** argv)
         std::array<netrepo::Plugin*, 3> plugins{&interfaces, &routing, &firewall};
 
         netrepo::Datastore datastore(schema, plugins, options.startupPath, true);
-        if (auto res = datastore.loadStartup(); !res) {
-            return report(res.error());
-        }
 
+        // Start the NETCONF server before loading startup data: it implements
+        // additional YANG modules in the shared context, and changing a
+        // context after data trees exist invalidates their schema pointers.
         std::optional<netrepo::NetconfServer> server;
         if (options.netconf) {
             server.emplace(schema, datastore, options.netconfOptions);
@@ -170,6 +170,10 @@ int main(int argc, char** argv)
                 options.netconfOptions.address.c_str(), options.netconfOptions.port);
         } else {
             std::printf("netrepod: NETCONF disabled\n");
+        }
+
+        if (auto res = datastore.loadStartup(); !res) {
+            return report(res.error());
         }
 
         std::optional<netrepo::kernel::RouteMonitor> monitor;

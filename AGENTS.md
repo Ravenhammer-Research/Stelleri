@@ -56,6 +56,10 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
 - ipfw sets named by `netrepo:ipfw-set` are owned by netrepo and rebuilt on
   commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
+- Never change the shared libyang context after data trees exist: implementing
+  new modules invalidates schema pointers in already parsed data. The daemon
+  starts the NETCONF server (which loads its modules) before loading startup
+  data for this reason.
 
 ## Style
 

@@ -2,10 +2,13 @@
 
 #include "core/YangUtils.hpp"
 
+#include <libyang-cpp/Set.hpp>
+
 #include <grp.h>
 #include <pwd.h>
 #include <unistd.h>
 
+#include <functional>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -136,6 +139,228 @@ Result<bool> Nacm::checkExec(const std::optional<libyang::DataNode>& nacm,
     }
 
     return yang::value(*nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
+}
+
+
+bool Nacm::isConfigured(const libyang::DataNode& nacm)
+{
+    for (auto child : nacm.immediateChildren()) {
+        const auto name = child.schema().name();
+        if (name == "rule-list") {
+            return true;
+        }
+        if ((name == "groups" || name == "users") && child.child()) {
+            return true;
+        }
+        if (child.isTerm() && !child.asTerm().isImplicitDefault()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+NacmEvaluator::NacmEvaluator(const libyang::DataNode& nacm,
+    NacmSubject subject,
+    const std::optional<libyang::DataNode>& data)
+    : m_nacm(nacm)
+    , m_subject(std::move(subject))
+    , m_data(data)
+{
+    m_groups = groupsFor(m_nacm, m_subject);
+}
+
+std::vector<std::string> NacmEvaluator::selectedPaths(const std::string& xpath) const
+{
+    if (auto it = m_pathCache.find(xpath); it != m_pathCache.end()) {
+        return it->second;
+    }
+    std::vector<std::string> result;
+    if (m_data) {
+        try {
+            for (auto node : m_data->findXPath(xpath)) {
+                result.push_back(node.path());
+            }
+        } catch (const std::exception&) {
+            // An unevaluable rule path matches nothing.
+        }
+    }
+    m_pathCache[xpath] = result;
+    return result;
+}
+
+bool NacmEvaluator::check(NacmOperation operation, const libyang::DataNode& node) const
+{
+    return check(operation, node.schema().module().name(), node.path());
+}
+
+bool NacmEvaluator::check(NacmOperation operation,
+    const std::string& module,
+    const std::string& path,
+    const std::optional<std::string>& rpcName) const
+{
+    if (!Nacm::isConfigured(m_nacm)) {
+        return true;
+    }
+    if (!yang::boolean(m_nacm, "enable-nacm", "ietf-netconf-acm").value_or(true)) {
+        return true;
+    }
+
+    for (auto ruleList : yang::children(m_nacm, "rule-list", "ietf-netconf-acm")) {
+        bool groupMatches = false;
+        for (auto group : yang::children(ruleList, "group", "ietf-netconf-acm")) {
+            const auto name = group.asTerm().valueStr();
+            if (name == "*" || m_groups.contains(name)) {
+                groupMatches = true;
+                break;
+            }
+        }
+        if (!groupMatches) {
+            continue;
+        }
+
+        for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
+            const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+            if (!matches(moduleName, module)) {
+                continue;
+            }
+
+            if (operation == NacmOperation::Exec) {
+                auto rpc = yang::value(rule, "rpc-name", "ietf-netconf-acm");
+                if (!rpc || !matches(*rpc, rpcName.value_or(""))) {
+                    continue;
+                }
+            } else if (auto rulePath = yang::value(rule, "path", "ietf-netconf-acm")) {
+                bool applies = false;
+                for (const auto& selected : selectedPaths(*rulePath)) {
+                    if (path == selected || path.starts_with(selected + "/")) {
+                        applies = true;
+                        break;
+                    }
+                }
+                if (!applies) {
+                    continue;
+                }
+            } else if (yang::value(rule, "rpc-name", "ietf-netconf-acm")
+                || yang::value(rule, "notification-name", "ietf-netconf-acm")) {
+                // Rule is scoped to an RPC or notification, not data.
+                continue;
+            }
+
+            auto operations = yang::value(rule, "access-operations", "ietf-netconf-acm");
+            if (operations && *operations != "*") {
+                bool allowedByOperation = false;
+                std::istringstream stream(*operations);
+                std::string token;
+                while (stream >> token) {
+                    if (operation == NacmOperation::Exec && token == "exec") {
+                        allowedByOperation = true;
+                    } else if (operation == NacmOperation::Read && token == "read") {
+                        allowedByOperation = true;
+                    } else if (operation == NacmOperation::Write
+                        && (token == "create" || token == "update" || token == "delete")) {
+                        allowedByOperation = true;
+                    }
+                }
+                if (!allowedByOperation) {
+                    continue;
+                }
+            }
+
+            const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
+            return action == "permit";
+        }
+    }
+
+    switch (operation) {
+    case NacmOperation::Exec:
+        return yang::value(m_nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
+    case NacmOperation::Read:
+        return yang::value(m_nacm, "read-default", "ietf-netconf-acm").value_or("permit") == "permit";
+    case NacmOperation::Write:
+        return yang::value(m_nacm, "write-default", "ietf-netconf-acm").value_or("deny") == "permit";
+    }
+    return false;
+}
+
+std::optional<libyang::DataNode> Nacm::filterReadable(
+    const std::optional<libyang::DataNode>& data,
+    const libyang::DataNode& nacm,
+    const NacmSubject& subject)
+{
+    if (!data) {
+        return std::nullopt;
+    }
+    if (!isConfigured(nacm)) {
+        return data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+    }
+
+    NacmEvaluator evaluator(nacm, subject, data);
+    auto result = data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+
+    std::vector<libyang::DataNode> siblings;
+    for (auto sibling : result.siblings()) {
+        siblings.push_back(sibling);
+    }
+
+    std::function<bool(libyang::DataNode)> prune = [&](libyang::DataNode node) {
+        if (!evaluator.check(NacmOperation::Read, node)) {
+            return false;
+        }
+        std::vector<libyang::DataNode> children;
+        for (auto child : node.immediateChildren()) {
+            children.push_back(child);
+        }
+        for (auto child : children) {
+            if (!prune(child)) {
+                child.unlink();
+            }
+        }
+        return true;
+    };
+
+    std::vector<libyang::DataNode> kept;
+    for (auto sibling : siblings) {
+        if (prune(sibling)) {
+            kept.push_back(sibling);
+        } else {
+            sibling.unlink();
+        }
+    }
+    if (kept.empty()) {
+        return std::nullopt;
+    }
+    return kept.front();
+}
+
+Result<> Nacm::checkWritable(const libyang::DataNode& edit,
+    const libyang::DataNode& nacm,
+    const NacmSubject& subject)
+{
+    if (!isConfigured(nacm)) {
+        return {};
+    }
+
+    NacmEvaluator evaluator(nacm, subject, edit);
+    std::function<Result<>(libyang::DataNode)> walk = [&](libyang::DataNode node) -> Result<> {
+        if (!evaluator.check(NacmOperation::Write, node)) {
+            return fail("NACM denies write access to " + node.path());
+        }
+        for (auto child : node.immediateChildren()) {
+            auto res = walk(child);
+            if (!res) {
+                return res;
+            }
+        }
+        return {};
+    };
+
+    for (auto sibling : edit.siblings()) {
+        auto res = walk(sibling);
+        if (!res) {
+            return res;
+        }
+    }
+    return {};
 }
 
 } // namespace netrepo

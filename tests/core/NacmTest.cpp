@@ -33,6 +33,29 @@ protected:
         return parsed->findPath("/ietf-netconf-acm:nacm");
     }
 
+    std::optional<libyang::DataNode> parseInterfaces()
+    {
+        const std::string xml = R"(
+<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface>
+    <name>em0</name>
+    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
+  </interface>
+  <interface>
+    <name>em1</name>
+    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
+  </interface>
+</interfaces>)";
+        auto parsed = schema.context().parseData(xml,
+            libyang::DataFormat::XML,
+            libyang::ParseOptions::Strict,
+            libyang::ValidationOptions::NoState);
+        if (!parsed) {
+            return std::nullopt;
+        }
+        return parsed->findPath("/ietf-interfaces:interfaces");
+    }
+
     SchemaContext schema;
 };
 
@@ -163,6 +186,145 @@ TEST_F(NacmTest, AccessOperationsMustMatchExec)
     NacmSubject alice{"alice", {}};
     // The rule is for read access, so exec is still permitted by default.
     EXPECT_TRUE(*Nacm::checkExec(nacm, alice, "ietf-netconf", "get"));
+}
+
+TEST_F(NacmTest, DefaultsOnlyAreNotConfigured)
+{
+    auto nacm = parse(R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"/>)");
+    ASSERT_TRUE(nacm.has_value());
+    EXPECT_FALSE(Nacm::isConfigured(*nacm));
+}
+
+TEST_F(NacmTest, ReadRuleFiltersDataTree)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm" xmlns:if="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <rule-list>
+    <name>r1</name>
+    <group>*</group>
+    <rule>
+      <name>deny-em0</name>
+      <module-name>ietf-interfaces</module-name>
+      <path>/if:interfaces/if:interface[if:name='em0']</path>
+      <access-operations>read</access-operations>
+      <action>deny</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+    ASSERT_TRUE(Nacm::isConfigured(*nacm));
+
+    auto interfaces = parseInterfaces();
+    ASSERT_TRUE(interfaces.has_value());
+
+    NacmEvaluator evaluator(*nacm, NacmSubject{"alice", {}}, interfaces);
+    auto em0 = interfaces->findPath("interface[name='em0']");
+    auto em1 = interfaces->findPath("interface[name='em1']");
+    ASSERT_TRUE(em0.has_value());
+    ASSERT_TRUE(em1.has_value());
+    EXPECT_FALSE(evaluator.check(NacmOperation::Read, *em0));
+    EXPECT_TRUE(evaluator.check(NacmOperation::Read, *em1));
+
+    auto filtered = Nacm::filterReadable(interfaces, *nacm, NacmSubject{"alice", {}});
+    ASSERT_TRUE(filtered.has_value());
+    const auto json = filtered->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings).value_or("");
+    EXPECT_EQ(json.find("em0"), std::string::npos);
+    EXPECT_NE(json.find("em1"), std::string::npos);
+}
+
+TEST_F(NacmTest, WriteRuleDeniesEdit)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm" xmlns:if="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <write-default>permit</write-default>
+  <rule-list>
+    <name>r1</name>
+    <group>*</group>
+    <rule>
+      <name>deny-em0-write</name>
+      <module-name>ietf-interfaces</module-name>
+      <path>/if:interfaces/if:interface[if:name='em0']</path>
+      <access-operations>update</access-operations>
+      <action>deny</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    auto interfaces = parseInterfaces();
+    ASSERT_TRUE(interfaces.has_value());
+
+    auto denied = Nacm::checkWritable(*interfaces, *nacm, NacmSubject{"alice", {}});
+    EXPECT_FALSE(denied.has_value());
+
+    // Without em0 the same rules permit the write.
+    auto em1 = interfaces->findPath("interface[name='em1']");
+    ASSERT_TRUE(em1.has_value());
+    auto allowed = Nacm::checkWritable(*em1, *nacm, NacmSubject{"alice", {}});
+    EXPECT_TRUE(allowed.has_value()) << allowed.error().message;
+}
+
+TEST_F(NacmTest, WriteDefaultDenyAppliesWhenConfigured)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <rule-list>
+    <name>unrelated</name>
+    <group>*</group>
+    <rule>
+      <name>allow-netconf</name>
+      <module-name>ietf-netconf</module-name>
+      <rpc-name>get</rpc-name>
+      <action>permit</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    auto interfaces = parseInterfaces();
+    ASSERT_TRUE(interfaces.has_value());
+
+    auto denied = Nacm::checkWritable(*interfaces, *nacm, NacmSubject{"alice", {}});
+    EXPECT_FALSE(denied.has_value());
+}
+
+TEST_F(NacmTest, JsonEncodedNacm)
+{
+    const std::string json = R"({
+      "ietf-netconf-acm:nacm": {
+        "enable-nacm": true,
+        "read-default": "permit",
+        "write-default": "deny",
+        "exec-default": "permit",
+        "rule-list": [
+          {
+            "name": "deny-read-interfaces",
+            "group": ["*"],
+            "rule": [
+              {
+                "name": "deny-read",
+                "module-name": "ietf-interfaces",
+                "path": "/ietf-interfaces:interfaces",
+                "access-operations": "read",
+                "action": "deny"
+              }
+            ]
+          }
+        ]
+      }
+    })";
+    auto parsed = schema.context().parseData(json,
+        libyang::DataFormat::JSON,
+        libyang::ParseOptions::Strict,
+        libyang::ValidationOptions::NoState);
+    ASSERT_TRUE(parsed.has_value());
+    auto nacm = parsed->findPath("/ietf-netconf-acm:nacm");
+    ASSERT_TRUE(nacm.has_value());
+
+    NacmSubject alice{"alice", {}};
+    auto allowed = Nacm::checkExec(nacm, alice, "ietf-netconf", "get");
+    ASSERT_TRUE(allowed.has_value());
+    EXPECT_TRUE(*allowed);
 }
 
 } // namespace
