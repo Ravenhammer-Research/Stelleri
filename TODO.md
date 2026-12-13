@@ -8,13 +8,14 @@
 - [x] Subscription API for operational data and configuration callbacks
 - [x] Persistence of the startup datastore
 - [ ] Confirmed commit / rollback-on-error with full plugin rollback
-- [ ] Partial locks and validate RPC
+- [x] validate RPC
+- [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)
 
 ## NETCONF
 - [x] Server on libnetconf2 over SSH
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
-- [ ] edit-data (NMDA)
+- [x] edit-data (NMDA)
 - [ ] Subtree filtering
 - [ ] with-defaults handling
 - [ ] kill-session and session limits

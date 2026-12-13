@@ -402,18 +402,19 @@ Result<> Datastore::commit(SessionId session)
             m_startup = m_running
                 ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
                 : std::nullopt;
-            if (m_startup) {
-                std::filesystem::create_directories(m_startupPath.parent_path());
-                const auto json = printTree(m_startup);
-                const auto tmp = m_startupPath.string() + ".tmp";
-                std::ofstream out(tmp, std::ios::trunc);
-                if (!out) {
-                    return fail("cannot open " + tmp + " for writing");
-                }
-                out << json;
-                out.close();
-                std::filesystem::rename(tmp, m_startupPath);
+            std::filesystem::create_directories(m_startupPath.parent_path());
+            auto json = printTree(m_startup);
+            if (json.empty()) {
+                json = "{}\n";
             }
+            const auto tmp = m_startupPath.string() + ".tmp";
+            std::ofstream out(tmp, std::ios::trunc);
+            if (!out) {
+                return fail("cannot open " + tmp + " for writing");
+            }
+            out << json;
+            out.close();
+            std::filesystem::rename(tmp, m_startupPath);
         }
         return {};
     } catch (const std::exception& e) {
@@ -435,6 +436,20 @@ Result<> Datastore::discard(SessionId session)
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("discard failed: ") + e.what());
+    }
+}
+
+Result<> Datastore::validate(DatastoreType type)
+{
+    std::lock_guard lock(m_mutex);
+    try {
+        auto& t = tree(type);
+        if (t) {
+            libyang::validateAll(t, libyang::ValidationOptions::NoState);
+        }
+        return {};
+    } catch (const std::exception& e) {
+        return fail(std::string("validation failed: ") + e.what());
     }
 }
 

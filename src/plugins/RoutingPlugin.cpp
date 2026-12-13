@@ -105,24 +105,20 @@ std::vector<DesiredRoute> desiredRoutes(const std::optional<libyang::DataNode>& 
     }
     const auto fibs = networkInstanceFibs(tree);
 
-    for (auto instance : yang::children(*routing, "routing-instance", "ietf-routing")) {
-        auto name = yang::value(instance, "name", "ietf-routing");
+    auto protocols = yang::child(*routing, "control-plane-protocols", "ietf-routing");
+    if (!protocols) {
+        return result;
+    }
+    for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
         int fib = 0;
-        if (name) {
-            const auto it = fibs.find(*name);
+        if (auto networkInstance = yang::value(protocol, "network-instance", "netrepo")) {
+            const auto it = fibs.find(*networkInstance);
             if (it != fibs.end()) {
                 fib = static_cast<int>(it->second);
             }
         }
-
-        auto protocols = yang::child(instance, "control-plane-protocols", "ietf-routing");
-        if (!protocols) {
-            continue;
-        }
-        for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
-            collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result);
-            collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result);
-        }
+        collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result);
+        collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result);
     }
     return result;
 }

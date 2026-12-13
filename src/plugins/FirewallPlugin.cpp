@@ -86,10 +86,9 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
 
     auto matches = yang::child(ace, "matches");
     if (matches) {
-        auto l3 = yang::child(*matches, "l3");
-        if (l3) {
+        {
             const auto* familyName = family == AF_INET ? "ipv4" : "ipv6";
-            auto ip = yang::child(*l3, familyName);
+            auto ip = yang::child(*matches, familyName);
             if (ip) {
                 if (auto protocol = yang::u16(*ip, "protocol")) {
                     rule.protocol = static_cast<int>(*protocol);
@@ -107,10 +106,9 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
             }
         }
 
-        auto l4 = yang::child(*matches, "l4");
-        if (l4) {
+        {
             for (const auto* protocolName : {"tcp", "udp"}) {
-                auto transport = yang::child(*l4, protocolName);
+                auto transport = yang::child(*matches, protocolName);
                 if (!transport) {
                     continue;
                 }
@@ -172,9 +170,10 @@ Result<Plan> planAcl(const libyang::DataNode& acl)
 
     int family = 0;
     if (auto type = yang::value(acl, "type")) {
-        if (*type == "ipv4") {
+        const auto typeName = identitySuffix(*type);
+        if (typeName == "ipv4" || typeName == "ipv4-acl-type") {
             family = AF_INET;
-        } else if (*type == "ipv6") {
+        } else if (typeName == "ipv6" || typeName == "ipv6-acl-type") {
             family = AF_INET6;
         } else {
             return fail("unsupported ACL type '" + *type + "'");

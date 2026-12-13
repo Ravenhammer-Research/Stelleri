@@ -12,6 +12,9 @@ module netrepo {
   import ietf-access-control-list {
     prefix acl;
   }
+  import ietf-routing {
+    prefix rt;
+  }
 
   organization "netrepo";
   description
@@ -38,6 +41,16 @@ module netrepo {
       description
         "Whether netrepo owns this interface's configuration. Unmanaged
          interfaces are never modified by the interfaces plugin.";
+    }
+  }
+
+  augment "/rt:routing/rt:control-plane-protocols/rt:control-plane-protocol" {
+    leaf network-instance {
+      type leafref {
+        path "/ni:network-instances/ni:network-instance/ni:name";
+      }
+      description
+        "Network instance whose FIB receives the routes of this protocol.";
     }
   }
 

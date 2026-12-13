@@ -116,7 +116,7 @@ nc_server_reply* dataReply(const ly_ctx* ctx,
         return errorReply(ctx, "cannot build rpc-reply data node");
     }
 
-    return nc_server_reply_data(reply, NC_WD_ALL, NC_PARAMTYPE_FREE);
+    return nc_server_reply_data(reply, NC_WD_EXPLICIT, NC_PARAMTYPE_FREE);
 }
 
 } // namespace
@@ -144,10 +144,9 @@ Result<> NetconfServer::start()
 
     // The session context doubles as the server configuration context: SSH
     // authentication checks ietf-ssh-server features in the session context.
+    // nc_server_init_ctx() is deliberately not called: it would enable every
+    // ietf-netconf feature and advertise capabilities we do not implement.
     ly_ctx* serverCtx = retrieveContext(m_schema.context());
-    if (nc_server_init_ctx(&serverCtx) != 0) {
-        return fail("cannot initialize the NETCONF server context");
-    }
     if (nc_server_config_load_modules(&serverCtx) != 0) {
         return fail("cannot load NETCONF server configuration modules");
     }
@@ -291,16 +290,29 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
         if (name == "copy-config") {
             return handleCopyConfig(rpc, sessionId);
         }
+        if (name == "validate") {
+            auto source = datastoreFrom(yang::child(rpc, "source"));
+            if (!source) {
+                return errorReply(ctx, "missing validate source");
+            }
+            auto res = m_datastore.validate(*source);
+            return res ? nc_server_reply_ok() : errorReply(ctx, res.error().message);
+        }
         if (name == "close-session") {
             return nc_clb_default_close_session(rpcRaw, session);
         }
-        if (name == "get-schema") {
-            return nc_clb_default_get_schema(rpcRaw, session);
-        }
+    }
+    if (module == "ietf-netconf-monitoring" && name == "get-schema") {
+        return nc_clb_default_get_schema(rpcRaw, session);
     }
 
-    if (module == "ietf-netconf-nmda" && name == "get-data") {
-        return handleGet(rpcRaw, rpc);
+    if (module == "ietf-netconf-nmda") {
+        if (name == "get-data") {
+            return handleGet(rpcRaw, rpc);
+        }
+        if (name == "edit-data") {
+            return handleEditData(rpc, sessionId);
+        }
     }
 
     return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);
@@ -387,6 +399,39 @@ nc_server_reply* NetconfServer::handleLock(const libyang::DataNode& rpc, std::ui
         return errorReply(ctx, "missing lock target");
     }
     auto res = lock ? m_datastore.lock(sessionId, *target) : m_datastore.unlock(sessionId, *target);
+    if (!res) {
+        return errorReply(ctx, res.error().message);
+    }
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, std::uint32_t sessionId)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    auto datastore = yang::value(rpc, "datastore");
+    if (datastore) {
+        auto name = *datastore;
+        if (auto colon = name.rfind(':'); colon != std::string::npos) {
+            name = name.substr(colon + 1);
+        }
+        if (name != "candidate") {
+            return errorReply(ctx, "only the candidate datastore is supported for edit-data",
+                NC_ERR_OP_NOT_SUPPORTED);
+        }
+    }
+
+    auto content = yang::child(rpc, "edit-content");
+    if (!content) {
+        return errorReply(ctx, "edit-data is missing edit-content");
+    }
+    char* value = nullptr;
+    if (lyd_any_value_str(getRawNode(*content), LYD_XML, &value) != LY_SUCCESS || !value) {
+        return errorReply(ctx, "cannot serialize the edit-data payload");
+    }
+    std::string xml(value);
+    free(value);
+
+    auto res = m_datastore.editConfig(sessionId, xml);
     if (!res) {
         return errorReply(ctx, res.error().message);
     }

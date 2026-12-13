@@ -48,6 +48,7 @@ private:
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    nc_server_reply* handleEditData(const libyang::DataNode& rpc, std::uint32_t sessionId);
 
     SchemaContext& m_schema;
     Datastore& m_datastore;

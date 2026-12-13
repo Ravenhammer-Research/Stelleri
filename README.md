@@ -14,7 +14,7 @@ are not used).
 | Area | State |
 | --- | --- |
 | YANG datastore (running/candidate/startup, locks, edit-config, commit, discard, persistence) | working |
-| NETCONF over SSH (get, get-config, get-data, edit-config, commit, discard, lock/unlock, copy-config) | working subset |
+| NETCONF over SSH (get, get-config, get-data, edit-config, edit-data, commit, discard, validate, lock/unlock, copy-config) | working subset |
 | Interfaces plugin (`ietf-interfaces`, `ietf-ip`) via ioctl | working |
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
@@ -140,28 +140,27 @@ declares a FIB-backed instance without mounting a schema. `vrf-root` and the
 other mount-point cases are not implemented yet. Interface binding uses
 `netrepo:network-instance` under `ietf-interfaces:interface`.
 
-Static routes live below `ietf-routing:routing/routing-instance`, whose name
-selects the FIB from the matching network instance:
+Static routes live below `ietf-routing:routing/control-plane-protocols`.
+`netrepo:network-instance` on a control-plane protocol selects the FIB from
+the matching network instance (default FIB 0):
 
 ```xml
 <routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
-  <routing-instance>
-    <name>red</name>
-    <control-plane-protocols>
-      <control-plane-protocol>
-        <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
-        <name>static</name>
-        <static-routes>
-          <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
-            <route>
-              <destination-prefix>198.51.100.0/24</destination-prefix>
-              <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
-            </route>
-          </ipv4>
-        </static-routes>
-      </control-plane-protocol>
-    </control-plane-protocols>
-  </routing-instance>
+  <control-plane-protocols>
+    <control-plane-protocol>
+      <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
+      <name>static</name>
+      <netrepo:network-instance xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo">red</netrepo:network-instance>
+      <static-routes>
+        <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
+          <route>
+            <destination-prefix>198.51.100.0/24</destination-prefix>
+            <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
+          </route>
+        </ipv4>
+      </static-routes>
+    </control-plane-protocol>
+  </control-plane-protocols>
 </routing>
 ```
 
@@ -176,7 +175,7 @@ anything else.
 <acls xmlns="urn:ietf:params:xml:ns:yang:ietf-access-control-list">
   <acl>
     <name>wan-in</name>
-    <type>ipv4</type>
+    <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
     <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</ipfw-set>
     <aces>
       <ace>

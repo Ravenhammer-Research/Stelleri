@@ -4,6 +4,8 @@
 #include <libyang-cpp/Module.hpp>
 
 #include <array>
+#include <string_view>
+#include <vector>
 
 namespace netrepo {
 
@@ -31,6 +33,24 @@ constexpr std::array kModules{
     "netrepo",
 };
 
+std::vector<std::string> featuresFor(std::string_view module)
+{
+    if (module == "ietf-netconf") {
+        return {"candidate", "startup", "validate", "xpath"};
+    }
+    if (module == "ietf-netconf-nmda") {
+        return {"origin", "with-defaults"};
+    }
+    if (module == "ietf-routing") {
+        return {"multiple-ribs"};
+    }
+    if (module == "ietf-access-control-list") {
+        return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
+            "match-on-tcp", "match-on-udp", "match-on-icmp"};
+    }
+    return {};
+}
+
 } // namespace
 
 SchemaContext::SchemaContext(std::filesystem::path yangDir)
@@ -40,11 +60,12 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
 {
     m_context.setSearchDir(m_yangDir / "ietf");
     m_context.setSearchDir(m_yangDir / "iana");
+    m_context.setSearchDir(m_yangDir / "libnetconf2");
     m_context.setSearchDir(m_yangDir);
 
     m_loaded.reserve(kModules.size());
     for (const auto* name : kModules) {
-        m_context.loadModule(name);
+        m_context.loadModule(name, std::nullopt, featuresFor(name));
         m_loaded.emplace_back(name);
     }
 }

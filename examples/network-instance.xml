@@ -1,0 +1,9 @@
+<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
+  <network-instance>
+    <name>red</name>
+    <enabled>true</enabled>
+    <description>tenant red</description>
+    <fib-root xmlns="urn:netrepo:params:xml:ns:yang:netrepo"/>
+    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+  </network-instance>
+</network-instances>

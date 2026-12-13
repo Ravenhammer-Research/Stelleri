@@ -74,6 +74,9 @@ public:
 
     Result<> copyConfig(DatastoreType from, DatastoreType to);
 
+    /// Validate a datastore tree against the schema (configuration only).
+    Result<> validate(DatastoreType type);
+
 private:
     std::optional<libyang::DataNode>& tree(DatastoreType type);
     const std::optional<libyang::DataNode>& tree(DatastoreType type) const;
