@@ -1,0 +1,119 @@
+#pragma once
+
+#include <libyang-cpp/Collection.hpp>
+#include <libyang-cpp/DataNode.hpp>
+#include <libyang-cpp/Enum.hpp>
+#include <libyang-cpp/Module.hpp>
+#include <libyang-cpp/SchemaNode.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace netrepo::yang {
+
+inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    for (auto node : parent.immediateChildren()) {
+        if (node.schema().name() != name) {
+            continue;
+        }
+        if (module && node.schema().module().name() != *module) {
+            continue;
+        }
+        return node;
+    }
+    return std::nullopt;
+}
+
+inline std::vector<libyang::DataNode> children(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    std::vector<libyang::DataNode> result;
+    for (auto node : parent.immediateChildren()) {
+        if (node.schema().name() != name) {
+            continue;
+        }
+        if (module && node.schema().module().name() != *module) {
+            continue;
+        }
+        result.push_back(node);
+    }
+    return result;
+}
+
+inline std::optional<std::string> value(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    auto node = child(parent, name, module);
+    if (!node || !node->isTerm()) {
+        return std::nullopt;
+    }
+    return node->asTerm().valueStr();
+}
+
+inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    auto text = value(parent, name, module);
+    if (!text) {
+        return std::nullopt;
+    }
+    try {
+        return static_cast<std::uint32_t>(std::stoul(*text));
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+inline std::optional<std::uint16_t> u16(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    auto number = u32(parent, name, module);
+    if (!number || *number > 0xffff) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint16_t>(*number);
+}
+
+inline std::optional<bool> boolean(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    auto text = value(parent, name, module);
+    if (!text) {
+        return std::nullopt;
+    }
+    return *text == "true";
+}
+
+inline std::string canonical(const std::optional<libyang::DataNode>& node)
+{
+    if (!node) {
+        return {};
+    }
+    return node->printStr(libyang::DataFormat::JSON,
+                      libyang::PrintFlags::WithDefaultsAll | libyang::PrintFlags::Siblings)
+        .value_or(std::string{});
+}
+
+inline std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& root, const std::string& path)
+{
+    if (!root) {
+        return std::nullopt;
+    }
+    if (path.empty() || path == "/") {
+        return root;
+    }
+    return root->findPath(path);
+}
+
+} // namespace netrepo::yang

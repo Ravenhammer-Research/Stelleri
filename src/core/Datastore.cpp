@@ -384,10 +384,11 @@ Result<> Datastore::commit(SessionId session)
             if (!needsApply) {
                 continue;
             }
-            auto res = plugin->apply(m_candidate);
+            auto previous = m_running ? std::optional(m_running) : std::nullopt;
+            auto res = plugin->apply(m_candidate, previous);
             if (!res) {
                 for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
-                    (void)(*it)->apply(m_running);
+                    (void)(*it)->apply(m_running, m_candidate);
                 }
                 return fail("plugin " + plugin->name() + " failed: " + res.error().message);
             }

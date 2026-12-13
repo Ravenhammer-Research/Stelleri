@@ -24,7 +24,8 @@ public:
     std::string name() const override { return "recording"; }
     std::vector<std::string> roots() const override { return {"/ietf-interfaces:interfaces"}; }
 
-    Result<> apply(const std::optional<libyang::DataNode>& candidate) override
+    Result<> apply(const std::optional<libyang::DataNode>& candidate,
+        const std::optional<libyang::DataNode>&) override
     {
         ++applied;
         lastCandidate = candidate ? candidate->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings) : std::nullopt;

@@ -16,6 +16,7 @@ constexpr std::array kModules{
     "ietf-yang-library",
     "ietf-netconf",
     "ietf-netconf-acm",
+    "ietf-netconf-monitoring",
     "ietf-netconf-nmda",
     "ietf-interfaces",
     "ietf-ip",

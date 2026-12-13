@@ -23,6 +23,15 @@ module netrepo {
   }
 
   augment "/if:interfaces/if:interface" {
+    leaf network-instance {
+      type leafref {
+        path "/ni:network-instances/ni:network-instance/ni:name";
+      }
+      description
+        "Network instance this interface belongs to. The interface is
+         bound to the FIB of that network instance.";
+    }
+
     leaf managed {
       type boolean;
       default true;
@@ -45,7 +54,6 @@ module netrepo {
   augment "/acl:acls/acl:acl" {
     leaf ipfw-set {
       type uint16;
-      default 0;
       description
         "ipfw rule set that backs this ACL.";
     }

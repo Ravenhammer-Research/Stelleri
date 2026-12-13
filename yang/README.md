@@ -4,6 +4,9 @@
   (`/usr/local/share/yang/modules/yang/standard/ietf/RFC`), latest revisions
   relevant to interfaces, routing, network instances, ACLs and NETCONF.
 - `iana/` - IANA modules (`iana-if-type`, `iana-routing-types`).
+- `libnetconf2/` - modules shipped with libnetconf2, used by the NETCONF
+  server configuration (`ietf-netconf-server`, `ietf-ssh-server`, keystore and
+  truststore models).
 - `libyang/` - libyang's internal modules (same revision as the vendored
   libyang in `3rdparty/libyang/modules`). They are required by the libyang
   context itself (for example `ietf-yang-semver`).

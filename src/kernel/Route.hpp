@@ -1,0 +1,51 @@
+#pragma once
+
+#include "core/Error.hpp"
+#include "kernel/Interface.hpp"
+#include "kernel/UniqueFd.hpp"
+
+#include <optional>
+#include <string>
+
+namespace netrepo::kernel {
+
+struct Route {
+    int family = 0; // AF_INET or AF_INET6
+    Address destination; // prefixLength is the route prefix
+    std::optional<Address> gateway;
+    std::string interface;
+
+    bool operator==(const Route&) const = default;
+};
+
+/// PF_ROUTE socket bound to one FIB (routing table) at creation time.
+///
+/// FreeBSD's FIB is a process property at socket creation, so the socket is
+/// created under a process-wide FIB lock and keeps its FIB afterwards.
+class RouteSocket {
+public:
+    static Result<RouteSocket> open(int fib = 0);
+
+    RouteSocket(RouteSocket&&) noexcept = default;
+    RouteSocket& operator=(RouteSocket&&) noexcept = default;
+    RouteSocket(const RouteSocket&) = delete;
+    RouteSocket& operator=(const RouteSocket&) = delete;
+
+    Result<> add(const Route& route);
+    Result<> remove(const Route& route);
+
+private:
+    RouteSocket(UniqueFd fd, int fib)
+        : m_fd(std::move(fd))
+        , m_fib(fib)
+    {
+    }
+
+    Result<> send(int type, const Route& route);
+
+    UniqueFd m_fd;
+    int m_fib = 0;
+    int m_seq = 0;
+};
+
+} // namespace netrepo::kernel

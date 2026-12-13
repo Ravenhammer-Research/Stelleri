@@ -1,0 +1,61 @@
+#pragma once
+
+#include "core/Datastore.hpp"
+#include "core/Error.hpp"
+#include "core/SchemaContext.hpp"
+
+#include <cstdint>
+#include <string>
+
+struct lyd_node;
+struct ly_ctx;
+struct nc_pollsession;
+struct nc_server_reply;
+struct nc_session;
+
+namespace netrepo {
+
+struct NetconfOptions {
+    std::string address = "0.0.0.0";
+    std::uint16_t port = 830;
+    std::string hostKey;
+    std::string user;
+    std::string authorizedKeys = "/home/%u/.ssh/authorized_keys";
+};
+
+/// NETCONF server over SSH.
+///
+/// libnetconf2-cpp upstream only wraps the NETCONF client, so this class is a
+/// small RAII wrapper over libnetconf2's C server API (nc_server.h).
+class NetconfServer {
+public:
+    NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options);
+    ~NetconfServer();
+
+    NetconfServer(const NetconfServer&) = delete;
+    NetconfServer& operator=(const NetconfServer&) = delete;
+
+    Result<> start();
+    /// Accept at most one session and process at most one event.
+    Result<> runOnce(int timeoutMs);
+    void stop();
+
+private:
+    static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
+    nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
+    nc_server_reply* handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc);
+    nc_server_reply* handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc);
+    nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
+    nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+
+    SchemaContext& m_schema;
+    Datastore& m_datastore;
+    NetconfOptions m_options;
+    nc_pollsession* m_poll = nullptr;
+    bool m_started = false;
+
+    static NetconfServer* s_instance;
+};
+
+} // namespace netrepo

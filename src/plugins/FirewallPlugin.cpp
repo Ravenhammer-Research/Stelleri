@@ -1,0 +1,294 @@
+#include "plugins/FirewallPlugin.hpp"
+
+#include "kernel/Ipfw.hpp"
+#include "core/YangUtils.hpp"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+
+#include <cerrno>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <string>
+#include <set>
+#include <vector>
+
+namespace netrepo {
+
+namespace {
+
+struct Plan {
+    std::string fingerprint;
+    std::vector<kernel::IpfwRule> rules;
+};
+
+std::optional<kernel::Address> parseNetwork(const std::string& text)
+{
+    kernel::Address address;
+    std::string host = text;
+    if (auto slash = text.find('/'); slash != std::string::npos) {
+        host = text.substr(0, slash);
+        try {
+            address.prefixLength = static_cast<std::uint8_t>(std::stoul(text.substr(slash + 1)));
+        } catch (...) {
+            return std::nullopt;
+        }
+    } else {
+        address.prefixLength = text.find(':') == std::string::npos ? 32 : 128;
+    }
+    if (host.find(':') != std::string::npos) {
+        address.family = AF_INET6;
+        in6_addr parsed{};
+        if (::inet_pton(AF_INET6, host.c_str(), &parsed) != 1) {
+            return std::nullopt;
+        }
+        std::memcpy(address.bytes.data(), &parsed, 16);
+    } else {
+        address.family = AF_INET;
+        in_addr parsed{};
+        if (::inet_pton(AF_INET, host.c_str(), &parsed) != 1) {
+            return std::nullopt;
+        }
+        std::memcpy(address.bytes.data(), &parsed, 4);
+    }
+    return address;
+}
+
+std::string identitySuffix(const std::string& value)
+{
+    const auto colon = value.rfind(':');
+    return colon == std::string::npos ? value : value.substr(colon + 1);
+}
+
+Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(const libyang::DataNode& container)
+{
+    const auto lower = yang::u16(container, "lower-port");
+    const auto upper = yang::u16(container, "upper-port");
+    if (lower && upper) {
+        return std::optional(std::pair{*lower, *upper});
+    }
+    const auto port = yang::u16(container, "port");
+    const auto op = yang::value(container, "operator").value_or("eq");
+    if (port && op == "eq") {
+        return std::optional(std::pair{*port, *port});
+    }
+    return fail("unsupported port operator '" + op + "' (ipfw supports equality and ranges)");
+}
+
+Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t set, int family)
+{
+    kernel::IpfwRule rule;
+    rule.set = set;
+    rule.family = family;
+
+    auto matches = yang::child(ace, "matches");
+    if (matches) {
+        auto l3 = yang::child(*matches, "l3");
+        if (l3) {
+            const auto* familyName = family == AF_INET ? "ipv4" : "ipv6";
+            auto ip = yang::child(*l3, familyName);
+            if (ip) {
+                if (auto protocol = yang::u16(*ip, "protocol")) {
+                    rule.protocol = static_cast<int>(*protocol);
+                }
+                if (auto source = yang::value(*ip, "source-ipv4-network"); source && family == AF_INET) {
+                    rule.source = parseNetwork(*source);
+                } else if (auto source6 = yang::value(*ip, "source-ipv6-network"); source6 && family == AF_INET6) {
+                    rule.source = parseNetwork(*source6);
+                }
+                if (auto destination = yang::value(*ip, "destination-ipv4-network"); destination && family == AF_INET) {
+                    rule.destination = parseNetwork(*destination);
+                } else if (auto destination6 = yang::value(*ip, "destination-ipv6-network"); destination6 && family == AF_INET6) {
+                    rule.destination = parseNetwork(*destination6);
+                }
+            }
+        }
+
+        auto l4 = yang::child(*matches, "l4");
+        if (l4) {
+            for (const auto* protocolName : {"tcp", "udp"}) {
+                auto transport = yang::child(*l4, protocolName);
+                if (!transport) {
+                    continue;
+                }
+                if (!rule.protocol) {
+                    rule.protocol = std::string(protocolName) == "tcp" ? IPPROTO_TCP : IPPROTO_UDP;
+                }
+                if (auto sourcePort = yang::child(*transport, "source-port")) {
+                    auto range = portRange(*sourcePort);
+                    if (!range) {
+                        return std::unexpected(range.error());
+                    }
+                    rule.sourcePort = *range;
+                }
+                if (auto destinationPort = yang::child(*transport, "destination-port")) {
+                    auto range = portRange(*destinationPort);
+                    if (!range) {
+                        return std::unexpected(range.error());
+                    }
+                    rule.destinationPort = *range;
+                }
+            }
+        }
+    }
+
+    auto actions = yang::child(ace, "actions");
+    if (!actions) {
+        return fail("ACE has no actions");
+    }
+    auto forwarding = yang::value(*actions, "forwarding");
+    if (!forwarding) {
+        return fail("ACE has no forwarding action");
+    }
+    const auto action = identitySuffix(*forwarding);
+    if (action == "accept") {
+        rule.action = kernel::IpfwAction::Accept;
+    } else if (action == "drop") {
+        rule.action = kernel::IpfwAction::Deny;
+    } else if (action == "reject") {
+        rule.action = kernel::IpfwAction::Reject;
+    } else {
+        return fail("unsupported forwarding action '" + action + "'");
+    }
+
+    if (auto logging = yang::value(*actions, "logging")) {
+        rule.log = identitySuffix(*logging) != "log-none";
+    }
+    return rule;
+}
+
+Result<Plan> planAcl(const libyang::DataNode& acl)
+{
+    auto setName = yang::u16(acl, "ipfw-set", "netrepo");
+    if (!setName) {
+        return fail("ACL has no netrepo:ipfw-set");
+    }
+    if (*setName > 31) {
+        return fail("ipfw set must be 0..31");
+    }
+
+    int family = 0;
+    if (auto type = yang::value(acl, "type")) {
+        if (*type == "ipv4") {
+            family = AF_INET;
+        } else if (*type == "ipv6") {
+            family = AF_INET6;
+        } else {
+            return fail("unsupported ACL type '" + *type + "'");
+        }
+    } else {
+        return fail("ACL has no type");
+    }
+
+    Plan plan;
+    plan.fingerprint = yang::canonical(acl);
+
+    auto aces = yang::child(acl, "aces");
+    if (!aces) {
+        return plan;
+    }
+    for (auto ace : yang::children(*aces, "ace")) {
+        auto rule = encodeAce(ace, static_cast<std::uint8_t>(*setName), family);
+        if (!rule) {
+            auto aceName = yang::value(ace, "name").value_or("<unnamed>");
+            return fail("ACE " + aceName + ": " + rule.error().message);
+        }
+        plan.rules.push_back(std::move(*rule));
+    }
+    return plan;
+}
+
+Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode>& tree)
+{
+    std::map<std::uint8_t, Plan> result;
+    auto acls = yang::subtree(tree, "/ietf-access-control-list:acls");
+    if (!acls) {
+        return result;
+    }
+    for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
+        auto plan = planAcl(acl);
+        if (!plan) {
+            auto name = yang::value(acl, "name").value_or("<unnamed>");
+            return fail("ACL " + name + ": " + plan.error().message);
+        }
+        // Recover the set number from the first rule; empty ACLs need the leaf.
+        auto setName = yang::u16(acl, "ipfw-set", "netrepo");
+        if (!setName) {
+            return fail("ACL has no netrepo:ipfw-set");
+        }
+        if (result.contains(static_cast<std::uint8_t>(*setName))) {
+            return fail("multiple ACLs use ipfw set " + std::to_string(*setName));
+        }
+        result[static_cast<std::uint8_t>(*setName)] = std::move(*plan);
+    }
+    return result;
+}
+
+} // namespace
+
+std::vector<std::string> FirewallPlugin::roots() const
+{
+    return {"/ietf-access-control-list:acls"};
+}
+
+Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate,
+    const std::optional<libyang::DataNode>& running)
+{
+    auto previous = plans(running);
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    auto desired = plans(candidate);
+    if (!desired) {
+        return std::unexpected(desired.error());
+    }
+
+    std::set<std::uint8_t> sets;
+    for (const auto& [set, plan] : *previous) {
+        sets.insert(set);
+    }
+    for (const auto& [set, plan] : *desired) {
+        sets.insert(set);
+    }
+
+    std::optional<kernel::IpfwSocket> socket;
+    for (const auto set : sets) {
+        const auto oldIt = previous->find(set);
+        const auto newIt = desired->find(set);
+        const bool changed = newIt == desired->end()
+            || oldIt == previous->end()
+            || oldIt->second.fingerprint != newIt->second.fingerprint;
+        if (!changed) {
+            continue;
+        }
+        if (!socket) {
+            auto opened = kernel::IpfwSocket::open();
+            if (!opened) {
+                return fail(opened.error().message);
+            }
+            socket.emplace(std::move(*opened));
+        }
+        if (auto res = socket->deleteSet(set); !res) {
+            return res;
+        }
+        if (newIt != desired->end()) {
+            for (const auto& rule : newIt->second.rules) {
+                if (auto res = socket->addRule(rule); !res) {
+                    return res;
+                }
+            }
+        }
+    }
+    return {};
+}
+
+Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>&, libyang::Context&)
+{
+    // TODO: expose ipfw counters through the ACL statistics nodes.
+    return {};
+}
+
+} // namespace netrepo

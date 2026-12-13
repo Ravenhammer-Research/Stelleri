@@ -1,0 +1,421 @@
+#include "netconf/Server.hpp"
+
+#include "core/YangUtils.hpp"
+
+#include <libyang-cpp/DataNode.hpp>
+#include <libyang-cpp/Module.hpp>
+#include <libyang-cpp/SchemaNode.hpp>
+
+#include <libyang/libyang.h>
+#include <nc_server.h>
+
+#include <cstdlib>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace netrepo {
+
+NetconfServer* NetconfServer::s_instance = nullptr;
+
+namespace {
+
+std::optional<DatastoreType> datastoreFrom(const std::optional<libyang::DataNode>& container)
+{
+    if (!container) {
+        return std::nullopt;
+    }
+    for (auto node : container->immediateChildren()) {
+        const auto name = node.schema().name();
+        if (name == "running") {
+            return DatastoreType::Running;
+        }
+        if (name == "candidate") {
+            return DatastoreType::Candidate;
+        }
+        if (name == "startup") {
+            return DatastoreType::Startup;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> metaValue(const libyang::DataNode& node, std::string_view name)
+{
+    for (const auto& meta : node.meta()) {
+        if (meta.name() == name) {
+            return meta.valueStr();
+        }
+    }
+    return std::nullopt;
+}
+
+std::string filterXPath(const libyang::DataNode& rpc)
+{
+    // NMDA get-data uses a plain xpath-filter leaf.
+    if (auto xpath = yang::value(rpc, "xpath-filter")) {
+        return *xpath;
+    }
+    auto filter = yang::child(rpc, "filter");
+    if (!filter) {
+        return {};
+    }
+    const auto type = metaValue(*filter, "type");
+    if (type && *type == "xpath") {
+        return metaValue(*filter, "select").value_or("");
+    }
+    // Subtree filters are not implemented yet; returning everything is a
+    // valid superset for a read-only request.
+    return {};
+}
+
+lyd_node* duplicateSiblings(const std::optional<libyang::DataNode>& tree)
+{
+    if (!tree) {
+        return nullptr;
+    }
+    lyd_node* duplicate = nullptr;
+    if (lyd_dup_siblings(getRawNode(*tree), nullptr, LYD_DUP_RECURSIVE, &duplicate) != LY_SUCCESS) {
+        return nullptr;
+    }
+    return duplicate;
+}
+
+nc_server_reply* errorReply(const ly_ctx* ctx, const std::string& message, NC_ERR tag = NC_ERR_OP_FAILED)
+{
+    lyd_node* error = nullptr;
+    if (tag == NC_ERR_OP_FAILED) {
+        error = nc_err(ctx, tag, NC_ERR_TYPE_APP);
+    } else {
+        error = nc_err(ctx, tag);
+    }
+    if (error) {
+        nc_err_set_msg(error, message.c_str(), "en");
+    }
+    return nc_server_reply_err(error);
+}
+
+/// Build an rpc-reply from the original RPC with the data in the output
+/// "data" node. This is the only place that needs the libyang C API for
+/// replies: libyang-cpp does not expose creation of RPC output anyxml nodes.
+nc_server_reply* dataReply(const ly_ctx* ctx,
+    lyd_node* rpcRaw,
+    const std::optional<libyang::DataNode>& data)
+{
+    lyd_node* reply = nullptr;
+    if (lyd_dup_single(rpcRaw, nullptr, 0, &reply) != LY_SUCCESS) {
+        return errorReply(ctx, "cannot duplicate RPC for the reply");
+    }
+
+    lyd_node* dataTree = duplicateSiblings(data);
+    if (lyd_new_any(reply, nullptr, "data", dataTree, nullptr, 0,
+            LYD_NEW_ANY_USE_VALUE | LYD_NEW_VAL_OUTPUT, nullptr)
+        != LY_SUCCESS) {
+        lyd_free_siblings(reply);
+        lyd_free_siblings(dataTree);
+        return errorReply(ctx, "cannot build rpc-reply data node");
+    }
+
+    return nc_server_reply_data(reply, NC_WD_ALL, NC_PARAMTYPE_FREE);
+}
+
+} // namespace
+
+NetconfServer::NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options)
+    : m_schema(schema)
+    , m_datastore(datastore)
+    , m_options(std::move(options))
+{
+}
+
+NetconfServer::~NetconfServer()
+{
+    stop();
+}
+
+Result<> NetconfServer::start()
+{
+    if (m_started) {
+        return {};
+    }
+    if (m_options.hostKey.empty() || m_options.user.empty()) {
+        return fail("NETCONF over SSH needs a host key and a user name");
+    }
+
+    // The session context doubles as the server configuration context: SSH
+    // authentication checks ietf-ssh-server features in the session context.
+    ly_ctx* serverCtx = retrieveContext(m_schema.context());
+    if (nc_server_init_ctx(&serverCtx) != 0) {
+        return fail("cannot initialize the NETCONF server context");
+    }
+    if (nc_server_config_load_modules(&serverCtx) != 0) {
+        return fail("cannot load NETCONF server configuration modules");
+    }
+    if (nc_server_init() != 0) {
+        return fail("cannot initialize libnetconf2");
+    }
+
+    lyd_node* config = nullptr;
+    if (nc_server_config_add_address_port(serverCtx, "netrepo-ssh", NC_TI_SSH,
+            m_options.address.c_str(), m_options.port, &config)
+        != 0) {
+        lyd_free_all(config);
+        return fail("cannot configure the NETCONF SSH endpoint");
+    }
+    if (nc_server_config_add_ssh_hostkey(serverCtx, "netrepo-ssh", "hostkey",
+            m_options.hostKey.c_str(), nullptr, &config)
+        != 0) {
+        lyd_free_all(config);
+        return fail("cannot configure the NETCONF SSH host key");
+    }
+    if (nc_server_ssh_set_authkey_path_format(m_options.authorizedKeys.c_str()) != 0) {
+        lyd_free_all(config);
+        return fail("cannot configure the authorized_keys path format");
+    }
+    if (nc_server_config_add_ssh_user_authkey(serverCtx, "netrepo-ssh",
+            m_options.user.c_str(), &config)
+        != 0) {
+        lyd_free_all(config);
+        return fail("cannot configure the NETCONF SSH user");
+    }
+    if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) != LY_SUCCESS) {
+        lyd_free_all(config);
+        return fail("cannot add implicit nodes to the NETCONF server configuration");
+    }
+    if (nc_server_config_setup_data(config) != 0) {
+        lyd_free_all(config);
+        return fail("cannot apply the NETCONF server configuration");
+    }
+    lyd_free_all(config);
+
+    m_poll = nc_ps_new();
+    if (!m_poll) {
+        return fail("cannot create the NETCONF poll session");
+    }
+
+    s_instance = this;
+    nc_set_global_rpc_clb(&NetconfServer::rpcTrampoline);
+    m_started = true;
+    return {};
+}
+
+void NetconfServer::stop()
+{
+    if (m_poll) {
+        nc_ps_clear(m_poll, 1, nullptr);
+        nc_ps_free(m_poll);
+        m_poll = nullptr;
+    }
+    if (m_started) {
+        nc_set_global_rpc_clb(nullptr);
+        nc_server_destroy();
+        m_started = false;
+    }
+    if (s_instance == this) {
+        s_instance = nullptr;
+    }
+}
+
+Result<> NetconfServer::runOnce(int timeoutMs)
+{
+    if (!m_started) {
+        return fail("NETCONF server is not running");
+    }
+
+    nc_session* session = nullptr;
+    const auto accepted = nc_accept(0, retrieveContext(m_schema.context()), &session);
+    switch (accepted) {
+    case NC_MSG_HELLO:
+        if (nc_ps_add_session(m_poll, session) != 0) {
+            nc_session_free(session, nullptr);
+            return fail("cannot add NETCONF session to the poll set");
+        }
+        break;
+    case NC_MSG_WOULDBLOCK:
+        break;
+    case NC_MSG_BAD_HELLO:
+    case NC_MSG_ERROR:
+        // Keep serving established sessions.
+        break;
+    default:
+        break;
+    }
+
+    session = nullptr;
+    const auto polled = nc_ps_poll(m_poll, timeoutMs, &session);
+    if (polled & NC_PSPOLL_ERROR) {
+        return fail("NETCONF poll failed");
+    }
+    if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
+        nc_session_free(session, nullptr);
+    }
+    return {};
+}
+
+nc_server_reply* NetconfServer::rpcTrampoline(lyd_node* rpc, nc_session* session)
+{
+    if (!s_instance) {
+        return nullptr;
+    }
+    return s_instance->handleRpc(rpc, session);
+}
+
+nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
+{
+    auto rpc = libyang::wrapUnmanagedRawNode(rpcRaw);
+    const auto name = rpc.schema().name();
+    const auto module = rpc.schema().module().name();
+    const auto sessionId = nc_session_get_id(session);
+    const auto* ctx = nc_session_get_ctx(session);
+
+    if (module == "ietf-netconf") {
+        if (name == "get") {
+            return handleGet(rpcRaw, rpc);
+        }
+        if (name == "get-config") {
+            return handleGetConfig(rpcRaw, rpc);
+        }
+        if (name == "edit-config") {
+            return handleEditConfig(rpc, sessionId);
+        }
+        if (name == "commit" || name == "discard-changes") {
+            auto res = name == "commit" ? m_datastore.commit(sessionId) : m_datastore.discard(sessionId);
+            if (!res) {
+                return errorReply(ctx, res.error().message);
+            }
+            return nc_server_reply_ok();
+        }
+        if (name == "lock" || name == "unlock") {
+            return handleLock(rpc, sessionId, name == "lock");
+        }
+        if (name == "copy-config") {
+            return handleCopyConfig(rpc, sessionId);
+        }
+        if (name == "close-session") {
+            return nc_clb_default_close_session(rpcRaw, session);
+        }
+        if (name == "get-schema") {
+            return nc_clb_default_get_schema(rpcRaw, session);
+        }
+    }
+
+    if (module == "ietf-netconf-nmda" && name == "get-data") {
+        return handleGet(rpcRaw, rpc);
+    }
+
+    return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);
+}
+
+nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    const auto xpath = filterXPath(rpc);
+
+    // NMDA get-data names its datastore explicitly. Non-running datastores
+    // have no operational data.
+    if (auto datastore = yang::value(rpc, "datastore")) {
+        auto name = *datastore;
+        if (auto colon = name.rfind(':'); colon != std::string::npos) {
+            name = name.substr(colon + 1);
+        }
+        std::optional<DatastoreType> type;
+        if (name == "running") {
+            type = DatastoreType::Running;
+        } else if (name == "candidate") {
+            type = DatastoreType::Candidate;
+        } else if (name == "startup") {
+            type = DatastoreType::Startup;
+        }
+        if (type && *type != DatastoreType::Running) {
+            return dataReply(ctx, rpcRaw, m_datastore.getConfig(*type, xpath));
+        }
+    }
+
+    auto data = m_datastore.getData(xpath);
+    if (!data) {
+        return errorReply(ctx, data.error().message);
+    }
+    return dataReply(ctx, rpcRaw, *data);
+}
+
+nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc)
+{
+    auto source = yang::child(rpc, "source");
+    auto datastore = datastoreFrom(source);
+    if (!datastore) {
+        return errorReply(retrieveContext(m_schema.context()), "missing or unsupported source datastore");
+    }
+    auto data = m_datastore.getConfig(*datastore, filterXPath(rpc));
+    return dataReply(retrieveContext(m_schema.context()), rpcRaw, data);
+}
+
+nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    auto target = datastoreFrom(yang::child(rpc, "target"));
+    if (target != DatastoreType::Candidate) {
+        return errorReply(ctx, "only the candidate datastore is supported for edit-config",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+    auto config = yang::child(rpc, "config");
+    if (!config) {
+        return errorReply(ctx, "edit-config is missing the config element");
+    }
+
+    char* value = nullptr;
+    if (lyd_any_value_str(getRawNode(*config), LYD_XML, &value) != LY_SUCCESS || !value) {
+        return errorReply(ctx, "cannot serialize the edit-config payload");
+    }
+    std::string xml(value);
+    free(value);
+
+    auto res = m_datastore.editConfig(sessionId, xml);
+    if (!res) {
+        if (yang::value(rpc, "error-option").value_or("stop") == "rollback-on-error") {
+            (void)m_datastore.discard(sessionId);
+        }
+        return errorReply(ctx, res.error().message);
+    }
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    auto target = datastoreFrom(yang::child(rpc, "target"));
+    if (!target) {
+        return errorReply(ctx, "missing lock target");
+    }
+    auto res = lock ? m_datastore.lock(sessionId, *target) : m_datastore.unlock(sessionId, *target);
+    if (!res) {
+        return errorReply(ctx, res.error().message);
+    }
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    auto source = datastoreFrom(yang::child(rpc, "source"));
+    auto target = datastoreFrom(yang::child(rpc, "target"));
+    if (!source || !target) {
+        return errorReply(ctx, "copy-config needs a source and a target datastore");
+    }
+    if (*target == DatastoreType::Running) {
+        return errorReply(ctx, "copy-config to running is not supported; use edit-config and commit",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+    auto res = m_datastore.copyConfig(*source, *target);
+    if (!res) {
+        return errorReply(ctx, res.error().message);
+    }
+    if (*target == DatastoreType::Startup) {
+        res = m_datastore.saveStartup();
+        if (!res) {
+            return errorReply(ctx, res.error().message);
+        }
+    }
+    return nc_server_reply_ok();
+}
+
+} // namespace netrepo

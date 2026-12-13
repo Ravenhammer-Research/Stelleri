@@ -25,7 +25,11 @@ public:
     /// Data paths whose change triggers `apply`.
     virtual std::vector<std::string> roots() const = 0;
 
-    virtual Result<> apply(const std::optional<libyang::DataNode>& candidate) = 0;
+    /// Reconcile the kernel with `candidate`. `running` is the configuration
+    /// that was previously applied, which lets plugins remove only state they
+    /// created themselves.
+    virtual Result<> apply(const std::optional<libyang::DataNode>& candidate,
+        const std::optional<libyang::DataNode>& running) = 0;
 
     /// Add operational (read-only) nodes below `root`, which is a mutable copy
     /// of the running configuration tree. The plugin may create `root` itself
