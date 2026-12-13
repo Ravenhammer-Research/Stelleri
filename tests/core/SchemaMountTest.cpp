@@ -5,12 +5,16 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <optional>
+#include <string>
+
 using namespace netrepo;
 
-TEST(SchemaMount, VrfRootAcceptsMountedRoutingData)
+namespace {
+
+std::optional<libyang::DataNode> parseWithMount()
 {
     SchemaContext schema(NETREPO_YANG_DIR);
-
     const std::string xml = R"(
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>
@@ -42,11 +46,14 @@ TEST(SchemaMount, VrfRootAcceptsMountedRoutingData)
         libyang::DataFormat::XML,
         libyang::ParseOptions::Strict,
         libyang::ValidationOptions::NoState);
-    ASSERT_TRUE(parsed.has_value());
+    if (!parsed) {
+        return std::nullopt;
+    }
 
     auto vrf = parsed->findPath("/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-    ASSERT_TRUE(vrf.has_value());
-
+    if (!vrf) {
+        return std::nullopt;
+    }
     bool found = false;
     for (auto node : vrf->childrenDfs()) {
         if (node.schema().name() == "route" && node.schema().module().name() == "ietf-ipv4-unicast-routing") {
@@ -55,5 +62,12 @@ TEST(SchemaMount, VrfRootAcceptsMountedRoutingData)
             }
         }
     }
-    EXPECT_TRUE(found);
+    return found ? vrf : std::nullopt;
+}
+
+} // namespace
+
+TEST(SchemaMount, InlineAcceptsMountedRoutingData)
+{
+    EXPECT_TRUE(parseWithMount().has_value());
 }

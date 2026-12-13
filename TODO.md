@@ -41,10 +41,10 @@
 - [x] Notification replay (startTime/stopTime over a bounded log)
 - [ ] Notification stream metadata (custom streams)
 - [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline)
-- [ ] Schema-mount shared-schema mount points
+- [ ] Schema-mount shared-schema mount points (blocked: needs an operational datastore carrying yang-library data under the mount point; libyang rejects constructing it directly)
 - [ ] ipfw NAT and dummynet mapping
 - [ ] ACL ingress/egress attachment points
-- [ ] Apply ACLs mounted below vrf-root (no local ipfw-set parameter there)
+- [x] Apply ACLs mounted below vrf-root (inherits netrepo:firewall-set from the network instance)
 
 ## Daemon and ops
 - [x] netrepod, CLI flags and graceful shutdown

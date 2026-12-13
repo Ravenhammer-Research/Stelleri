@@ -173,6 +173,13 @@ module netrepo {
         "FreeBSD forwarding information base (routing table) used for this
          network instance.";
     }
+
+    leaf firewall-set {
+      type uint16;
+      description
+        "ipfw rule set used for ACLs mounted below this network instance's
+         vrf-root. netrepo owns and rebuilds this set.";
+    }
   }
 
   augment "/acl:acls/acl:acl" {

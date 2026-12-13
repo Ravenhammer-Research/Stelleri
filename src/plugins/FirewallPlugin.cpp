@@ -22,6 +22,7 @@ namespace netrepo {
 namespace {
 
 struct Plan {
+    std::uint8_t set = 0;
     std::string fingerprint;
     std::vector<kernel::IpfwRule> rules;
 };
@@ -163,11 +164,11 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
     return rule;
 }
 
-Result<Plan> planAcl(const libyang::DataNode& acl)
+Result<Plan> planAcl(const libyang::DataNode& acl, std::optional<std::uint16_t> forcedSet = std::nullopt)
 {
-    auto setName = yang::u16(acl, "ipfw-set", "netrepo");
+    const auto setName = forcedSet ? forcedSet : yang::u16(acl, "ipfw-set", "netrepo");
     if (!setName) {
-        return fail("ACL has no netrepo:ipfw-set");
+        return fail("ACL has no netrepo:ipfw-set (and its network instance has no firewall-set)");
     }
     if (*setName > 31) {
         return fail("ipfw set must be 0..31");
@@ -188,6 +189,7 @@ Result<Plan> planAcl(const libyang::DataNode& acl)
     }
 
     Plan plan;
+    plan.set = static_cast<std::uint8_t>(*setName);
     plan.fingerprint = yang::canonical(acl);
 
     auto aces = yang::child(acl, "aces");
@@ -195,7 +197,7 @@ Result<Plan> planAcl(const libyang::DataNode& acl)
         return plan;
     }
     for (auto ace : yang::children(*aces, "ace")) {
-        auto rule = encodeAce(ace, static_cast<std::uint8_t>(*setName), family);
+        auto rule = encodeAce(ace, plan.set, family);
         if (!rule) {
             auto aceName = yang::value(ace, "name").value_or("<unnamed>");
             return fail("ACE " + aceName + ": " + rule.error().message);
@@ -208,25 +210,49 @@ Result<Plan> planAcl(const libyang::DataNode& acl)
 Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode>& tree)
 {
     std::map<std::uint8_t, Plan> result;
-    auto acls = yang::subtree(tree, "/ietf-access-control-list:acls");
-    if (!acls) {
-        return result;
-    }
-    for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
-        auto plan = planAcl(acl);
+
+    auto addAcl = [&result](const libyang::DataNode& acl,
+                       std::optional<std::uint16_t> forcedSet) -> Result<> {
+        auto plan = planAcl(acl, forcedSet);
         if (!plan) {
             auto name = yang::value(acl, "name").value_or("<unnamed>");
             return fail("ACL " + name + ": " + plan.error().message);
         }
-        // Recover the set number from the first rule; empty ACLs need the leaf.
-        auto setName = yang::u16(acl, "ipfw-set", "netrepo");
-        if (!setName) {
-            return fail("ACL has no netrepo:ipfw-set");
+        if (result.contains(plan->set)) {
+            return fail("multiple ACLs use ipfw set " + std::to_string(plan->set));
         }
-        if (result.contains(static_cast<std::uint8_t>(*setName))) {
-            return fail("multiple ACLs use ipfw set " + std::to_string(*setName));
+        result[plan->set] = std::move(*plan);
+        return {};
+    };
+
+    if (auto acls = yang::subtree(tree, "/ietf-access-control-list:acls")) {
+        for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
+            auto res = addAcl(acl, std::nullopt);
+            if (!res) {
+                return std::unexpected(res.error());
+            }
         }
-        result[static_cast<std::uint8_t>(*setName)] = std::move(*plan);
+    }
+
+    // ACLs mounted below vrf-root inherit the network instance's ipfw set.
+    if (auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances")) {
+        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+            if (!vrf) {
+                continue;
+            }
+            auto acls = yang::child(*vrf, "acls", "ietf-access-control-list");
+            if (!acls) {
+                continue;
+            }
+            const auto firewallSet = yang::u16(instance, "firewall-set", "netrepo");
+            for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
+                auto res = addAcl(acl, firewallSet);
+                if (!res) {
+                    return std::unexpected(res.error());
+                }
+            }
+        }
     }
     return result;
 }

@@ -141,10 +141,10 @@ only if they were present in the previously committed configuration.
 
 Both root styles work: `vrf-root`/`vsi-root`/`vv-root` mount the module set
 inline (schema mount), while `fib-root` is netrepo's own case that declares a
-FIB-backed instance without mounting anything. Mounted routing and interface
-data below `vrf-root` is applied to that instance's FIB; mounted ACLs are not
-applied yet because the ipfw set parameter is not available inside the mounted
-schema. Interface binding also works globally via `netrepo:network-instance`
+FIB-backed instance without mounting anything. Shared-schema mount points are
+not supported yet. Mounted routing and interface
+data below `vrf-root` is applied to that instance's FIB; mounted ACLs use the
+`netrepo:firewall-set` of the network instance. Interface binding also works globally via `netrepo:network-instance`
 under `ietf-interfaces:interface`.
 
 Static routes live below `ietf-routing:routing/control-plane-protocols`.
