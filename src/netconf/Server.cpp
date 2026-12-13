@@ -1,6 +1,7 @@
 #include "netconf/Server.hpp"
 
 #include "core/YangUtils.hpp"
+#include "netconf/Filter.hpp"
 
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Module.hpp>
@@ -50,23 +51,40 @@ std::optional<std::string> metaValue(const libyang::DataNode& node, std::string_
     return std::nullopt;
 }
 
-std::string filterXPath(const libyang::DataNode& rpc)
+struct FilterSpec {
+    std::string xpath;
+    std::optional<libyang::DataNode> subtree;
+};
+
+FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
 {
-    // NMDA get-data uses a plain xpath-filter leaf.
+    // NMDA get-data uses dedicated leaves/anydata.
     if (auto xpath = yang::value(rpc, "xpath-filter")) {
-        return *xpath;
+        return {*xpath, std::nullopt};
     }
+    if (auto subtree = yang::child(rpc, "subtree-filter")) {
+        return {"", *subtree};
+    }
+
     auto filter = yang::child(rpc, "filter");
     if (!filter) {
         return {};
     }
     const auto type = metaValue(*filter, "type");
     if (type && *type == "xpath") {
-        return metaValue(*filter, "select").value_or("");
+        return {metaValue(*filter, "select").value_or(""), std::nullopt};
     }
-    // Subtree filters are not implemented yet; returning everything is a
-    // valid superset for a read-only request.
-    return {};
+    return {"", *filter};
+}
+
+std::optional<libyang::DataNode> applySubtree(const std::optional<libyang::DataNode>& data,
+    const FilterSpec& filter,
+    libyang::Context& ctx)
+{
+    if (!filter.subtree) {
+        return data;
+    }
+    return netconf::applySubtreeFilter(data, *filter.subtree, ctx);
 }
 
 lyd_node* duplicateSiblings(const std::optional<libyang::DataNode>& tree)
@@ -321,7 +339,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
 nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc)
 {
     auto* ctx = retrieveContext(m_schema.context());
-    const auto xpath = filterXPath(rpc);
+    const auto filter = parseFilter(m_schema.context(), rpc);
 
     // NMDA get-data names its datastore explicitly. Non-running datastores
     // have no operational data.
@@ -339,15 +357,16 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
             type = DatastoreType::Startup;
         }
         if (type && *type != DatastoreType::Running) {
-            return dataReply(ctx, rpcRaw, m_datastore.getConfig(*type, xpath));
+            return dataReply(ctx, rpcRaw,
+                applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()));
         }
     }
 
-    auto data = m_datastore.getData(xpath);
+    auto data = m_datastore.getData(filter.xpath);
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    return dataReply(ctx, rpcRaw, *data);
+    return dataReply(ctx, rpcRaw, applySubtree(*data, filter, m_schema.context()));
 }
 
 nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc)
@@ -357,8 +376,9 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
     if (!datastore) {
         return errorReply(retrieveContext(m_schema.context()), "missing or unsupported source datastore");
     }
-    auto data = m_datastore.getConfig(*datastore, filterXPath(rpc));
-    return dataReply(retrieveContext(m_schema.context()), rpcRaw, data);
+    const auto filter = parseFilter(m_schema.context(), rpc);
+    auto data = m_datastore.getConfig(*datastore, filter.xpath);
+    return dataReply(retrieveContext(m_schema.context()), rpcRaw, applySubtree(data, filter, m_schema.context()));
 }
 
 nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, std::uint32_t sessionId)

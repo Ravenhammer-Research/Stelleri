@@ -25,6 +25,7 @@ target_link_libraries(netrepo-plugins PUBLIC netrepo-kernel)
 target_compile_options(netrepo-plugins PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(netrepo-netconf STATIC
+    netconf/Filter.cpp
     netconf/Server.cpp
 )
 target_include_directories(netrepo-netconf

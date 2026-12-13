@@ -16,7 +16,7 @@
 - [x] Server on libnetconf2 over SSH
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
 - [x] edit-data (NMDA)
-- [ ] Subtree filtering
+- [x] Subtree filtering
 - [ ] with-defaults handling
 - [ ] kill-session and session limits
 - [ ] NACM enforcement (ietf-netconf-acm)
