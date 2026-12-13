@@ -15,6 +15,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <pwd.h>
+#include <unistd.h>
 #include <thread>
 #include <optional>
 #include <string>
@@ -117,10 +120,6 @@ Result<> NetconfServer::start()
     if (m_started) {
         return {};
     }
-    if (m_options.hostKey.empty() || m_options.user.empty()) {
-        return fail("NETCONF over SSH needs a host key and a user name");
-    }
-
     // The session context doubles as the server configuration context: SSH
     // authentication checks ietf-ssh-server features in the session context.
     // nc_server_init_ctx() is deliberately not called: it would enable every
@@ -129,32 +128,57 @@ Result<> NetconfServer::start()
     if (nc_server_config_load_modules(&serverCtx) != 0) {
         return fail("cannot load NETCONF server configuration modules");
     }
+    if (auto netconfServer = m_schema.context().getModuleLatest("libnetconf2-netconf-server")) {
+        netconfServer->setImplemented({"unix-socket-path"});
+    }
     if (nc_server_init() != 0) {
         return fail("cannot initialize libnetconf2");
     }
 
     lyd_node* config = nullptr;
-    if (nc_server_config_add_address_port(serverCtx, "netrepo-ssh", NC_TI_SSH,
-            m_options.address.c_str(), m_options.port, &config)
-        != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF SSH endpoint");
-    }
-    if (nc_server_config_add_ssh_hostkey(serverCtx, "netrepo-ssh", "hostkey",
-            m_options.hostKey.c_str(), nullptr, &config)
-        != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF SSH host key");
-    }
-    if (nc_server_ssh_set_authkey_path_format(m_options.authorizedKeys.c_str()) != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the authorized_keys path format");
-    }
-    if (nc_server_config_add_ssh_user_authkey(serverCtx, "netrepo-ssh",
-            m_options.user.c_str(), &config)
-        != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF SSH user");
+    if (m_options.unixSocketPath) {
+        const std::filesystem::path socketPath(*m_options.unixSocketPath);
+        if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
+            || nc_server_config_add_unix_socket(serverCtx, "netrepo-unix",
+                   socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
+                != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF UNIX socket endpoint");
+        }
+        passwd* pw = ::getpwuid(::geteuid());
+        if (!pw
+            || nc_server_config_add_unix_user_mapping(serverCtx, "netrepo-unix",
+                   pw->pw_name, "*", &config)
+                != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF UNIX socket user mapping");
+        }
+    } else {
+        if (m_options.hostKey.empty() || m_options.user.empty()) {
+            return fail("NETCONF over SSH needs a host key and a user name");
+        }
+        if (nc_server_config_add_address_port(serverCtx, "netrepo-ssh", NC_TI_SSH,
+                m_options.address.c_str(), m_options.port, &config)
+            != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF SSH endpoint");
+        }
+        if (nc_server_config_add_ssh_hostkey(serverCtx, "netrepo-ssh", "hostkey",
+                m_options.hostKey.c_str(), nullptr, &config)
+            != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF SSH host key");
+        }
+        if (nc_server_ssh_set_authkey_path_format(m_options.authorizedKeys.c_str()) != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the authorized_keys path format");
+        }
+        if (nc_server_config_add_ssh_user_authkey(serverCtx, "netrepo-ssh",
+                m_options.user.c_str(), &config)
+            != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF SSH user");
+        }
     }
     if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) != LY_SUCCESS) {
         lyd_free_all(config);

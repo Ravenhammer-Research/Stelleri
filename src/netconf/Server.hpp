@@ -30,6 +30,8 @@ struct NetconfOptions {
     std::string hostKey;
     std::string user;
     std::string authorizedKeys = "/home/%u/.ssh/authorized_keys";
+    /// When set, listen on this UNIX socket instead of SSH.
+    std::optional<std::string> unixSocketPath;
 };
 
 /// NETCONF server over SSH.
