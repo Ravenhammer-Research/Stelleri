@@ -193,10 +193,20 @@ bool NacmEvaluator::check(NacmOperation operation, const libyang::DataNode& node
     return check(operation, node.schema().module().name(), node.path());
 }
 
+bool NacmEvaluator::checkNotification(const libyang::DataNode& notification) const
+{
+    return check(NacmOperation::Exec,
+        notification.schema().module().name(),
+        notification.path(),
+        std::nullopt,
+        notification.schema().name());
+}
+
 bool NacmEvaluator::check(NacmOperation operation,
     const std::string& module,
     const std::string& path,
-    const std::optional<std::string>& rpcName) const
+    const std::optional<std::string>& rpcName,
+    const std::optional<std::string>& notificationName) const
 {
     if (!Nacm::isConfigured(m_nacm)) {
         return true;
@@ -225,9 +235,16 @@ bool NacmEvaluator::check(NacmOperation operation,
             }
 
             if (operation == NacmOperation::Exec) {
-                auto rpc = yang::value(rule, "rpc-name", "ietf-netconf-acm");
-                if (!rpc || !matches(*rpc, rpcName.value_or(""))) {
-                    continue;
+                if (notificationName) {
+                    auto notification = yang::value(rule, "notification-name", "ietf-netconf-acm");
+                    if (!notification || !matches(*notification, *notificationName)) {
+                        continue;
+                    }
+                } else {
+                    auto rpc = yang::value(rule, "rpc-name", "ietf-netconf-acm");
+                    if (!rpc || !matches(*rpc, rpcName.value_or(""))) {
+                        continue;
+                    }
                 }
             } else if (auto rulePath = yang::value(rule, "path", "ietf-netconf-acm")) {
                 bool applies = false;

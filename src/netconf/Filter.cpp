@@ -1,5 +1,7 @@
 #include "netconf/Filter.hpp"
 
+#include "core/YangUtils.hpp"
+
 #include <libyang-cpp/Collection.hpp>
 #include <libyang/libyang.h>
 #include <libyang-cpp/DataNode.hpp>
@@ -124,12 +126,72 @@ std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filte
     if (xml.empty()) {
         return std::nullopt;
     }
-    return ctx.parseData(xml, libyang::DataFormat::XML,
-        libyang::ParseOptions::Opaque | libyang::ParseOptions::ParseOnly,
-        libyang::ValidationOptions::NoState);
+    try {
+        return ctx.parseData(xml, libyang::DataFormat::XML,
+            libyang::ParseOptions::Opaque | libyang::ParseOptions::ParseOnly,
+            libyang::ValidationOptions::NoState);
+    } catch (const std::exception&) {
+        // A notification filter starts with a notification node, which
+        // cannot be parsed as ordinary data.
+        try {
+            auto parsed = ctx.parseOp(xml,
+                libyang::DataFormat::XML,
+                libyang::OperationType::NotificationYang);
+            return parsed.tree;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
 }
 
 } // namespace
+
+FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
+{
+    // NMDA get-data uses dedicated leaves/anydata.
+    if (auto xpath = yang::value(rpc, "xpath-filter")) {
+        return {*xpath, std::nullopt};
+    }
+    if (auto subtree = yang::child(rpc, "subtree-filter")) {
+        return {"", *subtree};
+    }
+
+    auto filter = yang::child(rpc, "filter");
+    if (!filter) {
+        return {};
+    }
+    const auto type = yang::metaValue(*filter, "type");
+    if (type && *type == "xpath") {
+        return {yang::metaValue(*filter, "select").value_or(""), std::nullopt};
+    }
+    return {"", *filter};
+}
+
+std::optional<libyang::DataNode> applySubtree(
+    const std::optional<libyang::DataNode>& data,
+    const FilterSpec& filter,
+    libyang::Context& ctx)
+{
+    if (!filter.subtree) {
+        return data;
+    }
+    return applySubtreeFilter(data, *filter.subtree, ctx);
+}
+
+bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
+{
+    if (filter.subtree) {
+        return applySubtreeFilter(notification, *filter.subtree, ctx).has_value();
+    }
+    if (!filter.xpath.empty()) {
+        try {
+            return !notification.findXPath(filter.xpath).empty();
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    return true;
+}
 
 std::optional<libyang::DataNode> applySubtreeFilter(
     const std::optional<libyang::DataNode>& data,

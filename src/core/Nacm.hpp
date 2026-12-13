@@ -36,7 +36,11 @@ public:
 
     bool check(NacmOperation operation, const libyang::DataNode& node) const;
     bool check(NacmOperation operation, const std::string& module, const std::string& path,
-        const std::optional<std::string>& rpcName = std::nullopt) const;
+        const std::optional<std::string>& rpcName = std::nullopt,
+        const std::optional<std::string>& notificationName = std::nullopt) const;
+
+    /// Evaluate notification access (exec rules matching notification-name).
+    bool checkNotification(const libyang::DataNode& notification) const;
 
 private:
     std::vector<std::string> selectedPaths(const std::string& xpath) const;

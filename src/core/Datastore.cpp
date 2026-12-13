@@ -25,6 +25,32 @@ std::optional<libyang::DataNode> findSubtree(const std::optional<libyang::DataNo
     return forest->findPath(xpath);
 }
 
+/// Build a detached tree containing only `node`, its keys and its ancestors.
+/// Selecting a node with lyd_find_path would otherwise drag in every sibling
+/// when the reply is printed.
+std::optional<libyang::DataNode> selectWithAncestors(libyang::Context& ctx, const libyang::DataNode& node)
+{
+    try {
+        libyang::DataNode skeleton = node.isTerm()
+            ? ctx.newPath(node.path(), node.asTerm().valueStr())
+            : ctx.newPath(node.path());
+        if (!node.isTerm()) {
+            // lyd_merge() only merges top-level subtrees, so copy the children
+            // into the matching node of the fresh ancestor chain.
+            auto target = skeleton.findPath(node.path());
+            if (!target) {
+                return std::nullopt;
+            }
+            for (auto child : node.immediateChildren()) {
+                target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+            }
+        }
+        return skeleton.firstSibling();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 std::string printTree(const std::optional<libyang::DataNode>& tree)
 {
     if (!tree) {
@@ -208,7 +234,11 @@ Result<> Datastore::checkLockedBy(SessionId session, DatastoreType type) const
 std::optional<libyang::DataNode> Datastore::getConfig(DatastoreType type, const std::string& xpath) const
 {
     std::lock_guard lock(m_mutex);
-    return findSubtree(tree(type), xpath);
+    auto selected = findSubtree(tree(type), xpath);
+    if (!selected || xpath.empty() || xpath == "/") {
+        return selected;
+    }
+    return selectWithAncestors(m_schema.context(), *selected);
 }
 
 std::string Datastore::printConfig(DatastoreType type, libyang::DataFormat format) const
@@ -250,7 +280,11 @@ Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& x
         if (xpath.empty() || xpath == "/") {
             return root;
         }
-        return findSubtree(root, xpath);
+        auto selected = findSubtree(root, xpath);
+        if (!selected) {
+            return std::nullopt;
+        }
+        return selectWithAncestors(m_schema.context(), *selected);
     } catch (const std::exception& e) {
         return fail(std::string("cannot collect operational data: ") + e.what());
     }

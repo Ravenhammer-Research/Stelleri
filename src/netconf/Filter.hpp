@@ -1,11 +1,36 @@
 #pragma once
 
 #include <libyang-cpp/Context.hpp>
+#include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
+
+#include <string>
 
 #include <optional>
 
 namespace netrepo::netconf {
+
+/// A parsed NETCONF filter: either an XPath expression or a subtree filter.
+struct FilterSpec {
+    std::string xpath;
+    std::optional<libyang::DataNode> subtree;
+
+    bool empty() const { return xpath.empty() && !subtree; }
+};
+
+/// Extract the filter of an RPC (get/get-config/get-data or
+/// create-subscription). The returned subtree node is owned by the RPC tree.
+FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc);
+
+/// Apply a FilterSpec to a data tree. The XPath part is expected to have been
+/// applied by the datastore query already; only the subtree part is applied.
+std::optional<libyang::DataNode> applySubtree(
+    const std::optional<libyang::DataNode>& data,
+    const FilterSpec& filter,
+    libyang::Context& ctx);
+
+/// True when a notification matches the filter. An empty filter matches all.
+bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx);
 
 /// Apply a NETCONF subtree filter to a data tree.
 ///

@@ -19,7 +19,7 @@ are not used).
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | Operational data | interfaces only |
-| NACM enforcement | protocol-operation and data-node rules; notification rules not yet |
+| NACM enforcement | protocol-operation, data-node and notification rules |
 | Schema-mount `vrf-root` | not yet (use `netrepo:fib-root`) |
 
 See `TODO.md` for the full list.
@@ -212,8 +212,11 @@ are ignored for now.
 The daemon listens on a `PF_ROUTE` socket (needs root) and turns kernel
 route/address/interface events into `netrepo:route-change` notifications.
 Sessions subscribe with the RFC 5277 `create-subscription` operation; the
-server advertises the notification capability. Notification filters are not
-implemented yet.
+server advertises the notification capability. Subtree filters on the
+subscription are applied to each notification, and NACM notification rules are
+enforced per subscriber. XPath filters on `create-subscription` are not
+supported yet (libyang drops their attributes), nor are stream metadata and
+replay.
 
 ## YANG modules
 
@@ -264,8 +267,8 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
 ## Security notes
 
 - NETCONF access is gated by SSH public-key authentication only.
-- NACM protocol-operation and data-node read/write rules are enforced (when
-  NACM is configured); notification filtering is not yet implemented.
+- NACM protocol-operation, data-node read/write and notification rules are
+  enforced when NACM is configured.
 - The daemon needs root for kernel configuration; it currently does not drop
   privileges.
 - The ipfw plugin flushes the configured set on every relevant commit.

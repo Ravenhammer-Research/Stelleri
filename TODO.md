@@ -22,7 +22,7 @@
 - [ ] kill-session and session limits
 - [x] NACM protocol-operation (exec) enforcement
 - [x] NACM data-node read/write enforcement
-- [ ] NACM notification filtering
+- [x] NACM notification filtering
 - [ ] TLS transport
 
 ## Kernel and plugins
@@ -35,7 +35,9 @@
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
-- [ ] Notification filters and stream metadata (RFC 5277 full support)
+- [x] Notification subtree filters for subscriptions
+- [ ] XPath filters on create-subscription (libyang drops the attributes)
+- [ ] Notification stream metadata and replay (startTime/stopTime)
 - [ ] Schema-mount support for vrf-root / vsi-root / vv-root
 - [ ] ipfw NAT and dummynet mapping
 - [ ] ACL ingress/egress attachment points

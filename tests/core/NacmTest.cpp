@@ -288,6 +288,55 @@ TEST_F(NacmTest, WriteDefaultDenyAppliesWhenConfigured)
     EXPECT_FALSE(denied.has_value());
 }
 
+TEST_F(NacmTest, NotificationRule)
+{
+    const std::string notificationXml = R"(
+<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+  <event>added</event>
+</route-change>)";
+    auto notification = schema.context().parseOp(notificationXml,
+        libyang::DataFormat::XML,
+        libyang::OperationType::NotificationYang);
+    ASSERT_TRUE(notification.tree.has_value());
+
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <rule-list>
+    <name>r1</name>
+    <group>*</group>
+    <rule>
+      <name>deny-route-change</name>
+      <module-name>netrepo</module-name>
+      <notification-name>route-change</notification-name>
+      <access-operations>exec</access-operations>
+      <action>deny</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    NacmEvaluator denied(*nacm, NacmSubject{"alice", {}}, notification.tree);
+    EXPECT_FALSE(denied.checkNotification(*notification.tree));
+
+    auto permittedNacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <rule-list>
+    <name>r1</name>
+    <group>*</group>
+    <rule>
+      <name>allow-route-change</name>
+      <module-name>netrepo</module-name>
+      <notification-name>route-change</notification-name>
+      <access-operations>exec</access-operations>
+      <action>permit</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(permittedNacm.has_value());
+    NacmEvaluator permitted(*permittedNacm, NacmSubject{"alice", {}}, notification.tree);
+    EXPECT_TRUE(permitted.checkNotification(*notification.tree));
+}
+
 TEST_F(NacmTest, JsonEncodedNacm)
 {
     const std::string json = R"({

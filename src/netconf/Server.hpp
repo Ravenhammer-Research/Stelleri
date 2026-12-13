@@ -3,6 +3,7 @@
 #include "core/Datastore.hpp"
 #include "core/Error.hpp"
 #include "core/SchemaContext.hpp"
+#include "netconf/Filter.hpp"
 
 #include <cstdint>
 #include <map>
@@ -16,6 +17,12 @@ struct nc_server_reply;
 struct nc_session;
 
 namespace netrepo {
+
+/// One NETCONF notification subscription.
+struct Subscription {
+    std::string user;
+    netconf::FilterSpec filter;
+};
 
 struct NetconfOptions {
     std::string address = "0.0.0.0";
@@ -66,7 +73,7 @@ private:
     nc_pollsession* m_poll = nullptr;
     bool m_started = false;
     std::map<std::uint32_t, nc_session*> m_sessions;
-    std::set<std::uint32_t> m_subscriptions;
+    std::map<std::uint32_t, Subscription> m_subscriptions;
 
     static NetconfServer* s_instance;
 };

@@ -1,5 +1,6 @@
 #include "core/SchemaContext.hpp"
 #include "core/YangUtils.hpp"
+#include "core/YangUtils.hpp"
 #include "netconf/Filter.hpp"
 
 #include <gtest/gtest.h>
@@ -66,6 +67,31 @@ protected:
             libyang::ValidationOptions::NoState);
     }
 
+    std::optional<libyang::DataNode> parseNotification(const std::string& xml)
+    {
+        auto parsed = schema.context().parseOp(xml,
+            libyang::DataFormat::XML,
+            libyang::OperationType::NotificationYang);
+        return parsed.tree;
+    }
+
+    std::optional<netconf::FilterSpec> parseSubscription(const std::string& filter)
+    {
+        const std::string rpc = R"(<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
+          <create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0">
+            )" + filter + R"(
+          </create-subscription>
+        </rpc>)";
+        auto parsed = schema.context().parseOp(rpc,
+            libyang::DataFormat::XML,
+            libyang::OperationType::RpcNetconf,
+            libyang::ParseOptions::Opaque);
+        if (!parsed.op) {
+            return std::nullopt;
+        }
+        return netconf::parseFilter(schema.context(), *parsed.op);
+    }
+
     SchemaContext schema;
     std::optional<libyang::DataNode> data;
 };
@@ -130,6 +156,60 @@ TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
     EXPECT_NE(json.find("em0"), std::string::npos);
     EXPECT_NE(json.find("em1"), std::string::npos);
     EXPECT_NE(json.find("enabled"), std::string::npos);
+}
+
+TEST_F(FilterTest, NotificationSubtreeFilter)
+{
+    const auto notification = parseNotification(R"(
+<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+  <event>added</event>
+  <interface>em0</interface>
+</route-change>)");
+    ASSERT_TRUE(notification.has_value());
+
+    auto subscribed = parseSubscription(R"(
+        <filter type="subtree">
+          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+            <event>added</event>
+          </route-change>
+        </filter>)");
+    ASSERT_TRUE(subscribed.has_value());
+    EXPECT_TRUE(netconf::matchesFilter(*notification, *subscribed, schema.context()));
+
+    auto other = parseSubscription(R"(
+        <filter type="subtree">
+          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+            <event>deleted</event>
+          </route-change>
+        </filter>)");
+    ASSERT_TRUE(other.has_value());
+    EXPECT_FALSE(netconf::matchesFilter(*notification, *other, schema.context()));
+
+    auto ifaceMismatch = parseSubscription(R"(
+        <filter type="subtree">
+          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+            <interface>em1</interface>
+          </route-change>
+        </filter>)");
+    ASSERT_TRUE(ifaceMismatch.has_value());
+    EXPECT_FALSE(netconf::matchesFilter(*notification, *ifaceMismatch, schema.context()));
+}
+
+TEST_F(FilterTest, NotificationXPathFilter)
+{
+    const auto notification = parseNotification(R"(
+<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+  <event>added</event>
+</route-change>)");
+    ASSERT_TRUE(notification.has_value());
+
+    netconf::FilterSpec subscribed;
+    subscribed.xpath = "/netrepo:route-change[netrepo:event='added']";
+    EXPECT_TRUE(netconf::matchesFilter(*notification, subscribed, schema.context()));
+
+    netconf::FilterSpec other;
+    other.xpath = "/netrepo:route-change[netrepo:event='deleted']";
+    EXPECT_FALSE(netconf::matchesFilter(*notification, other, schema.context()));
 }
 
 TEST_F(FilterTest, NoMatchingContentReturnsNothing)

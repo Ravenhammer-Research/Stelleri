@@ -43,52 +43,6 @@ std::optional<DatastoreType> datastoreFrom(const std::optional<libyang::DataNode
     return std::nullopt;
 }
 
-std::optional<std::string> metaValue(const libyang::DataNode& node, std::string_view name)
-{
-    for (const auto& meta : node.meta()) {
-        if (meta.name() == name) {
-            return meta.valueStr();
-        }
-    }
-    return std::nullopt;
-}
-
-struct FilterSpec {
-    std::string xpath;
-    std::optional<libyang::DataNode> subtree;
-};
-
-FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
-{
-    // NMDA get-data uses dedicated leaves/anydata.
-    if (auto xpath = yang::value(rpc, "xpath-filter")) {
-        return {*xpath, std::nullopt};
-    }
-    if (auto subtree = yang::child(rpc, "subtree-filter")) {
-        return {"", *subtree};
-    }
-
-    auto filter = yang::child(rpc, "filter");
-    if (!filter) {
-        return {};
-    }
-    const auto type = metaValue(*filter, "type");
-    if (type && *type == "xpath") {
-        return {metaValue(*filter, "select").value_or(""), std::nullopt};
-    }
-    return {"", *filter};
-}
-
-std::optional<libyang::DataNode> applySubtree(const std::optional<libyang::DataNode>& data,
-    const FilterSpec& filter,
-    libyang::Context& ctx)
-{
-    if (!filter.subtree) {
-        return data;
-    }
-    return netconf::applySubtreeFilter(data, *filter.subtree, ctx);
-}
-
 lyd_node* duplicateSiblings(const std::optional<libyang::DataNode>& tree)
 {
     if (!tree) {
@@ -368,10 +322,15 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     }
 
     if (name == "create-subscription") {
+        auto filter = netconf::parseFilter(m_schema.context(), rpc);
+        if (filter.subtree) {
+            // The RPC tree is freed after this callback; own the filter.
+            filter.subtree = filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
+        }
         if (!m_subscriptions.contains(sessionId)) {
             nc_session_inc_notif_status(session);
-            m_subscriptions.insert(sessionId);
         }
+        m_subscriptions[sessionId] = Subscription{nc_session_get_username(session), std::move(filter)};
         return nc_server_reply_ok();
     }
 
@@ -418,11 +377,22 @@ void NetconfServer::sendNotification(const std::string& notificationXml)
             free(eventTime);
             return;
         }
-        for (const auto id : m_subscriptions) {
+        const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+        for (const auto& [id, subscription] : m_subscriptions) {
             const auto it = m_sessions.find(id);
-            if (it != m_sessions.end() && nc_session_get_status(it->second) == NC_STATUS_RUNNING) {
-                nc_server_notif_send(it->second, notification, 0);
+            if (it == m_sessions.end() || nc_session_get_status(it->second) != NC_STATUS_RUNNING) {
+                continue;
             }
+            if (!netconf::matchesFilter(*parsed.tree, subscription.filter, m_schema.context())) {
+                continue;
+            }
+            if (nacm && Nacm::isConfigured(*nacm)) {
+                NacmEvaluator evaluator(*nacm, Nacm::subjectForUser(subscription.user), parsed.tree);
+                if (!evaluator.checkNotification(*parsed.tree)) {
+                    continue;
+                }
+            }
+            nc_server_notif_send(it->second, notification, 0);
         }
         nc_server_notif_free(notification);
     } catch (const std::exception&) {
@@ -433,7 +403,7 @@ void NetconfServer::sendNotification(const std::string& notificationXml)
 nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
 {
     auto* ctx = retrieveContext(m_schema.context());
-    const auto filter = parseFilter(m_schema.context(), rpc);
+    const auto filter = netconf::parseFilter(m_schema.context(), rpc);
 
     // NMDA get-data names its datastore explicitly. Non-running datastores
     // have no operational data.
@@ -452,7 +422,7 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
         }
         if (type && *type != DatastoreType::Running) {
             return dataReply(ctx, rpcRaw,
-                filterRead(applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()), session));
+                filterRead(netconf::applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()), session));
         }
     }
 
@@ -460,7 +430,7 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    return dataReply(ctx, rpcRaw, filterRead(applySubtree(*data, filter, m_schema.context()), session));
+    return dataReply(ctx, rpcRaw, filterRead(netconf::applySubtree(*data, filter, m_schema.context()), session));
 }
 
 nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
@@ -470,10 +440,10 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
     if (!datastore) {
         return errorReply(retrieveContext(m_schema.context()), "missing or unsupported source datastore");
     }
-    const auto filter = parseFilter(m_schema.context(), rpc);
+    const auto filter = netconf::parseFilter(m_schema.context(), rpc);
     auto data = m_datastore.getConfig(*datastore, filter.xpath);
     return dataReply(retrieveContext(m_schema.context()), rpcRaw,
-        filterRead(applySubtree(data, filter, m_schema.context()), session));
+        filterRead(netconf::applySubtree(data, filter, m_schema.context()), session));
 }
 
 nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, nc_session* session)

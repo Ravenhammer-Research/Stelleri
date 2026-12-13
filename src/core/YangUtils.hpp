@@ -58,6 +58,16 @@ inline std::optional<std::string> value(const libyang::DataNode& parent,
     return node->asTerm().valueStr();
 }
 
+inline std::optional<std::string> metaValue(const libyang::DataNode& node, std::string_view name)
+{
+    for (const auto& meta : node.meta()) {
+        if (meta.name() == name) {
+            return meta.valueStr();
+        }
+    }
+    return std::nullopt;
+}
+
 inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent,
     std::string_view name,
     std::optional<std::string_view> module = std::nullopt)
