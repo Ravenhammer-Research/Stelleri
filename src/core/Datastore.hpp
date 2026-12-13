@@ -1,0 +1,101 @@
+#pragma once
+
+#include "core/Error.hpp"
+#include "core/Plugin.hpp"
+#include "core/SchemaContext.hpp"
+
+#include <libyang-cpp/DataNode.hpp>
+#include <libyang-cpp/Enum.hpp>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace netrepo {
+
+using SessionId = std::uint32_t;
+
+enum class DatastoreType {
+    Running = 0,
+    Candidate = 1,
+    Startup = 2,
+};
+
+const char* toString(DatastoreType type);
+
+/// The configuration datastore: running, candidate and startup trees plus
+/// per-datastore locking and plugin dispatch.
+class Datastore {
+public:
+    Datastore(SchemaContext& schema,
+        std::span<Plugin*> plugins,
+        std::filesystem::path startupPath,
+        bool persistOnCommit = true);
+
+    Datastore(const Datastore&) = delete;
+    Datastore& operator=(const Datastore&) = delete;
+
+    SchemaContext& schema() { return m_schema; }
+
+    /// Load the startup datastore from disk (if present) and use it as the
+    /// initial running configuration.
+    Result<> loadStartup();
+
+    /// Persist the startup datastore to disk.
+    Result<> saveStartup();
+
+    Result<> lock(SessionId session, DatastoreType type);
+    Result<> unlock(SessionId session, DatastoreType type);
+    std::optional<SessionId> lockOwner(DatastoreType type) const;
+
+    /// Configuration-only view of a datastore, optionally narrowed to a data
+    /// path. Returns no value when the path matches nothing.
+    std::optional<libyang::DataNode> getConfig(DatastoreType type, const std::string& xpath = "/") const;
+
+    /// Running configuration merged with operational data from the plugins.
+    Result<std::optional<libyang::DataNode>> getData(const std::string& xpath = "/");
+
+    std::string printConfig(DatastoreType type, libyang::DataFormat format) const;
+
+    /// Apply a NETCONF edit-config payload (XML) to the candidate datastore.
+    Result<> editConfig(SessionId session, const std::string& xml);
+
+    /// Validate the candidate and reconcile it into the kernel through the
+    /// plugins, then make it the running configuration.
+    Result<> commit(SessionId session);
+
+    /// Reset the candidate to the running configuration.
+    Result<> discard(SessionId session);
+
+    Result<> copyConfig(DatastoreType from, DatastoreType to);
+
+private:
+    std::optional<libyang::DataNode>& tree(DatastoreType type);
+    const std::optional<libyang::DataNode>& tree(DatastoreType type) const;
+    std::size_t index(DatastoreType type) const;
+    Result<> checkLockedBy(SessionId session, DatastoreType type) const;
+    Result<> applyEditForest(const std::string& xml);
+    Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
+    std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
+    bool changed(const std::string& xpath) const;
+
+    SchemaContext& m_schema;
+    std::vector<Plugin*> m_plugins;
+    std::filesystem::path m_startupPath;
+    bool m_persistOnCommit;
+
+    mutable std::mutex m_mutex;
+    std::optional<libyang::DataNode> m_running;
+    std::optional<libyang::DataNode> m_candidate;
+    std::optional<libyang::DataNode> m_startup;
+    std::array<std::optional<SessionId>, 3> m_locks;
+
+    friend class DatastoreTestPeer;
+};
+
+} // namespace netrepo

@@ -1,0 +1,53 @@
+module netrepo {
+  yang-version 1.1;
+  namespace "urn:netrepo:params:xml:ns:yang:netrepo";
+  prefix nr;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+  import ietf-network-instance {
+    prefix ni;
+  }
+  import ietf-access-control-list {
+    prefix acl;
+  }
+
+  organization "netrepo";
+  description
+    "Local parameters used by the netrepo daemon to bind standard IETF
+     models to FreeBSD kernel objects.";
+
+  revision 2026-12-13 {
+    description "Initial revision.";
+  }
+
+  augment "/if:interfaces/if:interface" {
+    leaf managed {
+      type boolean;
+      default true;
+      description
+        "Whether netrepo owns this interface's configuration. Unmanaged
+         interfaces are never modified by the interfaces plugin.";
+    }
+  }
+
+  augment "/ni:network-instances/ni:network-instance" {
+    leaf fib {
+      type uint32;
+      default 0;
+      description
+        "FreeBSD forwarding information base (routing table) used for this
+         network instance.";
+    }
+  }
+
+  augment "/acl:acls/acl:acl" {
+    leaf ipfw-set {
+      type uint16;
+      default 0;
+      description
+        "ipfw rule set that backs this ACL.";
+    }
+  }
+}

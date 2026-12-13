@@ -1,0 +1,16 @@
+include(CTest)
+
+if(NOT BUILD_TESTING)
+    return()
+endif()
+
+find_package(GTest REQUIRED)
+
+add_executable(netrepo-tests
+    core/DatastoreTest.cpp
+)
+target_link_libraries(netrepo-tests PRIVATE netrepo-core GTest::gtest_main)
+target_compile_definitions(netrepo-tests PRIVATE NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang")
+
+include(GoogleTest)
+gtest_discover_tests(netrepo-tests)
