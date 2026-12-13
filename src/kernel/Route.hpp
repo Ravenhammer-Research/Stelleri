@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace netrepo::kernel {
 
@@ -16,6 +17,16 @@ struct Route {
     std::string interface;
 
     bool operator==(const Route&) const = default;
+};
+
+/// One entry from a FIB dump.
+struct RouteEntry {
+    int family = 0;
+    Address destination;
+    std::optional<Address> gateway;
+    std::string interface;
+    int flags = 0;
+    int fib = 0;
 };
 
 /// PF_ROUTE socket bound to one FIB (routing table) at creation time.
@@ -33,6 +44,9 @@ public:
 
     Result<> add(const Route& route);
     Result<> remove(const Route& route);
+
+    /// Dump one FIB through sysctl(NET_RT_DUMP). Needs no privileges.
+    static Result<std::vector<RouteEntry>> list(int fib = 0);
 
 private:
     RouteSocket(UniqueFd fd, int fib)

@@ -25,6 +25,39 @@ module netrepo {
     description "Initial revision.";
   }
 
+  container kernel-routes {
+    config false;
+    description
+      "Operational copy of the FreeBSD FIB contents relevant to netrepo.";
+    list route {
+      key "fib family destination prefix-length";
+      leaf fib {
+        type uint32;
+      }
+      leaf family {
+        type enumeration {
+          enum ipv4;
+          enum ipv6;
+        }
+      }
+      leaf destination {
+        type string;
+      }
+      leaf prefix-length {
+        type uint8;
+      }
+      leaf gateway {
+        type string;
+      }
+      leaf interface {
+        type string;
+      }
+      leaf flags {
+        type uint32;
+      }
+    }
+  }
+
   augment "/if:interfaces/if:interface" {
     leaf network-instance {
       type leafref {

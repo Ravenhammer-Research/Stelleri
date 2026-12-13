@@ -1,12 +1,16 @@
 #include "kernel/Route.hpp"
 
 #include <net/if.h>
+#include <net/if_dl.h>
 #include <net/route.h>
+#include <sys/sysctl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 
 #include <array>
+#include <bit>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -203,6 +207,129 @@ Result<> RouteSocket::send(int type, const Route& route)
     } catch (const std::exception& e) {
         return fail(std::string("route message: ") + e.what());
     }
+}
+
+Result<std::vector<RouteEntry>> RouteSocket::list(int fib)
+{
+    int mib[7] = {CTL_NET, PF_ROUTE, 0, AF_UNSPEC, NET_RT_DUMP, 0, fib};
+    std::size_t needed = 0;
+    if (::sysctl(mib, 7, nullptr, &needed, nullptr, 0) < 0) {
+        return fail(std::string("route sysctl estimate: ") + std::strerror(errno), errno);
+    }
+    if (needed == 0) {
+        return std::vector<RouteEntry>{};
+    }
+
+    std::vector<char> buffer(needed);
+    if (::sysctl(mib, 7, buffer.data(), &needed, nullptr, 0) < 0) {
+        return fail(std::string("route sysctl dump: ") + std::strerror(errno), errno);
+    }
+
+    std::vector<RouteEntry> result;
+    const char* limit = buffer.data() + needed;
+    for (const char* next = buffer.data(); next < limit;) {
+        const auto* header = reinterpret_cast<const rt_msghdr*>(next);
+        if (header->rtm_msglen == 0 || next + header->rtm_msglen > limit) {
+            break;
+        }
+        next += header->rtm_msglen;
+        if (header->rtm_type != RTM_GET) {
+            continue;
+        }
+        if ((header->rtm_flags & RTF_LLINFO) || !(header->rtm_flags & RTF_UP)) {
+            continue;
+        }
+
+        RouteEntry entry;
+        entry.fib = fib;
+        entry.flags = header->rtm_flags;
+        bool haveDestination = false;
+        bool haveMask = false;
+        std::uint8_t maskBits = 0;
+
+        const char* cursor = reinterpret_cast<const char*>(header + 1);
+        for (int bit = 1; bit && bit <= RTA_AUTHOR; bit <<= 1) {
+            if (!(header->rtm_addrs & bit)) {
+                continue;
+            }
+            const auto* sa = reinterpret_cast<const sockaddr*>(cursor);
+            if (sa->sa_len == 0) {
+                break;
+            }
+
+            if (bit == RTA_DST) {
+                if (sa->sa_family == AF_INET) {
+                    entry.family = AF_INET;
+                    entry.destination.family = AF_INET;
+                    std::memcpy(entry.destination.bytes.data(),
+                        &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+                    haveDestination = true;
+                } else if (sa->sa_family == AF_INET6) {
+                    entry.family = AF_INET6;
+                    entry.destination.family = AF_INET6;
+                    std::memcpy(entry.destination.bytes.data(),
+                        &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+                    haveDestination = true;
+                }
+            } else if (bit == RTA_GATEWAY) {
+                if (sa->sa_family == AF_INET) {
+                    Address gateway;
+                    gateway.family = AF_INET;
+                    gateway.prefixLength = 32;
+                    std::memcpy(gateway.bytes.data(),
+                        &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+                    entry.gateway = gateway;
+                } else if (sa->sa_family == AF_INET6) {
+                    Address gateway;
+                    gateway.family = AF_INET6;
+                    gateway.prefixLength = 128;
+                    std::memcpy(gateway.bytes.data(),
+                        &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+                    entry.gateway = gateway;
+                } else if (sa->sa_family == AF_LINK && entry.interface.empty()) {
+                    const auto* sdl = reinterpret_cast<const sockaddr_dl*>(sa);
+                    entry.interface.assign(sdl->sdl_data, sdl->sdl_nlen);
+                }
+            } else if (bit == RTA_NETMASK) {
+                haveMask = true;
+                if (sa->sa_family == AF_INET) {
+                    const auto* sin = reinterpret_cast<const sockaddr_in*>(sa);
+                    maskBits = static_cast<std::uint8_t>(std::popcount(sin->sin_addr.s_addr));
+                } else if (sa->sa_family == AF_INET6) {
+                    const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
+                    for (int i = 0; i < 16; ++i) {
+                        maskBits += static_cast<std::uint8_t>(std::popcount(sin6->sin6_addr.s6_addr[i]));
+                    }
+                }
+            } else if (bit == RTA_IFP && entry.interface.empty()) {
+                if (sa->sa_family == AF_LINK) {
+                    const auto* sdl = reinterpret_cast<const sockaddr_dl*>(sa);
+                    entry.interface.assign(sdl->sdl_data, sdl->sdl_nlen);
+                }
+            }
+
+            cursor += roundup(sa->sa_len);
+        }
+
+        if (!haveDestination) {
+            continue;
+        }
+        if (haveMask) {
+            entry.destination.prefixLength = maskBits;
+        } else if (header->rtm_flags & RTF_HOST) {
+            entry.destination.prefixLength = entry.family == AF_INET ? 32 : 128;
+        } else {
+            entry.destination.prefixLength = 0;
+        }
+        if (entry.interface.empty() && header->rtm_index != 0) {
+            char name[IFNAMSIZ] = {};
+            if (::if_indextoname(header->rtm_index, name)) {
+                entry.interface = name;
+            }
+        }
+        result.push_back(std::move(entry));
+    }
+    return result;
 }
 
 Result<> RouteSocket::add(const Route& route)

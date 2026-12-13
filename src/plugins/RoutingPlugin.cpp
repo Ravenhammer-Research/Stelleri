@@ -4,12 +4,16 @@
 #include "plugins/NetworkInstance.hpp"
 #include "core/YangUtils.hpp"
 
+#include <libyang-cpp/Context.hpp>
+
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 
 #include <cerrno>
 #include <cstring>
+#include <set>
+#include <string>
 #include <optional>
 #include <string>
 #include <vector>
@@ -176,10 +180,66 @@ Result<> RoutingPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     return {};
 }
 
-Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>&, libyang::Context&)
+Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
-    // TODO: dump routes and counters from the routing socket.
-    return {};
+    std::set<int> fibs{0};
+    for (const auto& [name, fib] : networkInstanceFibs(root)) {
+        (void)name;
+        fibs.insert(static_cast<int>(fib));
+    }
+
+    std::string xml = R"(<kernel-routes xmlns="urn:netrepo:params:xml:ns:yang:netrepo">)";
+    bool any = false;
+    for (const int fib : fibs) {
+        auto routes = kernel::RouteSocket::list(fib);
+        if (!routes) {
+            continue;
+        }
+        for (const auto& route : *routes) {
+            char destination[INET6_ADDRSTRLEN] = {};
+            if (::inet_ntop(route.family, route.destination.bytes.data(), destination, sizeof(destination)) == nullptr) {
+                continue;
+            }
+            any = true;
+            xml += "<route>";
+            xml += "<fib>" + std::to_string(fib) + "</fib>";
+            xml += std::string("<family>") + (route.family == AF_INET ? "ipv4" : "ipv6") + "</family>";
+            xml += std::string("<destination>") + destination + "</destination>";
+            xml += "<prefix-length>" + std::to_string(route.destination.prefixLength) + "</prefix-length>";
+            if (route.gateway) {
+                char gateway[INET6_ADDRSTRLEN] = {};
+                if (::inet_ntop(route.gateway->family, route.gateway->bytes.data(), gateway, sizeof(gateway))) {
+                    xml += std::string("<gateway>") + gateway + "</gateway>";
+                }
+            }
+            if (!route.interface.empty()) {
+                xml += "<interface>" + route.interface + "</interface>";
+            }
+            xml += "<flags>" + std::to_string(static_cast<std::uint32_t>(route.flags)) + "</flags>";
+            xml += "</route>";
+        }
+    }
+    xml += "</kernel-routes>";
+
+    if (!any) {
+        return {};
+    }
+
+    try {
+        auto parsed = ctx.parseData(xml, libyang::DataFormat::XML,
+            libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
+        if (!parsed) {
+            return {};
+        }
+        if (!root) {
+            root = std::move(parsed);
+        } else {
+            root->mergeWithSiblings(std::move(*parsed));
+        }
+        return {};
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot add kernel route state: ") + e.what());
+    }
 }
 
 } // namespace netrepo

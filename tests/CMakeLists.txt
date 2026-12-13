@@ -11,9 +11,11 @@ add_executable(netrepo-tests
     core/ExamplesTest.cpp
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
+    kernel/RouteTest.cpp
     netconf/FilterTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
+    plugins/RoutingPluginTest.cpp
 )
 target_link_libraries(netrepo-tests PRIVATE netrepo-plugins netrepo-netconf GTest::gtest_main)
 target_compile_definitions(netrepo-tests PRIVATE
