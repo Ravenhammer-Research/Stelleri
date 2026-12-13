@@ -11,8 +11,11 @@
 #include <libyang/libyang.h>
 #include <nc_server.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <thread>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -233,6 +236,11 @@ Result<> NetconfServer::runOnce(int timeoutMs)
         }
         m_sessions.erase(id);
         nc_session_free(session, nullptr);
+    }
+
+    // nc_ps_poll returns immediately when there is nothing to wait for.
+    if (polled & (NC_PSPOLL_NOSESSIONS | NC_PSPOLL_TIMEOUT)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(timeoutMs, 1, 50)));
     }
     return {};
 }

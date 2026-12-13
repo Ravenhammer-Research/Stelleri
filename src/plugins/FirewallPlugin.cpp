@@ -66,6 +66,10 @@ std::string identitySuffix(const std::string& value)
 
 Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(const libyang::DataNode& container)
 {
+    if (!container.child()) {
+        // libyang materializes empty non-presence containers for every case.
+        return std::optional<std::pair<std::uint16_t, std::uint16_t>>{};
+    }
     const auto lower = yang::u16(container, "lower-port");
     const auto upper = yang::u16(container, "upper-port");
     if (lower && upper) {

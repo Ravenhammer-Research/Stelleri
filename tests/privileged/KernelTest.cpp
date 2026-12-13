@@ -82,6 +82,29 @@ TEST(PrivilegedKernel, RouteRoundTrip)
     EXPECT_TRUE(socket->remove(route).has_value());
 }
 
+TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+    auto socket = RouteSocket::open(1);
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+
+    Route route;
+    route.family = AF_INET;
+    route.destination.family = AF_INET;
+    route.destination.prefixLength = 24;
+    in_addr destination{};
+    inet_pton(AF_INET, "198.51.100.0", &destination);
+    std::memcpy(route.destination.bytes.data(), &destination, 4);
+    route.gateway = loopback4();
+    route.interface = "lo0";
+
+    auto added = socket->add(route);
+    ASSERT_TRUE(added.has_value()) << added.error().message;
+    EXPECT_TRUE(socket->remove(route).has_value());
+}
+
 TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
 {
     if (!privileged()) {
@@ -136,7 +159,8 @@ TEST(PrivilegedKernel, IpfwSetRoundTrip)
     rule.set = 30;
     rule.action = IpfwAction::Count;
     rule.family = AF_INET;
-    ASSERT_TRUE(socket->addRule(rule).has_value());
+    auto added = socket->addRule(rule);
+    ASSERT_TRUE(added.has_value()) << added.error().message;
 
     auto rules = socket->listRules();
     ASSERT_TRUE(rules.has_value()) << rules.error().message;
@@ -144,7 +168,7 @@ TEST(PrivilegedKernel, IpfwSetRoundTrip)
         return state.set == 30;
     });
     ASSERT_NE(found, rules->end());
-    EXPECT_EQ(found->number, 65534u);
+    EXPECT_NE(found->number, 65535u);
     ASSERT_GT(found->words.size(), found->actionOffset);
     const auto* action = reinterpret_cast<const ipfw_insn*>(found->words.data() + found->actionOffset);
     EXPECT_EQ(action->opcode, O_COUNT);

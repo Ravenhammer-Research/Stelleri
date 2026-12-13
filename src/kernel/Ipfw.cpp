@@ -265,6 +265,8 @@ Result<std::vector<IpfwRuleState>> IpfwSocket::listRules()
     for (int attempt = 0; attempt < 8; ++attempt) {
         std::fill(buffer.begin(), buffer.end(), 0);
         auto* header = reinterpret_cast<ipfw_cfg_lheader*>(buffer.data());
+        header->opheader.opcode = IP_FW_XGET;
+        header->opheader.version = IP_FW3_OPVER;
         header->flags = IPFW_CFG_GET_STATIC | IPFW_CFG_GET_COUNTERS;
         header->start_rule = 0;
         header->end_rule = IPFW_DEFAULT_RULE;

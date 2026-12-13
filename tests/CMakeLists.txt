@@ -28,6 +28,13 @@ target_compile_definitions(netrepo-tests PRIVATE
 include(GoogleTest)
 gtest_discover_tests(netrepo-tests)
 
-add_executable(netrepo-privileged-tests privileged/KernelTest.cpp)
-target_link_libraries(netrepo-privileged-tests PRIVATE netrepo-kernel GTest::gtest_main)
+add_executable(netrepo-privileged-tests
+    privileged/FirewallPluginTest.cpp
+    privileged/KernelTest.cpp
+)
+target_link_libraries(netrepo-privileged-tests PRIVATE netrepo-plugins GTest::gtest_main)
+target_compile_definitions(netrepo-privileged-tests PRIVATE
+    NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
+    NETREPO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+)
 gtest_discover_tests(netrepo-privileged-tests)
