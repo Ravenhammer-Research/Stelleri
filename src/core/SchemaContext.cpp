@@ -36,7 +36,7 @@ constexpr std::array kModules{
 std::vector<std::string> featuresFor(std::string_view module)
 {
     if (module == "ietf-netconf") {
-        return {"candidate", "startup", "validate", "xpath"};
+        return {"candidate", "startup", "validate", "xpath", "confirmed-commit"};
     }
     if (module == "ietf-netconf-nmda") {
         return {"origin", "with-defaults"};

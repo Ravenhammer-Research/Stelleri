@@ -171,6 +171,10 @@ int main(int argc, char** argv)
         }
 
         while (!g_stop) {
+            if (auto expired = datastore.tick(); !expired) {
+                std::fprintf(stderr, "netrepod: confirmed commit rollback failed: %s\n",
+                    expired.error().message.c_str());
+            }
             if (server) {
                 if (auto res = server->runOnce(200); !res) {
                     std::fprintf(stderr, "netrepod: %s\n", res.error().message.c_str());

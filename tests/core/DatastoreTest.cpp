@@ -171,6 +171,90 @@ TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
     EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
 }
 
+TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 0; // expire before the next tick
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+    EXPECT_TRUE(datastore.hasPendingConfirmedCommit());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+
+    auto ticked = datastore.tick();
+    ASSERT_TRUE(ticked.has_value()) << ticked.error().message;
+    EXPECT_TRUE(*ticked);
+
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    EXPECT_EQ(plugin.applied, 2); // initial apply + rollback reconcile
+}
+
+TEST_F(DatastoreTest, PlainCommitConfirmsPendingCommit)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+
+    auto ticked = datastore.tick();
+    ASSERT_TRUE(ticked.has_value());
+    EXPECT_FALSE(*ticked);
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, PersistentConfirmedCommitRequiresPersistId)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    options.persist = "token";
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+
+    EXPECT_FALSE(datastore.commit(1).has_value());
+
+    CommitOptions wrong;
+    wrong.persistId = "wrong";
+    EXPECT_FALSE(datastore.commit(1, wrong).has_value());
+
+    CommitOptions confirm;
+    confirm.persistId = "token";
+    EXPECT_TRUE(datastore.commit(1, confirm).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, CancelCommitRollsBack)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+
+    ASSERT_TRUE(datastore.cancelCommit(1).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+
+    ASSERT_TRUE(datastore.sessionClosed(1).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
 TEST_F(DatastoreTest, LocksAreExclusive)
 {
     ASSERT_TRUE(datastore.lock(1, DatastoreType::Candidate).has_value());

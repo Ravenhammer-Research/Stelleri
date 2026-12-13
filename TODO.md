@@ -7,7 +7,8 @@
 - [x] Datastore: running/startup/candidate, locking, edit-config, commit
 - [x] Subscription API for operational data and configuration callbacks
 - [x] Persistence of the startup datastore
-- [ ] Confirmed commit / rollback-on-error with full plugin rollback
+- [x] Confirmed commit with timeout rollback, persist/persist-id and cancel-commit
+- [ ] rollback-on-error with full kernel rollback for edit-config
 - [x] validate RPC
 - [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)

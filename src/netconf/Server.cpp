@@ -265,6 +265,7 @@ Result<> NetconfServer::runOnce(int timeoutMs)
         return fail("NETCONF poll failed");
     }
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
+        (void)m_datastore.sessionClosed(nc_session_get_id(session));
         nc_session_free(session, nullptr);
     }
     return {};
@@ -306,8 +307,27 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
         if (name == "edit-config") {
             return handleEditConfig(rpc, sessionId);
         }
-        if (name == "commit" || name == "discard-changes") {
-            auto res = name == "commit" ? m_datastore.commit(sessionId) : m_datastore.discard(sessionId);
+        if (name == "commit") {
+            CommitOptions options;
+            options.confirmed = yang::child(rpc, "confirmed").has_value();
+            options.confirmTimeout = yang::u32(rpc, "confirm-timeout").value_or(600);
+            options.persist = yang::value(rpc, "persist");
+            options.persistId = yang::value(rpc, "persist-id");
+            auto res = m_datastore.commit(sessionId, options);
+            if (!res) {
+                return errorReply(ctx, res.error().message);
+            }
+            return nc_server_reply_ok();
+        }
+        if (name == "cancel-commit") {
+            auto res = m_datastore.cancelCommit(sessionId, yang::value(rpc, "persist-id"));
+            if (!res) {
+                return errorReply(ctx, res.error().message);
+            }
+            return nc_server_reply_ok();
+        }
+        if (name == "discard-changes") {
+            auto res = m_datastore.discard(sessionId);
             if (!res) {
                 return errorReply(ctx, res.error().message);
             }

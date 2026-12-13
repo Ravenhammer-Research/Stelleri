@@ -355,9 +355,94 @@ Result<> Datastore::editConfig(SessionId session, const std::string& xml)
     }
 }
 
-Result<> Datastore::commit(SessionId session)
+Result<> Datastore::persistRunningLocked()
+{
+    m_startup = m_running
+        ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    std::filesystem::create_directories(m_startupPath.parent_path());
+    auto json = printTree(m_startup);
+    if (json.empty()) {
+        json = "{}\n";
+    }
+    const auto tmp = m_startupPath.string() + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (!out) {
+        return fail("cannot open " + tmp + " for writing");
+    }
+    out << json;
+    out.close();
+    std::filesystem::rename(tmp, m_startupPath);
+    return {};
+}
+
+Result<> Datastore::reconcileLocked(const std::optional<libyang::DataNode>& desired,
+    const std::optional<libyang::DataNode>& previous)
+{
+    std::vector<Plugin*> applied;
+    for (auto* plugin : m_plugins) {
+        bool needsApply = false;
+        for (const auto& root : plugin->roots()) {
+            if (printTree(subtree(previous, root)) != printTree(subtree(desired, root))) {
+                needsApply = true;
+                break;
+            }
+        }
+        if (!needsApply) {
+            continue;
+        }
+        auto res = plugin->apply(desired, previous);
+        if (!res) {
+            for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
+                (void)(*it)->apply(previous, desired);
+            }
+            return fail("plugin " + plugin->name() + " failed: " + res.error().message);
+        }
+        applied.push_back(plugin);
+    }
+    return {};
+}
+
+Result<> Datastore::rollbackPendingLocked()
+{
+    if (!m_pendingCommit) {
+        return {};
+    }
+    auto previous = m_pendingCommit->previousRunning;
+    auto res = reconcileLocked(previous, m_running);
+    m_running = previous
+        ? std::optional(previous->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    m_candidate = m_running
+        ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    m_pendingCommit.reset();
+    if (m_persistOnCommit) {
+        auto persisted = persistRunningLocked();
+        if (!res) {
+            return res;
+        }
+        return persisted;
+    }
+    return res;
+}
+
+Result<> Datastore::commit(SessionId session, const CommitOptions& options)
 {
     std::lock_guard lock(m_mutex);
+
+    if (m_pendingCommit) {
+        if (m_pendingCommit->persistToken) {
+            if (!options.persistId || *options.persistId != *m_pendingCommit->persistToken) {
+                return fail("persist-id does not match the pending confirmed commit");
+            }
+        } else if (options.persistId) {
+            return fail("persist-id given but the pending commit is not persistent");
+        }
+    } else if (options.persistId) {
+        return fail("persist-id given without a pending confirmed commit");
+    }
+
     auto locked = checkLockedBy(session, DatastoreType::Candidate);
     if (!locked) {
         return locked;
@@ -372,54 +457,91 @@ Result<> Datastore::commit(SessionId session)
             libyang::validateAll(m_candidate, libyang::ValidationOptions::NoState);
         }
 
-        std::vector<Plugin*> applied;
-        for (auto* plugin : m_plugins) {
-            bool needsApply = false;
-            for (const auto& root : plugin->roots()) {
-                if (changed(root)) {
-                    needsApply = true;
-                    break;
-                }
-            }
-            if (!needsApply) {
-                continue;
-            }
-            auto previous = m_running ? std::optional(m_running) : std::nullopt;
-            auto res = plugin->apply(m_candidate, previous);
-            if (!res) {
-                for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
-                    (void)(*it)->apply(m_running, m_candidate);
-                }
-                return fail("plugin " + plugin->name() + " failed: " + res.error().message);
-            }
-            applied.push_back(plugin);
+        auto previousRunning = m_running
+            ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+
+        auto res = reconcileLocked(m_candidate, previousRunning);
+        if (!res) {
+            return res;
         }
 
         m_running = m_candidate
             ? std::optional(m_candidate->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
             : std::nullopt;
-        if (m_persistOnCommit) {
-            m_startup = m_running
-                ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-                : std::nullopt;
-            std::filesystem::create_directories(m_startupPath.parent_path());
-            auto json = printTree(m_startup);
-            if (json.empty()) {
-                json = "{}\n";
+
+        if (options.confirmed) {
+            const auto deadline = std::chrono::steady_clock::now()
+                + std::chrono::seconds(options.confirmTimeout);
+            if (!m_pendingCommit) {
+                m_pendingCommit = PendingCommit{
+                    .previousRunning = std::move(previousRunning),
+                    .deadline = deadline,
+                    .persistToken = options.persist,
+                    .owner = options.persist ? std::nullopt : std::optional(session),
+                };
+            } else {
+                // Extend the pending commit; the rollback point stays the
+                // configuration from before the first confirmed commit.
+                m_pendingCommit->deadline = deadline;
+                m_pendingCommit->persistToken = options.persist;
+                m_pendingCommit->owner = options.persist ? std::nullopt : std::optional(session);
             }
-            const auto tmp = m_startupPath.string() + ".tmp";
-            std::ofstream out(tmp, std::ios::trunc);
-            if (!out) {
-                return fail("cannot open " + tmp + " for writing");
-            }
-            out << json;
-            out.close();
-            std::filesystem::rename(tmp, m_startupPath);
+        } else if (m_pendingCommit) {
+            // A plain commit confirms the pending one.
+            m_pendingCommit.reset();
+        }
+
+        // An unconfirmed configuration must not survive a daemon restart.
+        if (m_persistOnCommit && !m_pendingCommit) {
+            return persistRunningLocked();
         }
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("commit failed: ") + e.what());
     }
+}
+
+Result<> Datastore::cancelCommit(SessionId, const std::optional<std::string>& persistId)
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_pendingCommit) {
+        return fail("no confirmed commit is pending");
+    }
+    if (m_pendingCommit->persistToken) {
+        if (!persistId || *persistId != *m_pendingCommit->persistToken) {
+            return fail("persist-id does not match the pending confirmed commit");
+        }
+    }
+    return rollbackPendingLocked();
+}
+
+Result<bool> Datastore::tick()
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_pendingCommit || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
+        return false;
+    }
+    auto res = rollbackPendingLocked();
+    if (!res) {
+        return std::unexpected(res.error());
+    }
+    return true;
+}
+
+Result<> Datastore::sessionClosed(SessionId session)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_pendingCommit && m_pendingCommit->owner && *m_pendingCommit->owner == session) {
+        return rollbackPendingLocked();
+    }
+    return {};
+}
+
+bool Datastore::hasPendingConfirmedCommit() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_pendingCommit.has_value();
 }
 
 Result<> Datastore::discard(SessionId session)

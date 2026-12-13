@@ -8,6 +8,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -27,6 +28,14 @@ enum class DatastoreType {
 };
 
 const char* toString(DatastoreType type);
+
+/// NETCONF confirmed-commit parameters.
+struct CommitOptions {
+    bool confirmed = false;
+    std::uint32_t confirmTimeout = 600; // seconds
+    std::optional<std::string> persist;
+    std::optional<std::string> persistId;
+};
 
 /// The configuration datastore: running, candidate and startup trees plus
 /// per-datastore locking and plugin dispatch.
@@ -67,7 +76,24 @@ public:
 
     /// Validate the candidate and reconcile it into the kernel through the
     /// plugins, then make it the running configuration.
-    Result<> commit(SessionId session);
+    ///
+    /// With CommitOptions::confirmed the previous running configuration is
+    /// kept and restored unless a plain commit (or cancelCommit) arrives
+    /// before the timeout.
+    Result<> commit(SessionId session, const CommitOptions& options = {});
+
+    /// Cancel a pending confirmed commit and restore the previous
+    /// configuration. A persistent commit requires the matching persist-id.
+    Result<> cancelCommit(SessionId session, const std::optional<std::string>& persistId = std::nullopt);
+
+    /// Expire a confirmed commit whose timeout elapsed. Returns true when a
+    /// rollback was performed.
+    Result<bool> tick();
+
+    /// Drop a non-persistent confirmed commit owned by a closed session.
+    Result<> sessionClosed(SessionId session);
+
+    bool hasPendingConfirmedCommit() const;
 
     /// Reset the candidate to the running configuration.
     Result<> discard(SessionId session);
@@ -81,7 +107,18 @@ private:
     std::optional<libyang::DataNode>& tree(DatastoreType type);
     const std::optional<libyang::DataNode>& tree(DatastoreType type) const;
     std::size_t index(DatastoreType type) const;
+    struct PendingCommit {
+        std::optional<libyang::DataNode> previousRunning;
+        std::chrono::steady_clock::time_point deadline;
+        std::optional<std::string> persistToken;
+        std::optional<SessionId> owner;
+    };
+
     Result<> checkLockedBy(SessionId session, DatastoreType type) const;
+    Result<> reconcileLocked(const std::optional<libyang::DataNode>& desired,
+        const std::optional<libyang::DataNode>& previous);
+    Result<> rollbackPendingLocked();
+    Result<> persistRunningLocked();
     Result<> applyEditForest(const std::string& xml);
     Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
     std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
@@ -97,6 +134,7 @@ private:
     std::optional<libyang::DataNode> m_candidate;
     std::optional<libyang::DataNode> m_startup;
     std::array<std::optional<SessionId>, 3> m_locks;
+    std::optional<PendingCommit> m_pendingCommit;
 
     friend class DatastoreTestPeer;
 };
