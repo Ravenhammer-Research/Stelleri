@@ -1,5 +1,7 @@
 #include "core/SchemaContext.hpp"
 
+#include "core/SchemaMount.hpp"
+
 #include <libyang-cpp/Enum.hpp>
 #include <libyang-cpp/Module.hpp>
 
@@ -27,6 +29,7 @@ constexpr std::array kModules{
     "ietf-ipv4-unicast-routing",
     "ietf-ipv6-unicast-routing",
     "ietf-network-instance",
+    "ietf-yang-schema-mount",
     "ietf-access-control-list",
     "iana-if-type",
     "iana-routing-types",
@@ -66,6 +69,7 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     m_context.setSearchDir(m_yangDir / "iana");
     m_context.setSearchDir(m_yangDir / "libnetconf2");
     m_context.setSearchDir(m_yangDir);
+    installSchemaMountCallback(m_context);
 
     m_loaded.reserve(kModules.size());
     for (const auto* name : kModules) {

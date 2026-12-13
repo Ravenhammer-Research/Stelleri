@@ -12,6 +12,8 @@
 
 #include <cerrno>
 #include <cstring>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <optional>
@@ -100,29 +102,60 @@ void collectRoutes(const libyang::DataNode& protocol, const std::string& familyM
     }
 }
 
-std::vector<DesiredRoute> desiredRoutes(const std::optional<libyang::DataNode>& tree)
+void collectRouting(const libyang::DataNode& routing,
+    std::optional<int> forcedFib,
+    const std::map<std::string, std::uint32_t>& fibs,
+    std::vector<DesiredRoute>& result)
 {
-    std::vector<DesiredRoute> result;
-    auto routing = yang::subtree(tree, "/ietf-routing:routing");
-    if (!routing) {
-        return result;
-    }
-    const auto fibs = networkInstanceFibs(tree);
-
-    auto protocols = yang::child(*routing, "control-plane-protocols", "ietf-routing");
+    auto protocols = yang::child(routing, "control-plane-protocols", "ietf-routing");
     if (!protocols) {
-        return result;
+        return;
     }
     for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
-        int fib = 0;
-        if (auto networkInstance = yang::value(protocol, "network-instance", "netrepo")) {
-            const auto it = fibs.find(*networkInstance);
-            if (it != fibs.end()) {
-                fib = static_cast<int>(it->second);
+        int fib = forcedFib.value_or(0);
+        if (!forcedFib) {
+            if (auto networkInstance = yang::value(protocol, "network-instance", "netrepo")) {
+                const auto it = fibs.find(*networkInstance);
+                if (it != fibs.end()) {
+                    fib = static_cast<int>(it->second);
+                }
             }
         }
         collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result);
         collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result);
+    }
+}
+
+std::vector<DesiredRoute> desiredRoutes(const std::optional<libyang::DataNode>& tree)
+{
+    std::vector<DesiredRoute> result;
+    const auto fibs = networkInstanceFibs(tree);
+
+    if (auto routing = yang::subtree(tree, "/ietf-routing:routing")) {
+        collectRouting(*routing, std::nullopt, fibs, result);
+    }
+
+    // Mounted routing data below each network instance's vrf-root uses that
+    // instance's FIB.
+    auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances");
+    if (instances) {
+        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            auto name = yang::value(instance, "name", "ietf-network-instance");
+            int fib = 0;
+            if (name) {
+                const auto it = fibs.find(*name);
+                if (it != fibs.end()) {
+                    fib = static_cast<int>(it->second);
+                }
+            }
+            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+            if (!vrf) {
+                continue;
+            }
+            if (auto mounted = yang::child(*vrf, "routing", "ietf-routing")) {
+                collectRouting(*mounted, fib, fibs, result);
+            }
+        }
     }
     return result;
 }

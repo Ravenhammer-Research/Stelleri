@@ -10,6 +10,7 @@ add_executable(netrepo-tests
     core/DatastoreTest.cpp
     core/ExamplesTest.cpp
     core/NacmTest.cpp
+    core/SchemaMountTest.cpp
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
     kernel/RouteTest.cpp
@@ -32,6 +33,7 @@ gtest_discover_tests(netrepo-tests)
 add_executable(netrepo-privileged-tests
     privileged/FirewallPluginTest.cpp
     privileged/KernelTest.cpp
+    privileged/RoutingPluginTest.cpp
 )
 target_link_libraries(netrepo-privileged-tests PRIVATE netrepo-plugins GTest::gtest_main)
 target_compile_definitions(netrepo-privileged-tests PRIVATE

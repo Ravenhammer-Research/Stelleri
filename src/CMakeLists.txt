@@ -2,6 +2,7 @@ add_library(netrepo-core STATIC
     core/Datastore.cpp
     core/Nacm.cpp
     core/SchemaContext.cpp
+    core/SchemaMount.cpp
 )
 target_include_directories(netrepo-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(netrepo-core PUBLIC yang-cpp netconf2-cpp yang netconf2)
