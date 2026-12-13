@@ -8,6 +8,7 @@
 #include <net/if_dl.h>
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
+#include <net/if_vlan_var.h>
 #include <sys/ioctl.h>
 #include <sys/sockio.h>
 #include <sys/socket.h>
@@ -292,6 +293,57 @@ Result<> Interface::removeAddress(const Address& address)
         return {};
     }
     return fail("unsupported address family");
+}
+
+Result<> Interface::create(const std::string& name)
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return fail(errnoError("socket").message, errno);
+    }
+    ifreq ifr{};
+    fillName(ifr, name);
+    if (::ioctl(fd.get(), SIOCIFCREATE2, &ifr) < 0) {
+        return fail(errnoError("SIOCIFCREATE2 " + name).message, errno);
+    }
+    return {};
+}
+
+Result<> Interface::destroy() const
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return fail(errnoError("socket").message, errno);
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    if (::ioctl(fd.get(), SIOCIFDESTROY, &ifr) < 0) {
+        return fail(errnoError("SIOCIFDESTROY " + m_name).message, errno);
+    }
+    return {};
+}
+
+Result<> Interface::setVlan(const std::string& parent, std::uint16_t tag)
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return fail(errnoError("socket").message, errno);
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    vlanreq request{};
+    ::strlcpy(request.vlr_parent, parent.c_str(), IFNAMSIZ);
+    request.vlr_tag = tag;
+    ifr.ifr_data = reinterpret_cast<caddr_t>(&request);
+    if (::ioctl(fd.get(), SIOCSETVLAN, &ifr) < 0) {
+        return fail(errnoError("SIOCSETVLAN " + m_name).message, errno);
+    }
+    return {};
+}
+
+bool Interface::exists(const std::string& name)
+{
+    return ::if_nametoindex(name.c_str()) != 0;
 }
 
 Result<InterfaceState> Interface::get(const std::string& name)

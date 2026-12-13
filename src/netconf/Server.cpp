@@ -12,6 +12,7 @@
 #include <nc_server.h>
 
 #include <cstdlib>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -210,6 +211,7 @@ Result<> NetconfServer::start()
     if (!m_poll) {
         return fail("cannot create the NETCONF poll session");
     }
+    nc_server_set_capability("urn:ietf:params:netconf:capability:notification:1.0");
 
     s_instance = this;
     nc_set_global_rpc_clb(&NetconfServer::rpcTrampoline);
@@ -219,6 +221,8 @@ Result<> NetconfServer::start()
 
 void NetconfServer::stop()
 {
+    m_subscriptions.clear();
+    m_sessions.clear();
     if (m_poll) {
         nc_ps_clear(m_poll, 1, nullptr);
         nc_ps_free(m_poll);
@@ -248,6 +252,7 @@ Result<> NetconfServer::runOnce(int timeoutMs)
             nc_session_free(session, nullptr);
             return fail("cannot add NETCONF session to the poll set");
         }
+        m_sessions[nc_session_get_id(session)] = session;
         break;
     case NC_MSG_WOULDBLOCK:
         break;
@@ -265,7 +270,12 @@ Result<> NetconfServer::runOnce(int timeoutMs)
         return fail("NETCONF poll failed");
     }
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
-        (void)m_datastore.sessionClosed(nc_session_get_id(session));
+        const auto id = nc_session_get_id(session);
+        (void)m_datastore.sessionClosed(id);
+        if (m_subscriptions.erase(id)) {
+            nc_session_dec_notif_status(session);
+        }
+        m_sessions.erase(id);
         nc_session_free(session, nullptr);
     }
     return {};
@@ -355,6 +365,14 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
         return nc_clb_default_get_schema(rpcRaw, session);
     }
 
+    if (name == "create-subscription") {
+        if (!m_subscriptions.contains(sessionId)) {
+            nc_session_inc_notif_status(session);
+            m_subscriptions.insert(sessionId);
+        }
+        return nc_server_reply_ok();
+    }
+
     if (module == "ietf-netconf-nmda") {
         if (name == "get-data") {
             return handleGet(rpcRaw, rpc);
@@ -365,6 +383,49 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     }
 
     return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);
+}
+
+void NetconfServer::sendNotification(const std::string& notificationXml)
+{
+    if (m_subscriptions.empty()) {
+        return;
+    }
+    try {
+        auto parsed = m_schema.context().parseOp(notificationXml,
+            libyang::DataFormat::XML,
+            libyang::OperationType::NotificationYang);
+        if (!parsed.tree) {
+            return;
+        }
+
+        lyd_node* duplicate = nullptr;
+        if (lyd_dup_single(getRawNode(*parsed.tree), nullptr, LYD_DUP_RECURSIVE, &duplicate) != LY_SUCCESS) {
+            return;
+        }
+
+        const auto now = std::time(nullptr);
+        std::tm brokenDown{};
+        ::gmtime_r(&now, &brokenDown);
+        char timeBuffer[32] = {};
+        ::strftime(timeBuffer, sizeof(timeBuffer), "%Y-%m-%dT%H:%M:%SZ", &brokenDown);
+        char* eventTime = ::strdup(timeBuffer);
+
+        auto* notification = nc_server_notif_new(duplicate, eventTime, NC_PARAMTYPE_FREE);
+        if (!notification) {
+            lyd_free_siblings(duplicate);
+            free(eventTime);
+            return;
+        }
+        for (const auto id : m_subscriptions) {
+            const auto it = m_sessions.find(id);
+            if (it != m_sessions.end() && nc_session_get_status(it->second) == NC_STATUS_RUNNING) {
+                nc_server_notif_send(it->second, notification, 0);
+            }
+        }
+        nc_server_notif_free(notification);
+    } catch (const std::exception&) {
+        // A notification must never take the server down.
+    }
 }
 
 nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc)

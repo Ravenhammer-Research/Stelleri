@@ -29,6 +29,26 @@ struct RouteEntry {
     int fib = 0;
 };
 
+enum class RouteEventType {
+    Added,
+    Deleted,
+    Changed,
+    AddressAdded,
+    AddressRemoved,
+    InterfaceInfo,
+};
+
+/// One asynchronous message from the routing socket.
+struct RouteEvent {
+    RouteEventType type = RouteEventType::Added;
+    int fib = 0;
+    int family = 0;
+    std::optional<Address> destination;
+    std::optional<Address> gateway;
+    std::string interface;
+    int flags = 0;
+};
+
 /// PF_ROUTE socket bound to one FIB (routing table) at creation time.
 ///
 /// FreeBSD's FIB is a process property at socket creation, so the socket is
@@ -60,6 +80,30 @@ private:
     UniqueFd m_fd;
     int m_fib = 0;
     int m_seq = 0;
+};
+
+/// Non-blocking listener for kernel routing/address/interface events.
+class RouteMonitor {
+public:
+    static Result<RouteMonitor> open(int fib = 0);
+
+    RouteMonitor(RouteMonitor&&) noexcept = default;
+    RouteMonitor& operator=(RouteMonitor&&) noexcept = default;
+    RouteMonitor(const RouteMonitor&) = delete;
+    RouteMonitor& operator=(const RouteMonitor&) = delete;
+
+    /// Read all queued messages. Returns an empty vector when nothing is pending.
+    Result<std::vector<RouteEvent>> drain();
+
+private:
+    RouteMonitor(UniqueFd fd, int fib)
+        : m_fd(std::move(fd))
+        , m_fib(fib)
+    {
+    }
+
+    UniqueFd m_fd;
+    int m_fib = 0;
 };
 
 } // namespace netrepo::kernel

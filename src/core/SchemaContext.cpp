@@ -31,6 +31,7 @@ constexpr std::array kModules{
     "iana-if-type",
     "iana-routing-types",
     "netrepo",
+    "netrepo-notifications",
 };
 
 std::vector<std::string> featuresFor(std::string_view module)

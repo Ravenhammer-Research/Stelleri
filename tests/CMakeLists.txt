@@ -14,6 +14,7 @@ add_executable(netrepo-tests
     kernel/IpfwTest.cpp
     kernel/RouteTest.cpp
     netconf/FilterTest.cpp
+    netconf/NotificationsTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp

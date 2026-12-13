@@ -1,5 +1,7 @@
 #include "core/Datastore.hpp"
 #include "core/SchemaContext.hpp"
+#include "kernel/Route.hpp"
+#include "netconf/Notifications.hpp"
 #include "netconf/Server.hpp"
 #include "plugins/FirewallPlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
@@ -170,6 +172,14 @@ int main(int argc, char** argv)
             std::printf("netrepod: NETCONF disabled\n");
         }
 
+        std::optional<netrepo::kernel::RouteMonitor> monitor;
+        if (auto opened = netrepo::kernel::RouteMonitor::open(0)) {
+            monitor.emplace(std::move(*opened));
+        } else {
+            std::fprintf(stderr, "netrepod: route monitoring unavailable: %s\n",
+                opened.error().message.c_str());
+        }
+
         while (!g_stop) {
             if (auto expired = datastore.tick(); !expired) {
                 std::fprintf(stderr, "netrepod: confirmed commit rollback failed: %s\n",
@@ -181,6 +191,17 @@ int main(int argc, char** argv)
                 }
             } else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+
+            if (monitor) {
+                auto events = monitor->drain();
+                if (!events) {
+                    std::fprintf(stderr, "netrepod: route monitor: %s\n", events.error().message.c_str());
+                } else if (server && server->hasSubscribers()) {
+                    for (const auto& event : *events) {
+                        server->sendNotification(netrepo::netconf::routeChangeXml(event));
+                    }
+                }
             }
         }
 

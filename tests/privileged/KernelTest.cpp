@@ -82,6 +82,48 @@ TEST(PrivilegedKernel, RouteRoundTrip)
     EXPECT_TRUE(socket->remove(route).has_value());
 }
 
+TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+
+    std::string parent;
+    auto interfaces = Interface::list();
+    if (interfaces.has_value()) {
+        for (const auto& state : *interfaces) {
+            if (state.name != "lo0" && (state.flags & IFF_UP)) {
+                parent = state.name;
+                break;
+            }
+        }
+    }
+    if (parent.empty()) {
+        GTEST_SKIP() << "no suitable parent interface";
+    }
+
+    const std::string name = "vlan4094";
+    (void)Interface(name).destroy();
+
+    auto created = Interface::create(name);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+    Interface vlan(name);
+    ASSERT_TRUE(vlan.setVlan(parent, 4094).has_value());
+    EXPECT_TRUE(Interface::exists(name));
+    EXPECT_TRUE(vlan.destroy().has_value());
+}
+
+TEST(PrivilegedKernel, RouteMonitorOpens)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+    auto monitor = RouteMonitor::open(0);
+    ASSERT_TRUE(monitor.has_value()) << monitor.error().message;
+    auto events = monitor->drain();
+    EXPECT_TRUE(events.has_value()) << events.error().message;
+}
+
 TEST(PrivilegedKernel, IpfwSetRoundTrip)
 {
     if (!privileged()) {

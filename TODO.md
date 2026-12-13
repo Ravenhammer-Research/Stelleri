@@ -31,9 +31,10 @@
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
 - [x] Operational data: ipfw counters mapped to ACL statistics
 - [ ] Operational data: kernel routes
-- [ ] Route notifications through the routing socket
-- [ ] Create/destroy clone interfaces (epair, vlan, ...) from YANG
+- [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
+- [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
+- [ ] Notification filters and stream metadata (RFC 5277 full support)
 - [ ] Schema-mount support for vrf-root / vsi-root / vv-root
 - [ ] ipfw NAT and dummynet mapping
 - [ ] ACL ingress/egress attachment points

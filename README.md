@@ -119,6 +119,10 @@ Everything is configured over NETCONF (or through the C++ `Datastore` API).
 </edit-config>
 ```
 
+Interfaces that do not exist can be created from clone drivers with
+`netrepo:clone-type` (for example `vlan` or `epair`); VLANs also take
+`netrepo:parent-interface` and `netrepo:vlan-id`.
+
 `netrepo:managed` (default `true`) controls whether netrepo owns an
 interface. Addresses removed from the YANG tree are removed from the kernel
 only if they were present in the previously committed configuration.
@@ -203,14 +207,24 @@ source/destination port ranges (or `operator eq` with a single port), and the
 `accept`/`drop`/`reject` forwarding actions plus logging. Other match fields
 are ignored for now.
 
+## Notifications
+
+The daemon listens on a `PF_ROUTE` socket (needs root) and turns kernel
+route/address/interface events into `netrepo:route-change` notifications.
+Sessions subscribe with the RFC 5277 `create-subscription` operation; the
+server advertises the notification capability. Notification filters are not
+implemented yet.
+
 ## YANG modules
 
 Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
 `ietf-ipv4-unicast-routing`, `ietf-ipv6-unicast-routing`,
 `ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
 NETCONF/NMDA/datastore/yang-library modules, `iana-if-type`,
-`iana-routing-types`, the modules required by libyang and libnetconf2, and
-`netrepo@2026-12-13.yang` with the local augmentations. The daemon never reads
+`iana-routing-types`, the modules required by libyang and libnetconf2,
+`netrepo@2026-12-13.yang` with the local augmentations and the
+`route-change` notification, and `netrepo-notifications@2026-12-13.yang`
+(the RFC 5277 subscription RPC). The daemon never reads
 modules from the host: it disables libyang's default search paths and searches
 only the bundled directories.
 

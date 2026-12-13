@@ -63,6 +63,16 @@ public:
     Result<> addAddress(const Address& address);
     Result<> removeAddress(const Address& address);
 
+    /// Create a clone interface (SIOCIFCREATE2). `name` is the name passed to
+    /// the clone driver, e.g. "vlan100" or "epair0".
+    static Result<> create(const std::string& name);
+    /// Destroy this clone interface (SIOCIFDESTROY).
+    Result<> destroy() const;
+    /// Configure this VLAN interface's parent and tag (SIOCSETVLAN).
+    Result<> setVlan(const std::string& parent, std::uint16_t tag);
+
+    static bool exists(const std::string& name);
+
     static Result<InterfaceState> get(const std::string& name);
     static Result<std::vector<InterfaceState>> list();
 

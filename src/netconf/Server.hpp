@@ -5,6 +5,8 @@
 #include "core/SchemaContext.hpp"
 
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 
 struct lyd_node;
@@ -40,6 +42,11 @@ public:
     Result<> runOnce(int timeoutMs);
     void stop();
 
+    /// Send a notification to every subscribed session. Silently dropped when
+    /// there are no subscribers.
+    void sendNotification(const std::string& notificationXml);
+    bool hasSubscribers() const { return !m_subscriptions.empty(); }
+
 private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
@@ -55,6 +62,8 @@ private:
     NetconfOptions m_options;
     nc_pollsession* m_poll = nullptr;
     bool m_started = false;
+    std::map<std::uint32_t, nc_session*> m_sessions;
+    std::set<std::uint32_t> m_subscriptions;
 
     static NetconfServer* s_instance;
 };

@@ -93,6 +93,31 @@ std::string formatTime(std::uint64_t epochSeconds)
     return buffer;
 }
 
+std::map<std::string, libyang::DataNode> interfaceEntries(const std::optional<libyang::DataNode>& tree)
+{
+    std::map<std::string, libyang::DataNode> result;
+    auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces");
+    if (!interfaces) {
+        return result;
+    }
+    for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+        if (auto name = yang::value(iface, "name", "ietf-interfaces")) {
+            result.emplace(*name, iface);
+        }
+    }
+    return result;
+}
+
+/// epair instances are named epair<N>a/b but must be created as epair<N>.
+std::string cloneCreateName(const std::string& cloneType, const std::string& name)
+{
+    if (cloneType == "epair" && name.size() > 6 && name.starts_with("epair")
+        && (name.back() == 'a' || name.back() == 'b')) {
+        return name.substr(0, name.size() - 1);
+    }
+    return name;
+}
+
 bool contains(const std::vector<kernel::Address>& addresses, const kernel::Address& address)
 {
     return std::find(addresses.begin(), addresses.end(), address) != addresses.end();
@@ -128,7 +153,29 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
         kernel::Interface handle(*name);
         auto state = kernel::Interface::get(*name);
         if (!state) {
-            return fail("interface " + *name + ": " + state.error().message);
+            const auto cloneType = yang::value(iface, "clone-type", "netrepo");
+            if (!cloneType) {
+                return fail("interface " + *name + " does not exist and has no netrepo:clone-type");
+            }
+            const auto createName = cloneCreateName(*cloneType, *name);
+            if (auto res = kernel::Interface::create(createName); !res && res.error().code != EEXIST) {
+                return res;
+            }
+            state = kernel::Interface::get(*name);
+            if (!state) {
+                return fail("created clone interface " + createName + " but " + *name + " did not appear");
+            }
+        }
+
+        if (yang::value(iface, "clone-type", "netrepo").value_or("") == "vlan") {
+            const auto parent = yang::value(iface, "parent-interface", "netrepo");
+            const auto tag = yang::u16(iface, "vlan-id", "netrepo");
+            if (!parent || !tag) {
+                return fail("VLAN interface " + *name + " needs parent-interface and vlan-id");
+            }
+            if (auto res = handle.setVlan(*parent, *tag); !res) {
+                return res;
+            }
         }
 
         if (auto mtu = yang::u32(iface, "mtu", "ietf-interfaces")) {
@@ -173,6 +220,27 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
 
         if (auto enabled = yang::boolean(iface, "enabled", "ietf-interfaces")) {
             if (auto res = handle.setEnabled(*enabled); !res) {
+                return res;
+            }
+        }
+    }
+
+    // Destroy clone interfaces that netrepo created from a previous
+    // configuration and that are no longer present.
+    const auto previous = interfaceEntries(running);
+    const auto current = interfaceEntries(candidate);
+    for (const auto& [name, entry] : previous) {
+        if (current.contains(name)) {
+            continue;
+        }
+        if (auto managed = yang::boolean(entry, "managed", "netrepo"); managed && !*managed) {
+            continue;
+        }
+        if (!yang::value(entry, "clone-type", "netrepo")) {
+            continue;
+        }
+        if (kernel::Interface::exists(name)) {
+            if (auto res = kernel::Interface(name).destroy(); !res && res.error().code != ENOENT) {
                 return res;
             }
         }

@@ -25,6 +25,46 @@ module netrepo {
     description "Initial revision.";
   }
 
+  notification route-change {
+    description
+      "A routing-socket event (route, address or interface change).";
+    leaf event {
+      type enumeration {
+        enum added;
+        enum deleted;
+        enum changed;
+        enum address-added;
+        enum address-removed;
+        enum interface-info;
+      }
+      mandatory true;
+    }
+    leaf fib {
+      type uint32;
+    }
+    leaf family {
+      type enumeration {
+        enum ipv4;
+        enum ipv6;
+      }
+    }
+    leaf destination {
+      type string;
+    }
+    leaf prefix-length {
+      type uint8;
+    }
+    leaf gateway {
+      type string;
+    }
+    leaf interface {
+      type string;
+    }
+    leaf flags {
+      type uint32;
+    }
+  }
+
   container kernel-routes {
     config false;
     description
@@ -74,6 +114,33 @@ module netrepo {
       description
         "Whether netrepo owns this interface's configuration. Unmanaged
          interfaces are never modified by the interfaces plugin.";
+    }
+
+    leaf clone-type {
+      type string;
+      description
+        "FreeBSD clone driver used to create the interface when it does not
+         exist (vlan, epair, bridge, tap, tun, lagg, gif, ...). epair names
+         are of the form epair<N>[ab] and are created as epair<N>.";
+    }
+
+    leaf parent-interface {
+      when "../clone-type = 'vlan'";
+      type leafref {
+        path "/if:interfaces/if:interface/if:name";
+        require-instance false;
+      }
+      description
+        "Parent interface for a VLAN clone.";
+    }
+
+    leaf vlan-id {
+      when "../clone-type = 'vlan'";
+      type uint16 {
+        range "1..4094";
+      }
+      description
+        "802.1Q VLAN tag.";
     }
   }
 
