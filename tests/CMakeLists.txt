@@ -16,12 +16,14 @@ add_executable(netrepo-tests
     kernel/RouteTest.cpp
     netconf/FilterTest.cpp
     netconf/NetconfE2ETest.cpp
+    netconf/NotificationLogTest.cpp
     netconf/NotificationsTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
 )
 target_link_libraries(netrepo-tests PRIVATE netrepo-plugins netrepo-netconf GTest::gtest_main)
+target_include_directories(netrepo-tests PRIVATE ${NETREPO_LIBNETCONF2_INCLUDES})
 target_compile_definitions(netrepo-tests PRIVATE
     NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
     NETREPO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"

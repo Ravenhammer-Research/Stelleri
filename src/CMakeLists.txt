@@ -28,6 +28,7 @@ target_compile_options(netrepo-plugins PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(netrepo-netconf STATIC
     netconf/Filter.cpp
+    netconf/NotificationLog.cpp
     netconf/Notifications.cpp
     netconf/Server.cpp
 )

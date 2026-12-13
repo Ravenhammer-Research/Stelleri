@@ -4,6 +4,7 @@
 #include "core/Error.hpp"
 #include "core/SchemaContext.hpp"
 #include "netconf/Filter.hpp"
+#include "netconf/NotificationLog.hpp"
 
 #include <cstdint>
 #include <map>
@@ -22,6 +23,8 @@ namespace netrepo {
 struct Subscription {
     std::string user;
     netconf::FilterSpec filter;
+    std::optional<std::time_t> startTime;
+    std::optional<std::time_t> stopTime;
 };
 
 struct NetconfOptions {
@@ -55,6 +58,7 @@ public:
     /// there are no subscribers.
     void sendNotification(const std::string& notificationXml);
     bool hasSubscribers() const { return !m_subscriptions.empty(); }
+    std::size_t sessionCount() const { return m_sessions.size(); }
 
 private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
@@ -68,6 +72,11 @@ private:
 
     std::optional<libyang::DataNode> filterRead(const std::optional<libyang::DataNode>& data, nc_session* session);
     Result<> checkWriteAccess(const std::string& xml, nc_session* session);
+    bool maySend(const Subscription& subscription,
+        const libyang::DataNode& notification,
+        std::time_t timestamp,
+        const std::optional<libyang::DataNode>& nacm);
+    Result<> replaySubscription(std::uint32_t sessionId, const Subscription& subscription);
 
     SchemaContext& m_schema;
     Datastore& m_datastore;
@@ -76,6 +85,7 @@ private:
     bool m_started = false;
     std::map<std::uint32_t, nc_session*> m_sessions;
     std::map<std::uint32_t, Subscription> m_subscriptions;
+    netconf::NotificationLog m_notificationLog;
 
     static NetconfServer* s_instance;
 };

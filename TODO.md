@@ -18,8 +18,9 @@
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
 - [x] edit-data (NMDA)
 - [x] Subtree filtering
-- [ ] with-defaults handling
-- [ ] kill-session and session limits
+- [x] with-defaults handling (all four modes)
+- [x] kill-session
+- [ ] session limits and idle timeouts
 - [x] NACM protocol-operation (exec) enforcement
 - [x] NACM data-node read/write enforcement
 - [x] NACM notification filtering
@@ -36,8 +37,9 @@
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
 - [x] Notification subtree filters for subscriptions
-- [ ] XPath filters on create-subscription (libyang drops the attributes)
-- [ ] Notification stream metadata and replay (startTime/stopTime)
+- [ ] XPath filters on create-subscription (blocked upstream: libnetconf2 drops the attributes; needs a libyang/libnetconf2 patch)
+- [x] Notification replay (startTime/stopTime over a bounded log)
+- [ ] Notification stream metadata (custom streams)
 - [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline)
 - [ ] Schema-mount shared-schema mount points
 - [ ] ipfw NAT and dummynet mapping

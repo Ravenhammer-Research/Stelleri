@@ -6,9 +6,6 @@ module netrepo-notifications {
   import ietf-yang-types {
     prefix yang;
   }
-  import ietf-yang-metadata {
-    prefix md;
-  }
 
   organization "netrepo";
   description
@@ -18,16 +15,6 @@ module netrepo-notifications {
 
   revision 2026-12-13 {
     description "Initial revision.";
-  }
-
-  md:annotation type {
-    type string;
-    description "Filter type attribute (subtree or xpath).";
-  }
-
-  md:annotation select {
-    type string;
-    description "XPath expression for an xpath filter.";
   }
 
   rpc create-subscription {

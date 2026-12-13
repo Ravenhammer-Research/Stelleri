@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <libnetconf2-cpp/Enum.hpp>
+#include <nc_client.h>
 #include <libnetconf2-cpp/netconf-client.hpp>
 #include <libyang-cpp/DataNode.hpp>
 
@@ -218,6 +219,59 @@ TEST_F(NetconfE2ETest, MountedNetworkInstanceRoundTrip)
     const auto json = print(running);
     EXPECT_NE(json.find("203.0.113.0"), std::string::npos);
     EXPECT_NE(json.find("vrf-root"), std::string::npos);
+}
+
+TEST_F(NetconfE2ETest, WithDefaultsModes)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    session->editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        kInterfaceEdit);
+
+    const std::string getConfig = R"(<get-config xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><source><candidate/></source>)";
+
+    auto explicitReply = session->rpc_or_action(getConfig + "</get-config>");
+    ASSERT_TRUE(explicitReply.has_value());
+    EXPECT_EQ(print(explicitReply).find("managed"), std::string::npos);
+
+    auto allReply = session->rpc_or_action(getConfig
+        + R"(<with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">report-all</with-defaults></get-config>)");
+    ASSERT_TRUE(allReply.has_value());
+    EXPECT_NE(print(allReply).find("managed"), std::string::npos);
+
+    auto trimReply = session->rpc_or_action(getConfig
+        + R"(<with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">trim</with-defaults></get-config>)");
+    ASSERT_TRUE(trimReply.has_value());
+    EXPECT_EQ(print(trimReply).find("managed"), std::string::npos);
+}
+
+TEST_F(NetconfE2ETest, KillSession)
+{
+    auto admin = connect();
+    ASSERT_TRUE(admin);
+    ASSERT_EQ(server->sessionCount(), 1u);
+
+    nc_session* victim = nc_connect_unix(socketPath.string().c_str(), retrieveContext(schema.context()));
+    ASSERT_NE(victim, nullptr);
+    for (int i = 0; i < 200 && server->sessionCount() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(server->sessionCount(), 2u);
+    const auto victimId = nc_session_get_id(victim);
+
+    EXPECT_NO_THROW(admin->rpc_or_action(
+        R"(<kill-session xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><session-id>)"
+        + std::to_string(victimId) + "</session-id></kill-session>"));
+
+    for (int i = 0; i < 200 && server->sessionCount() > 1; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(server->sessionCount(), 1u);
+    nc_session_free(victim, nullptr);
 }
 
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)

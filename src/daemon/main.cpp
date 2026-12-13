@@ -201,7 +201,9 @@ int main(int argc, char** argv)
                 auto events = monitor->drain();
                 if (!events) {
                     std::fprintf(stderr, "netrepod: route monitor: %s\n", events.error().message.c_str());
-                } else if (server && server->hasSubscribers()) {
+                } else if (server) {
+                    // Always hand events to the server: it records them for
+                    // RFC 5277 replay even when nobody is subscribed.
                     for (const auto& event : *events) {
                         server->sendNotification(netrepo::netconf::routeChangeXml(event));
                     }

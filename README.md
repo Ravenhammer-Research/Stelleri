@@ -217,9 +217,9 @@ route/address/interface events into `netrepo:route-change` notifications.
 Sessions subscribe with the RFC 5277 `create-subscription` operation; the
 server advertises the notification capability. Subtree filters on the
 subscription are applied to each notification, and NACM notification rules are
-enforced per subscriber. XPath filters on `create-subscription` are not
-supported yet (libyang drops their attributes), nor are stream metadata and
-replay.
+enforced per subscriber. `startTime`/`stopTime` replay from a bounded in-memory
+log. XPath filters on `create-subscription` are blocked upstream (libnetconf2
+drops their attributes), and custom notification streams are not implemented.
 
 ## YANG modules
 

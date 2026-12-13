@@ -22,6 +22,7 @@ constexpr std::array kModules{
     "ietf-netconf-acm",
     "ietf-netconf-monitoring",
     "ietf-netconf-nmda",
+    "ietf-netconf-with-defaults",
     "ietf-interfaces",
     "ietf-ip",
     "ietf-routing",
