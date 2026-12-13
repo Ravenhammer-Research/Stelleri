@@ -59,6 +59,6 @@ TEST_P(ExamplesTest, EditsAndCommits)
 
 INSTANTIATE_TEST_SUITE_P(Files,
     ExamplesTest,
-    ::testing::Values("interfaces.xml", "network-instance.xml", "routing.xml", "firewall.xml", "vrf.xml"));
+    ::testing::Values("interfaces.xml", "network-instance.xml", "routing.xml", "firewall.xml", "vrf.xml", "vrf-mounted.xml"));
 
 } // namespace

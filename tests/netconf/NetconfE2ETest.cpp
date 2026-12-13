@@ -23,6 +23,31 @@ using namespace netrepo;
 
 namespace {
 
+constexpr auto kMountedEdit = R"(<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
+  <network-instance>
+    <name>red</name>
+    <vrf-root>
+      <routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
+        <control-plane-protocols>
+          <control-plane-protocol>
+            <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
+            <name>static-red</name>
+            <static-routes>
+              <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
+                <route>
+                  <destination-prefix>203.0.113.0/24</destination-prefix>
+                  <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
+                </route>
+              </ipv4>
+            </static-routes>
+          </control-plane-protocol>
+        </control-plane-protocols>
+      </routing>
+    </vrf-root>
+    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+  </network-instance>
+</network-instances>)";
+
 constexpr auto kInterfaceEdit = R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
   <interface>
     <name>em0</name>
@@ -174,6 +199,25 @@ TEST_F(NetconfE2ETest, DiscardChanges)
 
     auto candidate = session->getData(libnetconf::NmdaDatastore::Candidate);
     EXPECT_EQ(print(candidate).find("em0"), std::string::npos);
+}
+
+TEST_F(NetconfE2ETest, MountedNetworkInstanceRoundTrip)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    session->editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        kMountedEdit);
+    session->commit();
+
+    auto running = session->getData(libnetconf::NmdaDatastore::Running);
+    ASSERT_TRUE(running.has_value());
+    const auto json = print(running);
+    EXPECT_NE(json.find("203.0.113.0"), std::string::npos);
+    EXPECT_NE(json.find("vrf-root"), std::string::npos);
 }
 
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)

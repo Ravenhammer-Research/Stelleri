@@ -56,6 +56,11 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
 - ipfw sets named by `netrepo:ipfw-set` are owned by netrepo and rebuilt on
   commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
+- Schema mount: the ext-data callback returns yang-library data with
+  `ietf-network-instance` (and `netrepo`, which imports it) pruned to prevent
+  recursive mounts, plus an inline mount-point entry. Only the schema-mount
+  module is validated as operational data, and it is merged into the validated
+  tree - merging the other way re-flags it `LYD_NEW` and libyang rejects it.
 - Never change the shared libyang context after data trees exist: implementing
   new modules invalidates schema pointers in already parsed data. The daemon
   starts the NETCONF server (which loads its modules) before loading startup

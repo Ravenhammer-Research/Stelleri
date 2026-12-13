@@ -59,6 +59,7 @@ public:
     Result<> setMtu(std::uint32_t mtu);
     Result<> setDescription(std::string_view description);
     Result<> setFib(std::uint32_t fib);
+    Result<std::uint32_t> getFib() const;
 
     Result<> addAddress(const Address& address);
     Result<> removeAddress(const Address& address);

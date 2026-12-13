@@ -38,9 +38,11 @@
 - [x] Notification subtree filters for subscriptions
 - [ ] XPath filters on create-subscription (libyang drops the attributes)
 - [ ] Notification stream metadata and replay (startTime/stopTime)
-- [ ] Schema-mount support for vrf-root / vsi-root / vv-root
+- [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline)
+- [ ] Schema-mount shared-schema mount points
 - [ ] ipfw NAT and dummynet mapping
 - [ ] ACL ingress/egress attachment points
+- [ ] Apply ACLs mounted below vrf-root (no local ipfw-set parameter there)
 
 ## Daemon and ops
 - [x] netrepod, CLI flags and graceful shutdown

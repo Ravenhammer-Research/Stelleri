@@ -32,6 +32,7 @@ gtest_discover_tests(netrepo-tests)
 
 add_executable(netrepo-privileged-tests
     privileged/FirewallPluginTest.cpp
+    privileged/InterfacesPluginTest.cpp
     privileged/KernelTest.cpp
     privileged/RoutingPluginTest.cpp
 )

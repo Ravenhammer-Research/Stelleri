@@ -74,10 +74,28 @@ std::map<std::string, std::vector<kernel::Address>> configuredAddresses(
     if (!interfaces) {
         return result;
     }
-    for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
-        auto name = yang::value(iface, "name", "ietf-interfaces");
-        if (name) {
-            result[*name] = interfaceAddresses(iface);
+    auto collect = [&result](const libyang::DataNode& container) {
+        for (auto iface : yang::children(container, "interface", "ietf-interfaces")) {
+            auto name = yang::value(iface, "name", "ietf-interfaces");
+            if (!name) {
+                continue;
+            }
+            auto& addresses = result[*name];
+            const auto configured = interfaceAddresses(iface);
+            addresses.insert(addresses.end(), configured.begin(), configured.end());
+        }
+    };
+    collect(*interfaces);
+
+    if (auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances")) {
+        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+            if (!vrf) {
+                continue;
+            }
+            if (auto mounted = yang::child(*vrf, "interfaces", "ietf-interfaces")) {
+                collect(*mounted);
+            }
         }
     }
     return result;
@@ -133,21 +151,16 @@ std::vector<std::string> InterfacesPlugin::roots() const
 Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running)
 {
-    auto interfaces = yang::subtree(candidate, "/ietf-interfaces:interfaces");
-    if (!interfaces) {
-        return {};
-    }
-
     const auto fibs = networkInstanceFibs(candidate);
     const auto previousAddresses = configuredAddresses(running);
 
-    for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+    auto configure = [&](const libyang::DataNode& iface, std::optional<int> forcedFib) -> Result<> {
         auto name = yang::value(iface, "name", "ietf-interfaces");
         if (!name) {
-            continue;
+            return {};
         }
         if (auto managed = yang::boolean(iface, "managed", "netrepo"); managed && !*managed) {
-            continue;
+            return {};
         }
 
         kernel::Interface handle(*name);
@@ -188,7 +201,12 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
                 return res;
             }
         }
-        if (auto networkInstance = yang::value(iface, "network-instance", "netrepo")) {
+
+        if (forcedFib) {
+            if (auto res = handle.setFib(static_cast<std::uint32_t>(*forcedFib)); !res) {
+                return res;
+            }
+        } else if (auto networkInstance = yang::value(iface, "network-instance", "netrepo")) {
             const auto it = fibs.find(*networkInstance);
             if (it == fibs.end()) {
                 return fail("interface " + *name + " references unknown network instance " + *networkInstance);
@@ -221,6 +239,44 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
         if (auto enabled = yang::boolean(iface, "enabled", "ietf-interfaces")) {
             if (auto res = handle.setEnabled(*enabled); !res) {
                 return res;
+            }
+        }
+        return {};
+    };
+
+    if (auto interfaces = yang::subtree(candidate, "/ietf-interfaces:interfaces")) {
+        for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+            auto res = configure(iface, std::nullopt);
+            if (!res) {
+                return res;
+            }
+        }
+    }
+
+    // Mounted interfaces below a network instance are bound to that
+    // instance's FIB.
+    if (auto instances = yang::subtree(candidate, "/ietf-network-instance:network-instances")) {
+        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+            if (!vrf) {
+                continue;
+            }
+            auto mounted = yang::child(*vrf, "interfaces", "ietf-interfaces");
+            if (!mounted) {
+                continue;
+            }
+            int fib = 0;
+            if (auto name = yang::value(instance, "name", "ietf-network-instance")) {
+                const auto it = fibs.find(*name);
+                if (it != fibs.end()) {
+                    fib = static_cast<int>(it->second);
+                }
+            }
+            for (auto iface : yang::children(*mounted, "interface", "ietf-interfaces")) {
+                auto res = configure(iface, fib);
+                if (!res) {
+                    return res;
+                }
             }
         }
     }

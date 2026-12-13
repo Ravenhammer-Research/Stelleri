@@ -139,10 +139,13 @@ only if they were present in the previously committed configuration.
 </network-instances>
 ```
 
-`fib-root` is netrepo's own case of the mandatory `root-type` choice: it
-declares a FIB-backed instance without mounting a schema. `vrf-root` and the
-other mount-point cases are not implemented yet. Interface binding uses
-`netrepo:network-instance` under `ietf-interfaces:interface`.
+Both root styles work: `vrf-root`/`vsi-root`/`vv-root` mount the module set
+inline (schema mount), while `fib-root` is netrepo's own case that declares a
+FIB-backed instance without mounting anything. Mounted routing and interface
+data below `vrf-root` is applied to that instance's FIB; mounted ACLs are not
+applied yet because the ipfw set parameter is not available inside the mounted
+schema. Interface binding also works globally via `netrepo:network-instance`
+under `ietf-interfaces:interface`.
 
 Static routes live below `ietf-routing:routing/control-plane-protocols`.
 `netrepo:network-instance` on a control-plane protocol selects the FIB from

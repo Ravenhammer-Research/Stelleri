@@ -185,8 +185,12 @@ Result<> Interface::setDescription(std::string_view description)
     }
     ifreq ifr{};
     fillName(ifr, m_name);
-    ifr.ifr_buffer.buffer = const_cast<char*>(description.data());
-    ifr.ifr_buffer.length = description.size();
+    // The kernel expects the buffer length to include the trailing NUL.
+    const std::string text(description);
+    if (!text.empty()) {
+        ifr.ifr_buffer.buffer = const_cast<char*>(text.c_str());
+        ifr.ifr_buffer.length = text.size() + 1;
+    }
     if (::ioctl(fd.get(), SIOCSIFDESCR, &ifr) < 0) {
         return fail(errnoError("SIOCSIFDESCR " + m_name).message, errno);
     }
@@ -206,6 +210,20 @@ Result<> Interface::setFib(std::uint32_t fib)
         return fail(errnoError("SIOCSIFFIB " + m_name).message, errno);
     }
     return {};
+}
+
+Result<std::uint32_t> Interface::getFib() const
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return std::unexpected(errnoError("socket"));
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    if (::ioctl(fd.get(), SIOCGIFFIB, &ifr) < 0) {
+        return std::unexpected(errnoError("SIOCGIFFIB " + m_name));
+    }
+    return ifr.ifr_fib;
 }
 
 Result<> Interface::addAddress(const Address& address)
