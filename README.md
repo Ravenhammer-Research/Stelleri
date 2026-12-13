@@ -14,6 +14,7 @@ are not used).
 | Area | State |
 | --- | --- |
 | YANG datastore (running/candidate/startup, locks, edit-config, commit, discard, persistence) | working |
+| Operational datastore (NMDA edit-data/get-data, plugin state, yang-library) | working subset |
 | NETCONF over SSH (get, get-config, get-data, edit-config, edit-data, commit, discard, validate, lock/unlock, copy-config) | working subset |
 | Interfaces plugin (`ietf-interfaces`, `ietf-ip`) via ioctl | working |
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
@@ -75,14 +76,17 @@ As root (kernel configuration needs it):
 
 ```sh
 netrepod \
-  --startup /var/db/netrepo/startup.json \
+  --data-dir /var/lib/stelleri \
   --ssh-address 0.0.0.0 --ssh-port 830 \
   --ssh-hostkey /usr/local/etc/netrepo/ssh_host_rsa_key \
   --ssh-user admin \
   --ssh-authorized-keys '/home/%u/.ssh/authorized_keys'
 ```
 
-`--no-netconf` runs the datastore without a NETCONF listener. The SSH host key
+All persistent data lives under `--data-dir` (default `/var/lib/stelleri`):
+`startup.json` and `operational.json`. `--startup FILE` overrides just the
+startup datastore path. `--no-netconf` runs the datastore without a NETCONF
+listener. The SSH host key
 must be RSA or ECDSA (libssh limitation); Ed25519 host keys are rejected.
 
 For development on a non-root account, use a high port and a temporary

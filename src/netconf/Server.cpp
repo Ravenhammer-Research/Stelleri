@@ -45,6 +45,9 @@ std::optional<DatastoreType> datastoreFrom(const std::optional<libyang::DataNode
         if (name == "startup") {
             return DatastoreType::Startup;
         }
+        if (name == "operational") {
+            return DatastoreType::Operational;
+        }
     }
     return std::nullopt;
 }
@@ -554,8 +557,8 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
     auto* ctx = retrieveContext(m_schema.context());
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
 
-    // NMDA get-data names its datastore explicitly. Non-running datastores
-    // have no operational data.
+    // NMDA get-data names its datastore explicitly; <get> has no datastore
+    // and returns the merged view.
     if (auto datastore = yang::value(rpc, "datastore")) {
         auto name = *datastore;
         if (auto colon = name.rfind(':'); colon != std::string::npos) {
@@ -568,8 +571,20 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
             type = DatastoreType::Candidate;
         } else if (name == "startup") {
             type = DatastoreType::Startup;
+        } else if (name == "operational") {
+            type = DatastoreType::Operational;
         }
-        if (type && *type != DatastoreType::Running) {
+
+        if (type == DatastoreType::Operational) {
+            auto data = m_datastore.getOperational(filter.xpath);
+            if (!data) {
+                return errorReply(ctx, data.error().message);
+            }
+            return dataReply(ctx, rpcRaw,
+                filterRead(netconf::applySubtree(*data, filter, m_schema.context()), session),
+                withDefaults(rpc));
+        }
+        if (type) {
             return dataReply(ctx, rpcRaw,
                 filterRead(netconf::applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()), session),
                 withDefaults(rpc));
@@ -590,6 +605,11 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
     auto datastore = datastoreFrom(source);
     if (!datastore) {
         return errorReply(retrieveContext(m_schema.context()), "missing or unsupported source datastore");
+    }
+    if (*datastore == DatastoreType::Operational) {
+        return errorReply(retrieveContext(m_schema.context()),
+            "get-config cannot read the operational datastore; use get-data",
+            NC_ERR_OP_NOT_SUPPORTED);
     }
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
     auto data = m_datastore.getConfig(*datastore, filter.xpath);
@@ -653,20 +673,26 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
     auto* ctx = retrieveContext(m_schema.context());
     const auto sessionId = nc_session_get_id(session);
     auto datastore = yang::value(rpc, "datastore");
+    std::string datastoreName = "operational";
     if (datastore) {
-        auto name = *datastore;
-        if (auto colon = name.rfind(':'); colon != std::string::npos) {
-            name = name.substr(colon + 1);
+        datastoreName = *datastore;
+        if (auto colon = datastoreName.rfind(':'); colon != std::string::npos) {
+            datastoreName = datastoreName.substr(colon + 1);
         }
-        if (name != "candidate") {
-            return errorReply(ctx, "only the candidate datastore is supported for edit-data",
+        if (datastoreName != "candidate" && datastoreName != "operational") {
+            return errorReply(ctx, "edit-data supports the candidate and operational datastores",
                 NC_ERR_OP_NOT_SUPPORTED);
         }
     }
 
-    auto content = yang::child(rpc, "edit-content");
+    // ietf-netconf-nmda models the content as the "config" anydata of the
+    // edit-content choice.
+    auto content = yang::child(rpc, "config");
     if (!content) {
-        return errorReply(ctx, "edit-data is missing edit-content");
+        content = yang::child(rpc, "edit-content");
+    }
+    if (!content) {
+        return errorReply(ctx, "edit-data is missing its content");
     }
     char* value = nullptr;
     if (lyd_any_value_str(getRawNode(*content), LYD_XML, &value) != LY_SUCCESS || !value) {
@@ -680,7 +706,9 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
         return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
 
-    auto res = m_datastore.editConfig(sessionId, xml);
+    auto res = datastoreName == "operational"
+        ? m_datastore.editData(sessionId, xml)
+        : m_datastore.editConfig(sessionId, xml);
     if (!res) {
         return errorReply(ctx, res.error().message);
     }

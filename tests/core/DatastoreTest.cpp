@@ -73,23 +73,31 @@ class DatastoreTest : public ::testing::Test {
 protected:
     DatastoreTest()
         : schema(NETREPO_YANG_DIR)
-        , startupPath(std::filesystem::temp_directory_path() / ("netrepo-test-" + std::to_string(::getpid()) + ".json"))
         , pluginList{&plugin}
-        , datastore(schema, pluginList, startupPath, false)
+        , startupPath(std::filesystem::temp_directory_path() / ("netrepo-test-" + std::to_string(::getpid()) + ".json"))
+        , operationalPath(std::filesystem::temp_directory_path()
+              / ("netrepo-test-" + std::to_string(::getpid()) + "-operational.json"))
+        , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
         std::filesystem::remove(startupPath);
+        std::filesystem::remove(operationalPath);
         auto res = datastore.loadStartup();
         if (!res) {
             throw std::runtime_error(res.error().message);
         }
     }
 
-    ~DatastoreTest() override { std::filesystem::remove(startupPath); }
+    ~DatastoreTest() override
+    {
+        std::filesystem::remove(startupPath);
+        std::filesystem::remove(operationalPath);
+    }
 
     SchemaContext schema;
     RecordingPlugin plugin;
     std::array<Plugin*, 1> pluginList;
     std::filesystem::path startupPath;
+    std::filesystem::path operationalPath;
     Datastore datastore;
 };
 
@@ -253,6 +261,46 @@ TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
     ASSERT_TRUE(datastore.sessionClosed(1).has_value());
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, OperationalDataRoundTrip)
+{
+    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>7</denied-operations></nacm>)";
+    ASSERT_TRUE(datastore.editData(1, xml).has_value());
+
+    auto operational = datastore.getOperational("/ietf-netconf-acm:nacm/denied-operations");
+    ASSERT_TRUE(operational.has_value()) << operational.error().message;
+    ASSERT_TRUE(operational->has_value());
+    auto operationalLeaf = (*operational)->findPath("ietf-netconf-acm:denied-operations");
+    ASSERT_TRUE(operationalLeaf.has_value());
+    EXPECT_EQ(operationalLeaf->asTerm().valueStr(), "7");
+
+    // The legacy <get> view merges operational data.
+    auto merged = datastore.getData("/ietf-netconf-acm:nacm/denied-operations");
+    ASSERT_TRUE(merged.has_value()) << merged.error().message;
+    ASSERT_TRUE(merged->has_value());
+    auto mergedLeaf = (*merged)->findPath("ietf-netconf-acm:denied-operations");
+    ASSERT_TRUE(mergedLeaf.has_value());
+    EXPECT_EQ(mergedLeaf->asTerm().valueStr(), "7");
+
+    // ... but it is not configuration.
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm/denied-operations").has_value());
+}
+
+TEST_F(DatastoreTest, OperationalDataPersists)
+{
+    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>9</denied-operations></nacm>)";
+    ASSERT_TRUE(datastore.editData(1, xml).has_value());
+    ASSERT_TRUE(std::filesystem::exists(operationalPath));
+
+    Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
+    ASSERT_TRUE(reloaded.loadOperational().has_value());
+    auto operational = reloaded.getOperational("/ietf-netconf-acm:nacm/denied-operations");
+    ASSERT_TRUE(operational.has_value()) << operational.error().message;
+    ASSERT_TRUE(operational->has_value());
+    auto leaf = (*operational)->findPath("ietf-netconf-acm:denied-operations");
+    ASSERT_TRUE(leaf.has_value());
+    EXPECT_EQ(leaf->asTerm().valueStr(), "9");
 }
 
 TEST_F(DatastoreTest, LocksAreExclusive)

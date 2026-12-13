@@ -25,6 +25,7 @@ enum class DatastoreType {
     Running = 0,
     Candidate = 1,
     Startup = 2,
+    Operational = 3,
 };
 
 const char* toString(DatastoreType type);
@@ -44,7 +45,8 @@ public:
     Datastore(SchemaContext& schema,
         std::span<Plugin*> plugins,
         std::filesystem::path startupPath,
-        bool persistOnCommit = true);
+        bool persistOnCommit = true,
+        std::filesystem::path operationalPath = {});
 
     Datastore(const Datastore&) = delete;
     Datastore& operator=(const Datastore&) = delete;
@@ -58,6 +60,12 @@ public:
     /// Persist the startup datastore to disk.
     Result<> saveStartup();
 
+    /// Load the operational datastore from disk (if present).
+    Result<> loadOperational();
+
+    /// Persist the operational datastore to disk.
+    Result<> saveOperational();
+
     Result<> lock(SessionId session, DatastoreType type);
     Result<> unlock(SessionId session, DatastoreType type);
     std::optional<SessionId> lockOwner(DatastoreType type) const;
@@ -66,8 +74,15 @@ public:
     /// path. Returns no value when the path matches nothing.
     std::optional<libyang::DataNode> getConfig(DatastoreType type, const std::string& xpath = "/") const;
 
-    /// Running configuration merged with operational data from the plugins.
+    /// Running configuration merged with operational data (legacy <get>).
     Result<std::optional<libyang::DataNode>> getData(const std::string& xpath = "/");
+
+    /// Operational datastore: stored operational data merged with state from
+    /// the plugins.
+    Result<std::optional<libyang::DataNode>> getOperational(const std::string& xpath = "/");
+
+    /// Apply an NMDA edit-data payload to the operational datastore.
+    Result<> editData(SessionId session, const std::string& xml);
 
     std::string printConfig(DatastoreType type, libyang::DataFormat format) const;
 
@@ -119,21 +134,27 @@ private:
         const std::optional<libyang::DataNode>& previous);
     Result<> rollbackPendingLocked();
     Result<> persistRunningLocked();
-    Result<> applyEditForest(const std::string& xml);
+    Result<> applyEditForest(const std::string& xml,
+        std::optional<libyang::DataNode>& target,
+        bool validate,
+        bool configOnly);
     Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
+    Result<> writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
     std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
     bool changed(const std::string& xpath) const;
 
     SchemaContext& m_schema;
     std::vector<Plugin*> m_plugins;
     std::filesystem::path m_startupPath;
+    std::filesystem::path m_operationalPath;
     bool m_persistOnCommit;
 
     mutable std::mutex m_mutex;
     std::optional<libyang::DataNode> m_running;
     std::optional<libyang::DataNode> m_candidate;
     std::optional<libyang::DataNode> m_startup;
-    std::array<std::optional<SessionId>, 3> m_locks;
+    std::optional<libyang::DataNode> m_operational;
+    std::array<std::optional<SessionId>, 4> m_locks;
     std::optional<PendingCommit> m_pendingCommit;
 
     friend class DatastoreTestPeer;

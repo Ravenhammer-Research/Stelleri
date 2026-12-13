@@ -13,7 +13,7 @@ load_rc_config "${name}"
 
 : ${netrepod_enable:="NO"}
 : ${netrepod_flags:=""}
-: ${netrepod_startup:="/var/db/netrepo/startup.json"}
+: ${netrepod_data_dir:="/var/lib/stelleri"}
 : ${netrepod_ssh_hostkey:="/usr/local/etc/netrepo/ssh_host_rsa_key"}
 : ${netrepod_ssh_user:="admin"}
 : ${netrepod_ssh_port:="830"}
@@ -25,7 +25,7 @@ command="/usr/sbin/daemon"
 procname="/usr/local/sbin/netrepod"
 
 command_args="-f -p ${pidfile} -o /var/log/${name}.log ${procname} \
-    --startup ${netrepod_startup} \
+    --data-dir ${netrepod_data_dir} \
     --ssh-address ${netrepod_ssh_address} \
     --ssh-port ${netrepod_ssh_port} \
     --ssh-hostkey ${netrepod_ssh_hostkey} \

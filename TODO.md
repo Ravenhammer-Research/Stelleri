@@ -12,6 +12,9 @@
 - [x] validate RPC
 - [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)
+- [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
+- [ ] Per-module operational data ownership and modinfo consolidation (sysrepo-style)
+- [ ] Schema mount fed from the operational datastore (shared-schema)
 
 ## NETCONF
 - [x] Server on libnetconf2 over SSH

@@ -81,11 +81,14 @@ protected:
               / ("netrepo-e2e-" + std::to_string(::getpid()) + ".sock"))
         , startupPath(std::filesystem::temp_directory_path()
               / ("netrepo-e2e-" + std::to_string(::getpid()) + ".json"))
+        , operationalPath(std::filesystem::temp_directory_path()
+              / ("netrepo-e2e-" + std::to_string(::getpid()) + "-operational.json"))
         , pluginList{&plugin}
-        , datastore(schema, pluginList, startupPath, false)
+        , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
         std::filesystem::remove(socketPath);
         std::filesystem::remove(startupPath);
+        std::filesystem::remove(operationalPath);
 
         // Start the server before loading data: it implements extra YANG
         // modules, and context changes invalidate existing data trees.
@@ -117,6 +120,7 @@ protected:
         server->stop();
         std::filesystem::remove(socketPath);
         std::filesystem::remove(startupPath);
+        std::filesystem::remove(operationalPath);
     }
 
     std::unique_ptr<libnetconf::client::Session> connect()
@@ -143,6 +147,7 @@ protected:
     CountingPlugin plugin;
     std::filesystem::path socketPath;
     std::filesystem::path startupPath;
+    std::filesystem::path operationalPath;
     std::array<Plugin*, 1> pluginList;
     Datastore datastore;
     std::unique_ptr<NetconfServer> server;
@@ -272,6 +277,23 @@ TEST_F(NetconfE2ETest, KillSession)
     }
     EXPECT_EQ(server->sessionCount(), 1u);
     nc_session_free(victim, nullptr);
+}
+
+TEST_F(NetconfE2ETest, EditDataOperational)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>9</denied-operations></nacm>)";
+    session->editData(libnetconf::NmdaDatastore::Operational, xml);
+
+    auto operational = session->getData(libnetconf::NmdaDatastore::Operational);
+    ASSERT_TRUE(operational.has_value());
+    EXPECT_NE(print(operational).find("denied-operations"), std::string::npos);
+
+    // Operational-only data is not part of the running configuration.
+    auto running = session->getData(libnetconf::NmdaDatastore::Running);
+    EXPECT_EQ(print(running).find("denied-operations"), std::string::npos);
 }
 
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)

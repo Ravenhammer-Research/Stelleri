@@ -11,6 +11,7 @@ add_executable(netrepo-tests
     core/ExamplesTest.cpp
     core/NacmTest.cpp
     core/SchemaMountTest.cpp
+    core/YangLibraryTest.cpp
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
     kernel/RouteTest.cpp

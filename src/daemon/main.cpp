@@ -31,7 +31,10 @@ void handleSignal(int)
 
 struct Options {
     std::filesystem::path yangDir;
-    std::filesystem::path startupPath = "/var/db/netrepo/startup.json";
+    std::filesystem::path dataDir = "/var/lib/stelleri";
+    std::optional<std::filesystem::path> startupOverride;
+    std::filesystem::path startupPath;
+    std::filesystem::path operationalPath;
     bool netconf = true;
     netrepo::NetconfOptions netconfOptions;
 };
@@ -41,7 +44,8 @@ void usage(const char* program)
     std::fprintf(stderr,
         "usage: %s [options]\n"
         "  --yang-dir DIR             YANG module directory\n"
-        "  --startup FILE             startup datastore (default /var/db/netrepo/startup.json)\n"
+        "  --data-dir DIR             directory for startup/operational data (default /var/lib/stelleri)\n"
+        "  --startup FILE             override the startup datastore path\n"
         "  --no-netconf               do not start the NETCONF server\n"
         "  --ssh-address ADDR         NETCONF SSH listen address (default 0.0.0.0)\n"
         "  --ssh-port PORT            NETCONF SSH port (default 830)\n"
@@ -79,12 +83,18 @@ std::optional<Options> parseOptions(int argc, char** argv)
                 return std::nullopt;
             }
             options.yangDir = *value;
+        } else if (arg == "--data-dir") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.dataDir = *value;
         } else if (arg == "--startup") {
             auto value = next();
             if (!value) {
                 return std::nullopt;
             }
-            options.startupPath = *value;
+            options.startupOverride = *value;
         } else if (arg == "--no-netconf") {
             options.netconf = false;
         } else if (arg == "--ssh-address") {
@@ -123,6 +133,9 @@ std::optional<Options> parseOptions(int argc, char** argv)
             return std::nullopt;
         }
     }
+
+    options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
+    options.operationalPath = options.dataDir / "operational.json";
     return options;
 }
 
@@ -155,7 +168,7 @@ int main(int argc, char** argv)
         netrepo::FirewallPlugin firewall;
         std::array<netrepo::Plugin*, 3> plugins{&interfaces, &routing, &firewall};
 
-        netrepo::Datastore datastore(schema, plugins, options.startupPath, true);
+        netrepo::Datastore datastore(schema, plugins, options.startupPath, true, options.operationalPath);
 
         // Start the NETCONF server before loading startup data: it implements
         // additional YANG modules in the shared context, and changing a
@@ -173,6 +186,9 @@ int main(int argc, char** argv)
         }
 
         if (auto res = datastore.loadStartup(); !res) {
+            return report(res.error());
+        }
+        if (auto res = datastore.loadOperational(); !res) {
             return report(res.error());
         }
 

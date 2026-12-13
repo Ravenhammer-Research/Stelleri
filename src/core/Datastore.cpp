@@ -1,5 +1,7 @@
 #include "core/Datastore.hpp"
 
+#include "core/YangLibrary.hpp"
+
 #include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/Module.hpp>
 #include <libyang-cpp/Utils.hpp>
@@ -51,6 +53,22 @@ std::optional<libyang::DataNode> selectWithAncestors(libyang::Context& ctx, cons
     }
 }
 
+void ensureYangLibrary(std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+{
+    if (root && root->findPath("/ietf-yang-library:yang-library")) {
+        return;
+    }
+    auto yangLibrary = generateYangLibrary(ctx);
+    if (!yangLibrary) {
+        return;
+    }
+    if (!root) {
+        root = std::move(yangLibrary);
+    } else {
+        root->mergeWithSiblings(std::move(*yangLibrary));
+    }
+}
+
 std::string printTree(const std::optional<libyang::DataNode>& tree)
 {
     if (!tree) {
@@ -94,6 +112,8 @@ const char* toString(DatastoreType type)
         return "candidate";
     case DatastoreType::Startup:
         return "startup";
+    case DatastoreType::Operational:
+        return "operational";
     }
     return "unknown";
 }
@@ -101,10 +121,14 @@ const char* toString(DatastoreType type)
 Datastore::Datastore(SchemaContext& schema,
     std::span<Plugin*> plugins,
     std::filesystem::path startupPath,
-    bool persistOnCommit)
+    bool persistOnCommit,
+    std::filesystem::path operationalPath)
     : m_schema(schema)
     , m_plugins(plugins.begin(), plugins.end())
     , m_startupPath(std::move(startupPath))
+    , m_operationalPath(operationalPath.empty()
+              ? m_startupPath.parent_path() / "operational.json"
+              : std::move(operationalPath))
     , m_persistOnCommit(persistOnCommit)
 {
 }
@@ -123,6 +147,8 @@ std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type)
         return m_candidate;
     case DatastoreType::Startup:
         return m_startup;
+    case DatastoreType::Operational:
+        return m_operational;
     }
     return m_running;
 }
@@ -136,6 +162,8 @@ const std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type) cons
         return m_candidate;
     case DatastoreType::Startup:
         return m_startup;
+    case DatastoreType::Operational:
+        return m_operational;
     }
     return m_running;
 }
@@ -170,28 +198,39 @@ Result<> Datastore::loadStartup()
 Result<> Datastore::saveStartup()
 {
     std::lock_guard lock(m_mutex);
+    return writeTree(m_startup, m_startupPath);
+}
+
+Result<> Datastore::loadOperational()
+{
+    std::lock_guard lock(m_mutex);
     try {
-        std::filesystem::create_directories(m_startupPath.parent_path());
-        auto json = printTree(m_startup);
-        if (json.empty()) {
-            json = "{}\n";
+        if (!std::filesystem::exists(m_operationalPath)) {
+            return {};
         }
-        const auto tmp = m_startupPath.string() + ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::trunc);
-            if (!out) {
-                return fail("cannot open " + tmp + " for writing");
-            }
-            out << json;
-            if (!out) {
-                return fail("cannot write " + tmp);
-            }
+        std::ifstream in(m_operationalPath);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (data.empty() || data.find_first_not_of(" \t\r\n") == std::string::npos) {
+            return {};
         }
-        std::filesystem::rename(tmp, m_startupPath);
+        // Operational data contains state nodes, so validation is skipped.
+        auto parsed = m_schema.context().parseData(data,
+            libyang::DataFormat::JSON,
+            libyang::ParseOptions::ParseOnly,
+            libyang::ValidationOptions::NoState);
+        if (parsed) {
+            m_operational = std::move(parsed);
+        }
         return {};
     } catch (const std::exception& e) {
-        return fail(std::string("cannot save startup datastore: ") + e.what());
+        return fail(std::string("cannot load operational datastore: ") + e.what());
     }
+}
+
+Result<> Datastore::saveOperational()
+{
+    std::lock_guard lock(m_mutex);
+    return writeTree(m_operational, m_operationalPath);
 }
 
 Result<> Datastore::lock(SessionId session, DatastoreType type)
@@ -270,6 +309,16 @@ Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& x
             ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
             : std::nullopt;
 
+        if (m_operational) {
+            auto operational = m_operational->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+            if (!root) {
+                root = std::move(operational);
+            } else {
+                root->mergeWithSiblings(std::move(operational));
+            }
+        }
+        ensureYangLibrary(root, m_schema.context());
+
         for (auto* plugin : m_plugins) {
             auto res = plugin->provideOperational(root, m_schema.context());
             if (!res) {
@@ -290,25 +339,61 @@ Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& x
     }
 }
 
-Result<> Datastore::applyEditForest(const std::string& xml)
+Result<std::optional<libyang::DataNode>> Datastore::getOperational(const std::string& xpath)
 {
+    std::lock_guard lock(m_mutex);
+    try {
+        std::optional<libyang::DataNode> root = m_operational
+            ? std::optional(m_operational->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+        ensureYangLibrary(root, m_schema.context());
+
+        for (auto* plugin : m_plugins) {
+            auto res = plugin->provideOperational(root, m_schema.context());
+            if (!res) {
+                return fail("operational data from " + plugin->name() + ": " + res.error().message);
+            }
+        }
+
+        if (xpath.empty() || xpath == "/") {
+            return root;
+        }
+        auto selected = findSubtree(root, xpath);
+        if (!selected) {
+            return std::nullopt;
+        }
+        return selectWithAncestors(m_schema.context(), *selected);
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot collect operational data: ") + e.what());
+    }
+}
+
+Result<> Datastore::applyEditForest(const std::string& xml,
+    std::optional<libyang::DataNode>& target,
+    bool validate,
+    bool configOnly)
+{
+    auto parseOptions = libyang::ParseOptions::Opaque | libyang::ParseOptions::ParseOnly;
+    if (configOnly) {
+        parseOptions = parseOptions | libyang::ParseOptions::NoState;
+    }
     auto edit = m_schema.context().parseData(xml,
         libyang::DataFormat::XML,
-        libyang::ParseOptions::Opaque | libyang::ParseOptions::NoState | libyang::ParseOptions::ParseOnly,
+        parseOptions,
         libyang::ValidationOptions::NoState);
     if (!edit) {
         return fail("edit-config payload is empty");
     }
 
     for (auto node : edit->siblings()) {
-        auto res = applyEditNode(node, m_candidate);
+        auto res = applyEditNode(node, target);
         if (!res) {
             return res;
         }
     }
 
-    if (m_candidate) {
-        libyang::validateAll(m_candidate, libyang::ValidationOptions::NoState);
+    if (validate && target) {
+        libyang::validateAll(target, libyang::ValidationOptions::NoState);
     }
     return {};
 }
@@ -383,9 +468,27 @@ Result<> Datastore::editConfig(SessionId session, const std::string& xml)
         return locked;
     }
     try {
-        return applyEditForest(xml);
+        return applyEditForest(xml, m_candidate, true, true);
     } catch (const std::exception& e) {
         return fail(std::string("edit-config failed: ") + e.what());
+    }
+}
+
+Result<> Datastore::editData(SessionId session, const std::string& xml)
+{
+    std::lock_guard lock(m_mutex);
+    auto locked = checkLockedBy(session, DatastoreType::Operational);
+    if (!locked) {
+        return locked;
+    }
+    try {
+        auto res = applyEditForest(xml, m_operational, false, false);
+        if (!res) {
+            return res;
+        }
+        return writeTree(m_operational, m_operationalPath);
+    } catch (const std::exception& e) {
+        return fail(std::string("edit-data failed: ") + e.what());
     }
 }
 
@@ -394,20 +497,32 @@ Result<> Datastore::persistRunningLocked()
     m_startup = m_running
         ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
         : std::nullopt;
-    std::filesystem::create_directories(m_startupPath.parent_path());
-    auto json = printTree(m_startup);
-    if (json.empty()) {
-        json = "{}\n";
+    return writeTree(m_startup, m_startupPath);
+}
+
+Result<> Datastore::writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path)
+{
+    try {
+        std::filesystem::create_directories(path.parent_path());
+        auto json = printTree(tree);
+        if (json.empty()) {
+            json = "{}\n";
+        }
+        const auto tmp = path.string() + ".tmp";
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) {
+            return fail("cannot open " + tmp + " for writing");
+        }
+        out << json;
+        if (!out) {
+            return fail("cannot write " + tmp);
+        }
+        out.close();
+        std::filesystem::rename(tmp, path);
+        return {};
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot write ") + path.string() + ": " + e.what());
     }
-    const auto tmp = m_startupPath.string() + ".tmp";
-    std::ofstream out(tmp, std::ios::trunc);
-    if (!out) {
-        return fail("cannot open " + tmp + " for writing");
-    }
-    out << json;
-    out.close();
-    std::filesystem::rename(tmp, m_startupPath);
-    return {};
 }
 
 Result<> Datastore::reconcileLocked(const std::optional<libyang::DataNode>& desired,
