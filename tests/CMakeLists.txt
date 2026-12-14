@@ -18,6 +18,7 @@ add_executable(netrepo-tests
     kernel/RouteTest.cpp
     netconf/FilterTest.cpp
     netconf/NetconfE2ETest.cpp
+    netconf/NetconfMountE2ETest.cpp
     netconf/NotificationLogTest.cpp
     netconf/NotificationsTest.cpp
     plugins/InterfacesPluginTest.cpp

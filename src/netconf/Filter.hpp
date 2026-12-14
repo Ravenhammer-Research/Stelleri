@@ -22,11 +22,16 @@ struct FilterSpec {
 /// create-subscription). The returned subtree node is owned by the RPC tree.
 FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc);
 
-/// Apply a FilterSpec to a data tree. The XPath part is expected to have been
-/// applied by the datastore query already; only the subtree part is applied.
-std::optional<libyang::DataNode> applySubtree(
+/// Apply a FilterSpec (XPath or subtree) to a data tree.
+std::optional<libyang::DataNode> applyFilter(
     const std::optional<libyang::DataNode>& data,
     const FilterSpec& filter,
+    libyang::Context& ctx);
+
+/// Select nodes with an XPath expression, keeping their ancestors and keys.
+std::optional<libyang::DataNode> applyXPathFilter(
+    const std::optional<libyang::DataNode>& data,
+    const std::string& xpath,
     libyang::Context& ctx);
 
 /// True when a notification matches the filter. An empty filter matches all.

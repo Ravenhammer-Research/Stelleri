@@ -6,6 +6,7 @@
 #include <libyang/libyang.h>
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
+#include <libyang-cpp/Set.hpp>
 
 #include <string>
 #include <vector>
@@ -167,15 +168,54 @@ FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
     return {"", *filter};
 }
 
-std::optional<libyang::DataNode> applySubtree(
+std::optional<libyang::DataNode> applyXPathFilter(
+    const std::optional<libyang::DataNode>& data,
+    const std::string& xpath,
+    libyang::Context& ctx)
+{
+    if (!data || xpath.empty()) {
+        return data;
+    }
+
+    try {
+        std::optional<libyang::DataNode> result;
+        for (auto node : data->findXPath(xpath)) {
+            auto chain = node.isTerm()
+                ? ctx.newPath(node.path(), node.asTerm().valueStr())
+                : ctx.newPath(node.path());
+            if (!node.isTerm()) {
+                auto target = chain.findPath(node.path());
+                if (target) {
+                    for (auto child : node.immediateChildren()) {
+                        target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+                    }
+                }
+            }
+            auto root = chain.firstSibling();
+            if (!result) {
+                result = root;
+            } else {
+                result->mergeWithSiblings(root);
+            }
+        }
+        return result;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<libyang::DataNode> applyFilter(
     const std::optional<libyang::DataNode>& data,
     const FilterSpec& filter,
     libyang::Context& ctx)
 {
-    if (!filter.subtree) {
-        return data;
+    if (filter.subtree) {
+        return applySubtreeFilter(data, *filter.subtree, ctx);
     }
-    return applySubtreeFilter(data, *filter.subtree, ctx);
+    if (!filter.xpath.empty()) {
+        return applyXPathFilter(data, filter.xpath, ctx);
+    }
+    return data;
 }
 
 bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)

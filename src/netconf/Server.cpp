@@ -581,21 +581,21 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
                 return errorReply(ctx, data.error().message);
             }
             return dataReply(ctx, rpcRaw,
-                filterRead(netconf::applySubtree(*data, filter, m_schema.context()), session),
+                filterRead(netconf::applyFilter(*data, filter, m_schema.context()), session),
                 withDefaults(rpc));
         }
         if (type) {
             return dataReply(ctx, rpcRaw,
-                filterRead(netconf::applySubtree(m_datastore.getConfig(*type, filter.xpath), filter, m_schema.context()), session),
+                filterRead(netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context()), session),
                 withDefaults(rpc));
         }
     }
 
-    auto data = m_datastore.getData(filter.xpath);
+    auto data = m_datastore.getData();
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    return dataReply(ctx, rpcRaw, filterRead(netconf::applySubtree(*data, filter, m_schema.context()), session),
+    return dataReply(ctx, rpcRaw, filterRead(netconf::applyFilter(*data, filter, m_schema.context()), session),
         withDefaults(rpc));
 }
 
@@ -612,9 +612,9 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
             NC_ERR_OP_NOT_SUPPORTED);
     }
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
-    auto data = m_datastore.getConfig(*datastore, filter.xpath);
+    auto data = m_datastore.getConfig(*datastore);
     return dataReply(retrieveContext(m_schema.context()), rpcRaw,
-        filterRead(netconf::applySubtree(data, filter, m_schema.context()), session),
+        filterRead(netconf::applyFilter(data, filter, m_schema.context()), session),
         withDefaults(rpc));
 }
 

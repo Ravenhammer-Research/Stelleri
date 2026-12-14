@@ -212,6 +212,17 @@ TEST_F(FilterTest, NotificationXPathFilter)
     EXPECT_FALSE(netconf::matchesFilter(*notification, other, schema.context()));
 }
 
+TEST_F(FilterTest, XPathWildcardSelectsChildren)
+{
+    ASSERT_TRUE(data.has_value());
+    auto result = netconf::applyXPathFilter(data, "/ietf-interfaces:*", schema.context());
+    ASSERT_TRUE(result.has_value());
+    const auto json = print(result);
+    EXPECT_NE(json.find("em0"), std::string::npos);
+    EXPECT_NE(json.find("em1"), std::string::npos);
+    EXPECT_EQ(json.find("nacm"), std::string::npos);
+}
+
 TEST_F(FilterTest, NoMatchingContentReturnsNothing)
 {
     ASSERT_TRUE(data.has_value());
