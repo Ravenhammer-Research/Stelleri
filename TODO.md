@@ -57,10 +57,6 @@
 - [x] netrepod, CLI flags and graceful shutdown
 - [x] rc.d script
 - [x] README, TODO, AGENTS.md
-- [ ] Config file (currently flags only)
-- [ ] Privilege separation (NETCONF as unprivileged user, kernel worker as root)
-- [ ] Logging to syslog with levels
-- [ ] Packaging files for FreeBSD ports
 - [x] Example YANG payloads under examples/
 - [ ] Example NETCONF session transcripts
 
@@ -71,4 +67,3 @@
 - [x] Network-instance FIB mapping test
 - [x] Opt-in privileged kernel tests
 - [x] NETCONF end-to-end test harness (in-process, UNIX socket)
-- [ ] Fuzzing of YANG/NETCONF input
