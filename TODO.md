@@ -15,7 +15,6 @@
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
 - [x] Per-module operational data ownership and per-module persistence
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
-- [x] Rebuild shared mount contexts when schema-mount operational data changes (refused while mounted data exists)
 - [x] Full context upgrade with data migration (deferred to between RPCs)
 - [x] Auto-provision yang-library for new mount instances once a shared context exists
 - [x] Dependency-ordered operational consolidation and loading
@@ -40,7 +39,7 @@
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
 - [x] Operational data: ipfw counters mapped to ACL statistics
-- [ ] Operational data: kernel routes
+- [x] Operational data: kernel routes (netrepo:kernel-routes)
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
@@ -62,7 +61,8 @@
 - [ ] Privilege separation (NETCONF as unprivileged user, kernel worker as root)
 - [ ] Logging to syslog with levels
 - [ ] Packaging files for FreeBSD ports
-- [ ] Example NETCONF sessions and YANG payloads under examples/
+- [x] Example YANG payloads under examples/
+- [ ] Example NETCONF session transcripts
 
 ## Testing
 - [x] Datastore unit tests
@@ -70,5 +70,5 @@
 - [x] Interface read-only tests
 - [x] Network-instance FIB mapping test
 - [x] Opt-in privileged kernel tests
-- [ ] NETCONF end-to-end test harness
+- [x] NETCONF end-to-end test harness (in-process, UNIX socket)
 - [ ] Fuzzing of YANG/NETCONF input
