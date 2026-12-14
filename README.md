@@ -14,7 +14,7 @@ are not used).
 | Area | State |
 | --- | --- |
 | YANG datastore (running/candidate/startup, locks, edit-config, commit, discard, persistence) | working |
-| Operational datastore (NMDA edit-data/get-data, plugin state, yang-library) | working subset |
+| Operational datastore (per-module ownership, NMDA edit-data/get-data, plugin state, yang-library) | working |
 | NETCONF over SSH (get, get-config, get-data, edit-config, edit-data, commit, discard, validate, lock/unlock, copy-config) | working subset |
 | Interfaces plugin (`ietf-interfaces`, `ietf-ip`) via ioctl | working |
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
@@ -84,7 +84,7 @@ netrepod \
 ```
 
 All persistent data lives under `--data-dir` (default `/var/lib/stelleri`):
-`startup.json` and `operational.json`. `--startup FILE` overrides just the
+`startup.json` and an `operational/` directory with one JSON file per module. `--startup FILE` overrides just the
 startup datastore path. `--no-netconf` runs the datastore without a NETCONF
 listener. The SSH host key
 must be RSA or ECDSA (libssh limitation); Ed25519 host keys are rejected.
@@ -143,10 +143,13 @@ only if they were present in the previously committed configuration.
 </network-instances>
 ```
 
-Both root styles work: `vrf-root`/`vsi-root`/`vv-root` mount the module set
-inline (schema mount), while `fib-root` is netrepo's own case that declares a
-FIB-backed instance without mounting anything. Shared-schema mount points are
-not supported yet. Mounted routing and interface
+Both root styles work: `vrf-root`/`vsi-root`/`vv-root` use schema mount, while
+`fib-root` is netrepo's own case that declares a FIB-backed instance without
+mounting anything. Mount mode (inline or shared-schema) comes from
+`ietf-yang-schema-mount` operational data, exactly as in sysrepo; for shared
+mounts the operational data must also contain the `ietf-yang-library` subtree
+below the mount point. netrepo creates shared contexts from that data before
+parsing configuration. Mounted routing and interface
 data below `vrf-root` is applied to that instance's FIB; mounted ACLs use the
 `netrepo:firewall-set` of the network instance. Interface binding also works globally via `netrepo:network-instance`
 under `ietf-interfaces:interface`.

@@ -1,5 +1,7 @@
 #include "core/SchemaMount.hpp"
 
+#include "core/YangLibrary.hpp"
+
 #include <libyang/libyang.h>
 
 #include <cstring>
@@ -9,73 +11,23 @@ namespace netrepo {
 
 namespace {
 
+thread_local const std::optional<libyang::DataNode>* g_operational = nullptr;
+thread_local bool inCallback = false;
+
 // These are C API calls with no libyang-cpp equivalent: extension-data
 // callbacks, yang-library data generation and module-scoped validation.
 
-/// Remove a module from yang-library data so it is not mounted recursively.
-void pruneModule(lyd_node* yangLibrary, const char* moduleName)
+/// Fallback used when no operational data is available: mount an inline
+/// schema built from the current context.
+LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
 {
-    ly_set* set = nullptr;
-    if (lyd_find_xpath(yangLibrary,
-            (std::string("/ietf-yang-library:yang-library/module-set/module[name='") + moduleName + "']").c_str(),
-            &set)
-        != LY_SUCCESS) {
-        return;
-    }
-    for (uint32_t i = 0; i < set->count; ++i) {
-        lyd_unlink_tree(set->dnodes[i]);
-        lyd_free_all(set->dnodes[i]);
-    }
-    ly_set_free(set, nullptr);
-
-    set = nullptr;
-    if (lyd_find_xpath(yangLibrary,
-            (std::string("/ietf-yang-library:yang-library/module-set/import-only-module[name='") + moduleName + "']")
-                .c_str(),
-            &set)
-        != LY_SUCCESS) {
-        return;
-    }
-    for (uint32_t i = 0; i < set->count; ++i) {
-        lyd_unlink_tree(set->dnodes[i]);
-        lyd_free_all(set->dnodes[i]);
-    }
-    ly_set_free(set, nullptr);
-}
-
-LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
-    void** extData, ly_bool* extDataFree)
-{
-    static thread_local bool inCallback = false;
-
-    *extData = nullptr;
-    *extDataFree = 0;
-    if (inCallback) {
-        // Recursive call while building the mounted schema: no data.
-        return LY_SUCCESS;
-    }
-    if (std::strcmp(ext->def->module->name, "ietf-yang-schema-mount")
-        || std::strcmp(ext->def->name, "mount-point")) {
-        return LY_EINVAL;
-    }
-
-    inCallback = true;
     const ly_ctx* ctx = ext->module->ctx;
-
     lyd_node* yangLibrary = nullptr;
     LY_ERR rc = ly_ctx_get_yanglib_data(ctx, &yangLibrary, "%u", ly_ctx_get_change_count(ctx));
     if (rc != LY_SUCCESS) {
-        inCallback = false;
         return rc;
     }
-    pruneModule(yangLibrary, "ietf-network-instance");
-    // netrepo imports ietf-network-instance, so it cannot be mounted without it.
-    pruneModule(yangLibrary, "netrepo");
 
-    // Inline mount point for this extension label. The data is operational
-    // (config false), so it is validated with the schema-mount module only -
-    // validating the whole operational tree would demand every mandatory
-    // state node of every module.
     lyd_node* mountData = nullptr;
     rc = lyd_new_path(nullptr, ctx, "/ietf-yang-schema-mount:schema-mounts", nullptr, 0, &mountData);
     if (rc == LY_SUCCESS) {
@@ -95,8 +47,8 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
         }
     }
     if (rc == LY_SUCCESS) {
-        // Merge into the validated tree: merging the other way around would
-        // mark the schema-mounts subtree LYD_NEW again.
+        // Merge into the validated tree: the other direction would mark the
+        // schema-mounts subtree LYD_NEW again.
         rc = lyd_merge_siblings(&mountData, yangLibrary, LYD_MERGE_DESTRUCT);
         yangLibrary = nullptr;
     }
@@ -104,21 +56,118 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
 
     if (rc != LY_SUCCESS) {
         lyd_free_all(mountData);
-        inCallback = false;
         return rc;
     }
+    *out = mountData;
+    return LY_SUCCESS;
+}
 
-    *extData = mountData;
-    *extDataFree = 1;
+LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
+    void** extData, ly_bool* extDataFree)
+{
+    *extData = nullptr;
+    *extDataFree = 0;
+    if (inCallback) {
+        // Recursive call while building the mounted schema: no data.
+        return LY_SUCCESS;
+    }
+    if (std::strcmp(ext->def->module->name, "ietf-yang-schema-mount")
+        || std::strcmp(ext->def->name, "mount-point")) {
+        return LY_EINVAL;
+    }
+
+    inCallback = true;
+    LY_ERR rc = LY_SUCCESS;
+    lyd_node* result = nullptr;
+
+    if (g_operational && *g_operational) {
+        // Serve the consolidated operational datastore (sysrepo's
+        // sr_ly_ext_data_clb). The plugin may free the data, so hand it a copy.
+        rc = lyd_dup_siblings(getRawNode(**g_operational), nullptr, LYD_DUP_RECURSIVE, &result);
+        if (rc == LY_SUCCESS) {
+            const lys_module* schemaMount = ly_ctx_get_module_implemented(ext->module->ctx,
+                "ietf-yang-schema-mount");
+            if (!schemaMount) {
+                rc = LY_EINT;
+            } else {
+                // Validate only the schema-mount module: full operational
+                // validation would demand every mandatory state node.
+                rc = lyd_validate_module(&result, schemaMount, LYD_VALIDATE_OPERATIONAL, nullptr);
+            }
+        }
+    } else {
+        rc = buildInlineExtData(ext, &result);
+    }
+
     inCallback = false;
+    if (rc != LY_SUCCESS) {
+        lyd_free_all(result);
+        return rc;
+    }
+    *extData = result;
+    *extDataFree = 1;
     return LY_SUCCESS;
 }
 
 } // namespace
 
+OperationalScope::OperationalScope(const std::optional<libyang::DataNode>& data)
+    : m_previous(g_operational)
+{
+    g_operational = &data;
+}
+
+OperationalScope::~OperationalScope()
+{
+    g_operational = m_previous;
+}
+
 void installSchemaMountCallback(libyang::Context& context)
 {
     ly_ctx_set_ext_data_clb(retrieveContext(context), schemaMountExtData, nullptr);
+}
+
+Result<> createSharedMountContexts(libyang::Context& context,
+    const std::optional<libyang::DataNode>& operational)
+{
+    if (!operational) {
+        return {};
+    }
+
+    OperationalScope scope(operational);
+    ly_ctx* ctx = retrieveContext(context);
+    for (const char* mountPath : {
+             "/ietf-network-instance:network-instances/network-instance/vrf-root",
+             "/ietf-network-instance:network-instances/network-instance/vsi-root",
+             "/ietf-network-instance:network-instances/network-instance/vv-root",
+         }) {
+        const lysc_node* node = lys_find_path(ctx, nullptr, mountPath, 0);
+        if (!node) {
+            continue;
+        }
+        LYA_COUNT_T u;
+        LYA_FOR(node->exts, u)
+        {
+            auto* ext = &node->exts[u];
+            if (std::strcmp(ext->def->module->name, "ietf-yang-schema-mount")
+                || std::strcmp(ext->def->name, "mount-point")) {
+                continue;
+            }
+            void* extData = nullptr;
+            ly_bool extDataFree = 0;
+            if (schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree) != LY_SUCCESS) {
+                continue;
+            }
+            if (extData) {
+                (void)lyplg_ext_schema_mount_create_shared_context(ext,
+                    static_cast<lyd_node*>(extData));
+            }
+            if (extDataFree) {
+                lyd_free_all(static_cast<lyd_node*>(extData));
+            }
+        }
+    }
+    return {};
 }
 
 } // namespace netrepo

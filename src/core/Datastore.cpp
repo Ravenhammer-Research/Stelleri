@@ -1,5 +1,6 @@
 #include "core/Datastore.hpp"
 
+#include "core/SchemaMount.hpp"
 #include "core/YangLibrary.hpp"
 
 #include <libyang-cpp/Collection.hpp>
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <set>
 #include <iterator>
 #include <sstream>
 #include <utility>
@@ -176,6 +178,7 @@ Result<> Datastore::loadStartup()
             std::ifstream in(m_startupPath);
             std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             if (!data.empty() && data.find_first_not_of(" \t\r\n") != std::string::npos) {
+                OperationalScope scope(m_operational);
                 auto parsed = m_schema.context().parseData(data,
                     libyang::DataFormat::JSON,
                     libyang::ParseOptions::Strict,
@@ -201,6 +204,38 @@ Result<> Datastore::saveStartup()
     return writeTree(m_startup, m_startupPath);
 }
 
+void Datastore::splitOperationalModules()
+{
+    m_operationalModules.clear();
+    if (!m_operational) {
+        return;
+    }
+    for (auto sibling : m_operational->siblings()) {
+        const auto module = sibling.schema().module().name();
+        auto duplicate = sibling.duplicate(libyang::DuplicationOptions::Recursive);
+        if (auto it = m_operationalModules.find(module); it != m_operationalModules.end()) {
+            it->second.mergeWithSiblings(std::move(duplicate));
+        } else {
+            m_operationalModules.emplace(module, duplicate);
+        }
+    }
+}
+
+std::optional<libyang::DataNode> Datastore::consolidateOperational() const
+{
+    std::optional<libyang::DataNode> result;
+    for (const auto& [module, tree] : m_operationalModules) {
+        (void)module;
+        auto duplicate = tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+        if (!result) {
+            result = std::move(duplicate);
+        } else {
+            result->mergeWithSiblings(std::move(duplicate));
+        }
+    }
+    return result;
+}
+
 Result<> Datastore::loadOperational()
 {
     std::lock_guard lock(m_mutex);
@@ -208,29 +243,107 @@ Result<> Datastore::loadOperational()
         if (!std::filesystem::exists(m_operationalPath)) {
             return {};
         }
-        std::ifstream in(m_operationalPath);
-        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (data.empty() || data.find_first_not_of(" \t\r\n") == std::string::npos) {
-            return {};
+
+        m_operationalModules.clear();
+        if (std::filesystem::is_directory(m_operationalPath)) {
+            for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
+                if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+                    continue;
+                }
+                std::ifstream in(entry.path());
+                std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (data.empty() || data.find_first_not_of(" \t\r\n") == std::string::npos) {
+                    continue;
+                }
+                // Operational data contains state nodes, so validation is skipped.
+                auto parsed = m_schema.context().parseData(data,
+                    libyang::DataFormat::JSON,
+                    libyang::ParseOptions::ParseOnly,
+                    libyang::ValidationOptions::NoState);
+                if (parsed) {
+                    m_operationalModules.insert_or_assign(entry.path().stem().string(), *parsed);
+                }
+            }
+        } else {
+            // Legacy single-file operational datastore.
+            std::ifstream in(m_operationalPath);
+            std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (!data.empty() && data.find_first_not_of(" \t\r\n") != std::string::npos) {
+                auto parsed = m_schema.context().parseData(data,
+                    libyang::DataFormat::JSON,
+                    libyang::ParseOptions::ParseOnly,
+                    libyang::ValidationOptions::NoState);
+                if (parsed) {
+                    m_operational = std::move(parsed);
+                    splitOperationalModules();
+                }
+            }
         }
-        // Operational data contains state nodes, so validation is skipped.
-        auto parsed = m_schema.context().parseData(data,
-            libyang::DataFormat::JSON,
-            libyang::ParseOptions::ParseOnly,
-            libyang::ValidationOptions::NoState);
-        if (parsed) {
-            m_operational = std::move(parsed);
-        }
-        return {};
+        m_operational = consolidateOperational();
+        return createSharedMountContexts(m_schema.context(), m_operational);
     } catch (const std::exception& e) {
         return fail(std::string("cannot load operational datastore: ") + e.what());
     }
 }
 
+Result<> Datastore::saveOperationalLocked()
+{
+    std::filesystem::create_directories(m_operationalPath);
+    std::set<std::string> expected;
+    for (const auto& [module, tree] : m_operationalModules) {
+        const auto filename = module + ".json";
+        expected.insert(filename);
+        auto duplicate = tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+        if (auto res = writeTree(std::optional(std::move(duplicate)), m_operationalPath / filename); !res) {
+            return res;
+        }
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
+        if (entry.is_regular_file() && !expected.contains(entry.path().filename().string())) {
+            std::filesystem::remove(entry.path());
+        }
+    }
+    return {};
+}
+
 Result<> Datastore::saveOperational()
 {
     std::lock_guard lock(m_mutex);
-    return writeTree(m_operational, m_operationalPath);
+    return saveOperationalLocked();
+}
+
+std::optional<libyang::DataNode> Datastore::getModuleData(const std::string& module) const
+{
+    std::lock_guard lock(m_mutex);
+    const auto it = m_operationalModules.find(module);
+    if (it == m_operationalModules.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+Result<> Datastore::setModuleData(const std::string& module, const std::optional<libyang::DataNode>& data)
+{
+    std::lock_guard lock(m_mutex);
+    if (data) {
+        m_operationalModules.insert_or_assign(module, *data);
+    } else {
+        m_operationalModules.erase(module);
+    }
+    m_operational = consolidateOperational();
+    return saveOperationalLocked();
+}
+
+std::vector<std::string> Datastore::operationalModules() const
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<std::string> result;
+    result.reserve(m_operationalModules.size());
+    for (const auto& [module, tree] : m_operationalModules) {
+        (void)tree;
+        result.push_back(module);
+    }
+    return result;
 }
 
 Result<> Datastore::lock(SessionId session, DatastoreType type)
@@ -377,6 +490,7 @@ Result<> Datastore::applyEditForest(const std::string& xml,
     if (configOnly) {
         parseOptions = parseOptions | libyang::ParseOptions::NoState;
     }
+    OperationalScope scope(m_operational);
     auto edit = m_schema.context().parseData(xml,
         libyang::DataFormat::XML,
         parseOptions,
@@ -486,7 +600,8 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
         if (!res) {
             return res;
         }
-        return writeTree(m_operational, m_operationalPath);
+        splitOperationalModules();
+        return saveOperationalLocked();
     } catch (const std::exception& e) {
         return fail(std::string("edit-data failed: ") + e.what());
     }

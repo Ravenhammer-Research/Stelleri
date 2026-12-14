@@ -13,8 +13,10 @@
 - [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
-- [ ] Per-module operational data ownership and modinfo consolidation (sysrepo-style)
-- [ ] Schema mount fed from the operational datastore (shared-schema)
+- [x] Per-module operational data ownership and per-module persistence
+- [x] Schema mount fed from the operational datastore (inline and shared-schema)
+- [ ] Context upgrade when schema-mount operational data changes
+- [ ] Full modinfo consolidation with module dependency ordering
 
 ## NETCONF
 - [x] Server on libnetconf2 over SSH

@@ -88,7 +88,7 @@ protected:
     {
         std::filesystem::remove(socketPath);
         std::filesystem::remove(startupPath);
-        std::filesystem::remove(operationalPath);
+        std::filesystem::remove_all(operationalPath);
 
         // Start the server before loading data: it implements extra YANG
         // modules, and context changes invalidate existing data trees.
@@ -120,7 +120,7 @@ protected:
         server->stop();
         std::filesystem::remove(socketPath);
         std::filesystem::remove(startupPath);
-        std::filesystem::remove(operationalPath);
+        std::filesystem::remove_all(operationalPath);
     }
 
     std::unique_ptr<libnetconf::client::Session> connect()

@@ -80,7 +80,7 @@ protected:
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
         std::filesystem::remove(startupPath);
-        std::filesystem::remove(operationalPath);
+        std::filesystem::remove_all(operationalPath);
         auto res = datastore.loadStartup();
         if (!res) {
             throw std::runtime_error(res.error().message);
@@ -90,7 +90,7 @@ protected:
     ~DatastoreTest() override
     {
         std::filesystem::remove(startupPath);
-        std::filesystem::remove(operationalPath);
+        std::filesystem::remove_all(operationalPath);
     }
 
     SchemaContext schema;
@@ -169,12 +169,12 @@ TEST_F(DatastoreTest, OperationalDataIsMerged)
 
 TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
 {
-    Datastore persistent(schema, pluginList, startupPath, true);
+    Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
     ASSERT_TRUE(persistent.loadStartup().has_value());
     ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
     ASSERT_TRUE(persistent.commit(1).has_value());
 
-    Datastore reloaded(schema, pluginList, startupPath, false);
+    Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
     ASSERT_TRUE(reloaded.loadStartup().has_value());
     EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
 }

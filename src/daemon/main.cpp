@@ -135,7 +135,7 @@ std::optional<Options> parseOptions(int argc, char** argv)
     }
 
     options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
-    options.operationalPath = options.dataDir / "operational.json";
+    options.operationalPath = options.dataDir / "operational";
     return options;
 }
 
@@ -185,10 +185,12 @@ int main(int argc, char** argv)
             std::printf("netrepod: NETCONF disabled\n");
         }
 
-        if (auto res = datastore.loadStartup(); !res) {
+        // Operational data first: shared schema-mount contexts must exist
+        // before configuration below a mount point is parsed.
+        if (auto res = datastore.loadOperational(); !res) {
             return report(res.error());
         }
-        if (auto res = datastore.loadOperational(); !res) {
+        if (auto res = datastore.loadStartup(); !res) {
             return report(res.error());
         }
 

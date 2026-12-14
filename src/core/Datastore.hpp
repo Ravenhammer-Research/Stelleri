@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -60,11 +61,20 @@ public:
     /// Persist the startup datastore to disk.
     Result<> saveStartup();
 
-    /// Load the operational datastore from disk (if present).
+    /// Load the operational datastore from disk (if present). The operational
+    /// path is a directory with one JSON file per module.
     Result<> loadOperational();
 
     /// Persist the operational datastore to disk.
     Result<> saveOperational();
+
+    /// Operational data owned by one module.
+    std::optional<libyang::DataNode> getModuleData(const std::string& module) const;
+
+    /// Replace the operational data of one module.
+    Result<> setModuleData(const std::string& module, const std::optional<libyang::DataNode>& data);
+
+    std::vector<std::string> operationalModules() const;
 
     Result<> lock(SessionId session, DatastoreType type);
     Result<> unlock(SessionId session, DatastoreType type);
@@ -140,6 +150,9 @@ private:
         bool configOnly);
     Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
     Result<> writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
+    void splitOperationalModules();
+    std::optional<libyang::DataNode> consolidateOperational() const;
+    Result<> saveOperationalLocked();
     std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
     bool changed(const std::string& xpath) const;
 
@@ -154,6 +167,7 @@ private:
     std::optional<libyang::DataNode> m_candidate;
     std::optional<libyang::DataNode> m_startup;
     std::optional<libyang::DataNode> m_operational;
+    std::map<std::string, libyang::DataNode> m_operationalModules;
     std::array<std::optional<SessionId>, 4> m_locks;
     std::optional<PendingCommit> m_pendingCommit;
 
