@@ -42,7 +42,8 @@
 - [x] Operational data: kernel routes (netrepo:kernel-routes)
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
-- [ ] Interface media, capabilities and neighbor (ARP/NDP) configuration
+- [x] Neighbor (ARP/NDP) configuration via netlink
+- [ ] Interface media and capabilities configuration
 - [x] Notification subtree filters for subscriptions
 - [ ] XPath filters on create-subscription (blocked upstream: libnetconf2 drops the attributes; needs a libyang/libnetconf2 patch)
 - [x] Notification replay (startTime/stopTime over a bounded log)

@@ -4,6 +4,8 @@
 #include "kernel/Interface.hpp"
 #include "kernel/UniqueFd.hpp"
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -68,6 +70,7 @@ public:
     /// Dump one FIB through sysctl(NET_RT_DUMP). Needs no privileges.
     static Result<std::vector<RouteEntry>> list(int fib = 0);
 
+
 private:
     RouteSocket(UniqueFd fd, int fib)
         : m_fd(std::move(fd))
@@ -76,6 +79,7 @@ private:
     }
 
     Result<> send(int type, const Route& route);
+    Result<> exchange(const char* data, std::size_t size, int sequence);
 
     UniqueFd m_fd;
     int m_fib = 0;

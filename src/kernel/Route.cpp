@@ -138,6 +138,7 @@ struct ParsedMessage {
     int family = AF_UNSPEC;
     std::optional<Address> destination;
     std::optional<Address> gateway;
+    std::optional<std::array<std::uint8_t, 6>> linkAddress;
     std::string interface;
     std::uint8_t prefixLength = 0;
     bool haveMask = false;
@@ -186,9 +187,16 @@ ParsedMessage parseMessage(const rt_msghdr& header)
                 gateway.prefixLength = 128;
                 std::memcpy(gateway.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
                 parsed.gateway = gateway;
-            } else if (sa->sa_family == AF_LINK && parsed.interface.empty()) {
+            } else if (sa->sa_family == AF_LINK) {
                 const auto* sdl = reinterpret_cast<const sockaddr_dl*>(sa);
-                parsed.interface.assign(sdl->sdl_data, sdl->sdl_nlen);
+                if (parsed.interface.empty()) {
+                    parsed.interface.assign(sdl->sdl_data, sdl->sdl_nlen);
+                }
+                if (sdl->sdl_alen == 6) {
+                    std::array<std::uint8_t, 6> mac{};
+                    std::memcpy(mac.data(), LLADDR(sdl), mac.size());
+                    parsed.linkAddress = mac;
+                }
             }
         } else if (bit == RTA_NETMASK) {
             parsed.haveMask = true;
@@ -275,34 +283,39 @@ Result<> RouteSocket::send(int type, const Route& route)
         appendSockaddr(message, route.destination, true);
         message.finalize();
 
-        if (::write(m_fd.get(), message.data(), message.size()) < 0) {
-            return fail(std::string("route write: ") + std::strerror(errno), errno);
-        }
-
-        for (;;) {
-            std::array<char, 1024> reply{};
-            const auto len = ::read(m_fd.get(), reply.data(), reply.size());
-            if (len < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                return fail(std::string("route read: ") + std::strerror(errno), errno);
-            }
-            if (len < static_cast<ssize_t>(sizeof(rt_msghdr))) {
-                continue;
-            }
-            const auto* replyHeader = reinterpret_cast<const rt_msghdr*>(reply.data());
-            if (replyHeader->rtm_seq != m_seq) {
-                continue;
-            }
-            if (replyHeader->rtm_errno) {
-                return fail(std::string("route operation: ") + std::strerror(replyHeader->rtm_errno),
-                    replyHeader->rtm_errno);
-            }
-            return {};
-        }
+        return exchange(message.data(), message.size(), m_seq);
     } catch (const std::exception& e) {
         return fail(std::string("route message: ") + e.what());
+    }
+}
+
+Result<> RouteSocket::exchange(const char* data, std::size_t size, int sequence)
+{
+    if (::write(m_fd.get(), data, size) < 0) {
+        return fail(std::string("route write: ") + std::strerror(errno), errno);
+    }
+
+    for (;;) {
+        std::array<char, 1024> reply{};
+        const auto len = ::read(m_fd.get(), reply.data(), reply.size());
+        if (len < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return fail(std::string("route read: ") + std::strerror(errno), errno);
+        }
+        if (len < static_cast<ssize_t>(sizeof(rt_msghdr))) {
+            continue;
+        }
+        const auto* replyHeader = reinterpret_cast<const rt_msghdr*>(reply.data());
+        if (replyHeader->rtm_seq != sequence) {
+            continue;
+        }
+        if (replyHeader->rtm_errno) {
+            return fail(std::string("route operation: ") + std::strerror(replyHeader->rtm_errno),
+                replyHeader->rtm_errno);
+        }
+        return {};
     }
 }
 
@@ -351,6 +364,16 @@ Result<std::vector<RouteEntry>> RouteSocket::list(int fib)
         result.push_back(std::move(entry));
     }
     return result;
+}
+
+Result<> RouteSocket::add(const Route& route)
+{
+    return send(RTM_ADD, route);
+}
+
+Result<> RouteSocket::remove(const Route& route)
+{
+    return send(RTM_DELETE, route);
 }
 
 Result<RouteMonitor> RouteMonitor::open(int fib)
@@ -435,14 +458,5 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
     return events;
 }
 
-Result<> RouteSocket::add(const Route& route)
-{
-    return send(RTM_ADD, route);
-}
-
-Result<> RouteSocket::remove(const Route& route)
-{
-    return send(RTM_DELETE, route);
-}
 
 } // namespace netrepo::kernel

@@ -1,4 +1,5 @@
 #include "kernel/Interface.hpp"
+#include "kernel/Neighbor.hpp"
 #include "kernel/Ipfw.hpp"
 #include "kernel/Route.hpp"
 
@@ -8,6 +9,8 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/ip_fw.h>
+
+#include <array>
 #include <unistd.h>
 
 #include <sys/socket.h>
@@ -145,6 +148,83 @@ TEST(PrivilegedKernel, RouteMonitorOpens)
     ASSERT_TRUE(monitor.has_value()) << monitor.error().message;
     auto events = monitor->drain();
     EXPECT_TRUE(events.has_value()) << events.error().message;
+}
+
+TEST(PrivilegedKernel, NeighborRoundTrip)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+
+    std::string interface;
+    if (auto interfaces = Interface::list()) {
+        for (const auto& state : *interfaces) {
+            if (state.name != "lo0" && (state.flags & IFF_UP)) {
+                interface = state.name;
+                break;
+            }
+        }
+    }
+    if (interface.empty()) {
+        GTEST_SKIP() << "no suitable interface";
+    }
+
+    // Use a TEST-NET-1 alias so the neighbor address has a connected route.
+    Address testAddress;
+    testAddress.family = AF_INET;
+    testAddress.prefixLength = 24;
+    in_addr parsed{};
+    ASSERT_EQ(inet_pton(AF_INET, "192.0.2.1", &parsed), 1);
+    std::memcpy(testAddress.bytes.data(), &parsed, 4);
+
+    auto alias = Interface(interface).addAddress(testAddress);
+    ASSERT_TRUE(alias.has_value()) << alias.error().message;
+
+    struct AliasGuard {
+        std::string name;
+        Address address;
+        ~AliasGuard() { (void)Interface(name).removeAddress(address); }
+    } aliasGuard{interface, testAddress};
+
+    Address target;
+    target.family = AF_INET;
+    target.prefixLength = 32;
+    ASSERT_EQ(inet_pton(AF_INET, "192.0.2.250", &parsed), 1);
+    std::memcpy(target.bytes.data(), &parsed, 4);
+
+    auto socket = NeighborSocket::open();
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+
+    const std::array<std::uint8_t, 6> mac{0x02, 0x00, 0x00, 0x00, 0x00, 0x42};
+    auto added = socket->add(interface, target, mac);
+    ASSERT_TRUE(added.has_value()) << added.error().message;
+
+    struct NeighborGuard {
+        NeighborSocket* socket;
+        std::string name;
+        Address address;
+        bool active = true;
+        ~NeighborGuard()
+        {
+            if (active) {
+                (void)socket->remove(name, address);
+            }
+        }
+    } neighborGuard{&*socket, interface, target};
+
+    bool present = false;
+    auto neighbors = socket->list();
+    if (neighbors.has_value()) {
+        for (const auto& entry : *neighbors) {
+            if (entry.ip == target && entry.mac == mac) {
+                present = true;
+            }
+        }
+    }
+    EXPECT_TRUE(present);
+
+    EXPECT_TRUE(socket->remove(interface, target).has_value());
+    neighborGuard.active = false;
 }
 
 TEST(PrivilegedKernel, IpfwSetRoundTrip)

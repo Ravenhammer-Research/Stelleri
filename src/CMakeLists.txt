@@ -12,6 +12,7 @@ target_compile_options(netrepo-core PRIVATE -Wall -Wextra -Wpedantic)
 add_library(netrepo-kernel STATIC
     kernel/Interface.cpp
     kernel/Ipfw.cpp
+    kernel/Neighbor.cpp
     kernel/Route.cpp
 )
 target_include_directories(netrepo-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

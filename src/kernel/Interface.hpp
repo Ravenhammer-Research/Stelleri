@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,6 +74,7 @@ public:
     Result<> setVlan(const std::string& parent, std::uint16_t tag);
 
     static bool exists(const std::string& name);
+
 
     static Result<InterfaceState> get(const std::string& name);
     static Result<std::vector<InterfaceState>> list();
