@@ -296,6 +296,38 @@ TEST_F(NetconfE2ETest, EditDataOperational)
     EXPECT_EQ(print(running).find("denied-operations"), std::string::npos);
 }
 
+TEST_F(NetconfE2ETest, EnforcesMaxSessions)
+{
+    server->setMaxSessions(1);
+    auto first = connect();
+    ASSERT_TRUE(first);
+
+    nc_session* second = nc_connect_unix(socketPath.string().c_str(), retrieveContext(schema.context()));
+    if (second) {
+        nc_session_free(second, nullptr);
+    }
+    EXPECT_EQ(server->sessionCount(), 1u);
+    EXPECT_NO_THROW(first->getData(libnetconf::NmdaDatastore::Running));
+}
+
+TEST_F(NetconfE2ETest, IdleTimeoutTerminatesSession)
+{
+    server->setIdleTimeout(1);
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    bool terminated = false;
+    for (int i = 0; i < 80; ++i) {
+        if (server->sessionCount() == 0) {
+            terminated = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    EXPECT_TRUE(terminated);
+    EXPECT_THROW(session->getData(libnetconf::NmdaDatastore::Running), std::exception);
+}
+
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)
 {
     auto first = connect();

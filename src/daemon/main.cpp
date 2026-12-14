@@ -52,6 +52,8 @@ void usage(const char* program)
         "  --ssh-hostkey FILE         SSH host private key\n"
         "  --ssh-user NAME            NETCONF user name\n"
         "  --ssh-authorized-keys FMT  authorized_keys path format (default /home/%%u/.ssh/authorized_keys)\n"
+        "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
+        "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
         "  --help                     show this help\n",
         program);
 }
@@ -121,6 +123,18 @@ std::optional<Options> parseOptions(int argc, char** argv)
                 return std::nullopt;
             }
             options.netconfOptions.user = *value;
+        } else if (arg == "--max-sessions") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.maxSessions = static_cast<std::uint16_t>(std::stoul(*value));
+        } else if (arg == "--idle-timeout") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.idleTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
         } else if (arg == "--ssh-authorized-keys") {
             auto value = next();
             if (!value) {

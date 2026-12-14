@@ -8,7 +8,7 @@
 - [x] Subscription API for operational data and configuration callbacks
 - [x] Persistence of the startup datastore
 - [x] Confirmed commit with timeout rollback, persist/persist-id and cancel-commit
-- [ ] rollback-on-error with full kernel rollback for edit-config
+- [x] rollback-on-error for edit-config and plugin rollback on failed commit
 - [x] validate RPC
 - [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)
@@ -27,7 +27,7 @@
 - [x] Subtree filtering
 - [x] with-defaults handling (all four modes)
 - [x] kill-session
-- [ ] session limits and idle timeouts
+- [x] session limits and idle timeouts
 - [x] NACM protocol-operation (exec) enforcement
 - [x] NACM data-node read/write enforcement
 - [x] NACM notification filtering

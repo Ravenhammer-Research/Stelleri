@@ -733,6 +733,8 @@ Result<> Datastore::reconcileLocked(const std::optional<libyang::DataNode>& desi
         }
         auto res = plugin->apply(desired, previous);
         if (!res) {
+            // The failing plugin may have applied part of the change.
+            (void)plugin->apply(previous, desired);
             for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
                 (void)(*it)->apply(previous, desired);
             }

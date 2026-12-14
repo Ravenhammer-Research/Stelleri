@@ -232,6 +232,7 @@ void NetconfServer::stop()
 {
     m_subscriptions.clear();
     m_sessions.clear();
+    m_lastActivity.clear();
     if (m_poll) {
         nc_ps_clear(m_poll, 1, nullptr);
         nc_ps_free(m_poll);
@@ -257,11 +258,17 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     const auto accepted = nc_accept(0, retrieveContext(m_schema.context()), &session);
     switch (accepted) {
     case NC_MSG_HELLO:
+        if (m_options.maxSessions && m_sessions.size() >= m_options.maxSessions) {
+            nc_session_set_status(session, NC_STATUS_INVALID);
+            nc_session_free(session, nullptr);
+            break;
+        }
         if (nc_ps_add_session(m_poll, session) != 0) {
             nc_session_free(session, nullptr);
             return fail("cannot add NETCONF session to the poll set");
         }
         m_sessions[nc_session_get_id(session)] = session;
+        m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
         break;
     case NC_MSG_WOULDBLOCK:
         break;
@@ -278,6 +285,10 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     if (polled & NC_PSPOLL_ERROR) {
         return fail("NETCONF poll failed");
     }
+    if (session && (polled & (NC_PSPOLL_RPC | NC_PSPOLL_BAD_RPC | NC_PSPOLL_SSH_MSG | NC_PSPOLL_SSH_CHANNEL))) {
+        m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
+    }
+
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
         const auto id = nc_session_get_id(session);
         (void)m_datastore.sessionClosed(id);
@@ -285,8 +296,11 @@ Result<> NetconfServer::runOnce(int timeoutMs)
             nc_session_dec_notif_status(session);
         }
         m_sessions.erase(id);
+        m_lastActivity.erase(id);
         nc_session_free(session, nullptr);
     }
+
+    checkIdleTimeout();
 
     // nc_ps_poll returns immediately when there is nothing to wait for.
     if (polled & (NC_PSPOLL_NOSESSIONS | NC_PSPOLL_TIMEOUT)) {
@@ -513,6 +527,24 @@ Result<> NetconfServer::replaySubscription(std::uint32_t sessionId, const Subscr
         }
     }
     return {};
+}
+
+void NetconfServer::checkIdleTimeout()
+{
+    if (!m_options.idleTimeoutSeconds) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = m_lastActivity.begin(); it != m_lastActivity.end();) {
+        if (now - it->second >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
+            if (const auto session = m_sessions.find(it->first); session != m_sessions.end()) {
+                nc_session_set_status(session->second, NC_STATUS_INVALID);
+            }
+            it = m_lastActivity.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void NetconfServer::sendNotification(const std::string& notificationXml)

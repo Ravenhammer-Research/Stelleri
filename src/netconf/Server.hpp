@@ -6,6 +6,7 @@
 #include "netconf/Filter.hpp"
 #include "netconf/NotificationLog.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -35,6 +36,10 @@ struct NetconfOptions {
     std::string authorizedKeys = "/home/%u/.ssh/authorized_keys";
     /// When set, listen on this UNIX socket instead of SSH.
     std::optional<std::string> unixSocketPath;
+    /// Maximum number of concurrent sessions, 0 for unlimited.
+    std::uint16_t maxSessions = 0;
+    /// Terminate sessions without activity after this many seconds, 0 for off.
+    std::uint32_t idleTimeoutSeconds = 0;
 };
 
 /// NETCONF server over SSH.
@@ -60,6 +65,9 @@ public:
     bool hasSubscribers() const { return !m_subscriptions.empty(); }
     std::size_t sessionCount() const { return m_sessions.size(); }
 
+    void setMaxSessions(std::uint16_t value) { m_options.maxSessions = value; }
+    void setIdleTimeout(std::uint32_t seconds) { m_options.idleTimeoutSeconds = seconds; }
+
 private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
@@ -68,6 +76,7 @@ private:
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    void checkIdleTimeout();
     nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
 
     std::optional<libyang::DataNode> filterRead(const std::optional<libyang::DataNode>& data, nc_session* session);
@@ -84,6 +93,7 @@ private:
     nc_pollsession* m_poll = nullptr;
     bool m_started = false;
     std::map<std::uint32_t, nc_session*> m_sessions;
+    std::map<std::uint32_t, std::chrono::steady_clock::time_point> m_lastActivity;
     std::map<std::uint32_t, Subscription> m_subscriptions;
     netconf::NotificationLog m_notificationLog;
 

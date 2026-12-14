@@ -26,12 +26,15 @@ public:
     std::vector<std::string> roots() const override { return {"/ietf-interfaces:interfaces"}; }
 
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
-        const std::optional<libyang::DataNode>&) override
+        const std::optional<libyang::DataNode>& previous) override
     {
         ++applied;
         lastCandidate = candidate ? candidate->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings) : std::nullopt;
-        if (failApply) {
+        if (failApply && candidate && candidate->findPath("/ietf-interfaces:interfaces")) {
             return fail("injected failure");
+        }
+        if (previous && previous->findPath("/ietf-interfaces:interfaces")) {
+            ++rollbacks;
         }
         return {};
     }
@@ -54,6 +57,7 @@ public:
     }
 
     int applied = 0;
+    int rollbacks = 0;
     bool failApply = false;
     std::optional<std::string> lastCandidate;
 };
@@ -137,6 +141,8 @@ TEST_F(DatastoreTest, FailedCommitKeepsRunning)
     EXPECT_FALSE(res.has_value());
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
     EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces").has_value());
+    // The failing plugin is rolled back as well as any earlier ones.
+    EXPECT_EQ(plugin.rollbacks, 1);
 }
 
 TEST_F(DatastoreTest, DeleteEditRemovesNode)
