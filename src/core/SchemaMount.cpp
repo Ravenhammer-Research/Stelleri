@@ -62,7 +62,53 @@ LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
     return LY_SUCCESS;
 }
 
-LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
+/// When a shared context already exists, a newly configured mount instance can
+/// reuse it: duplicate the yang-library subtree of an existing instance below
+/// the new mount point in the operational copy.
+void provisionMissingInstance(lyd_node* operational, const lyd_node* parent)
+{
+    char* parentPath = lyd_path(parent, LYD_PATH_STD, nullptr, 0);
+    if (!parentPath) {
+        return;
+    }
+
+    lyd_node* target = nullptr;
+    if (lyd_find_path(operational, parentPath, 0, &target) == LY_ENOTFOUND) {
+        // The instance is not in operational data yet; add its mount chain.
+        lyd_node* created = nullptr;
+        if (lyd_new_path(nullptr, LYD_CTX(operational), parentPath, nullptr, 0, &created) == LY_SUCCESS) {
+            (void)lyd_merge_siblings(&operational, created, LYD_MERGE_DESTRUCT);
+            (void)lyd_find_path(operational, parentPath, 0, &target);
+        }
+    }
+    free(parentPath);
+
+    if (!target) {
+        return;
+    }
+    lyd_node* existing = nullptr;
+    if (lyd_find_path(target, "ietf-yang-library:yang-library", 0, &existing) != LY_ENOTFOUND) {
+        return;
+    }
+
+    ly_set* set = nullptr;
+    if (lyd_find_xpath(operational, "//ietf-yang-library:yang-library", &set) != LY_SUCCESS) {
+        return;
+    }
+    for (uint32_t i = 0; i < set->count; ++i) {
+        lyd_node* parentNode = lyd_parent(set->dnodes[i]);
+        if (!parentNode || std::strcmp(LYD_NAME(parentNode), "vrf-root")) {
+            continue;
+        }
+        lyd_node* duplicate = nullptr;
+        if (lyd_dup_single(set->dnodes[i], target, LYD_DUP_RECURSIVE, &duplicate) == LY_SUCCESS) {
+            break;
+        }
+    }
+    ly_set_free(set, nullptr);
+}
+
+LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, void*,
     void** extData, ly_bool* extDataFree)
 {
     *extData = nullptr;
@@ -84,6 +130,9 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node*, void*,
         // Serve the consolidated operational datastore (sysrepo's
         // sr_ly_ext_data_clb). The plugin may free the data, so hand it a copy.
         rc = lyd_dup_siblings(getRawNode(**g_operational), nullptr, LYD_DUP_RECURSIVE, &result);
+        if (rc == LY_SUCCESS && parent) {
+            provisionMissingInstance(result, parent);
+        }
         if (rc == LY_SUCCESS) {
             const lys_module* schemaMount = ly_ctx_get_module_implemented(ext->module->ctx,
                 "ietf-yang-schema-mount");

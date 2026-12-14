@@ -16,7 +16,8 @@
 - [x] Per-module operational data ownership and per-module persistence
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
 - [x] Rebuild shared mount contexts when schema-mount operational data changes (refused while mounted data exists)
-- [ ] Full context upgrade with data migration
+- [ ] Full context upgrade with data migration (changes are refused while mounted data exists)
+- [x] Auto-provision yang-library for new mount instances once a shared context exists
 - [ ] Full modinfo consolidation with module dependency ordering
 
 ## NETCONF
@@ -46,8 +47,8 @@
 - [ ] XPath filters on create-subscription (blocked upstream: libnetconf2 drops the attributes; needs a libyang/libnetconf2 patch)
 - [x] Notification replay (startTime/stopTime over a bounded log)
 - [ ] Notification stream metadata (custom streams)
-- [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline)
-- [ ] Schema-mount shared-schema mount points (blocked: needs an operational datastore carrying yang-library data under the mount point; libyang rejects constructing it directly)
+- [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema)
+- [x] Schema-mount shared-schema mount points from operational data
 - [ ] ipfw NAT and dummynet mapping
 - [ ] ACL ingress/egress attachment points
 - [x] Apply ACLs mounted below vrf-root (inherits netrepo:firewall-set from the network instance)

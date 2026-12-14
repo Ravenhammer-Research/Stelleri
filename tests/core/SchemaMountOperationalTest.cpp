@@ -10,8 +10,10 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <cstring>
 #include <optional>
 #include <string>
+#include <utility>
 #include <unistd.h>
 
 using namespace netrepo;
@@ -121,6 +123,35 @@ TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
     auto vrf = datastore.getConfig(DatastoreType::Candidate,
         "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
     EXPECT_TRUE(containsMountedRoute(vrf));
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST(SchemaMountOperational, AutoProvisionsNewInstance)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const auto directory = seedOperational(schema);
+
+    NoopPlugin plugin;
+    std::array<Plugin*, 1> plugins{&plugin};
+    Datastore datastore(schema, plugins, directory / "startup.json", false, directory);
+
+    ASSERT_TRUE(datastore.loadOperational().has_value());
+    ASSERT_TRUE(datastore.editConfig(1, kSharedConfig).has_value());
+
+    std::string blueConfig = kSharedConfig;
+    for (const auto& [from, to] : {std::pair{"red", "blue"}, std::pair{"198.51.100.0/24", "203.0.113.0/24"}}) {
+        for (auto pos = blueConfig.find(from); pos != std::string::npos; pos = blueConfig.find(from, pos + std::strlen(to))) {
+            blueConfig.replace(pos, std::strlen(from), to);
+        }
+    }
+
+    auto edited = datastore.editConfig(1, blueConfig);
+    ASSERT_TRUE(edited.has_value()) << edited.error().message;
+
+    auto blueVrf = datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root");
+    EXPECT_TRUE(containsMountedRoute(blueVrf));
 
     std::filesystem::remove_all(directory);
 }
