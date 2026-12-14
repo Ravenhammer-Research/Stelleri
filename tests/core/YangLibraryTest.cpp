@@ -4,9 +4,25 @@
 #include <gtest/gtest.h>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <algorithm>
 #include <string>
 
 using namespace netrepo;
+
+TEST(YangLibrary, DependencyOrder)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const auto order = dependencyOrder(schema.context(),
+        {"ietf-ipv4-unicast-routing", "ietf-routing", "ietf-interfaces", "ietf-ip"});
+    ASSERT_EQ(order.size(), 4u);
+
+    auto indexOf = [&order](const std::string& name) {
+        return std::find(order.begin(), order.end(), name) - order.begin();
+    };
+    EXPECT_LT(indexOf("ietf-interfaces"), indexOf("ietf-routing"));
+    EXPECT_LT(indexOf("ietf-interfaces"), indexOf("ietf-ip"));
+    EXPECT_LT(indexOf("ietf-routing"), indexOf("ietf-ipv4-unicast-routing"));
+}
 
 TEST(YangLibrary, GeneratesSupportedDatastores)
 {

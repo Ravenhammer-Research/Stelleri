@@ -18,7 +18,8 @@
 - [x] Rebuild shared mount contexts when schema-mount operational data changes (refused while mounted data exists)
 - [ ] Full context upgrade with data migration (changes are refused while mounted data exists)
 - [x] Auto-provision yang-library for new mount instances once a shared context exists
-- [ ] Full modinfo consolidation with module dependency ordering
+- [x] Dependency-ordered operational consolidation and loading
+- [ ] Full modinfo consolidation with data handles and permissions
 
 ## NETCONF
 - [x] Server on libnetconf2 over SSH

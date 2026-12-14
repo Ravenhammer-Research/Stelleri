@@ -4,6 +4,8 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace netrepo {
 
@@ -11,5 +13,9 @@ namespace netrepo {
 /// including the datastores supported by netrepo. Mirrors sysrepo's
 /// sr_module_data_append_yanglib().
 std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context);
+
+/// Order a set of module names so that every module follows its imports.
+std::vector<std::string> dependencyOrder(libyang::Context& context,
+    const std::vector<std::string>& modules);
 
 } // namespace netrepo

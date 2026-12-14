@@ -246,10 +246,20 @@ void Datastore::splitOperationalModules()
 
 std::optional<libyang::DataNode> Datastore::consolidateOperational() const
 {
-    std::optional<libyang::DataNode> result;
+    std::vector<std::string> modules;
+    modules.reserve(m_operationalModules.size());
     for (const auto& [module, tree] : m_operationalModules) {
-        (void)module;
-        auto duplicate = tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+        (void)tree;
+        modules.push_back(module);
+    }
+
+    std::optional<libyang::DataNode> result;
+    for (const auto& module : dependencyOrder(m_schema.context(), modules)) {
+        const auto it = m_operationalModules.find(module);
+        if (it == m_operationalModules.end()) {
+            continue;
+        }
+        auto duplicate = it->second.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
         if (!result) {
             result = std::move(duplicate);
         } else {
@@ -269,11 +279,21 @@ Result<> Datastore::loadOperational()
 
         m_operationalModules.clear();
         if (std::filesystem::is_directory(m_operationalPath)) {
+            std::map<std::string, std::filesystem::path> files;
             for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
-                if (!entry.is_regular_file() || entry.path().extension() != ".json") {
-                    continue;
+                if (entry.is_regular_file() && entry.path().extension() == ".json") {
+                    files.insert_or_assign(entry.path().stem().string(), entry.path());
                 }
-                std::ifstream in(entry.path());
+            }
+            std::vector<std::string> names;
+            names.reserve(files.size());
+            for (const auto& [module, path] : files) {
+                (void)path;
+                names.push_back(module);
+            }
+            for (const auto& module : dependencyOrder(m_schema.context(), names)) {
+                const auto& path = files.at(module);
+                std::ifstream in(path);
                 std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 if (data.empty() || data.find_first_not_of(" \t\r\n") == std::string::npos) {
                     continue;
@@ -284,7 +304,7 @@ Result<> Datastore::loadOperational()
                     libyang::ParseOptions::ParseOnly,
                     libyang::ValidationOptions::NoState);
                 if (parsed) {
-                    m_operationalModules.insert_or_assign(entry.path().stem().string(), *parsed);
+                    m_operationalModules.insert_or_assign(module, *parsed);
                 }
             }
         } else {

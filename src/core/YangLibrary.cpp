@@ -3,6 +3,8 @@
 #include <libyang/libyang.h>
 
 #include <cstring>
+#include <functional>
+#include <set>
 
 namespace netrepo {
 
@@ -41,6 +43,43 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
     }
 
     return libyang::wrapRawNode(data);
+}
+
+std::vector<std::string> dependencyOrder(libyang::Context& context,
+    const std::vector<std::string>& modules)
+{
+    const ly_ctx* ctx = retrieveContext(context);
+    const std::set<std::string> available(modules.begin(), modules.end());
+    std::set<std::string> done;
+    std::set<std::string> visiting;
+    std::vector<std::string> ordered;
+
+    std::function<void(const std::string&)> visit = [&](const std::string& name) {
+        if (done.contains(name) || !available.contains(name)) {
+            return;
+        }
+        if (!visiting.insert(name).second) {
+            return; // dependency cycle; keep the current order
+        }
+        const lys_module* module = ly_ctx_get_module_latest(ctx, name.c_str());
+        if (module && module->parsed) {
+            LYA_COUNT_T i;
+            LYA_FOR(module->parsed->imports, i)
+            {
+                if (module->parsed->imports[i].name) {
+                    visit(module->parsed->imports[i].name);
+                }
+            }
+        }
+        visiting.erase(name);
+        done.insert(name);
+        ordered.push_back(name);
+    };
+
+    for (const auto& module : modules) {
+        visit(module);
+    }
+    return ordered;
 }
 
 } // namespace netrepo
