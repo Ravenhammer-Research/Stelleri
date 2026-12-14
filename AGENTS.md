@@ -61,7 +61,10 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
   Mount mode and mounted yang-library come from operational data. The inline
   fallback when no operational data exists is only for schema-only tests.
 - Shared mount contexts are created from operational data before configuration
-  is parsed.
+  is parsed. When schema-mount operational data changes while mounted data
+  exists, the migration is deferred to Datastore::tick() between RPCs: all
+  datastores are serialized, every tree referencing the old contexts is dropped,
+  contexts are rebuilt from operational data, and the trees are reparsed.
 - Never change the shared libyang context after data trees exist: implementing
   new modules invalidates schema pointers in already parsed data. The daemon
   starts the NETCONF server (which loads its modules) before loading startup

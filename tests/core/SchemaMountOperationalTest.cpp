@@ -177,28 +177,44 @@ TEST(SchemaMountOperational, RebuildsContextsOnOperationalChange)
     std::filesystem::remove_all(directory);
 }
 
-TEST(SchemaMountOperational, RefusesOperationalChangeWithMountedData)
+TEST(SchemaMountOperational, MigratesContextsWithMountedData)
 {
     SchemaContext schema(NETREPO_YANG_DIR);
     const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
-    Datastore datastore(schema, plugins, directory / "startup.json", false, directory);
+    const auto startupPath = std::filesystem::temp_directory_path()
+        / ("netrepo-sm-startup-" + std::to_string(::getpid()) + ".json");
+    std::filesystem::remove(startupPath);
+    Datastore datastore(schema, plugins, startupPath, true, directory);
 
     ASSERT_TRUE(datastore.loadOperational().has_value());
     ASSERT_TRUE(datastore.editConfig(1, kSharedConfig).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
 
     auto edited = datastore.editData(1, kAddVsiMount);
-    EXPECT_FALSE(edited.has_value());
-    if (!edited) {
-        EXPECT_NE(edited.error().message.find("restart"), std::string::npos);
+    ASSERT_TRUE(edited.has_value()) << edited.error().message;
+    EXPECT_TRUE(datastore.hasPendingMountMigration());
+
+    auto ticked = datastore.tick();
+    ASSERT_TRUE(ticked.has_value()) << ticked.error().message;
+    EXPECT_TRUE(*ticked);
+    EXPECT_FALSE(datastore.hasPendingMountMigration());
+
+    // Configuration parsed with the old contexts survived the migration in
+    // running, candidate and the persisted startup file.
+    for (const auto type : {DatastoreType::Running, DatastoreType::Candidate, DatastoreType::Startup}) {
+        auto vrf = datastore.getConfig(type,
+            "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
+        EXPECT_TRUE(containsMountedRoute(vrf)) << toString(type);
     }
 
-    // Existing data is still served.
-    auto vrf = datastore.getConfig(DatastoreType::Candidate,
-        "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-    EXPECT_TRUE(containsMountedRoute(vrf));
+    auto operational = datastore.getOperational(
+        "/ietf-yang-schema-mount:schema-mounts/mount-point[module='ietf-network-instance'][label='vsi-root']");
+    ASSERT_TRUE(operational.has_value()) << operational.error().message;
+    EXPECT_TRUE(operational->has_value());
 
+    std::filesystem::remove(startupPath);
     std::filesystem::remove_all(directory);
 }

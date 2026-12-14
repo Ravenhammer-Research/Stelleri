@@ -658,8 +658,16 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
                 != printTree(subtree(m_operational, "/ietf-yang-library:yang-library"));
         if (mountDataChanged) {
             if (hasMountedData(m_running) || hasMountedData(m_candidate)) {
-                m_operational = before;
-                return fail("schema-mount operational data changed while mounted data exists; restart netrepod");
+                // The RPC tree may still reference the old mounted contexts,
+                // so migrate between RPCs (Datastore::tick).
+                m_pendingMigration = PendingMigration{
+                    .operational = printTree(m_operational),
+                    .running = printTree(m_running),
+                    .candidate = printTree(m_candidate),
+                    .startup = printTree(m_startup),
+                };
+                splitOperationalModules();
+                return saveOperationalLocked();
             }
             destroySharedMountContexts(m_schema.context());
             if (auto rebuilt = createSharedMountContexts(m_schema.context(), m_operational); !rebuilt) {
@@ -851,6 +859,15 @@ Result<> Datastore::cancelCommit(SessionId, const std::optional<std::string>& pe
 Result<bool> Datastore::tick()
 {
     std::lock_guard lock(m_mutex);
+
+    if (m_pendingMigration) {
+        auto migrated = migratePendingLocked();
+        if (!migrated) {
+            return std::unexpected(migrated.error());
+        }
+        return true;
+    }
+
     if (!m_pendingCommit || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
         return false;
     }
@@ -859,6 +876,81 @@ Result<bool> Datastore::tick()
         return std::unexpected(res.error());
     }
     return true;
+}
+
+bool Datastore::hasPendingMountMigration() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_pendingMigration.has_value();
+}
+
+Result<> Datastore::migratePendingLocked()
+{
+    auto pending = std::move(*m_pendingMigration);
+    m_pendingMigration.reset();
+
+    // Drop every tree that may reference the old mounted contexts. All data
+    // is held as JSON in `pending` at this point.
+    m_operationalModules.clear();
+    m_operational.reset();
+    m_running.reset();
+    m_candidate.reset();
+    m_startup.reset();
+
+    destroySharedMountContexts(m_schema.context());
+
+    try {
+        // Rebuild operational data first, without an operational scope: mount
+        // points are parsed with the inline fallback, exactly like a restart.
+        if (!pending.operational.empty()) {
+            m_operational = m_schema.context().parseData(pending.operational,
+                libyang::DataFormat::JSON,
+                libyang::ParseOptions::ParseOnly,
+                libyang::ValidationOptions::NoState);
+        }
+
+        if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
+            return created;
+        }
+
+        OperationalScope scope(m_operational);
+        auto parseConfig = [this](const std::string& json) -> Result<std::optional<libyang::DataNode>> {
+            if (json.empty()) {
+                return std::optional<libyang::DataNode>{};
+            }
+            return std::optional(m_schema.context().parseData(json,
+                libyang::DataFormat::JSON,
+                libyang::ParseOptions::Strict,
+                libyang::ValidationOptions::NoState));
+        };
+
+        auto running = parseConfig(pending.running);
+        if (!running) {
+            return std::unexpected(running.error());
+        }
+        auto candidate = parseConfig(pending.candidate);
+        if (!candidate) {
+            return std::unexpected(candidate.error());
+        }
+        auto startup = parseConfig(pending.startup);
+        if (!startup) {
+            return std::unexpected(startup.error());
+        }
+
+        m_running = std::move(*running);
+        m_candidate = std::move(*candidate);
+        m_startup = std::move(*startup);
+        splitOperationalModules();
+
+        if (m_persistOnCommit) {
+            if (auto saved = writeTree(m_startup, m_startupPath); !saved) {
+                return saved;
+            }
+        }
+        return saveOperationalLocked();
+    } catch (const std::exception& e) {
+        return fail(std::string("schema-mount context migration failed: ") + e.what());
+    }
 }
 
 Result<> Datastore::sessionClosed(SessionId session)

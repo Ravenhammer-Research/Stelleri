@@ -111,9 +111,11 @@ public:
     /// configuration. A persistent commit requires the matching persist-id.
     Result<> cancelCommit(SessionId session, const std::optional<std::string>& persistId = std::nullopt);
 
-    /// Expire a confirmed commit whose timeout elapsed. Returns true when a
-    /// rollback was performed.
+    /// Perform deferred work: schema-mount context migration and confirmed
+    /// commit expiry. Returns true when something was done.
     Result<bool> tick();
+
+    bool hasPendingMountMigration() const;
 
     /// Drop a non-persistent confirmed commit owned by a closed session.
     Result<> sessionClosed(SessionId session);
@@ -142,7 +144,15 @@ private:
     Result<> checkLockedBy(SessionId session, DatastoreType type) const;
     Result<> reconcileLocked(const std::optional<libyang::DataNode>& desired,
         const std::optional<libyang::DataNode>& previous);
+    struct PendingMigration {
+        std::string operational;
+        std::string running;
+        std::string candidate;
+        std::string startup;
+    };
+
     Result<> rollbackPendingLocked();
+    Result<> migratePendingLocked();
     Result<> persistRunningLocked();
     Result<> applyEditForest(const std::string& xml,
         std::optional<libyang::DataNode>& target,
@@ -170,6 +180,7 @@ private:
     std::map<std::string, libyang::DataNode> m_operationalModules;
     std::array<std::optional<SessionId>, 4> m_locks;
     std::optional<PendingCommit> m_pendingCommit;
+    std::optional<PendingMigration> m_pendingMigration;
 
     friend class DatastoreTestPeer;
 };

@@ -16,7 +16,7 @@
 - [x] Per-module operational data ownership and per-module persistence
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
 - [x] Rebuild shared mount contexts when schema-mount operational data changes (refused while mounted data exists)
-- [ ] Full context upgrade with data migration (changes are refused while mounted data exists)
+- [x] Full context upgrade with data migration (deferred to between RPCs)
 - [x] Auto-provision yang-library for new mount instances once a shared context exists
 - [x] Dependency-ordered operational consolidation and loading
 - [ ] Full modinfo consolidation with data handles and permissions

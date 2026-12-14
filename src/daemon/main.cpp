@@ -203,9 +203,12 @@ int main(int argc, char** argv)
         }
 
         while (!g_stop) {
-            if (auto expired = datastore.tick(); !expired) {
-                std::fprintf(stderr, "netrepod: confirmed commit rollback failed: %s\n",
-                    expired.error().message.c_str());
+            if (auto ticked = datastore.tick(); !ticked) {
+                // Datastore state may be inconsistent after a failed
+                // migration; do not keep serving.
+                std::fprintf(stderr, "netrepod: datastore maintenance failed: %s\n",
+                    ticked.error().message.c_str());
+                g_stop = 1;
             }
             if (server) {
                 if (auto res = server->runOnce(200); !res) {
