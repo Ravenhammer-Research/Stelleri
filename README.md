@@ -225,8 +225,9 @@ Sessions subscribe with the RFC 5277 `create-subscription` operation; the
 server advertises the notification capability. Subtree filters on the
 subscription are applied to each notification, and NACM notification rules are
 enforced per subscriber. `startTime`/`stopTime` replay from a bounded in-memory
-log. XPath filters on `create-subscription` are blocked upstream (libnetconf2
-drops their attributes), and custom notification streams are not implemented.
+log. Subtree and XPath filters are both supported on subscriptions; XPath
+filters are validated at subscribe time and must select a notification.
+Custom notification streams are not implemented.
 
 ## YANG modules
 

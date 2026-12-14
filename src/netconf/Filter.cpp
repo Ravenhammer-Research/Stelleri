@@ -218,6 +218,31 @@ std::optional<libyang::DataNode> applyFilter(
     return data;
 }
 
+Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpath)
+{
+    ly_set* set = nullptr;
+    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr, xpath.c_str(),
+        LYS_FIND_NO_MATCH_ERROR, &set);
+    bool found = false;
+    if (set) {
+        for (uint32_t i = 0; i < set->count; ++i) {
+            if (set->snodes[i]->nodetype == LYS_NOTIF) {
+                found = true;
+                break;
+            }
+        }
+    }
+    ly_set_free(set, nullptr);
+
+    if (rc != LY_SUCCESS) {
+        return fail("invalid XPath filter '" + xpath + "'");
+    }
+    if (!found) {
+        return fail("XPath filter '" + xpath + "' does not select any notification");
+    }
+    return {};
+}
+
 bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
 {
     if (filter.subtree) {

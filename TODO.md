@@ -45,7 +45,7 @@
 - [x] Neighbor (ARP/NDP) configuration via netlink
 - [ ] Interface media and capabilities configuration
 - [x] Notification subtree filters for subscriptions
-- [ ] XPath filters on create-subscription (blocked upstream: libnetconf2 drops the attributes; needs a libyang/libnetconf2 patch)
+- [x] XPath filters on create-subscription
 - [x] Notification replay (startTime/stopTime over a bounded log)
 - [ ] Notification stream metadata (custom streams)
 - [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema)

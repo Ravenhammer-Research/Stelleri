@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Error.hpp"
+
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
@@ -33,6 +35,10 @@ std::optional<libyang::DataNode> applyXPathFilter(
     const std::optional<libyang::DataNode>& data,
     const std::string& xpath,
     libyang::Context& ctx);
+
+/// Check that an XPath filter is valid and selects at least one notification,
+/// mirroring sysrepo's sr_subscr_notif_xpath_check().
+Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpath);
 
 /// True when a notification matches the filter. An empty filter matches all.
 bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx);

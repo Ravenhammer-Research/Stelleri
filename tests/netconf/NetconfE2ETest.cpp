@@ -328,6 +328,20 @@ TEST_F(NetconfE2ETest, IdleTimeoutTerminatesSession)
     EXPECT_THROW(session->getData(libnetconf::NmdaDatastore::Running), std::exception);
 }
 
+TEST_F(NetconfE2ETest, SubscriptionXPathFilter)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    EXPECT_NO_THROW(session->rpc_or_action(
+        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/netrepo:route-change[event='added']" xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/></create-subscription>)"));
+
+    // An XPath that selects no notification is rejected at subscribe time.
+    EXPECT_THROW(session->rpc_or_action(
+        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/if:interfaces" xmlns:if="urn:ietf:params:xml:ns:yang:ietf-interfaces"/></create-subscription>)"),
+        std::exception);
+}
+
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)
 {
     auto first = connect();

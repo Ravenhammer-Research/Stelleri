@@ -6,6 +6,9 @@ module netrepo-notifications {
   import ietf-yang-types {
     prefix yang;
   }
+  import ietf-netconf {
+    prefix nc;
+  }
 
   organization "netrepo";
   description
@@ -28,6 +31,9 @@ module netrepo-notifications {
       }
       anyxml filter {
         description "Optional notification filter.";
+        // Enables the standard unqualified type/select attributes exactly
+        // like the ietf-netconf filter anyxml.
+        nc:get-filter-element-attributes;
       }
       leaf startTime {
         type yang:date-and-time;

@@ -158,6 +158,27 @@ TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
     EXPECT_NE(json.find("enabled"), std::string::npos);
 }
 
+TEST_F(FilterTest, SubscriptionXPathAttributesArePreserved)
+{
+    auto subscribed = parseSubscription(R"(
+        <filter type="xpath" select="/netrepo:route-change[netrepo:event='added']"
+                xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/>)");
+    ASSERT_TRUE(subscribed.has_value());
+    EXPECT_EQ(subscribed->xpath, "/netrepo:route-change[event='added']");
+    EXPECT_FALSE(subscribed->subtree.has_value());
+}
+
+TEST_F(FilterTest, NotificationXPathValidation)
+{
+    EXPECT_TRUE(netconf::validateNotificationXPath(schema.context(),
+        "/netrepo:route-change[netrepo:event='added']")
+                    .has_value());
+    EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(),
+        "/netrepo:kernel-routes")
+                     .has_value());
+    EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(), "///bad").has_value());
+}
+
 TEST_F(FilterTest, NotificationSubtreeFilter)
 {
     const auto notification = parseNotification(R"(

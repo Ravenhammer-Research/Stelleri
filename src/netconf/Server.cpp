@@ -415,6 +415,11 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             // The RPC tree is freed after this callback; own the filter.
             filter.subtree = filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
         }
+        if (!filter.xpath.empty()) {
+            if (auto valid = netconf::validateNotificationXPath(m_schema.context(), filter.xpath); !valid) {
+                return errorReply(ctx, valid.error().message, NC_ERR_INVALID_VALUE);
+            }
+        }
         Subscription subscription;
         subscription.user = nc_session_get_username(session);
         subscription.filter = std::move(filter);
