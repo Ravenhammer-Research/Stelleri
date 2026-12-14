@@ -15,7 +15,8 @@
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
 - [x] Per-module operational data ownership and per-module persistence
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
-- [ ] Context upgrade when schema-mount operational data changes
+- [x] Rebuild shared mount contexts when schema-mount operational data changes (refused while mounted data exists)
+- [ ] Full context upgrade with data migration
 - [ ] Full modinfo consolidation with module dependency ordering
 
 ## NETCONF

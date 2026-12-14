@@ -36,4 +36,8 @@ private:
 Result<> createSharedMountContexts(libyang::Context& context,
     const std::optional<libyang::DataNode>& operational);
 
+/// Destroy all shared mount contexts. Only safe when no data parsed with them
+/// exists anymore.
+void destroySharedMountContexts(libyang::Context& context);
+
 } // namespace netrepo

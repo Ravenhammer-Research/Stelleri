@@ -127,14 +127,11 @@ void installSchemaMountCallback(libyang::Context& context)
     ly_ctx_set_ext_data_clb(retrieveContext(context), schemaMountExtData, nullptr);
 }
 
-Result<> createSharedMountContexts(libyang::Context& context,
-    const std::optional<libyang::DataNode>& operational)
-{
-    if (!operational) {
-        return {};
-    }
+namespace {
 
-    OperationalScope scope(operational);
+template <typename Callback>
+void forEachMountPoint(libyang::Context& context, Callback callback)
+{
     ly_ctx* ctx = retrieveContext(context);
     for (const char* mountPath : {
              "/ietf-network-instance:network-instances/network-instance/vrf-root",
@@ -153,21 +150,42 @@ Result<> createSharedMountContexts(libyang::Context& context,
                 || std::strcmp(ext->def->name, "mount-point")) {
                 continue;
             }
-            void* extData = nullptr;
-            ly_bool extDataFree = 0;
-            if (schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree) != LY_SUCCESS) {
-                continue;
-            }
-            if (extData) {
-                (void)lyplg_ext_schema_mount_create_shared_context(ext,
-                    static_cast<lyd_node*>(extData));
-            }
-            if (extDataFree) {
-                lyd_free_all(static_cast<lyd_node*>(extData));
-            }
+            callback(ext);
         }
     }
+}
+
+} // namespace
+
+Result<> createSharedMountContexts(libyang::Context& context,
+    const std::optional<libyang::DataNode>& operational)
+{
+    if (!operational) {
+        return {};
+    }
+
+    OperationalScope scope(operational);
+    forEachMountPoint(context, [](lysc_ext_instance* ext) {
+        void* extData = nullptr;
+        ly_bool extDataFree = 0;
+        if (schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree) != LY_SUCCESS) {
+            return;
+        }
+        if (extData) {
+            (void)lyplg_ext_schema_mount_create_shared_context(ext, static_cast<lyd_node*>(extData));
+        }
+        if (extDataFree) {
+            lyd_free_all(static_cast<lyd_node*>(extData));
+        }
+    });
     return {};
+}
+
+void destroySharedMountContexts(libyang::Context& context)
+{
+    forEachMountPoint(context, [](lysc_ext_instance* ext) {
+        lyplg_ext_schema_mount_destroy_shared_contexts(ext);
+    });
 }
 
 } // namespace netrepo

@@ -53,20 +53,23 @@ constexpr auto kSharedConfig = R"(<network-instances xmlns="urn:ietf:params:xml:
   </network-instance>
 </network-instances>)";
 
-} // namespace
+constexpr auto kAddVsiMount = R"(<schema-mounts xmlns="urn:ietf:params:xml:ns:yang:ietf-yang-schema-mount">
+  <mount-point>
+    <module>ietf-network-instance</module>
+    <label>vsi-root</label>
+    <inline/>
+  </mount-point>
+</schema-mounts>)";
 
-TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
+/// Test fixture data: yang-library below the mount point plus a shared
+/// mount-point entry. Production code never assembles this.
+std::filesystem::path seedOperational(SchemaContext& schema)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
-
-    // Test fixture data: yang-library below the mount point plus a shared
-    // mount-point entry. Production code never assembles this.
     auto yangLibrary = generateYangLibrary(schema.context());
-    ASSERT_TRUE(yangLibrary.has_value());
+    EXPECT_TRUE(yangLibrary.has_value());
     const auto yangLibraryJson = yangLibrary->printStr(libyang::DataFormat::JSON,
         libyang::PrintFlags::Siblings)
                                      .value_or("");
-    ASSERT_FALSE(yangLibraryJson.empty());
 
     const auto directory = std::filesystem::temp_directory_path()
         / ("netrepo-sm-oper-" + std::to_string(::getpid()));
@@ -82,11 +85,32 @@ TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
         std::ofstream out(directory / "ietf-yang-schema-mount.json");
         out << R"({"ietf-yang-schema-mount:schema-mounts":{"mount-point":[{"module":"ietf-network-instance","label":"vrf-root","shared-schema":{}}]}})";
     }
+    return directory;
+}
+
+bool containsMountedRoute(const std::optional<libyang::DataNode>& vrf)
+{
+    if (!vrf) {
+        return false;
+    }
+    for (auto node : vrf->childrenDfs()) {
+        if (node.schema().name() == "route" && node.schema().module().name() == "ietf-ipv4-unicast-routing") {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
-    const auto startup = directory / "startup.json";
-    Datastore datastore(schema, plugins, startup, false, directory);
+    Datastore datastore(schema, plugins, directory / "startup.json", false, directory);
 
     auto loaded = datastore.loadOperational();
     ASSERT_TRUE(loaded.has_value()) << loaded.error().message;
@@ -96,15 +120,54 @@ TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
 
     auto vrf = datastore.getConfig(DatastoreType::Candidate,
         "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-    ASSERT_TRUE(vrf.has_value());
+    EXPECT_TRUE(containsMountedRoute(vrf));
 
-    bool found = false;
-    for (auto node : vrf->childrenDfs()) {
-        if (node.schema().name() == "route" && node.schema().module().name() == "ietf-ipv4-unicast-routing") {
-            found = true;
-        }
+    std::filesystem::remove_all(directory);
+}
+
+TEST(SchemaMountOperational, RebuildsContextsOnOperationalChange)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const auto directory = seedOperational(schema);
+
+    NoopPlugin plugin;
+    std::array<Plugin*, 1> plugins{&plugin};
+    Datastore datastore(schema, plugins, directory / "startup.json", false, directory);
+
+    ASSERT_TRUE(datastore.loadOperational().has_value());
+
+    auto edited = datastore.editData(1, kAddVsiMount);
+    ASSERT_TRUE(edited.has_value()) << edited.error().message;
+
+    // The shared vrf-root context was recreated and still serves configuration.
+    auto configured = datastore.editConfig(1, kSharedConfig);
+    EXPECT_TRUE(configured.has_value()) << configured.error().message;
+
+    std::filesystem::remove_all(directory);
+}
+
+TEST(SchemaMountOperational, RefusesOperationalChangeWithMountedData)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const auto directory = seedOperational(schema);
+
+    NoopPlugin plugin;
+    std::array<Plugin*, 1> plugins{&plugin};
+    Datastore datastore(schema, plugins, directory / "startup.json", false, directory);
+
+    ASSERT_TRUE(datastore.loadOperational().has_value());
+    ASSERT_TRUE(datastore.editConfig(1, kSharedConfig).has_value());
+
+    auto edited = datastore.editData(1, kAddVsiMount);
+    EXPECT_FALSE(edited.has_value());
+    if (!edited) {
+        EXPECT_NE(edited.error().message.find("restart"), std::string::npos);
     }
-    EXPECT_TRUE(found);
+
+    // Existing data is still served.
+    auto vrf = datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
+    EXPECT_TRUE(containsMountedRoute(vrf));
 
     std::filesystem::remove_all(directory);
 }

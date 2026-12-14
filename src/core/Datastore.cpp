@@ -71,6 +71,29 @@ void ensureYangLibrary(std::optional<libyang::DataNode>& root, libyang::Context&
     }
 }
 
+bool hasMountedData(const std::optional<libyang::DataNode>& tree)
+{
+    if (!tree) {
+        return false;
+    }
+    try {
+        for (auto sibling : tree->siblings()) {
+            for (auto node : sibling.childrenDfs()) {
+                const auto path = node.path();
+                if (path.find("/vrf-root/") != std::string::npos
+                    || path.find("/vsi-root/") != std::string::npos
+                    || path.find("/vv-root/") != std::string::npos) {
+                    return true;
+                }
+            }
+        }
+    } catch (const std::exception&) {
+        // Treat an unreadable tree as having mounted data: safer to refuse.
+        return true;
+    }
+    return false;
+}
+
 std::string printTree(const std::optional<libyang::DataNode>& tree)
 {
     if (!tree) {
@@ -596,10 +619,35 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
         return locked;
     }
     try {
+        auto before = m_operational
+            ? std::optional(m_operational->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+
         auto res = applyEditForest(xml, m_operational, false, false);
         if (!res) {
             return res;
         }
+
+        // A change of schema-mount operational data invalidates mounted schema
+        // contexts. Rebuild them when nothing was parsed with the old ones;
+        // otherwise a restart is required (context upgrade is not ported yet).
+        const bool mountDataChanged
+            = printTree(subtree(before, "/ietf-yang-schema-mount:schema-mounts"))
+                  != printTree(subtree(m_operational, "/ietf-yang-schema-mount:schema-mounts"))
+            || printTree(subtree(before, "/ietf-yang-library:yang-library"))
+                != printTree(subtree(m_operational, "/ietf-yang-library:yang-library"));
+        if (mountDataChanged) {
+            if (hasMountedData(m_running) || hasMountedData(m_candidate)) {
+                m_operational = before;
+                return fail("schema-mount operational data changed while mounted data exists; restart netrepod");
+            }
+            destroySharedMountContexts(m_schema.context());
+            if (auto rebuilt = createSharedMountContexts(m_schema.context(), m_operational); !rebuilt) {
+                m_operational = before;
+                return rebuilt;
+            }
+        }
+
         splitOperationalModules();
         return saveOperationalLocked();
     } catch (const std::exception& e) {
