@@ -30,6 +30,7 @@ class Command:
     handler: Handler
     modes: frozenset[str]
     help: str = ""
+    example: str = ""
 
 
 @dataclass

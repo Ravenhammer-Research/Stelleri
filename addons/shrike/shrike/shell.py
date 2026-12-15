@@ -314,11 +314,13 @@ class Shell:
             rows = [
                 [
                     " ".join(word.literal or f"<{word.param}>" for word in command.words),
+                    command.example or "-",
                     command.help,
                 ]
                 for command in selected
             ]
-            output.print_table(f"Help: {' '.join(words)}", ["command", "description"], rows)
+            output.print_table(f"Help: {' '.join(words)}",
+                ["command", "example", "description"], rows)
             return
         # Bare help lists one entry per top-level command; subcommands are
         # reached with "help <command>".
@@ -370,10 +372,10 @@ def build_commands() -> list[command_module.Command]:
         C((L("logout"),), lambda s, p: setattr(s, "running", False), everything, "log out"),
         C((L("help"),), lambda s, p: s.do_help(p), everything, "list commands"),
         C((L("configure"), L("terminal")), lambda s, p: s.do_configure(p), enable,
-          "enter configuration mode"),
+          "enter configuration mode", "configure terminal"),
         C((L("configure"),), lambda s, p: s.do_configure(p), enable, "enter configuration mode"),
         C((L("interface"), P("interface")), lambda s, p: s.do_interface(p), config,
-          "configure an interface"),
+          "configure an interface", "interface igb0"),
         C((L("router"),), lambda s, p: s.do_router(p), config, "configure routing"),
         C((L("show"), L("version")), lambda s, p: s.do_show_version(p), everything,
           "show the shell version"),
@@ -382,7 +384,8 @@ def build_commands() -> list[command_module.Command]:
         C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
           "show interfaces"),
         C((L("show"), L("interfaces"), P("interface")),
-          lambda s, p: s.do_show_interfaces(p), everything, "show one interface"),
+          lambda s, p: s.do_show_interfaces(p), everything, "show one interface",
+          "show interfaces vtnet0"),
         C((L("show"), L("ip")), lambda s, p: s.do_show_ip(p), everything,
           "show ip commands"),
         C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
@@ -396,9 +399,11 @@ def build_commands() -> list[command_module.Command]:
         C((L("show"), L("route"), L("instance")),
           lambda s, p: s.do_show_network_instances(p), everything, "show routing instances"),
         C((L("show"), L("route"), L("instance"), P("instance")),
-          lambda s, p: s.do_show_routes(p), everything, "show routes of a routing instance"),
+          lambda s, p: s.do_show_routes(p), everything, "show routes of a routing instance",
+          "show route instance default"),
         C((L("show"), L("ip"), L("route"), L("vrf"), P("instance")),
-          lambda s, p: s.do_show_routes(p), everything, "show routes of a VRF (IOS style)"),
+          lambda s, p: s.do_show_routes(p), everything, "show routes of a VRF (IOS style)",
+          "show ip route vrf default"),
         C((L("show"), L("vrf")), lambda s, p: s.do_show_network_instances(p), everything,
           "show network instances (IOS style)"),
         C((L("show"), L("routing-instances")),
