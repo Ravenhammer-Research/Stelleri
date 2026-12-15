@@ -610,6 +610,11 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     }
     const std::string base =
         "/ietf-interfaces:interfaces/interface[name='" + state.name + "']";
+    // Update: an operational entry from an earlier boot may already exist and
+    // newPath() never overwrites existing nodes.
+    const auto add = [&root, &base](const std::string& path, const std::string& value) {
+      root->newPath(base + path, value, libyang::CreationOptions::Update);
+    };
     // type is mandatory, so the list entry is created together with it.
     if (!root->newPath(base + "/type", (state.flags & IFF_LOOPBACK) != 0
                                           ? "iana-if-type:softwareLoopback"
@@ -620,20 +625,28 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if ((state.flags & IFF_UP) != 0) {
       status = (state.flags & IFF_RUNNING) != 0 ? "up" : "lower-layer-down";
     }
-    root->newPath(base + "/oper-status", status);
+    add("/oper-status", status);
     if (state.ifIndex != 0) {
-      root->newPath(base + "/if-index", std::to_string(state.ifIndex));
+      add("/if-index", std::to_string(state.ifIndex));
     }
     if (!state.physAddress.empty()) {
-      root->newPath(base + "/phys-address", state.physAddress);
+      add("/phys-address", state.physAddress);
+    }
+    if (state.speed != 0) {
+      add("/speed", std::to_string(state.speed));
+    }
+    if (auto media = kernel::Interface(state.name).getMedia(); media) {
+      add("/stelleri:media-state/current", kernel::mediaName(media->current));
+      add("/stelleri:media-state/active", kernel::mediaName(media->active));
     }
     for (const auto& address : state.addresses) {
       char ip[INET6_ADDRSTRLEN] = {};
       ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));
       const std::string family = address.family == AF_INET ? "ipv4" : "ipv6";
-      root->newPath(base + "/ietf-ip:" + family + "/address[ip='" + ip +
-                    "']/prefix-length", std::to_string(address.prefixLength));
+      add("/ietf-ip:" + family + "/address[ip='" + ip + "']/prefix-length",
+          std::to_string(address.prefixLength));
     }
+    add("/stelleri:managed", "false");
   }
   return {};
 }

@@ -165,13 +165,18 @@ class Shell:
             output.print_line("(no interfaces in the instance operational data)")
             return
         def name_cell(interface: dict) -> str:
-            styles = []
-            if interface["oper_status"] != "up":
-                styles.append("red")
+            status = interface["oper_status"]
+            if status == "up":
+                color = "green"
+            elif status == "down":
+                # Administratively down (IFF_UP is not set).
+                color = "yellow"
+            else:
+                # lower-layer-down and friends: link down.
+                color = "red"
+            styles = [color]
             if not interface["managed"]:
                 styles.append("italic")
-            if not styles:
-                return interface["name"]
             return f"[{' '.join(styles)}]{interface['name']}[/]"
 
         rows = [
@@ -179,11 +184,15 @@ class Shell:
                 name_cell(interface),
                 "\n".join(interface["addresses"]) or "N/A",
                 interface["phys_address"] or "-",
+                interface["network_instance"] or "-",
+                interface["media"] or "-",
+                f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-",
                 str(interface["if_index"]),
             ]
             for interface in interfaces
         ]
-        output.print_table("Interfaces", ["name", "address", "mac", "index"], rows)
+        output.print_table("Interfaces",
+            ["name", "address", "mac", "ni", "media", "speed", "id"], rows)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()

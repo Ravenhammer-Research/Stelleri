@@ -22,6 +22,9 @@ struct Interface {
     std::string operStatus;
     std::string physAddress;
     std::uint32_t ifIndex{0};
+    std::uint64_t speed{0};
+    std::string media;
+    std::string networkInstance;
     bool managed{true};
     // "address/prefix-length" for every IPv4 and IPv6 address.
     std::vector<std::string> addresses;

@@ -65,6 +65,9 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("oper_status", &stelleri::client::Interface::operStatus)
         .def_readonly("phys_address", &stelleri::client::Interface::physAddress)
         .def_readonly("if_index", &stelleri::client::Interface::ifIndex)
+        .def_readonly("speed", &stelleri::client::Interface::speed)
+        .def_readonly("media", &stelleri::client::Interface::media)
+        .def_readonly("network_instance", &stelleri::client::Interface::networkInstance)
         .def_readonly("managed", &stelleri::client::Interface::managed)
         .def_readonly("addresses", &stelleri::client::Interface::addresses);
 

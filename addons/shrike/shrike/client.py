@@ -66,6 +66,9 @@ class StelleriClient:
                     "oper_status": interface.oper_status,
                     "phys_address": interface.phys_address,
                     "if_index": interface.if_index,
+                    "speed": interface.speed,
+                    "media": interface.media,
+                    "network_instance": interface.network_instance,
                     "managed": interface.managed,
                     "addresses": list(interface.addresses),
                 }

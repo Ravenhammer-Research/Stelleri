@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import sys
+
 try:
     from rich.console import Console
     from rich.table import Table
 
-    _console = Console()
+    # The serial console login gives TERM=unknown, which makes rich disable
+    # colors even on a terminal: force ANSI output whenever stdout is a tty.
+    _console = Console(force_terminal=sys.stdout.isatty(), color_system="standard")
 except ImportError:  # pragma: no cover - rich is vendored, this is a fallback
     Console = None
     Table = None

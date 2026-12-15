@@ -130,6 +130,12 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.operStatus = leaf(node, "oper-status", "ietf-interfaces");
             interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");
+            interface.speed = std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
+            interface.media = leaf(node, "media-state", "stelleri");
+            interface.networkInstance = leaf(node, "network-instance", "stelleri");
+            if (auto mediaState = yang::child(node, "media-state", "stelleri")) {
+                interface.media = yang::value(*mediaState, "current", "stelleri").value_or("");
+            }
             const auto managed = yang::value(node, "managed", "stelleri");
             interface.managed = !managed || *managed != "false";
             for (const auto* family : {"ipv4", "ipv6"}) {
