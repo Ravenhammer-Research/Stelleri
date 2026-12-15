@@ -191,6 +191,26 @@ TEST_F(NetconfE2ETest, EditConfigAndCommit)
     EXPECT_NE(print(running).find("em0"), std::string::npos);
 }
 
+TEST_F(NetconfE2ETest, OperationalIncludesRunningConfiguration)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+
+    session->editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        kInterfaceEdit);
+    session->commit();
+
+    // RFC 8342: <operational> holds both applied configuration and state.
+    auto operational = session->getData(libnetconf::NmdaDatastore::Operational);
+    ASSERT_TRUE(operational.has_value());
+    const auto json = print(operational);
+    EXPECT_NE(json.find("em0"), std::string::npos);
+    EXPECT_NE(json.find("uplink"), std::string::npos);
+}
+
 TEST_F(NetconfE2ETest, DiscardChanges)
 {
     auto session = connect();

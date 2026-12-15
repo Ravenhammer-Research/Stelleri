@@ -597,7 +597,9 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
         }
 
         if (type == DatastoreType::Operational) {
-            auto data = m_datastore.getOperational(filter.xpath);
+            // RFC 8342: <operational> holds both applied configuration and
+            // state, so it is the merged view, same as <get>.
+            auto data = m_datastore.getData(filter.xpath);
             if (!data) {
                 return errorReply(ctx, data.error().message);
             }

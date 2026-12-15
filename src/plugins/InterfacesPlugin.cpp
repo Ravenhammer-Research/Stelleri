@@ -575,6 +575,8 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
                       formatTime(counters.discontinuityTime));
         iface.newPath("ietf-interfaces:statistics/in-octets",
                       std::to_string(counters.inOctets));
+        iface.newPath("ietf-interfaces:statistics/in-unicast-pkts",
+                      std::to_string(counters.inPackets));
         iface.newPath("ietf-interfaces:statistics/in-multicast-pkts",
                       std::to_string(counters.inMulticast));
         iface.newPath("ietf-interfaces:statistics/in-discards",
@@ -585,12 +587,26 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
                       std::to_string(counters.unknownProtocols));
         iface.newPath("ietf-interfaces:statistics/out-octets",
                       std::to_string(counters.outOctets));
+        iface.newPath("ietf-interfaces:statistics/out-unicast-pkts",
+                      std::to_string(counters.outPackets));
         iface.newPath("ietf-interfaces:statistics/out-multicast-pkts",
                       std::to_string(counters.outMulticast));
         iface.newPath("ietf-interfaces:statistics/out-discards",
                       std::to_string(counters.outDrops));
         iface.newPath("ietf-interfaces:statistics/out-errors",
                       std::to_string(counters.outErrors));
+      }
+
+      // The kernel is the source of truth for the addresses in use: the
+      // configuration may not list them (e.g. an interface managed only for
+      // its description).
+      for (const auto &address : state->addresses) {
+        char ip[INET6_ADDRSTRLEN] = {};
+        ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));
+        const std::string family = address.family == AF_INET ? "ipv4" : "ipv6";
+        iface.newPath(
+            "ietf-ip:" + family + "/address[ip='" + ip + "']/prefix-length",
+            std::to_string(address.prefixLength), libyang::CreationOptions::Update);
       }
     }
   }
