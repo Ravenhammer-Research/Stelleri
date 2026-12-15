@@ -99,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     if sys.stdin.isatty():
         for line in licenses.banner_lines():
             print_line(line)
+        print_line("")
         print_line(f"[bold]Shrike v{__version__}[/] [italic]`help'[/italic] for more information.")
         print_line("")
 
