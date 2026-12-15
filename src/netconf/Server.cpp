@@ -534,6 +534,15 @@ Result<> NetconfServer::replaySubscription(std::uint32_t sessionId, const Subscr
     return {};
 }
 
+std::string NetconfServer::usernameForSession(std::uint32_t sessionId) const
+{
+    const auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end() || !it->second) {
+        return {};
+    }
+    return nc_session_get_username(it->second);
+}
+
 void NetconfServer::checkIdleTimeout()
 {
     if (!m_options.idleTimeoutSeconds) {

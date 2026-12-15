@@ -1,8 +1,12 @@
 #pragma once
 
 #include "core/Error.hpp"
+#include "core/ModInfo.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
+#include "core/Types.hpp"
+
+#include <functional>
 
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
@@ -20,16 +24,31 @@
 
 namespace netrepo {
 
-using SessionId = std::uint32_t;
-
-enum class DatastoreType {
-    Running = 0,
-    Candidate = 1,
-    Startup = 2,
-    Operational = 3,
+/// Event delivered to datastore change subscribers, following sysrepo's
+/// sr_event_t.
+enum class ChangeEvent {
+    Update, ///< before any other event; only for subscriptions that asked for it
+    Change, ///< before the changes are applied, the subscriber may veto them
+    Done,   ///< after the changes were applied
+    Abort,  ///< the transaction failed after the subscriber saw Change
 };
 
-const char* toString(DatastoreType type);
+/// Options of a module change subscription (sysrepo's sr_subscr_flag_t).
+struct ChangeSubscriptionOptions {
+    /// Only receive the Done event (SR_SUBSCR_DONE_ONLY).
+    bool doneOnly = false;
+    /// Also receive the Update event (SR_SUBSCR_UPDATE).
+    bool update = false;
+};
+
+/// Receives the ModInfo of a datastore operation. Callbacks are invoked
+/// outside the datastore lock, so they may read the datastore, but they must
+/// not modify it.
+using ChangeCallback = std::function<Result<>(ChangeEvent, const ModInfo&)>;
+
+/// Receives a committed change for NETCONF notification generation. Runs
+/// after the commit, outside the datastore lock.
+using CommitNotification = std::function<void(const ModInfo&, SessionId)>;
 
 /// NETCONF confirmed-commit parameters.
 struct CommitOptions {
@@ -79,6 +98,23 @@ public:
     Result<> lock(SessionId session, DatastoreType type);
     Result<> unlock(SessionId session, DatastoreType type);
     std::optional<SessionId> lockOwner(DatastoreType type) const;
+
+    /// Subscribe to changes of `module`, optionally filtered by `xpath`.
+    /// Subscriptions with a higher priority are called first. Returns the
+    /// subscription id (sysrepo's sr_module_change_subscribe).
+    Result<std::uint32_t> subscribeModuleChange(const std::string& module,
+        DatastoreType datastore,
+        const std::optional<std::string>& xpath,
+        std::uint32_t priority,
+        ChangeSubscriptionOptions options,
+        ChangeCallback callback);
+
+    /// Remove a change subscription (sr_unsubscribe_sub).
+    Result<> unsubscribeModuleChange(std::uint32_t subscriptionId);
+
+    /// Set the sink that receives committed changes, used to generate the
+    /// NETCONF config-change notification (sysrepo generates it internally).
+    void setCommitNotification(CommitNotification notification);
 
     /// Configuration-only view of a datastore, optionally narrowed to a data
     /// path. Returns no value when the path matches nothing.
@@ -141,6 +177,25 @@ private:
         std::optional<SessionId> owner;
     };
 
+    struct ChangeSubscriptionEntry {
+        std::uint32_t id = 0;
+        std::string module;
+        DatastoreType datastore = DatastoreType::Running;
+        std::optional<std::string> xpath;
+        std::uint32_t priority = 0;
+        ChangeSubscriptionOptions options;
+        ChangeCallback callback;
+    };
+
+    /// Subscriptions interested in `info`, in delivery order.
+    std::vector<ChangeSubscriptionEntry> matchingSubscriptions(const ModInfo& info) const;
+
+    /// Deliver one event to the subscriptions that listen to it. `delivered`
+    /// collects the ids that saw Change so Abort can be sent to them.
+    Result<> deliverEvent(ChangeEvent event, const ModInfo& info,
+        const std::vector<ChangeSubscriptionEntry>& subscriptions,
+        std::vector<std::uint32_t>* delivered) const;
+
     Result<> checkLockedBy(SessionId session, DatastoreType type) const;
     Result<> reconcileLocked(const std::optional<libyang::DataNode>& desired,
         const std::optional<libyang::DataNode>& previous);
@@ -151,7 +206,7 @@ private:
         std::string startup;
     };
 
-    Result<> rollbackPendingLocked();
+    Result<> rollbackPendingLocked(ModInfo* info = nullptr);
     Result<> migratePendingLocked();
     Result<> persistRunningLocked();
     Result<> applyEditForest(const std::string& xml,
@@ -164,7 +219,6 @@ private:
     std::optional<libyang::DataNode> consolidateOperational() const;
     Result<> saveOperationalLocked();
     std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
-    bool changed(const std::string& xpath) const;
 
     SchemaContext& m_schema;
     std::vector<Plugin*> m_plugins;
@@ -179,6 +233,11 @@ private:
     std::optional<libyang::DataNode> m_operational;
     std::map<std::string, libyang::DataNode> m_operationalModules;
     std::array<std::optional<SessionId>, 4> m_locks;
+    std::vector<ChangeSubscriptionEntry> m_changeSubscriptions;
+    std::uint32_t m_nextChangeSubscriptionId = 1;
+    CommitNotification m_commitNotification;
+    /// Bumped by every mutation so callbacks cannot commit stale changes.
+    std::uint64_t m_generation = 0;
     std::optional<PendingCommit> m_pendingCommit;
     std::optional<PendingMigration> m_pendingMigration;
 

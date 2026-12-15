@@ -253,7 +253,15 @@ subscription are applied to each notification, and NACM notification rules are
 enforced per subscriber. `startTime`/`stopTime` replay from a bounded in-memory
 log. Subtree and XPath filters are both supported on subscriptions; XPath
 filters are validated at subscribe time and must select a notification.
-Custom notification streams are not implemented.
+
+Committed configuration changes are also announced as
+`ietf-netconf-notifications:netconf-config-change` notifications, generated
+from the datastore diff before the `done` event of the commit, like sysrepo
+does. Inside the daemon, `Datastore::subscribeModuleChange()` delivers
+sysrepo-style module change events (`Update`, `Change`, `Done`, `Abort`) with
+the `ModInfo` of the operation: subscriptions are per module and datastore,
+can be filtered by XPath and are ordered by priority, and a `Change` callback
+may veto the transaction. Callbacks run outside the datastore lock.
 
 ## YANG modules
 

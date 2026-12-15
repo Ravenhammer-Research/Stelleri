@@ -10,14 +10,14 @@
 - [x] Confirmed commit with timeout rollback, persist/persist-id and cancel-commit
 - [x] rollback-on-error for edit-config and plugin rollback on failed commit
 - [x] validate RPC
-- [ ] Datastore notifications (sysrepo-style subscriptions)
+- [x] Datastore notifications (sysrepo-style subscriptions)
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
 - [x] Per-module operational data ownership and per-module persistence
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
 - [x] Full context upgrade with data migration (deferred to between RPCs)
 - [x] Auto-provision yang-library for new mount instances once a shared context exists
 - [x] Dependency-ordered operational consolidation and loading
-- [ ] Full modinfo consolidation with data handles and permissions
+- [x] Full modinfo consolidation with data handles and permissions
 
 ## NETCONF
 - [x] Server on libnetconf2 over SSH
@@ -46,7 +46,6 @@
 - [x] Notification subtree filters for subscriptions
 - [x] XPath filters on create-subscription
 - [x] Notification replay (startTime/stopTime over a bounded log)
-- [ ] Notification stream metadata (custom streams)
 - [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema)
 - [x] Schema-mount shared-schema mount points from operational data
 - [ ] ipfw NAT and dummynet mapping

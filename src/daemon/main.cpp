@@ -1,6 +1,7 @@
 #include "core/Datastore.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Route.hpp"
+#include "netconf/ConfigChange.hpp"
 #include "netconf/Notifications.hpp"
 #include "netconf/Server.hpp"
 #include "plugins/FirewallPlugin.hpp"
@@ -195,6 +196,17 @@ int main(int argc, char** argv)
             }
             std::printf("netrepod: NETCONF over SSH on %s:%u\n",
                 options.netconfOptions.address.c_str(), options.netconfOptions.port);
+
+            // Committed changes become netconf-config-change notifications,
+            // like sysrepo generates them for its notification subscribers.
+            datastore.setCommitNotification(
+                [&datastore, &server](const netrepo::ModInfo& info, netrepo::SessionId sessionId) {
+                    const auto xml = netrepo::netconf::configChangeXml(datastore.schema().context(), info,
+                        server->usernameForSession(sessionId), sessionId);
+                    if (xml) {
+                        server->sendNotification(*xml);
+                    }
+                });
         } else {
             std::printf("netrepod: NETCONF disabled\n");
         }
@@ -246,6 +258,7 @@ int main(int argc, char** argv)
             }
         }
 
+        datastore.setCommitNotification({});
         if (server) {
             server->stop();
         }

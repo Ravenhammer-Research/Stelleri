@@ -65,6 +65,9 @@ public:
     bool hasSubscribers() const { return !m_subscriptions.empty(); }
     std::size_t sessionCount() const { return m_sessions.size(); }
 
+    /// User name of a session, empty when the session does not exist.
+    std::string usernameForSession(std::uint32_t sessionId) const;
+
     void setMaxSessions(std::uint16_t value) { m_options.maxSessions = value; }
     void setIdleTimeout(std::uint32_t seconds) { m_options.idleTimeoutSeconds = seconds; }
 

@@ -323,4 +323,190 @@ TEST_F(DatastoreTest, EditRejectedWhenLockedByAnotherSession)
     EXPECT_FALSE(datastore.editConfig(2, kInterfaceEdit).has_value());
 }
 
+TEST_F(DatastoreTest, ChangeSubscriberReceivesChangeAndDone)
+{
+    std::vector<std::pair<ChangeEvent, bool>> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo& info) -> Result<> {
+            events.emplace_back(event, info.notifyDiff().has_value());
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0].first, ChangeEvent::Change);
+    EXPECT_TRUE(events[0].second);
+    EXPECT_EQ(events[1].first, ChangeEvent::Done);
+    EXPECT_TRUE(events[1].second);
+
+    EXPECT_TRUE(datastore.unsubscribeModuleChange(*id).has_value());
+    EXPECT_FALSE(datastore.unsubscribeModuleChange(*id).has_value());
+}
+
+TEST_F(DatastoreTest, ChangeSubscriberCanVetoCommit)
+{
+    std::vector<ChangeEvent> vetoing;
+    std::vector<ChangeEvent> first;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 10, {},
+        [&first](ChangeEvent event, const ModInfo&) -> Result<> {
+            first.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+    auto second = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 0, {},
+        [&vetoing](ChangeEvent event, const ModInfo&) -> Result<> {
+            vetoing.push_back(event);
+            if (event == ChangeEvent::Change) {
+                return fail("vetoed");
+            }
+            return {};
+        });
+    ASSERT_TRUE(second.has_value()) << second.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    auto res = datastore.commit(1);
+    EXPECT_FALSE(res.has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+
+    // The subscriber that processed Change got Abort, the vetoing one did not.
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[0], ChangeEvent::Change);
+    EXPECT_EQ(first[1], ChangeEvent::Abort);
+    ASSERT_EQ(vetoing.size(), 1u);
+    EXPECT_EQ(vetoing[0], ChangeEvent::Change);
+}
+
+TEST_F(DatastoreTest, DoneOnlySubscriberSkipsChange)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 0,
+        ChangeSubscriptionOptions{.doneOnly = true},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], ChangeEvent::Done);
+}
+
+TEST_F(DatastoreTest, UpdateSubscriberRunsFirst)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 0,
+        ChangeSubscriptionOptions{.update = true},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], ChangeEvent::Update);
+    EXPECT_EQ(events[1], ChangeEvent::Change);
+    EXPECT_EQ(events[2], ChangeEvent::Done);
+}
+
+TEST_F(DatastoreTest, ChangeSubscriberXPathFilter)
+{
+    int matched = 0;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']", 0, {},
+        [&matched](ChangeEvent, const ModInfo&) -> Result<> {
+            ++matched;
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    // A change of another interface does not match the filter.
+    ASSERT_TRUE(datastore.editConfig(1, R"(
+<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface>
+    <name>em1</name>
+    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
+  </interface>
+</interfaces>)")
+            .has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    EXPECT_EQ(matched, 0);
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    EXPECT_EQ(matched, 2); // Change and Done
+}
+
+TEST_F(DatastoreTest, SubscriptionRejectsUnknownXPathModule)
+{
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        "/ietf-routing:routing", 0, {}, [](ChangeEvent, const ModInfo&) -> Result<> { return {}; });
+    EXPECT_FALSE(id.has_value());
+}
+
+TEST_F(DatastoreTest, CommitNotificationSinkReceivesModInfo)
+{
+    int calls = 0;
+    datastore.setCommitNotification([&calls](const ModInfo& info, SessionId session) {
+        ++calls;
+        EXPECT_EQ(session, 1u);
+        EXPECT_EQ(info.datastore(), DatastoreType::Running);
+        ASSERT_TRUE(info.notifyDiff().has_value());
+        EXPECT_TRUE(info.notifyDiff()->findPath(
+            "/ietf-interfaces:interfaces/interface[name='em0']")
+                        .has_value());
+        EXPECT_TRUE(info.diffAt("/ietf-interfaces:interfaces"));
+    });
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    EXPECT_EQ(calls, 1);
+
+    // A commit without changes has no diff and sends nothing.
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    EXPECT_EQ(calls, 1);
+
+    datastore.setCommitNotification({});
+}
+
+TEST_F(DatastoreTest, RollingBackConfirmedCommitNotifiesSubscribers)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running, std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo& info) -> Result<> {
+            events.push_back(event);
+            if (event == ChangeEvent::Done) {
+                // The rollback diff deletes the interface again.
+                EXPECT_TRUE(info.notifyDiff().has_value());
+                auto meta = info.notifyDiff()->findPath(
+                    "/ietf-interfaces:interfaces/interface[name='em0']");
+                EXPECT_TRUE(meta.has_value());
+            }
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 0;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+    events.clear();
+
+    auto ticked = datastore.tick();
+    ASSERT_TRUE(ticked.has_value()) << ticked.error().message;
+    ASSERT_TRUE(*ticked);
+
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], ChangeEvent::Done);
+}
+
 } // namespace

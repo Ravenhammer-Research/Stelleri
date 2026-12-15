@@ -9,6 +9,7 @@ find_package(GTest REQUIRED)
 add_executable(netrepo-tests
     core/DatastoreTest.cpp
     core/ExamplesTest.cpp
+    core/ModInfoTest.cpp
     core/NacmTest.cpp
     core/SchemaMountOperationalTest.cpp
     core/SchemaMountTest.cpp
@@ -16,6 +17,7 @@ add_executable(netrepo-tests
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
     kernel/RouteTest.cpp
+    netconf/ConfigChangeTest.cpp
     netconf/FilterTest.cpp
     netconf/NetconfE2ETest.cpp
     netconf/NetconfMountE2ETest.cpp

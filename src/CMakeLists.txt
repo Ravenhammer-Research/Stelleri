@@ -1,5 +1,6 @@
 add_library(netrepo-core STATIC
     core/Datastore.cpp
+    core/ModInfo.cpp
     core/Nacm.cpp
     core/SchemaContext.cpp
     core/YangLibrary.cpp
@@ -29,6 +30,7 @@ target_link_libraries(netrepo-plugins PUBLIC netrepo-kernel)
 target_compile_options(netrepo-plugins PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(netrepo-netconf STATIC
+    netconf/ConfigChange.cpp
     netconf/Filter.cpp
     netconf/NotificationLog.cpp
     netconf/Notifications.cpp
