@@ -168,6 +168,23 @@ PYBIND11_MODULE(stelleri, module)
                 }
             },
             py::arg("xml"), "Edit the candidate with XML and commit it.")
+        .def("apply_interface_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& name,
+                std::optional<std::string> description, std::optional<bool> enabled,
+                std::optional<std::uint32_t> mtu) {
+                stelleri::client::InterfaceEdit edit;
+                edit.name = name;
+                edit.description = std::move(description);
+                edit.enabled = enabled;
+                edit.mtu = mtu;
+                auto result = session.applyInterfaceEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("name"), py::arg("description") = std::nullopt,
+            py::arg("enabled") = std::nullopt, py::arg("mtu") = std::nullopt,
+            "Apply and commit interface settings.")
         .def("discard",
             [](stelleri::client::NetconfSession& session) {
                 auto result = session.discard();

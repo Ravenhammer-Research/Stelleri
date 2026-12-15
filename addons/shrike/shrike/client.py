@@ -148,5 +148,10 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
-    def apply(self, operations: list[object]) -> None:
-        raise ClientError("mapping CLI operations to YANG edits is not implemented yet")
+    def apply_interface_edit(self, name: str, description=None, enabled=None, mtu=None) -> None:
+        """Apply and commit one interface change on the instance."""
+        session = self._session()
+        try:
+            session.apply_interface_edit(name, description, enabled, mtu)
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error

@@ -343,12 +343,35 @@ class Shell:
         ]
         output.print_table("Discovered instances", ["name", "addresses"], rows)
 
+    def record_interface(self, setting: str, value: str) -> None:
+        name = self.context.get("interface", "")
+        self.session.add(ConfigOperation(("interfaces", "interface", name, setting), value))
+        output.print_line(
+            f"candidate+ interfaces interface {name} {setting} = {value}"
+        )
+
     def do_commit(self, params: dict[str, str]) -> None:
         if not self.session.operations:
             output.print_line("nothing to commit")
             return
-        self.client.apply(self.session.operations)
-        self.session.clear()
+        while self.session.operations:
+            operation = self.session.operations[0]
+            path = operation.path
+            if not (len(path) >= 4 and path[0] == "interfaces" and path[1] == "interface"):
+                output.print_error(f"cannot commit {' '.join(path)}")
+                return
+            name, setting = path[2], path[3]
+            value = operation.value or ""
+            if setting == "description":
+                self.client.apply_interface_edit(name, description=value)
+            elif setting == "enabled":
+                self.client.apply_interface_edit(name, enabled=value == "true")
+            elif setting == "mtu":
+                self.client.apply_interface_edit(name, mtu=int(value))
+            else:
+                output.print_error(f"cannot commit {' '.join(path)}")
+                return
+            self.session.operations.pop(0)
         output.print_line("commit complete")
 
     def do_rollback(self, params: dict[str, str]) -> None:
@@ -412,7 +435,10 @@ def build_value_sources(shell: Shell) -> dict[str, object]:
             return []
         return [name for name in names if name.startswith(prefix)]
 
-    return {"interface": interfaces}
+    def states(prefix: str) -> list[str]:
+        return [value for value in ("true", "false") if value.startswith(prefix)]
+
+    return {"interface": interfaces, "state": states}
 
 
 def build_commands() -> list[command_module.Command]:
@@ -422,6 +448,7 @@ def build_commands() -> list[command_module.Command]:
     everything = frozenset(modes.MODES)
     enable = frozenset({"enable", "config", "config-if", "config-router"})
     config = frozenset({"config", "config-if", "config-router"})
+    config_if = frozenset({"config-if"})
 
     return [
         C((L("enable"),), lambda s, p: s.do_enable(p), frozenset({"exec"}), "enter privileged mode"),
@@ -438,6 +465,15 @@ def build_commands() -> list[command_module.Command]:
         C((L("interface"), P("interface")), lambda s, p: s.do_interface(p), config,
           "configure an interface", "interface igb0"),
         C((L("router"),), lambda s, p: s.do_router(p), config, "configure routing"),
+        C((L("description"), P("text")),
+          lambda s, p: s.record_interface("description", p["text"]), config_if,
+          "set the interface description"),
+        C((L("enabled"), P("state")),
+          lambda s, p: s.record_interface("enabled", p["state"]), config_if,
+          "administratively enable or disable the interface"),
+        C((L("mtu"), P("mtu")),
+          lambda s, p: s.record_interface("mtu", p["mtu"]), config_if,
+          "set the interface MTU"),
         C((L("show"), L("version")), lambda s, p: s.do_show_version(p), everything,
           "show the shell version"),
         C((L("show"), L("licenses")), lambda s, p: s.do_show_licenses(p), everything,

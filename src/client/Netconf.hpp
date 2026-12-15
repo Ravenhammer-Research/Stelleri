@@ -62,6 +62,14 @@ struct NetworkInstance {
     std::uint32_t fib{0};
 };
 
+/// A change to one interface in the running configuration.
+struct InterfaceEdit {
+    std::string name;
+    std::optional<std::string> description;
+    std::optional<bool> enabled;
+    std::optional<std::uint32_t> mtu;
+};
+
 /// One leaf of the running configuration, flattened.
 struct ConfigEntry {
     std::string path;
@@ -94,6 +102,9 @@ public:
     Result<std::string> runningConfigXml();
     /// Edits the candidate with `xml` and commits it.
     Result<> applyConfig(const std::string& xml);
+    /// Applies interface changes (description, enabled, mtu) through the
+    /// candidate datastore and commits them.
+    Result<> applyInterfaceEdits(const std::vector<InterfaceEdit>& edits);
     /// Discards uncommitted candidate changes.
     Result<> discard();
 

@@ -44,6 +44,22 @@ std::uint64_t number64(const libyang::DataNode& parent, std::string_view name,
     return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
 }
 
+std::string escapeXml(const std::string& text)
+{
+    std::string result;
+    result.reserve(text.size());
+    for (const char character : text) {
+        switch (character) {
+        case '&': result += "&amp;"; break;
+        case '<': result += "&lt;"; break;
+        case '>': result += "&gt;"; break;
+        case '"': result += "&quot;"; break;
+        default: result.push_back(character); break;
+        }
+    }
+    return result;
+}
+
 std::vector<std::string> leafList(const libyang::DataNode& parent, std::string_view name,
     std::string_view module)
 {
@@ -309,6 +325,49 @@ Result<> NetconfSession::applyConfig(const std::string& xml)
     } catch (const std::exception& exception) {
         return std::unexpected(wrap("cannot apply the configuration", exception));
     }
+}
+
+Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    // The type leaf is mandatory, so the interfaces are looked up first.
+    auto known = interfaces();
+    if (!known) {
+        return std::unexpected(known.error());
+    }
+    const auto typeOf = [&known](const std::string& name) -> std::string {
+        for (const auto& interface : *known) {
+            if (interface.name == name && !interface.type.empty()) {
+                return interface.type;
+            }
+        }
+        return "iana-if-type:ethernetCsmacd";
+    };
+
+    // The NETCONF edit payload is XML by protocol definition; it is built
+    // here so callers never handle XML.
+    std::string xml = "<interfaces xmlns=\"urn:ietf:params:xml:ns:yang:ietf-interfaces\""
+                      " xmlns:iana-if-type=\"urn:ietf:params:xml:ns:yang:iana-if-type\">";
+    for (const auto& edit : edits) {
+        // The value keeps the module-name prefix that is declared above.
+        xml += "<interface><name>" + edit.name + "</name><type>" + typeOf(edit.name)
+            + "</type>";
+        if (edit.description) {
+            xml += "<description>" + escapeXml(*edit.description) + "</description>";
+        }
+        if (edit.enabled) {
+            xml += std::string("<enabled>") + (*edit.enabled ? "true" : "false")
+                + "</enabled>";
+        }
+        if (edit.mtu) {
+            xml += "<mtu>" + std::to_string(*edit.mtu) + "</mtu>";
+        }
+        xml += "</interface>";
+    }
+    xml += "</interfaces>";
+    return applyConfig(xml);
 }
 
 Result<> NetconfSession::discard()
