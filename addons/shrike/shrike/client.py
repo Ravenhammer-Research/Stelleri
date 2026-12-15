@@ -24,6 +24,7 @@ class StelleriClient:
         self.host = host
         self.socket = socket or os.environ.get("STELLERI_SOCKET") or DEFAULT_SOCKET
         self.yang_dir = yang_dir or os.environ.get("STELLERI_YANG_DIR") or DEFAULT_YANG_DIR
+        self._session_cache = None
         self._bindings = None
         try:
             import stelleri as bindings  # the CPython bindings
@@ -41,12 +42,21 @@ class StelleriClient:
         return self._bindings is not None
 
     def _session(self):
+        if self._session_cache is not None:
+            return self._session_cache
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
-            return self._bindings.NetconfSession.connect_unix(self.socket, self.yang_dir)
+            self._session_cache = self._bindings.NetconfSession.connect_unix(
+                self.socket, self.yang_dir
+            )
         except RuntimeError as error:
             raise ClientError(str(error)) from error
+        return self._session_cache
+
+    def disconnect(self) -> None:
+        """Close the session to the instance; the next command reconnects."""
+        self._session_cache = None
 
     def discover(self) -> list[object]:
         if self._bindings is None:

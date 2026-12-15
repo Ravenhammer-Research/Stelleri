@@ -123,12 +123,16 @@ class Shell:
             self.mode = "enable"
 
     def do_exit(self, params: dict[str, str]) -> None:
-        if modes.is_config(self.mode) and self.mode == "config":
-            self.mode = "enable"
+        # At the top level exit logs out, like a shell.
+        if self.mode in ("enable", "exec"):
+            self.running = False
             return
         self.mode = modes.parent(self.mode)
-        if self.mode == "exec":
-            self.context.pop("interface", None)
+        self.context.pop("interface", None)
+
+    def do_disconnect(self, params: dict[str, str]) -> None:
+        self.client.disconnect()
+        output.print_line(f"disconnected from {self.client.name}")
 
     def do_end(self, params: dict[str, str]) -> None:
         self.mode = "enable"
@@ -143,11 +147,6 @@ class Shell:
 
     def do_router(self, params: dict[str, str]) -> None:
         self.mode = "config-router"
-
-    def do_quit(self, params: dict[str, str]) -> None:
-        if modes.is_config(self.mode) and self.session.operations:
-            output.print_error("uncommitted configuration changes (commit or rollback first)")
-        self.running = False
 
     def do_show_version(self, params: dict[str, str]) -> None:
         from . import __version__
@@ -279,9 +278,12 @@ def build_commands() -> list[command_module.Command]:
 
     return [
         C((L("enable"),), lambda s, p: s.do_enable(p), frozenset({"exec"}), "enter privileged mode"),
-        C((L("exit"),), lambda s, p: s.do_exit(p), everything, "leave this mode"),
+        C((L("exit"),), lambda s, p: s.do_exit(p), everything,
+          "leave this mode (logs out at the top level)"),
         C((L("end"),), lambda s, p: s.do_end(p), config, "return to privileged mode"),
-        C((L("quit"),), lambda s, p: s.do_quit(p), everything, "leave shrike"),
+        C((L("disconnect"),), lambda s, p: s.do_disconnect(p), everything,
+          "disconnect from the instance"),
+        C((L("logout"),), lambda s, p: setattr(s, "running", False), everything, "log out"),
         C((L("help"),), lambda s, p: s.do_help(p), everything, "list commands"),
         C((L("configure"), L("terminal")), lambda s, p: s.do_configure(p), enable,
           "enter configuration mode"),
