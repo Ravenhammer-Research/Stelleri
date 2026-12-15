@@ -81,6 +81,10 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("interface", &stelleri::client::Route::interface)
         .def_readonly("flags", &stelleri::client::Route::flags);
 
+    py::class_<stelleri::client::NetworkInstance>(module, "NetworkInstance")
+        .def_readonly("name", &stelleri::client::NetworkInstance::name)
+        .def_readonly("fib", &stelleri::client::NetworkInstance::fib);
+
     py::class_<stelleri::client::ConfigEntry>(module, "ConfigEntry")
         .def_readonly("path", &stelleri::client::ConfigEntry::path)
         .def_readonly("value", &stelleri::client::ConfigEntry::value);
@@ -115,6 +119,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *routes;
             },
             "Kernel routes from the operational datastore.")
+        .def("network_instances",
+            [](stelleri::client::NetconfSession& session) {
+                auto instances = session.networkInstances();
+                if (!instances) {
+                    throw std::runtime_error(instances.error().message);
+                }
+                return *instances;
+            },
+            "Network instances and their FIBs from the running configuration.")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();

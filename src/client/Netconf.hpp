@@ -42,6 +42,12 @@ struct Route {
     std::uint32_t flags{0};
 };
 
+/// A network instance from the running configuration.
+struct NetworkInstance {
+    std::string name;
+    std::uint32_t fib{0};
+};
+
 /// One leaf of the running configuration, flattened.
 struct ConfigEntry {
     std::string path;
@@ -66,6 +72,8 @@ public:
     Result<std::vector<Interface>> interfaces();
     /// Kernel routes from the operational datastore.
     Result<std::vector<Route>> routes();
+    /// Network instances and their FIBs from the running configuration.
+    Result<std::vector<NetworkInstance>> networkInstances();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
     /// The running configuration serialized as XML.

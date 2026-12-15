@@ -107,6 +107,17 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
+    def network_instances(self) -> list[dict]:
+        """Network instances and their FIBs from the running configuration."""
+        session = self._session()
+        try:
+            return [
+                {"name": instance.name, "fib": instance.fib}
+                for instance in session.network_instances()
+            ]
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error
+
     def running_config(self) -> list[tuple[str, str]]:
         """Flattened running configuration entries (path, value)."""
         session = self._session()

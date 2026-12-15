@@ -193,6 +193,32 @@ Result<std::vector<Route>> NetconfSession::routes()
     }
 }
 
+Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
+{
+    try {
+        auto data = session_->get();
+        std::vector<NetworkInstance> result;
+        if (!data) {
+            return result;
+        }
+        auto instances = findTopLevel(*data, "network-instances", "ietf-network-instance");
+        if (!instances) {
+            return result;
+        }
+        for (auto node : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            NetworkInstance instance;
+            instance.name = leaf(node, "name", "ietf-network-instance");
+            instance.fib = number(node, "fib", "stelleri");
+            if (!instance.name.empty()) {
+                result.push_back(std::move(instance));
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read network instances", exception));
+    }
+}
+
 Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
 {
     try {

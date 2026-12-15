@@ -224,23 +224,49 @@ class Shell:
         xml = self.client.running_config_xml()
         output.print_line(xml if xml else "(empty running configuration)")
 
+    def instance_names(self) -> dict[int, str]:
+        """FIB number to network instance name (fib 0 is always "default")."""
+        names = {
+            instance["fib"]: instance["name"]
+            for instance in self.client.network_instances()
+        }
+        names.setdefault(0, "default")
+        return names
+
     def do_show_routes(self, params: dict[str, str]) -> None:
         routes = self.client.routes()
+        names = self.instance_names()
+        wanted = params.get("instance")
+        if wanted:
+            matching = [fib for fib, name in names.items() if name == wanted]
+            if not matching:
+                output.print_error(f"unknown network instance '{wanted}'")
+                return
+            routes = [route for route in routes if route["fib"] == matching[0]]
         if not routes:
             output.print_line("(no routes in the instance operational data)")
             return
         rows = [
             [
                 route["family"] or "-",
-                str(route["fib"]),
+                names.get(route["fib"], f"fib-{route['fib']}"),
                 f"{route['destination']}/{route['prefix_length']}",
                 route["gateway"] or "-",
                 route["interface"] or "-",
             ]
             for route in routes
         ]
-        output.print_table("Routes", ["family", "fib", "destination", "gateway", "interface"],
-            rows)
+        output.print_table("Routes",
+            ["family", "instance", "destination", "gateway", "interface"], rows)
+
+    def do_show_network_instances(self, params: dict[str, str]) -> None:
+        rows = [
+            [instance["name"], str(instance["fib"])]
+            for instance in self.client.network_instances()
+        ]
+        if not any(row[1] == "0" for row in rows):
+            rows.insert(0, ["default", "0"])
+        output.print_table("Network instances", ["name", "fib"], rows)
 
     def do_show_ip(self, params: dict[str, str]) -> None:
         output.print_line("show ip route    kernel routes")
@@ -367,6 +393,17 @@ def build_commands() -> list[command_module.Command]:
           "show kernel routes (Junos style)"),
         C((L("show"), L("ip"), L("route")), lambda s, p: s.do_show_routes(p), everything,
           "show kernel routes (IOS style)"),
+        C((L("show"), L("route"), L("instance"), P("instance")),
+          lambda s, p: s.do_show_routes(p), everything, "show routes of a network instance"),
+        C((L("show"), L("ip"), L("route"), L("vrf"), P("instance")),
+          lambda s, p: s.do_show_routes(p), everything, "show routes of a VRF (IOS style)"),
+        C((L("show"), L("network-instances")),
+          lambda s, p: s.do_show_network_instances(p), everything, "show network instances"),
+        C((L("show"), L("vrf")), lambda s, p: s.do_show_network_instances(p), everything,
+          "show network instances (IOS style)"),
+        C((L("show"), L("routing-instances")),
+          lambda s, p: s.do_show_network_instances(p), everything,
+          "show network instances (Junos style)"),
         C((L("show"), L("candidate-config")), lambda s, p: s.do_show_candidate(p), everything,
           "show the local candidate changes"),
         C((L("show"), L("instances")), lambda s, p: s.do_show_instances(p), everything,
