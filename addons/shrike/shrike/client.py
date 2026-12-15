@@ -91,5 +91,13 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
+    def running_config_xml(self) -> str:
+        """The running configuration as XML text (rendered by the client)."""
+        session = self._session()
+        try:
+            return session.running_config_xml()
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error
+
     def apply(self, operations: list[object]) -> None:
         raise ClientError("mapping CLI operations to YANG edits is not implemented yet")

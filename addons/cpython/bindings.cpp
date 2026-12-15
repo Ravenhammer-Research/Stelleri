@@ -119,6 +119,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *entries;
             },
             "The running configuration as flattened leaf entries.")
+        .def("running_config_xml",
+            [](stelleri::client::NetconfSession& session) {
+                auto xml = session.runningConfigXml();
+                if (!xml) {
+                    throw std::runtime_error(xml.error().message);
+                }
+                return *xml;
+            },
+            "The running configuration serialized as XML.")
         .def("apply_config",
             [](stelleri::client::NetconfSession& session, const std::string& xml) {
                 auto result = session.applyConfig(xml);

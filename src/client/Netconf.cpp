@@ -191,6 +191,21 @@ Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
     }
 }
 
+Result<std::string> NetconfSession::runningConfigXml()
+{
+    try {
+        auto data = session_->get();
+        if (!data) {
+            return std::string{};
+        }
+        return data->printStr(libyang::DataFormat::XML,
+                   libyang::PrintFlags::Siblings | libyang::PrintFlags::WithDefaultsAll)
+            .value_or(std::string{});
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read the running configuration", exception));
+    }
+}
+
 Result<> NetconfSession::applyConfig(const std::string& xml)
 {
     try {

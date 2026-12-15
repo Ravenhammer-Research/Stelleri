@@ -165,12 +165,8 @@ class Shell:
             output.print_line(name)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
-        entries = self.client.running_config()
-        if not entries:
-            output.print_line("(empty running configuration)")
-            return
-        for path, value in entries:
-            output.print_line(f"{path} = {value}")
+        xml = self.client.running_config_xml()
+        output.print_line(xml if xml else "(empty running configuration)")
 
     def do_show_routes(self, params: dict[str, str]) -> None:
         routes = self.client.routes()

@@ -62,6 +62,8 @@ public:
     Result<std::vector<Route>> routes();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
+    /// The running configuration serialized as XML.
+    Result<std::string> runningConfigXml();
     /// Edits the candidate with `xml` and commits it.
     Result<> applyConfig(const std::string& xml);
     /// Discards uncommitted candidate changes.
