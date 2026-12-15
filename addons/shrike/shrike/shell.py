@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import subprocess
 import sys
 from dataclasses import dataclass, field
 
@@ -77,7 +76,6 @@ class Shell:
         self.context: dict[str, str] = {}
         self.session = ConfigSession()
         self.running = True
-        self.cli_enabled = True
         self.commands = build_commands()
         self.value_sources = build_value_sources(self)
 
@@ -97,9 +95,6 @@ class Shell:
             return
         if not tokens:
             return
-        if not self.cli_enabled:
-            self.run_unix(line)
-            return
         if tokens[0] == "help":
             self.show_help(tokens[1:])
             return
@@ -116,15 +111,7 @@ class Shell:
         if modes.is_config(self.mode):
             self.configure_line(tokens)
             return
-        self.run_unix(line)
-
-    def run_unix(self, line: str) -> None:
-        """Runs a command line through /bin/sh (it is not a scripting shell,
-        but pipes and redirections work like in any shell)."""
-        try:
-            subprocess.run(["/bin/sh", "-c", line], check=False)
-        except OSError as error:
-            output.print_error(str(error))
+        output.print_error(f"unknown command: {tokens[0]}")
 
     def configure_line(self, tokens: list[str]) -> None:
         """Configuration dialects: `set ...` (Junos) or hierarchical

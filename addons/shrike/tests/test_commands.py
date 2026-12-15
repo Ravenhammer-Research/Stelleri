@@ -1,6 +1,7 @@
 """Unit tests for the CLI parser, completion and modes (no prompt_toolkit)."""
 
 import unittest
+from unittest import mock
 
 from shrike import commands, modes
 from shrike.shell import ConfigOperation, ConfigSession, Shell
@@ -103,7 +104,6 @@ class SessionTest(unittest.TestCase):
 class ShellTest(unittest.TestCase):
     def test_mode_transitions(self):
         shell = Shell()
-        shell.cli_enabled = True
         shell.mode = "enable"
         shell.execute("configure terminal")
         self.assertEqual(shell.mode, "config")
@@ -111,6 +111,13 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(shell.mode, "config-if")
         shell.execute("end")
         self.assertEqual(shell.mode, "enable")
+
+    def test_unknown_command_is_not_shelled_out(self):
+        shell = Shell()
+        shell.mode = "exec"
+        with mock.patch("shrike.shell.output.print_error") as print_error:
+            shell.execute("echo hi")
+        print_error.assert_called_once_with("unknown command: echo")
 
     def test_config_line_is_recorded(self):
         shell = Shell()

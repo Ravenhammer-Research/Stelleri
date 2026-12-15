@@ -15,14 +15,13 @@ from .shell import Shell
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="shrike",
-        description="Stelleri shell: UNIX commands plus the Stelleri configuration CLI.",
+        description="Stelleri shell: the configuration CLI of Stelleri instances.",
     )
     parser.add_argument("-c", "--command", help="run one command and exit")
     parser.add_argument(
         "-H", "--host", action="append", default=[], help="Stelleri instance (NETCONF host)"
     )
     parser.add_argument("--socket", help="Stelleri NETCONF unix socket")
-    parser.add_argument("--no-cli", action="store_true", help="plain shell without the CLI")
     parser.add_argument(
         "--login", action="store_true", help="behave as a login shell (used by the launcher)"
     )
@@ -86,8 +85,6 @@ def main(argv: list[str] | None = None) -> int:
         host=arguments.host[0] if arguments.host else None, socket=arguments.socket
     )
     shell = Shell(client)
-    if arguments.no_cli:
-        shell.cli_enabled = False
 
     if arguments.command is not None:
         shell.execute(arguments.command)
