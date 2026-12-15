@@ -7,7 +7,8 @@ stelleri stores configuration described by IETF and IANA YANG models and applies
 it to the running system through kernel interfaces only: `ioctl(2)`, the
 `PF_ROUTE` routing socket, and the `ipfw` control socket. It never forks,
 executes, or pipes to external programs (`ifconfig`, `route`, `ipfw` and friends
-are not used).
+are not used). The `shrike` CLI in `addons/shrike` drives instances over the
+daemon's NETCONF UNIX socket.
 
 ## Status
 
@@ -15,12 +16,14 @@ are not used).
 | --- | --- |
 | YANG datastore (running/candidate/startup, locks, edit-config, commit, discard, persistence) | working |
 | Operational datastore (per-module ownership, NMDA edit-data/get-data, plugin state, yang-library) | working |
-| NETCONF over SSH (get, get-config, get-data, edit-config, edit-data, commit, discard, validate, lock/unlock, copy-config) | working subset |
+| NETCONF over a UNIX socket (get, get-config, get-data, edit-config, edit-data, commit, discard, validate, lock/unlock, copy-config) | working subset |
 | Interfaces plugin (`ietf-interfaces`, `ietf-ip`) via ioctl | working |
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
-| Operational data | interfaces only |
-| NACM enforcement | protocol-operation, data-node and notification rules |
+| LLDP plugin (`openconfig-lldp`) via the vendored lldpd daemon | working |
+| Operational data | interfaces, ACL statistics and kernel routes |
+| NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
+| shrike CLI (modes, completion, commit of interface settings, LLDP discovery) | working |
 | Schema-mount `vrf-root` | not yet (use `stelleri:fib-root`) |
 
 See `TODO.md` for the full list.
@@ -29,11 +32,14 @@ See `TODO.md` for the full list.
 
 ```
 3rdparty/        vendored dependencies (git subtrees)
-yang/            IETF/IANA/libyang/libnetconf2 models + stelleri augmentations
+addons/shrike/   shrike, the CLI shell (Python, own vendored dependencies)
+addons/cpython/  CPython bindings for the stelleri client
+yang/            IETF/IANA/OpenConfig/libyang/libnetconf2 models + stelleri augmentations
 src/core/        schema context, datastore, sessions, subscriptions
 src/netconf/     NETCONF server built on libnetconf2
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket)
 src/plugins/     interfaces, routing and firewall providers
+src/client/      client-side NETCONF session and LLDP discovery
 src/daemon/      stellerid entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
 ```
@@ -57,44 +63,54 @@ The plugin mapping:
 
 ## Building
 
-Requirements: FreeBSD 15/16, Clang 18+ (C++26), CMake 3.31+, Ninja,
-pkg-config, PCRE2, OpenSSL and libssh.
+Requirements: FreeBSD 15/16, Clang 18+ (C++26), CMake 3.31+, Ninja, and
+GoogleTest for the test build. Python 3.9+ with development files enables the
+CPython bindings (`STELLERI_BUILD_PYTHON`, on by default).
 
 ```sh
 cmake --preset default
 cmake --build --preset default
 ```
 
-The four dependencies are built from `3rdparty/` as part of the same CMake
-tree; nothing is installed system-wide. GoogleTest is needed for the test
-build.
+Every dependency is a git subtree built as part of the same CMake tree;
+nothing is installed system-wide.
 
 ## Running
 
 As root (kernel configuration needs it):
 
 ```sh
-stellerid \
-  --data-dir /var/lib/stelleri \
-  --ssh-address 0.0.0.0 --ssh-port 830 \
-  --ssh-hostkey /usr/local/etc/stelleri/ssh_host_rsa_key \
-  --ssh-user admin \
-  --ssh-authorized-keys '/home/%u/.ssh/authorized_keys'
+stellerid
 ```
 
-All persistent data lives under `--data-dir` (default `/var/lib/stelleri`):
-`startup.json` and an `operational/` directory with one JSON file per module. `--startup FILE` overrides just the
-startup datastore path. `--no-netconf` runs the datastore without a NETCONF
-listener. The SSH host key
-must be RSA or ECDSA (libssh limitation); Ed25519 host keys are rejected.
+By default the daemon stores data under `/var/lib/stelleri` and listens on the
+UNIX socket `/var/run/stelleri/netconf.sock`. Flags:
 
-For development on a non-root account, use a high port and a temporary
-datastore:
+- `--yang-dir DIR` - YANG module directory
+- `--data-dir DIR` - directory for startup/operational data (default `/var/lib/stelleri`)
+- `--startup FILE` - override the startup datastore path
+- `--no-netconf` - do not start the NETCONF server
+- `--unix-socket PATH` - NETCONF UNIX socket (default `/var/run/stelleri/netconf.sock`)
+- `--no-unix-socket` - disable the NETCONF UNIX socket
+- `--max-sessions N` - maximum concurrent NETCONF sessions (0 = unlimited)
+- `--idle-timeout SECONDS` - terminate idle NETCONF sessions (0 = disabled)
+
+All persistent data lives under `--data-dir`: `startup.json` and an
+`operational/` directory with one JSON file per module.
+
+The CLI connects to the same socket:
+
+```sh
+shrike                      # from addons/shrike, or the installed launcher
+shrike --socket /var/run/stelleri/netconf.sock
+```
+
+For development on a non-root account, skip the NETCONF listener and use a
+temporary datastore:
 
 ```sh
 stellerid --no-netconf --startup /tmp/stelleri.json
 ```
-
 
 ## Configuring
 
@@ -267,12 +283,35 @@ Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
 `ietf-ipv4-unicast-routing`, `ietf-ipv6-unicast-routing`,
 `ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
 NETCONF/NMDA/datastore/yang-library modules, `iana-if-type`,
-`iana-routing-types`, the modules required by libyang and libnetconf2,
+`iana-routing-types`, the OpenConfig LLDP model and its imports under
+`openconfig/`, the modules required by libyang and libnetconf2,
 `stelleri@2026-12-13.yang` with the local augmentations and the
 `route-change` notification, and `stelleri-notifications@2026-12-13.yang`
 (the RFC 5277 subscription RPC). The daemon never reads
 modules from the host: it disables libyang's default search paths and searches
 only the bundled directories.
+
+## LLDP
+
+LLDP is provided by the vendored lldpd daemon, which is built from
+`3rdparty/lldpd` by CMake (`cmake/Lldpd.cmake`) and installed next to
+`stellerid`; the `lldpd.service` unit runs it. Building both sides from the
+same tree matters: lldpd's control protocol marshals C structs, so the
+client library and the daemon must never come from different versions.
+
+Configuration follows the OpenConfig model (`openconfig-lldp`). The
+`LldpPlugin` reconciles `/lldp` into lldpd's control socket: `enabled`
+pauses/resumes the daemon, `hello-timer` is the transmit interval, `ttl`
+becomes interval × hold, `system-name`/`system-description` override the
+advertised values (with no configured description the daemon advertises
+`Stelleri`), and per-interface `enabled` leaves become lldpd's interface
+pattern. Note that an LLDP interface entry's name is a leafref into
+`openconfig-interfaces`, so that entry must be configured too; shrike's
+`protocols lldp interface …` / `set protocols lldp …` commands create it
+automatically. Effective values are reported back under `/lldp/state`.
+
+In shrike, `show instances` discovers peer Stelleri instances over LLDP
+(locally, through lldpd), independently of the NETCONF session.
 
 ## Dependencies
 
@@ -284,6 +323,15 @@ All dependencies are git subtrees, never submodules, pinned to upstream tags:
 | `3rdparty/libnetconf2` | CESNET/libnetconf2 | v4.6.4 |
 | `3rdparty/libyang-cpp` | CESNET/libyang-cpp | v12 |
 | `3rdparty/libnetconf2-cpp` | CESNET/libnetconf2-cpp | v6 |
+| `3rdparty/lldpd` | lldpd/lldpd | 1.0.23 |
+| `3rdparty/libevent` | libevent/libevent | release-2.1.13-stable |
+| `3rdparty/xxhash` | Cyan4973/xxHash | v0.8.4 |
+| `3rdparty/libcbor` | PJK/libcbor | v0.15.1 |
+| `3rdparty/pcre2` | PCRE2Project/pcre2 | pcre2-10.50 |
+| `addons/cpython/3rdparty/pybind11` | pybind/pybind11 | v3.1.0 |
+| `addons/shrike/3rdparty/prompt_toolkit` | prompt-toolkit/python-prompt-toolkit | 3.0.53 |
+| `addons/shrike/3rdparty/wcwidth` | jquast/wcwidth | 0.2.14 |
+| `addons/shrike/3rdparty/rich` | Textualize/rich | v15.0.0 |
 
 Update one with:
 
@@ -293,11 +341,24 @@ git subtree pull --prefix=3rdparty/libyang https://github.com/CESNET/libyang.git
 
 Note: libnetconf2-cpp upstream binds only the NETCONF client. The server in
 `src/netconf/` is our own RAII wrapper over libnetconf2's C server API.
+libnetconf2 is built with SSH/TLS transports disabled
+(`ENABLE_SSH_TLS=OFF`): the daemon serves NETCONF on a UNIX socket only, so
+no libssh/libcurl is linked.
+
+Edits are built as libyang data trees everywhere (client, plugins,
+notifications) and serialized by libyang only at protocol boundaries; no
+code hand-assembles XML text.
 
 ## Testing
 
 ```sh
-ctest --test-dir build --output-on-failure
+ctest --preset default
+```
+
+The shrike unit tests run separately:
+
+```sh
+python3 -m unittest discover -s addons/shrike/tests
 ```
 
 Privileged kernel tests (they add and remove a loopback address, a route and
@@ -309,9 +370,15 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 
 ## Security notes
 
-- NETCONF access is gated by SSH public-key authentication only.
+- The NETCONF socket is local only (`/var/run/stelleri/netconf.sock`,
+  mode 0660); the connecting process's name is sent before the hello and
+  mapped by libnetconf2's UNIX user mapping. There is no network listener.
 - NACM protocol-operation, data-node read/write and notification rules are
-  enforced when NACM is configured.
+  enforced when NACM is configured. Members of the `wheel` group are
+  permitted by a built-in default rule-list (explicit rules still win), so
+  administrators cannot lock themselves out with the default-deny policy.
+  Persisted datastores keep only explicitly set leaves, so implicit NACM
+  defaults never turn into enforcing configuration on reload.
 - The daemon needs root for kernel configuration; it currently does not drop
-  privileges.
+  privileges. lldpd runs with privilege separation (`_lldpd` user).
 - The ipfw plugin flushes the configured set on every relevant commit.
