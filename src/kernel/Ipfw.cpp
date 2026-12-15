@@ -153,6 +153,15 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         appendPorts(*rule.destinationPort, false);
     }
 
+    if (rule.direction == IpfwDirection::Ingress || rule.direction == IpfwDirection::Egress) {
+        ipfw_insn insn{};
+        insn.opcode = rule.direction == IpfwDirection::Ingress ? O_IN : O_XMIT;
+        insn.len = F_INSN_SIZE(ipfw_insn);
+        append(words, insn);
+    }
+
+    // The kernel expects act_ofs at the start of the action section, which
+    // includes the optional log instruction but not the body instructions.
     encoded.actionOffset = static_cast<std::uint16_t>(words.size());
 
     if (rule.log) {

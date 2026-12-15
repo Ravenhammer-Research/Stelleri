@@ -54,7 +54,7 @@ std::vector<std::string> featuresFor(std::string_view module)
     }
     if (module == "ietf-access-control-list") {
         return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
-            "match-on-tcp", "match-on-udp", "match-on-icmp", "acl-aggregate-stats"};
+            "match-on-tcp", "match-on-udp", "match-on-icmp", "acl-aggregate-stats", "interface-attachment"};
     }
     return {};
 }

@@ -240,6 +240,9 @@ TEST(PrivilegedKernel, IpfwSetRoundTrip)
     rule.action = IpfwAction::Count;
     rule.family = AF_INET;
     auto added = socket->addRule(rule);
+    if (!added && added.error().code == ENOPROTOOPT) {
+        GTEST_SKIP() << "ipfw kernel module is not loaded";
+    }
     ASSERT_TRUE(added.has_value()) << added.error().message;
 
     auto rules = socket->listRules();

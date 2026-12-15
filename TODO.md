@@ -51,7 +51,7 @@
 - [x] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema)
 - [x] Schema-mount shared-schema mount points from operational data
 - [ ] ipfw NAT and dummynet mapping
-- [ ] ACL ingress/egress attachment points
+- [x] ACL ingress/egress attachment points
 - [x] Apply ACLs mounted below vrf-root (inherits netrepo:firewall-set from the network instance)
 
 ## Daemon and ops

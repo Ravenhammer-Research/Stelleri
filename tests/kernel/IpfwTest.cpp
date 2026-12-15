@@ -98,6 +98,30 @@ TEST(IpfwEncoder, DenyWithLog)
     EXPECT_EQ(action->opcode, O_LOG);
 }
 
+TEST(IpfwEncoder, DirectionInstructions)
+{
+    IpfwRule rule;
+    rule.family = AF_INET;
+    rule.action = IpfwAction::Accept;
+
+    rule.direction = IpfwDirection::Ingress;
+    auto ingress = encodeIpfwRule(rule);
+    ASSERT_TRUE(ingress.has_value()) << ingress.error().message;
+    auto ingressOps = opcodes(*ingress);
+    EXPECT_NE(std::find(ingressOps.begin(), ingressOps.end(), O_IN), ingressOps.end());
+    // Direction is a body instruction: the action section starts after it.
+    const auto* ingressAction = reinterpret_cast<const ipfw_insn*>(ingress->words.data() + ingress->actionOffset);
+    EXPECT_EQ(ingressAction->opcode, O_ACCEPT);
+
+    rule.direction = IpfwDirection::Egress;
+    auto egress = encodeIpfwRule(rule);
+    ASSERT_TRUE(egress.has_value()) << egress.error().message;
+    auto egressOps = opcodes(*egress);
+    EXPECT_NE(std::find(egressOps.begin(), egressOps.end(), O_XMIT), egressOps.end());
+    const auto* egressAction = reinterpret_cast<const ipfw_insn*>(egress->words.data() + egress->actionOffset);
+    EXPECT_EQ(egressAction->opcode, O_ACCEPT);
+}
+
 TEST(IpfwEncoder, RejectsPortsWithoutProtocol)
 {
     IpfwRule rule;

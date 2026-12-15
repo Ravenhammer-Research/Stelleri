@@ -6,6 +6,9 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <net/if.h>
+#include <netinet/in.h>
+#include <netinet/ip_fw.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -68,6 +71,9 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
 
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
+    if (!applied && applied.error().code == ENOPROTOOPT) {
+        GTEST_SKIP() << "ipfw kernel module is not loaded";
+    }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
     auto socket = kernel::IpfwSocket::open();
@@ -80,6 +86,82 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
     EXPECT_EQ(count, 1);
 
     EXPECT_TRUE(socket->deleteSet(29).has_value());
+}
+
+TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const std::string xml = R"(
+<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface>
+    <name>lo0</name>
+    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:softwareLoopback</type>
+  </interface>
+</interfaces>
+<acls xmlns="urn:ietf:params:xml:ns:yang:ietf-access-control-list">
+  <acl>
+    <name>attached</name>
+    <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
+    <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">28</ipfw-set>
+    <aces>
+      <ace>
+        <name>allow-tcp</name>
+        <matches><ipv4><protocol>6</protocol></ipv4></matches>
+        <actions><forwarding xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:accept</forwarding></actions>
+      </ace>
+    </aces>
+  </acl>
+  <attachment-points>
+    <interface>
+      <interface-id>lo0</interface-id>
+      <ingress>
+        <acl-sets>
+          <acl-set><name>attached</name></acl-set>
+        </acl-sets>
+      </ingress>
+    </interface>
+  </attachment-points>
+</acls>)";
+
+    auto candidate = schema.context().parseData(xml,
+        libyang::DataFormat::XML,
+        libyang::ParseOptions::Strict,
+        libyang::ValidationOptions::NoState);
+    ASSERT_TRUE(candidate.has_value());
+
+    FirewallPlugin plugin;
+    auto applied = plugin.apply(candidate, std::nullopt);
+    if (!applied && applied.error().code == ENOPROTOOPT) {
+        GTEST_SKIP() << "ipfw kernel module is not loaded";
+    }
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto socket = kernel::IpfwSocket::open();
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    auto rules = socket->listRules();
+    ASSERT_TRUE(rules.has_value()) << rules.error().message;
+
+    bool hasIngress = false;
+    for (const auto& rule : *rules) {
+        if (rule.set != 28 || rule.number == 65535) {
+            continue;
+        }
+        std::size_t offset = 0;
+        while (offset < rule.words.size()) {
+            const auto* insn = reinterpret_cast<const ipfw_insn*>(rule.words.data() + offset);
+            if (insn->opcode == O_IN) {
+                hasIngress = true;
+            }
+            offset += F_LEN(insn);
+        }
+    }
+    EXPECT_TRUE(hasIngress);
+
+    EXPECT_TRUE(socket->deleteSet(28).has_value());
 }
 
 } // namespace
@@ -103,6 +185,9 @@ TEST(PrivilegedFirewall, AppliesAclExample)
 
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
+    if (!applied && applied.error().code == ENOPROTOOPT) {
+        GTEST_SKIP() << "ipfw kernel module is not loaded";
+    }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
     auto socket = kernel::IpfwSocket::open();

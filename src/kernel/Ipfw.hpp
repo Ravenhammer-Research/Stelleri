@@ -12,6 +12,12 @@
 
 namespace netrepo::kernel {
 
+enum class IpfwDirection {
+    None,
+    Ingress,
+    Egress,
+};
+
 enum class IpfwAction {
     Accept,
     Deny,
@@ -24,6 +30,7 @@ struct IpfwRule {
     std::uint32_t number = 0; // 0 lets the kernel assign one
     std::uint8_t set = 0;
     IpfwAction action = IpfwAction::Accept;
+    IpfwDirection direction = IpfwDirection::None;
     bool log = false;
     int family = 0; // optional AF_INET/AF_INET6 constraint
     std::optional<int> protocol;

@@ -217,6 +217,13 @@ source/destination port ranges (or `operator eq` with a single port), and the
 `accept`/`drop`/`reject` forwarding actions plus logging. Other match fields
 are ignored for now.
 
+`ietf-access-control-list:acls/attachment-points` binds an ACL to an interface
+direction (requires the `interface-attachment` feature): an ACL listed under
+`ingress` gets `in` rules, one under `egress` gets `out` rules, and an ACL
+attached to both is emitted twice. Unattached ACLs are applied without a
+direction, as before. The attachment is resolved from the same configuration
+tree as the ACL, including mounted ACLs below `vrf-root`.
+
 ## Notifications
 
 The daemon listens on a `PF_ROUTE` socket (needs root) and turns kernel
