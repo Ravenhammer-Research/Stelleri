@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-COPYRIGHT = "Stelleri - Copyright 2026 Ravenhammer Research. All rights reserved."
+COPYRIGHT = ("[blue on grey19]Stelleri[/] - Copyright (c) 2024-2026 Ravenhammer Research. All rights reserved.")
 
 # (component, copyright notices as written by the upstream license files) for
 # the C libraries bundled with Stelleri. Keep in sync with 3rdparty/.
 CREDITS = [
     ("xxHash", ["Copyright (c) 2012-2021 Yann Collet"]),
-    ("libyang", ["Copyright (c) 2015 - 2025, CESNET"]),
+    ("libyang", ["Copyright (c) 2015-2025, CESNET"]),
     ("libnetconf2", ["Copyright (c) 2015-2020, CESNET"]),
     ("PCRE2", [
         "Copyright (c) 1997-2007 University of Cambridge",
