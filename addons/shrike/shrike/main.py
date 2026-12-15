@@ -97,9 +97,9 @@ def main(argv: list[str] | None = None) -> int:
         _source_rc(shell)
 
     if sys.stdin.isatty():
-        print_line(f"[bold]Shrike v{__version__}[/] [italic]`help'[/italic] for more information.")
         for line in licenses.banner_lines():
             print_line(line)
+        print_line(f"[bold]Shrike v{__version__}[/] [italic]`help'[/italic] for more information.")
         print_line("")
 
     if not sys.stdin.isatty():
