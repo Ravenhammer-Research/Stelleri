@@ -4,34 +4,27 @@ from __future__ import annotations
 
 COPYRIGHT = "Stelleri - Copyright 2026 Ravenhammer Research. All rights reserved."
 
-# (copyright holder, component) for everything bundled with Stelleri. Keep in
-# sync with 3rdparty/ and the shrike dependencies.
+# (component, copyright notices as written by the upstream license files) for
+# the C libraries bundled with Stelleri. Keep in sync with 3rdparty/.
 CREDITS = [
-    ("Yann Collet", "xxHash"),
-    ("CESNET", "libyang, libnetconf2"),
-    ("Philip Hazel, University of Cambridge", "PCRE2"),
-    ("Jonathan Slenders", "prompt_toolkit"),
-    ("Wenzel Jakob", "pybind11"),
-    ("Vincent Bernat", "lldpd"),
-    ("Pavel Kalvoda", "libcbor"),
-    ("Will McGugan", "rich"),
-    ("Jeff Quast", "wcwidth"),
-]
-
-# The FreeBSD copyright notice as printed by the base system.
-FREEBSD_NOTICE = [
-    "  FreeBSD base system:",
-    "    Copyright (c) 1992-2026 The FreeBSD Project.",
-    "    Copyright (c) 1979, 1980, 1983, 1986, 1988, 1989, 1991, 1992, 1993, 1994",
-    "            The Regents of the University of California. All rights reserved.",
-    "    FreeBSD is a registered trademark of The FreeBSD Foundation.",
+    ("xxHash", ["Copyright (c) 2012-2021 Yann Collet"]),
+    ("libyang", ["Copyright (c) 2015 - 2025, CESNET"]),
+    ("libnetconf2", ["Copyright (c) 2015-2020, CESNET"]),
+    ("PCRE2", [
+        "Copyright (c) 1997-2007 University of Cambridge",
+        "Copyright (c) 2007-2024 Philip Hazel",
+        "Copyright (c) 2010-2024 Zoltan Herczeg",
+    ]),
+    ("lldpd", ["Copyright (c) 2008-2017, Vincent Bernat <vincent@bernat.im>"]),
+    ("libcbor", ["Copyright (c) 2014-2026 Pavel Kalvoda"]),
 ]
 
 
 def banner_lines() -> list[str]:
     lines = [COPYRIGHT]
-    lines.extend(FREEBSD_NOTICE)
-    width = max(len(holder) for holder, _ in CREDITS)
-    for holder, components in CREDITS:
-        lines.append(f"  {holder.ljust(width)}  {components}")
+    width = max(len(name) for name, _ in CREDITS)
+    for name, notices in CREDITS:
+        for index, notice in enumerate(notices):
+            label = name.ljust(width) if index == 0 else " " * width
+            lines.append(f"  {label}  {notice}")
     return lines
