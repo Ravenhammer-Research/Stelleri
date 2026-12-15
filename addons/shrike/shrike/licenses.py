@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-COPYRIGHT = ("[blue on grey19]Stelleri[/] - Copyright (c) 2024-2026 Ravenhammer Research. All rights reserved.")
+COPYRIGHT = ("[blue on grey11]Stelleri[/] - Copyright (c) 2024-2026 Ravenhammer Research. All rights reserved.")
 
 # (component, copyright notices as written by the upstream license files) for
 # the C libraries bundled with Stelleri. Keep in sync with 3rdparty/.

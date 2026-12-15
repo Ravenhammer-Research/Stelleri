@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 try:
@@ -10,7 +11,9 @@ try:
 
     # The serial console login gives TERM=unknown, which makes rich disable
     # colors even on a terminal: force ANSI output whenever stdout is a tty.
-    _console = Console(force_terminal=sys.stdout.isatty(), color_system="standard")
+    # Dark colors need the 256-color palette, plain terminals get 16 colors.
+    _colors = "256" if "256color" in os.environ.get("TERM", "") else "standard"
+    _console = Console(force_terminal=sys.stdout.isatty(), color_system=_colors)
 except ImportError:  # pragma: no cover - rich is vendored, this is a fallback
     Console = None
     Table = None
