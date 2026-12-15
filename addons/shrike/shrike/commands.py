@@ -66,6 +66,18 @@ def parse(tokens: list[str], commands: list[Command], mode: str) -> Match | None
     return best
 
 
+def is_incomplete(tokens: list[str], commands: list[Command], mode: str) -> bool:
+    """True when the tokens are a proper prefix of a command (it needs more words)."""
+    if not tokens:
+        return False
+    for command in commands:
+        if mode not in command.modes:
+            continue
+        if _match_words(command, tokens) is not None and len(tokens) < len(command.words):
+            return True
+    return False
+
+
 def completion_candidates(
     tokens: list[str],
     commands: list[Command],

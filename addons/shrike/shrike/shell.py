@@ -56,6 +56,10 @@ def friendly_type(type_name: str) -> str:
 def format_mac(mac: str) -> str:
     return "0x" + mac.replace(":", "").upper() if mac else "-"
 
+def network_instance_label(name: str) -> str:
+    """An interface without an explicit binding lives in the default instance."""
+    return name or "default"
+
 # Keys handled by prompt_toolkit in the interactive prompt.
 KEY_BINDINGS = [
     ["Tab", "complete the current word"],
@@ -104,6 +108,11 @@ class Shell:
                 match.command.handler(self, match.params)
             except ClientError as error:
                 output.print_error(str(error))
+            return
+        # A truncated command (`show` without its argument) is not unknown:
+        # show the help for the part that was typed.
+        if command_module.is_incomplete(tokens, self.commands, self.mode):
+            self.show_help(tokens)
             return
         # Comments and no-ops of the config dialects.
         if tokens[0] in ("!",):
@@ -196,7 +205,7 @@ class Shell:
         line("mac", format_mac(interface["phys_address"]))
         line("index", str(interface["if_index"]))
         line("managed", "yes" if interface["managed"] else "no")
-        line("network-instance", interface["network_instance"] or "default")
+        line("network-instance", network_instance_label(interface["network_instance"]))
         line("rate", f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-")
         line("media", interface["media"] or "-")
         line("media active", interface["media_active"] or "-")
@@ -244,7 +253,7 @@ class Shell:
                 color = "red"
             styles = [color]
             if not interface["managed"]:
-                styles.append("italic")
+                styles.append("blue")
             return f"[{' '.join(styles)}]{interface['name']}[/]"
 
         rows = [
@@ -253,7 +262,7 @@ class Shell:
                 friendly_type(interface["type"].rsplit(":", 1)[-1]),
                 "\n".join(interface["addresses"]) or "N/A",
                 format_mac(interface["phys_address"]),
-                interface["network_instance"] or "-",
+                network_instance_label(interface["network_instance"]),
                 interface["media"] or "-",
                 f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-",
                 str(interface["if_index"]),
@@ -265,7 +274,7 @@ class Shell:
         output.print_line("[green]green[/green] up   "
                           "[yellow]yellow[/yellow] administratively down   "
                           "[red]red[/red] link down   "
-                          "[italic]italic[/italic] unmanaged")
+                          "[blue]blue[/blue] unmanaged")
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()
