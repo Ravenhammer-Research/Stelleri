@@ -311,16 +311,17 @@ class Shell:
             if not selected:
                 output.print_line(f"no help for '{' '.join(words)}'")
                 return
+            with_examples = any(command.example for command in selected)
             rows = [
                 [
                     " ".join(word.literal or f"<{word.param}>" for word in command.words),
-                    command.example or "-",
+                    *([command.example] if with_examples else []),
                     command.help,
                 ]
                 for command in selected
             ]
             output.print_table(f"Help: {' '.join(words)}",
-                ["command", "example", "description"], rows)
+                ["command", *(["example"] if with_examples else []), "description"], rows)
             return
         # Bare help lists one entry per top-level command; subcommands are
         # reached with "help <command>".
@@ -384,8 +385,7 @@ def build_commands() -> list[command_module.Command]:
         C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
           "show interfaces"),
         C((L("show"), L("interfaces"), P("interface")),
-          lambda s, p: s.do_show_interfaces(p), everything, "show one interface",
-          "show interfaces vtnet0"),
+          lambda s, p: s.do_show_interfaces(p), everything, "show one interface"),
         C((L("show"), L("ip")), lambda s, p: s.do_show_ip(p), everything,
           "show ip commands"),
         C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
