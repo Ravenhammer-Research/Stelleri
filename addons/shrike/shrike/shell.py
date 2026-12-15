@@ -294,13 +294,21 @@ class Shell:
             ]
             output.print_table(f"Help: {' '.join(words)}", ["command", "description"], rows)
             return
-        rows = [
-            [
-                " ".join(word.literal or f"<{word.param}>" for word in command.words),
-                command.help,
-            ]
-            for command in available
-        ]
+        # Bare help lists one entry per top-level command; subcommands are
+        # reached with "help <command>".
+        rows = []
+        seen: set[str] = set()
+        for command in available:
+            first = command.words[0].literal or f"<{command.words[0].param}>"
+            if first in seen:
+                continue
+            seen.add(first)
+            nested = sum(
+                1 for other in available
+                if other.words[0].literal == command.words[0].literal
+            ) > 1
+            description = f"{first} commands (help {first})" if nested else command.help
+            rows.append([first, description])
         output.print_table("Commands", ["command", "description"], rows)
         output.print_table("Keyboard", ["key", "action"], KEY_BINDINGS)
 
