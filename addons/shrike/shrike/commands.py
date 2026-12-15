@@ -78,6 +78,26 @@ def completion_candidates(
     if not tokens:
         tokens = [""]
     prefix, current = tokens[:-1], tokens[-1]
+
+    # "help" completes command names (it takes no parameters): help sh ->
+    # show, help show i -> interfaces, ip, ...
+    if tokens[0] == "help" and (len(tokens) > 1 or current == ""):
+        typed = tokens[1:-1]
+        results: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for command in commands:
+            if mode not in command.modes:
+                continue
+            literals = [word.literal for word in command.words]
+            if len(typed) >= len(literals):
+                continue
+            if any(literal != token for literal, token in zip(literals, typed)):
+                continue
+            candidate = literals[len(typed)]
+            if candidate and candidate.startswith(current) and candidate not in seen:
+                seen.add(candidate)
+                results.append((candidate, command.help))
+        return sorted(results)
     sources = value_sources or {}
     results: list[tuple[str, str]] = []
     seen: set[str] = set()

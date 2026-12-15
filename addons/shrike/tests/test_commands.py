@@ -61,6 +61,15 @@ class CompletionTest(unittest.TestCase):
         texts = [text for text, _ in self.candidates(["interface", "igb"], "config", sources)]
         self.assertEqual(texts, ["igb0", "igb1"])
 
+    def test_help_completes_command_names(self):
+        def help_candidates(tokens):
+            return [text for text, _ in commands.completion_candidates(
+                tokens, sample_commands(), "enable")]
+
+        self.assertIn("show", help_candidates(["help", "sh"]))
+        self.assertEqual(help_candidates(["help", "show", ""]), ["interfaces", "version"])
+        self.assertEqual(help_candidates(["help", "show", "i"]), ["interfaces"])
+
     def test_mode_restricts_completion(self):
         self.assertEqual(self.candidates(["show", ""], "config"), [])
 
