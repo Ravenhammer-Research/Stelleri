@@ -166,16 +166,16 @@ class Shell:
             return
         rows = [
             [
-                interface["name"],
-                interface["oper_status"] or "-",
-                "yes" if interface["managed"] else "no",
+                interface["name"]
+                if interface["oper_status"] == "up"
+                else f"[red]{interface['name']}[/red]",
+                "\n".join(interface["addresses"]) or "N/A",
                 interface["phys_address"] or "-",
                 str(interface["if_index"]),
             ]
             for interface in interfaces
         ]
-        output.print_table("Interfaces",
-            ["name", "oper-status", "managed", "mac", "index"], rows)
+        output.print_table("Interfaces", ["name", "address", "mac", "index"], rows)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()

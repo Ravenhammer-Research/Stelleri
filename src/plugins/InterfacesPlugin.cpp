@@ -627,7 +627,13 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (!state.physAddress.empty()) {
       root->newPath(base + "/phys-address", state.physAddress);
     }
-    root->newPath(base + "/stelleri:managed", "false");
+    for (const auto& address : state.addresses) {
+      char ip[INET6_ADDRSTRLEN] = {};
+      ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));
+      const std::string family = address.family == AF_INET ? "ipv4" : "ipv6";
+      root->newPath(base + "/ietf-ip:" + family + "/address[ip='" + ip +
+                    "']/prefix-length", std::to_string(address.prefixLength));
+    }
   }
   return {};
 }

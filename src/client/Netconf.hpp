@@ -23,6 +23,8 @@ struct Interface {
     std::string physAddress;
     std::uint32_t ifIndex{0};
     bool managed{true};
+    // "address/prefix-length" for every IPv4 and IPv6 address.
+    std::vector<std::string> addresses;
 };
 
 /// One kernel route from the instance's operational data.

@@ -65,7 +65,8 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("oper_status", &stelleri::client::Interface::operStatus)
         .def_readonly("phys_address", &stelleri::client::Interface::physAddress)
         .def_readonly("if_index", &stelleri::client::Interface::ifIndex)
-        .def_readonly("managed", &stelleri::client::Interface::managed);
+        .def_readonly("managed", &stelleri::client::Interface::managed)
+        .def_readonly("addresses", &stelleri::client::Interface::addresses);
 
     py::class_<stelleri::client::Route>(module, "Route")
         .def_readonly("fib", &stelleri::client::Route::fib)

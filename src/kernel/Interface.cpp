@@ -756,7 +756,7 @@ Result<InterfaceState> Interface::get(const std::string& name)
         }
         if (ifa->ifa_addr->sa_family == AF_INET || ifa->ifa_addr->sa_family == AF_INET6) {
             auto addr = addressFromSockaddr(ifa->ifa_addr, ifa->ifa_netmask);
-            if (addr.family != 0 && !(addr.family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(reinterpret_cast<in6_addr*>(addr.bytes.data())))
+            if (addr.family != 0
                 && !(addr.family == AF_INET6 && IN6_IS_ADDR_MULTICAST(reinterpret_cast<in6_addr*>(addr.bytes.data())))) {
                 state.addresses.push_back(addr);
             }

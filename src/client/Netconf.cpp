@@ -132,6 +132,21 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");
             const auto managed = yang::value(node, "managed", "stelleri");
             interface.managed = !managed || *managed != "false";
+            for (const auto* family : {"ipv4", "ipv6"}) {
+                auto addresses = yang::child(node, family, "ietf-ip");
+                if (!addresses) {
+                    continue;
+                }
+                for (auto address : yang::children(*addresses, "address", "ietf-ip")) {
+                    auto ip = yang::value(address, "ip", "ietf-ip");
+                    if (!ip) {
+                        continue;
+                    }
+                    const auto prefix = yang::value(address, "prefix-length", "ietf-ip");
+                    interface.addresses.push_back(
+                        prefix ? *ip + "/" + *prefix : *ip);
+                }
+            }
             if (!interface.name.empty()) {
                 result.push_back(std::move(interface));
             }

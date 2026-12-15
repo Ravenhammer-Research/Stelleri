@@ -67,6 +67,7 @@ class StelleriClient:
                     "phys_address": interface.phys_address,
                     "if_index": interface.if_index,
                     "managed": interface.managed,
+                    "addresses": list(interface.addresses),
                 }
                 for interface in session.interfaces()
             ]
