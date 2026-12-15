@@ -226,6 +226,43 @@ TEST_F(DatastoreTest, PersistedExplicitDefaultValueStaysExplicit)
     EXPECT_TRUE(Nacm::isConfigured(*nacm));
 }
 
+TEST_F(DatastoreTest, LldpGlobalConfigEdit)
+{
+    auto ctx = schema.context();
+    std::optional<libyang::DataNode> root = ctx.newPath("/openconfig-lldp:lldp/config/enabled", "false");
+    ASSERT_TRUE(root.has_value());
+    root->newPath("/openconfig-lldp:lldp/config/system-name", "lab1");
+    root->newPath("/openconfig-lldp:lldp/config/hello-timer", "10");
+    const auto edit = root->printStr(libyang::DataFormat::XML,
+        libyang::PrintFlags::Siblings).value_or("");
+    auto res = datastore.editConfig(1, edit);
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/openconfig-lldp:lldp").has_value());
+}
+
+TEST_F(DatastoreTest, LldpInterfaceConfigEdit)
+{
+    // The OpenConfig LLDP interface name is a leafref into the
+    // openconfig-interfaces list, so the target entry is configured
+    // alongside it for the edit to validate.
+    auto ctx = schema.context();
+    std::optional<libyang::DataNode> root = ctx.newPath(
+        "/openconfig-lldp:lldp/interfaces/interface[name='swp0']/config/name", "swp0");
+    ASSERT_TRUE(root.has_value());
+    root->newPath("/openconfig-lldp:lldp/interfaces/interface[name='swp0']/config/enabled",
+        "false");
+    std::optional<libyang::DataNode> ocRoot = ctx.newPath(
+        "/openconfig-interfaces:interfaces/interface[name='swp0']/config/name", "swp0");
+    ocRoot->newPath("/openconfig-interfaces:interfaces/interface[name='swp0']/config/type",
+        "iana-if-type:ethernetCsmacd");
+    const auto edit = root->printStr(libyang::DataFormat::XML,
+            libyang::PrintFlags::Siblings).value_or("")
+        + ocRoot->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings).value_or("");
+    auto res = datastore.editConfig(1, edit);
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/openconfig-lldp:lldp").has_value());
+}
+
 TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)
 {
     ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());

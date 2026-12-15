@@ -25,6 +25,7 @@ add_executable(stelleri-tests
     netconf/NotificationLogTest.cpp
     netconf/NotificationsTest.cpp
     plugins/InterfacesPluginTest.cpp
+    plugins/LldpPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
 )

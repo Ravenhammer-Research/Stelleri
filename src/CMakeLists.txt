@@ -13,16 +13,18 @@ target_compile_options(stelleri-core PRIVATE -Wall -Wextra -Wpedantic)
 add_library(stelleri-kernel STATIC
     kernel/Interface.cpp
     kernel/Ipfw.cpp
+    kernel/Lldpd.cpp
     kernel/Neighbor.cpp
     kernel/Route.cpp
 )
 target_include_directories(stelleri-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(stelleri-kernel PUBLIC stelleri-core)
+target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl)
 target_compile_options(stelleri-kernel PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-plugins STATIC
     plugins/FirewallPlugin.cpp
     plugins/InterfacesPlugin.cpp
+    plugins/LldpPlugin.cpp
     plugins/RoutingPlugin.cpp
 )
 target_include_directories(stelleri-plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

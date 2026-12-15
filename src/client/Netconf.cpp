@@ -6,6 +6,8 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
+#include <libyang/libyang.h>
+#include <libyang/log.h>
 #include <nc_client.h>
 #include <pwd.h>
 #include <unistd.h>
@@ -44,20 +46,69 @@ std::uint64_t number64(const libyang::DataNode& parent, std::string_view name,
     return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
 }
 
-std::string escapeXml(const std::string& text)
+// libyang-cpp does not bind metadata creation, so marking a node for
+// deletion uses the C API here (see AGENTS.md).
+Result<> markOperationDelete(libyang::Context& ctx, const libyang::DataNode& node)
 {
-    std::string result;
-    result.reserve(text.size());
-    for (const char character : text) {
-        switch (character) {
-        case '&': result += "&amp;"; break;
-        case '<': result += "&lt;"; break;
-        case '>': result += "&gt;"; break;
-        case '"': result += "&quot;"; break;
-        default: result.push_back(character); break;
-        }
+    ly_ctx* rawCtx = retrieveContext(ctx);
+    const lys_module* module = ly_ctx_get_module(rawCtx, "ietf-netconf", nullptr);
+    if (!module) {
+        module = ly_ctx_load_module(rawCtx, "ietf-netconf", nullptr, nullptr);
     }
-    return result;
+    if (!module) {
+        return fail("the ietf-netconf module is not loaded in the client context");
+    }
+    if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation", "delete", 0, nullptr)
+        != LY_SUCCESS) {
+        return fail("cannot mark the edit node for deletion");
+    }
+    return {};
+}
+
+// The top-level node name (with module) of an absolute data path.
+std::string topLevelOf(const std::string& path)
+{
+    const auto slash = path.find('/', 1);
+    return path.substr(0, slash);
+}
+
+libyang::DataNode treeRoot(libyang::DataNode node)
+{
+    while (auto parent = node.parent()) {
+        node = *parent;
+    }
+    return node;
+}
+
+// Builds one leaf of an edit forest. The forest keeps one data tree per
+// top-level node; libyang serializes each tree at the NETCONF boundary.
+Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
+    const std::string& path, const std::string& value, bool remove = false)
+{
+    try {
+        const std::string top = topLevelOf(path);
+        std::optional<libyang::DataNode> node;
+        for (auto& tree : trees) {
+            if (topLevelOf(tree.path()) == top) {
+                node = tree.newPath(path, value, libyang::CreationOptions::Update);
+                break;
+            }
+        }
+        if (!node) {
+            auto created = ctx.newPath(path, value);
+            trees.push_back(treeRoot(created));
+            node = created;
+        }
+        if (!node) {
+            return fail("cannot build the edit for " + path);
+        }
+        if (remove) {
+            return markOperationDelete(ctx, *node);
+        }
+        return {};
+    } catch (const std::exception& exception) {
+        return fail(std::string("cannot build the edit for ") + path + ": " + exception.what());
+    }
 }
 
 std::vector<std::string> leafList(const libyang::DataNode& parent, std::string_view name,
@@ -136,7 +187,22 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
 
         // A copy of the context is kept: the session holds a raw ly_ctx
         // pointer that must stay valid until the session is destroyed.
-        auto session = libnetconf::client::Session::connectSocket(path, context);
+        //
+        // libnetconf2 prints module-load warnings from the stored error
+        // list after clearing its temporary LY_LOSTORE; with LY_LOSTORE set
+        // globally (the Python bindings do that to keep stderr clean) each
+        // printed warning is stored back into the list being iterated and
+        // the loop never ends. Suppress logging while connecting and
+        // restore the caller's options afterwards.
+        const uint32_t previousLogOptions = ly_log_options(0);
+        std::unique_ptr<libnetconf::client::Session> session;
+        try {
+            session = libnetconf::client::Session::connectSocket(path, context);
+        } catch (...) {
+            ly_log_options(previousLogOptions);
+            throw;
+        }
+        ly_log_options(previousLogOptions);
         if (!session) {
             return fail("cannot connect to NETCONF socket '" + path + "'");
         }
@@ -314,12 +380,25 @@ Result<std::string> NetconfSession::runningConfigXml()
     }
 }
 
-Result<> NetconfSession::applyConfig(const std::string& xml)
+Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& trees)
 {
     try {
+        // libnetconf2 takes the edit as serialized data; libyang produces
+        // the bytes from the trees built by the callers.
+        std::string serialized;
+        for (const auto& tree : trees) {
+            auto one = tree.printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
+            if (!one) {
+                return fail("cannot serialize the edit");
+            }
+            if (!serialized.empty()) {
+                serialized += "\n";
+            }
+            serialized += *one;
+        }
         session_->editConfig(libnetconf::Datastore::Candidate,
             libnetconf::EditDefaultOp::Merge, libnetconf::EditTestOpt::TestSet,
-            libnetconf::EditErrorOpt::Stop, xml);
+            libnetconf::EditErrorOpt::Stop, serialized);
         session_->commit();
         return {};
     } catch (const std::exception& exception) {
@@ -346,28 +425,128 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
         return "iana-if-type:ethernetCsmacd";
     };
 
-    // The NETCONF edit payload is XML by protocol definition; it is built
-    // here so callers never handle XML.
-    std::string xml = "<interfaces xmlns=\"urn:ietf:params:xml:ns:yang:ietf-interfaces\""
-                      " xmlns:iana-if-type=\"urn:ietf:params:xml:ns:yang:iana-if-type\">";
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
     for (const auto& edit : edits) {
-        // The value keeps the module-name prefix that is declared above.
-        xml += "<interface><name>" + edit.name + "</name><type>" + typeOf(edit.name)
-            + "</type>";
+        const std::string base = "/ietf-interfaces:interfaces/interface[name='"
+            + edit.name + "']";
+        if (auto res = setLeaf(ctx, forest, base + "/type", typeOf(edit.name)); !res) {
+            return res;
+        }
         if (edit.description) {
-            xml += "<description>" + escapeXml(*edit.description) + "</description>";
+            if (auto res = setLeaf(ctx, forest, base + "/description", *edit.description); !res) {
+                return res;
+            }
         }
         if (edit.enabled) {
-            xml += std::string("<enabled>") + (*edit.enabled ? "true" : "false")
-                + "</enabled>";
+            if (auto res = setLeaf(ctx, forest, base + "/enabled",
+                    *edit.enabled ? "true" : "false");
+                !res) {
+                return res;
+            }
         }
         if (edit.mtu) {
-            xml += "<mtu>" + std::to_string(*edit.mtu) + "</mtu>";
+            if (auto res = setLeaf(ctx, forest, base + "/mtu", std::to_string(*edit.mtu)); !res) {
+                return res;
+            }
         }
-        xml += "</interface>";
     }
-    xml += "</interfaces>";
-    return applyConfig(xml);
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
+Result<> NetconfSession::applyLldpEdits(const std::vector<LldpEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    // Interface edits reference an openconfig-interfaces entry (the LLDP
+    // interface name is a leafref into it), so the interfaces are looked up
+    // for their types first, like in applyInterfaceEdits.
+    std::vector<Interface> known;
+    for (const auto& edit : edits) {
+        if (edit.interfaceName) {
+            auto interfaces = NetconfSession::interfaces();
+            if (!interfaces) {
+                return std::unexpected(interfaces.error());
+            }
+            known = std::move(*interfaces);
+            break;
+        }
+    }
+    const auto typeOf = [&known](const std::string& name) -> std::string {
+        for (const auto& interface : known) {
+            if (interface.name == name && !interface.type.empty()) {
+                return interface.type;
+            }
+        }
+        return "iana-if-type:ethernetCsmacd";
+    };
+
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    const std::string globalBase = "/openconfig-lldp:lldp/config";
+    for (const auto& edit : edits) {
+        if (edit.interfaceName) {
+            const auto& name = *edit.interfaceName;
+            const std::string base = "/openconfig-lldp:lldp/interfaces/interface[name='"
+                + name + "']/config";
+            if (auto res = setLeaf(ctx, forest, base + "/name", name); !res) {
+                return res;
+            }
+            if (edit.interfaceEnabled) {
+                if (auto res = setLeaf(ctx, forest, base + "/enabled",
+                        *edit.interfaceEnabled ? "true" : "false", edit.remove);
+                    !res) {
+                    return res;
+                }
+            }
+            const std::string ocBase = "/openconfig-interfaces:interfaces/interface[name='"
+                + name + "']/config";
+            if (auto res = setLeaf(ctx, forest, ocBase + "/name", name); !res) {
+                return res;
+            }
+            if (auto res = setLeaf(ctx, forest, ocBase + "/type", typeOf(name)); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (edit.enabled) {
+            if (auto res = setLeaf(ctx, forest, globalBase + "/enabled",
+                    *edit.enabled ? "true" : "false", edit.remove);
+                !res) {
+                return res;
+            }
+        }
+        if (edit.systemName) {
+            if (auto res = setLeaf(ctx, forest, globalBase + "/system-name",
+                    *edit.systemName, edit.remove);
+                !res) {
+                return res;
+            }
+        }
+        if (edit.systemDescription) {
+            if (auto res = setLeaf(ctx, forest, globalBase + "/system-description",
+                    *edit.systemDescription, edit.remove);
+                !res) {
+                return res;
+            }
+        }
+        if (edit.helloTimer) {
+            if (auto res = setLeaf(ctx, forest, globalBase + "/hello-timer",
+                    std::to_string(*edit.helloTimer), edit.remove);
+                !res) {
+                return res;
+            }
+        }
+        if (edit.ttl) {
+            if (auto res = setLeaf(ctx, forest, globalBase + "/ttl",
+                    std::to_string(*edit.ttl), edit.remove);
+                !res) {
+                return res;
+            }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
 }
 
 Result<> NetconfSession::discard()

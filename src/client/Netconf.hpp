@@ -70,6 +70,21 @@ struct InterfaceEdit {
     std::optional<std::uint32_t> mtu;
 };
 
+/// A change to the LLDP configuration. With `interfaceName` set the edit
+/// applies to that interface (`interfaceEnabled`); otherwise it applies to
+/// the global leaves. With `remove`, the named leaves are deleted instead
+/// of set.
+struct LldpEdit {
+    std::optional<bool> enabled;
+    std::optional<std::string> systemName;
+    std::optional<std::string> systemDescription;
+    std::optional<std::uint32_t> helloTimer;
+    std::optional<std::uint32_t> ttl;
+    std::optional<std::string> interfaceName;
+    std::optional<bool> interfaceEnabled;
+    bool remove{false};
+};
+
 /// One leaf of the running configuration, flattened.
 struct ConfigEntry {
     std::string path;
@@ -100,17 +115,21 @@ public:
     Result<std::vector<ConfigEntry>> runningConfig();
     /// The running configuration serialized as XML.
     Result<std::string> runningConfigXml();
-    /// Edits the candidate with `xml` and commits it.
-    Result<> applyConfig(const std::string& xml);
     /// Applies interface changes (description, enabled, mtu) through the
     /// candidate datastore and commits them.
     Result<> applyInterfaceEdits(const std::vector<InterfaceEdit>& edits);
+    /// Applies LLDP configuration changes through the candidate datastore
+    /// and commits them.
+    Result<> applyLldpEdits(const std::vector<LldpEdit>& edits);
     /// Discards uncommitted candidate changes.
     Result<> discard();
 
 private:
     explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
         std::optional<libyang::Context> context = std::nullopt);
+
+    /// Sends one edit forest to the candidate datastore and commits it.
+    Result<> applyEditForest(const std::vector<libyang::DataNode>& trees);
 
     // Declared before the session so it is destroyed after it: the session
     // keeps a raw ly_ctx pointer into this context.

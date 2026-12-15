@@ -1,3 +1,4 @@
+#include "client/Netconf.hpp"
 #include "core/Datastore.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
@@ -209,6 +210,45 @@ TEST_F(NetconfE2ETest, OperationalIncludesRunningConfiguration)
     const auto json = print(operational);
     EXPECT_NE(json.find("em0"), std::string::npos);
     EXPECT_NE(json.find("uplink"), std::string::npos);
+}
+
+TEST_F(NetconfE2ETest, ApplyLldpEdits)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::LldpEdit global;
+    global.enabled = false;
+    global.systemName = "lab1";
+    global.helloTimer = 10;
+    auto applied = client->applyLldpEdits({global});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto xml = client->runningConfigXml();
+    ASSERT_TRUE(xml.has_value());
+    EXPECT_NE(xml->find("lab1"), std::string::npos);
+    EXPECT_NE(xml->find("hello-timer"), std::string::npos);
+
+    stelleri::client::LldpEdit iface;
+    iface.interfaceName = "swp0";
+    iface.interfaceEnabled = false;
+    applied = client->applyLldpEdits({iface});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    xml = client->runningConfigXml();
+    ASSERT_TRUE(xml.has_value());
+    EXPECT_NE(xml->find("swp0"), std::string::npos);
+
+    // Deleting a leaf again leaves a valid tree.
+    stelleri::client::LldpEdit remove;
+    remove.systemName = "";
+    remove.remove = true;
+    applied = client->applyLldpEdits({remove});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    xml = client->runningConfigXml();
+    ASSERT_TRUE(xml.has_value());
+    EXPECT_EQ(xml->find("lab1"), std::string::npos);
 }
 
 TEST_F(NetconfE2ETest, DiscardChanges)

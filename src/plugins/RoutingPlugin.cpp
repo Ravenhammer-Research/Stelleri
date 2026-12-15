@@ -221,58 +221,64 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
         fibs.insert(static_cast<int>(fib));
     }
 
-    std::string xml = R"(<kernel-routes xmlns="urn:stelleri:params:xml:ns:yang:stelleri">)";
-    bool any = false;
-    for (const int fib : fibs) {
-        auto routes = kernel::RouteSocket::list(fib);
-        if (!routes) {
-            continue;
-        }
-        for (const auto& route : *routes) {
-            char destination[INET6_ADDRSTRLEN] = {};
-            if (::inet_ntop(route.family, route.destination.bytes.data(), destination, sizeof(destination)) == nullptr) {
+    std::optional<libyang::DataNode> routes;
+    try {
+        for (const int fib : fibs) {
+            auto listed = kernel::RouteSocket::list(fib);
+            if (!listed) {
                 continue;
             }
-            any = true;
-            xml += "<route>";
-            xml += "<fib>" + std::to_string(fib) + "</fib>";
-            xml += std::string("<family>") + (route.family == AF_INET ? "ipv4" : "ipv6") + "</family>";
-            xml += std::string("<destination>") + destination + "</destination>";
-            xml += "<prefix-length>" + std::to_string(route.destination.prefixLength) + "</prefix-length>";
-            if (route.gateway) {
-                char gateway[INET6_ADDRSTRLEN] = {};
-                if (::inet_ntop(route.gateway->family, route.gateway->bytes.data(), gateway, sizeof(gateway))) {
-                    xml += std::string("<gateway>") + gateway + "</gateway>";
+            for (const auto& route : *listed) {
+                char destination[INET6_ADDRSTRLEN] = {};
+                if (::inet_ntop(route.family, route.destination.bytes.data(), destination, sizeof(destination)) == nullptr) {
+                    continue;
+                }
+                if (!routes) {
+                    routes = ctx.newPath("/stelleri:kernel-routes");
+                    if (!routes) {
+                        return {};
+                    }
+                }
+                const std::string family = route.family == AF_INET ? "ipv4" : "ipv6";
+                const std::string entryPath = "route[fib='" + std::to_string(fib)
+                    + "'][family='" + family + "'][destination='" + destination
+                    + "'][prefix-length='" + std::to_string(route.destination.prefixLength)
+                    + "']";
+                // The predicates already create the key leafs (fib, family,
+                // destination, prefix-length). Update handles routes the
+                // kernel lists twice.
+                auto entry = routes->newPath(entryPath + "/flags",
+                    std::to_string(static_cast<std::uint32_t>(route.flags)),
+                    libyang::CreationOptions::Update);
+                if (!entry) {
+                    continue;
+                }
+                if (route.gateway) {
+                    char gateway[INET6_ADDRSTRLEN] = {};
+                    if (::inet_ntop(route.gateway->family, route.gateway->bytes.data(), gateway, sizeof(gateway))) {
+                        routes->newPath(entryPath + "/gateway", gateway,
+                            libyang::CreationOptions::Update);
+                    }
+                }
+                if (!route.interface.empty()) {
+                    routes->newPath(entryPath + "/interface", route.interface,
+                        libyang::CreationOptions::Update);
                 }
             }
-            if (!route.interface.empty()) {
-                xml += "<interface>" + route.interface + "</interface>";
-            }
-            xml += "<flags>" + std::to_string(static_cast<std::uint32_t>(route.flags)) + "</flags>";
-            xml += "</route>";
         }
-    }
-    xml += "</kernel-routes>";
-
-    if (!any) {
-        return {};
-    }
-
-    try {
-        auto parsed = ctx.parseData(xml, libyang::DataFormat::XML,
-            libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
-        if (!parsed) {
-            return {};
-        }
-        if (!root) {
-            root = std::move(parsed);
-        } else {
-            root->mergeWithSiblings(std::move(*parsed));
-        }
-        return {};
     } catch (const std::exception& e) {
         return fail(std::string("cannot add kernel route state: ") + e.what());
     }
+
+    if (!routes) {
+        return {};
+    }
+    if (!root) {
+        root = std::move(routes);
+    } else {
+        root->mergeWithSiblings(std::move(*routes));
+    }
+    return {};
 }
 
 } // namespace stelleri

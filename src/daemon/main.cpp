@@ -6,6 +6,7 @@
 #include "netconf/Server.hpp"
 #include "plugins/FirewallPlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
+#include "plugins/LldpPlugin.hpp"
 #include "plugins/RoutingPlugin.hpp"
 
 #include <array>
@@ -159,7 +160,8 @@ int main(int argc, char** argv)
         stelleri::InterfacesPlugin interfaces;
         stelleri::RoutingPlugin routing;
         stelleri::FirewallPlugin firewall;
-        std::array<stelleri::Plugin*, 3> plugins{&interfaces, &routing, &firewall};
+        stelleri::LldpPlugin lldp;
+        std::array<stelleri::Plugin*, 4> plugins{&interfaces, &routing, &firewall, &lldp};
 
         stelleri::Datastore datastore(schema, plugins, options.startupPath, true, options.operationalPath);
 
@@ -237,7 +239,9 @@ int main(int argc, char** argv)
                     // Always hand events to the server: it records them for
                     // RFC 5277 replay even when nobody is subscribed.
                     for (const auto& event : *events) {
-                        server->sendNotification(stelleri::netconf::routeChangeXml(event));
+                        if (auto xml = stelleri::netconf::routeChangeXml(schema.context(), event)) {
+                            server->sendNotification(*xml);
+                        }
                     }
                 }
             }

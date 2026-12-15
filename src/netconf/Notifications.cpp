@@ -1,8 +1,11 @@
 #include "netconf/Notifications.hpp"
 
+#include <libyang-cpp/Enum.hpp>
+
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
+#include <optional>
 #include <string>
 
 namespace stelleri::netconf {
@@ -28,31 +31,6 @@ const char* eventName(kernel::RouteEventType type)
     return "changed";
 }
 
-std::string escape(const std::string& value)
-{
-    std::string result;
-    result.reserve(value.size());
-    for (const char c : value) {
-        switch (c) {
-        case '&':
-            result += "&amp;";
-            break;
-        case '<':
-            result += "&lt;";
-            break;
-        case '>':
-            result += "&gt;";
-            break;
-        case '"':
-            result += "&quot;";
-            break;
-        default:
-            result += c;
-        }
-    }
-    return result;
-}
-
 std::string addressText(const kernel::Address& address)
 {
     char buffer[INET6_ADDRSTRLEN] = {};
@@ -66,29 +44,32 @@ std::string addressText(const kernel::Address& address)
 
 } // namespace
 
-std::string routeChangeXml(const kernel::RouteEvent& event)
+std::optional<std::string> routeChangeXml(libyang::Context& ctx, const kernel::RouteEvent& event)
 {
-    std::string xml = R"(<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">)";
-    xml += std::string("<event>") + eventName(event.type) + "</event>";
-    xml += "<fib>" + std::to_string(event.fib) + "</fib>";
-    if (event.family == AF_INET) {
-        xml += "<family>ipv4</family>";
-    } else if (event.family == AF_INET6) {
-        xml += "<family>ipv6</family>";
+    try {
+        auto root = ctx.newPath("/stelleri:route-change");
+        root.newPath("event", eventName(event.type));
+        root.newPath("fib", std::to_string(event.fib));
+        if (event.family == AF_INET) {
+            root.newPath("family", "ipv4");
+        } else if (event.family == AF_INET6) {
+            root.newPath("family", "ipv6");
+        }
+        if (event.destination) {
+            root.newPath("destination", addressText(*event.destination));
+            root.newPath("prefix-length", std::to_string(event.destination->prefixLength));
+        }
+        if (event.gateway) {
+            root.newPath("gateway", addressText(*event.gateway));
+        }
+        if (!event.interface.empty()) {
+            root.newPath("interface", event.interface);
+        }
+        root.newPath("flags", std::to_string(static_cast<std::uint32_t>(event.flags)));
+        return root.printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
+    } catch (const std::exception&) {
+        return std::nullopt;
     }
-    if (event.destination) {
-        xml += "<destination>" + addressText(*event.destination) + "</destination>";
-        xml += "<prefix-length>" + std::to_string(event.destination->prefixLength) + "</prefix-length>";
-    }
-    if (event.gateway) {
-        xml += "<gateway>" + addressText(*event.gateway) + "</gateway>";
-    }
-    if (!event.interface.empty()) {
-        xml += "<interface>" + escape(event.interface) + "</interface>";
-    }
-    xml += "<flags>" + std::to_string(static_cast<std::uint32_t>(event.flags)) + "</flags>";
-    xml += "</route-change>";
-    return xml;
 }
 
 } // namespace stelleri::netconf

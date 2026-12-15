@@ -34,8 +34,9 @@ TEST(RouteNotification, SerializesAndParses)
     event.interface = "em0";
     event.flags = 0x801;
 
-    const auto xml = netconf::routeChangeXml(event);
-    auto parsed = schema.context().parseOp(xml,
+    const auto xml = netconf::routeChangeXml(schema.context(), event);
+    ASSERT_TRUE(xml.has_value());
+    auto parsed = schema.context().parseOp(*xml,
         libyang::DataFormat::XML,
         libyang::OperationType::NotificationYang);
     ASSERT_TRUE(parsed.tree.has_value());
@@ -52,9 +53,11 @@ TEST(RouteNotification, SerializesAndParses)
 
 TEST(RouteNotification, EscapesInterfaceNames)
 {
+    SchemaContext schema(STELLERI_YANG_DIR);
     kernel::RouteEvent event;
     event.type = kernel::RouteEventType::Deleted;
     event.interface = "a<b&c";
-    const auto xml = netconf::routeChangeXml(event);
-    EXPECT_NE(xml.find("a&lt;b&amp;c"), std::string::npos);
+    const auto xml = netconf::routeChangeXml(schema.context(), event);
+    ASSERT_TRUE(xml.has_value());
+    EXPECT_NE(xml->find("a&lt;b&amp;c"), std::string::npos);
 }

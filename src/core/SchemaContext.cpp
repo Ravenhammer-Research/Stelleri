@@ -35,6 +35,7 @@ constexpr std::array kModules{
     "ietf-access-control-list",
     "iana-if-type",
     "iana-routing-types",
+    "openconfig-lldp",
     "stelleri",
     "stelleri-notifications",
 };
@@ -70,6 +71,7 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     m_context.setSearchDir(m_yangDir / "ietf");
     m_context.setSearchDir(m_yangDir / "iana");
     m_context.setSearchDir(m_yangDir / "libnetconf2");
+    m_context.setSearchDir(m_yangDir / "openconfig");
     m_context.setSearchDir(m_yangDir);
     installSchemaMountCallback(m_context);
 
