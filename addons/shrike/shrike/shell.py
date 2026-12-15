@@ -209,7 +209,7 @@ class Shell:
         line("mac", format_mac(interface["phys_address"]))
         line("index", str(interface["if_index"]))
         line("managed", "yes" if interface["managed"] else "no")
-        line("network-instance", interface["network_instance"] or "-")
+        line("network-instance", interface["network_instance"] or "default")
         line("rate", f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-")
         line("media", interface["media"] or "-")
         line("media active", interface["media_active"] or "-")
