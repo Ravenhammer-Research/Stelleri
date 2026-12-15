@@ -38,6 +38,53 @@ std::string firstUpInterface()
 
 } // namespace
 
+TEST(PrivilegedInterfaces, MediaAndCapabilities)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+    }
+
+    auto interfaces = kernel::Interface::list();
+    ASSERT_TRUE(interfaces.has_value()) << interfaces.error().message;
+
+    std::string name;
+    kernel::MediaState media{};
+    unsigned flags = 0;
+    for (const auto& state : *interfaces) {
+        if (state.name == "lo0") {
+            continue;
+        }
+        auto candidate = kernel::Interface(state.name).getMedia();
+        if (candidate) {
+            name = state.name;
+            media = *candidate;
+            flags = state.flags;
+            break;
+        }
+    }
+    if (name.empty()) {
+        GTEST_SKIP() << "no interface with media";
+    }
+
+    EXPECT_FALSE(kernel::mediaName(media.current).empty());
+    EXPECT_FALSE(media.supported.empty());
+
+    kernel::Interface handle(name);
+    auto caps = handle.getCapabilities();
+    if (caps) {
+        EXPECT_FALSE(kernel::capabilityNames(caps->supported).empty());
+        // Requesting the current set must be a successful no-op.
+        auto unchanged = handle.setCapabilities(caps->enabled);
+        EXPECT_TRUE(unchanged.has_value()) << unchanged.error().message;
+    }
+
+    // A media change is only accepted while the interface is down.
+    if (!(flags & IFF_UP)) {
+        auto unchanged = handle.setMedia(media.current);
+        EXPECT_TRUE(unchanged.has_value()) << unchanged.error().message;
+    }
+}
+
 TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
 {
     if (!privileged()) {

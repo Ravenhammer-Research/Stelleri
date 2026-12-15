@@ -287,6 +287,52 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
             }
         }
 
+        const auto mediaOptions = yang::values(iface, "media-options", "netrepo");
+        if (auto media = yang::value(iface, "media", "netrepo"); media || !mediaOptions.empty()) {
+            auto currentMedia = handle.getMedia();
+            if (!currentMedia) {
+                return fail("interface " + *name + ": " + currentMedia.error().message);
+            }
+            auto desired = kernel::composeMedia(currentMedia->current, media, mediaOptions);
+            if (!desired) {
+                return fail("interface " + *name + ": " + desired.error().message);
+            }
+            if (*desired != currentMedia->current) {
+                const bool wasUp = state->enabled();
+                // The kernel only accepts a media change on a down interface.
+                if (auto res = handle.setEnabled(false); !res) {
+                    return res;
+                }
+                if (auto res = handle.setMedia(*desired); !res) {
+                    return res;
+                }
+                if (wasUp) {
+                    if (auto res = handle.setEnabled(true); !res) {
+                        return res;
+                    }
+                }
+                state = kernel::Interface::get(*name);
+                if (!state) {
+                    return fail("interface " + *name + " disappeared after a media change");
+                }
+            }
+        }
+
+        const auto capabilityChanges = yang::values(iface, "capabilities", "netrepo");
+        if (!capabilityChanges.empty()) {
+            auto caps = handle.getCapabilities();
+            if (!caps) {
+                return fail("interface " + *name + ": " + caps.error().message);
+            }
+            auto desired = kernel::applyCapabilityChanges(caps->enabled, caps->supported, capabilityChanges);
+            if (!desired) {
+                return fail("interface " + *name + ": " + desired.error().message);
+            }
+            if (auto res = handle.setCapabilities(*desired); !res) {
+                return res;
+            }
+        }
+
         if (forcedFib) {
             if (auto res = handle.setFib(static_cast<std::uint32_t>(*forcedFib)); !res) {
                 return res;
@@ -456,6 +502,27 @@ Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& 
         }
         if (!yang::child(iface, "speed", "ietf-interfaces") && state->speed != 0) {
             iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
+        }
+
+        if (!yang::child(iface, "media-state", "netrepo")) {
+            if (auto media = kernel::Interface(*name).getMedia(); media) {
+                iface.newPath("netrepo:media-state/current", kernel::mediaName(media->current));
+                iface.newPath("netrepo:media-state/active", kernel::mediaName(media->active));
+                iface.newPath("netrepo:media-state/active-now", media->activeNow() ? "true" : "false");
+                for (const auto word : media->supported) {
+                    iface.newPath("netrepo:media-state/supported", kernel::mediaName(word));
+                }
+            }
+        }
+        if (!yang::child(iface, "capability-state", "netrepo")) {
+            if (auto caps = kernel::Interface(*name).getCapabilities(); caps) {
+                for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
+                    iface.newPath("netrepo:capability-state/enabled", cap);
+                }
+                for (const auto& cap : kernel::capabilityNames(caps->supported)) {
+                    iface.newPath("netrepo:capability-state/supported", cap);
+                }
+            }
         }
         if (!yang::child(iface, "statistics", "ietf-interfaces")) {
             const auto& counters = state->counters;

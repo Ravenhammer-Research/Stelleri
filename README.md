@@ -131,6 +131,25 @@ Interfaces that do not exist can be created from clone drivers with
 interface. Addresses removed from the YANG tree are removed from the kernel
 only if they were present in the previously committed configuration.
 
+Physical media and capabilities use ifconfig(8) notation:
+
+```xml
+<interface>
+  <name>em0</name>
+  ...
+  <media xmlns="urn:netrepo:params:xml:ns:yang:netrepo">1000baseT</media>
+  <media-options xmlns="urn:netrepo:params:xml:ns:yang:netrepo">full-duplex</media-options>
+  <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">rxcsum</capabilities>
+  <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">-tso4</capabilities>
+</interface>
+```
+
+`media` and `media-options` map to `SIOCSIFMEDIA` (a leading `-` clears an
+option); the interface is briefly disabled when the media changes because the
+kernel only accepts it while down. `capabilities` maps to `SIOCSIFCAP`, where a
+leading `-` disables a capability. The operational datastore reports the
+kernel's view in `netrepo:media-state` and `netrepo:capability-state`.
+
 ### Network instances and routing
 
 ```xml

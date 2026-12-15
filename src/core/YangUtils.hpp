@@ -58,6 +58,20 @@ inline std::optional<std::string> value(const libyang::DataNode& parent,
     return node->asTerm().valueStr();
 }
 
+/// All values of the leaf-list (or repeated leaf) children called `name`.
+inline std::vector<std::string> values(const libyang::DataNode& parent,
+    std::string_view name,
+    std::optional<std::string_view> module = std::nullopt)
+{
+    std::vector<std::string> result;
+    for (auto node : children(parent, name, module)) {
+        if (node.isTerm()) {
+            result.push_back(node.asTerm().valueStr());
+        }
+    }
+    return result;
+}
+
 inline std::optional<std::string> metaValue(const libyang::DataNode& node, std::string_view name)
 {
     for (const auto& meta : node.meta()) {

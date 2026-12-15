@@ -42,7 +42,7 @@
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [x] Neighbor (ARP/NDP) configuration via netlink
-- [ ] Interface media and capabilities configuration
+- [x] Interface media and capabilities configuration
 - [x] Notification subtree filters for subscriptions
 - [x] XPath filters on create-subscription
 - [x] Notification replay (startTime/stopTime over a bounded log)

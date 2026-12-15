@@ -142,6 +142,67 @@ module netrepo {
       description
         "802.1Q VLAN tag.";
     }
+
+    leaf media {
+      type string;
+      description
+        "Requested media in ifconfig(8) notation, e.g. 'autoselect' or
+         '1000baseT'. Applied with SIOCSIFMEDIA; the interface is briefly
+         disabled when the media changes because the kernel only accepts
+         the change on a down interface.";
+    }
+
+    leaf-list media-options {
+      type string;
+      description
+        "Media options in ifconfig(8) notation, e.g. 'full-duplex' or
+         'flowcontrol'. A leading '-' clears the option instead.";
+    }
+
+    leaf-list capabilities {
+      type string;
+      description
+        "Interface capabilities to change, e.g. 'rxcsum' or 'tso4'.
+         A leading '-' disables the capability instead.";
+    }
+
+    container media-state {
+      config false;
+      description
+        "Media as reported by the kernel.";
+      leaf current {
+        type string;
+        description
+          "Configured media.";
+      }
+      leaf active {
+        type string;
+        description
+          "Media currently in use.";
+      }
+      leaf active-now {
+        type boolean;
+        description
+          "Whether the interface has carrier on the active media.";
+      }
+      leaf-list supported {
+        type string;
+        description
+          "Media the interface supports.";
+      }
+    }
+
+    container capability-state {
+      config false;
+      description
+        "Interface capabilities as reported by the kernel.";
+      leaf-list enabled {
+        type string;
+      }
+      leaf-list supported {
+        type string;
+      }
+    }
   }
 
   augment "/rt:routing/rt:control-plane-protocols/rt:control-plane-protocol" {

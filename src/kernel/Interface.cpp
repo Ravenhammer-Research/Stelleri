@@ -6,6 +6,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <net/if_dl.h>
+#include <net/if_media.h>
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
 #include <net/if_vlan_var.h>
@@ -17,6 +18,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <sstream>
 
@@ -93,6 +95,61 @@ std::uint8_t maskToPrefix(const std::uint8_t* bytes, std::size_t len)
     return prefix;
 }
 
+// The names come from the tables that net/if_media.h defines for ifconfig(8),
+// so they stay in sync with the system headers instead of being copied here.
+constexpr ifmedia_description kTypeNames[] = IFM_TYPE_DESCRIPTIONS;
+constexpr ifmedia_description kSharedSubtypeNames[] = IFM_SUBTYPE_SHARED_DESCRIPTIONS;
+constexpr ifmedia_description kEtherSubtypeNames[] = IFM_SUBTYPE_ETHERNET_DESCRIPTIONS;
+constexpr ifmedia_description kSharedOptionNames[] = IFM_SHARED_OPTION_DESCRIPTIONS;
+constexpr ifmedia_description kEtherOptionNames[] = IFM_SUBTYPE_ETHERNET_OPTION_DESCRIPTIONS;
+
+const char* lookupName(const ifmedia_description* table, std::size_t count, int word)
+{
+    for (std::size_t i = 0; i < count; ++i) {
+        if (table[i].ifmt_string && table[i].ifmt_word == word) {
+            return table[i].ifmt_string;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<int> lookupWord(const ifmedia_description* table, std::size_t count,
+    const std::string& name)
+{
+    for (std::size_t i = 0; i < count; ++i) {
+        if (table[i].ifmt_string && ::strcasecmp(table[i].ifmt_string, name.c_str()) == 0) {
+            return table[i].ifmt_word;
+        }
+    }
+    return std::nullopt;
+}
+
+struct CapabilityName {
+    const char* name;
+    int bit;
+};
+
+constexpr CapabilityName kCapabilityNames[] = {
+    {"rxcsum", IFCAP_RXCSUM},
+    {"txcsum", IFCAP_TXCSUM},
+    {"rxcsum6", IFCAP_RXCSUM_IPV6},
+    {"txcsum6", IFCAP_TXCSUM_IPV6},
+    {"tso4", IFCAP_TSO4},
+    {"tso6", IFCAP_TSO6},
+    {"tso", IFCAP_TSO},
+    {"lro", IFCAP_LRO},
+    {"toe", IFCAP_TOE},
+    {"wol", IFCAP_WOL},
+    {"wol_ucast", IFCAP_WOL_UCAST},
+    {"wol_mcast", IFCAP_WOL_MCAST},
+    {"wol_magic", IFCAP_WOL_MAGIC},
+    {"polling", IFCAP_POLLING},
+    {"netcons", IFCAP_NETCONS},
+    {"txrtlmt", IFCAP_TXRTLMT},
+    {"hwrxtstmp", IFCAP_HWRXTSTMP},
+    {"mextpg", IFCAP_MEXTPG},
+};
+
 Address addressFromSockaddr(const sockaddr* sa, const sockaddr* mask)
 {
     Address result;
@@ -133,6 +190,150 @@ std::string formatAddress(const Address& address)
         ::inet_ntop(AF_INET6, address.bytes.data(), buffer, sizeof(buffer));
     }
     return std::string(buffer) + "/" + std::to_string(address.prefixLength);
+}
+
+bool MediaState::carrier() const
+{
+    return (status & IFM_AVALID) != 0;
+}
+
+bool MediaState::activeNow() const
+{
+    return (status & IFM_ACTIVE) != 0;
+}
+
+std::string mediaName(std::uint32_t media)
+{
+    const int type = static_cast<int>(IFM_TYPE(media));
+    const int subtype = static_cast<int>(IFM_SUBTYPE(media));
+
+    std::string result;
+    if (const char* name = lookupName(kSharedSubtypeNames, std::size(kSharedSubtypeNames), subtype)) {
+        result = name;
+    } else if (type == IFM_ETHER) {
+        if (const char* name = lookupName(kEtherSubtypeNames, std::size(kEtherSubtypeNames), subtype)) {
+            result = name;
+        }
+    }
+    if (result.empty()) {
+        if (const char* name = lookupName(kTypeNames, std::size(kTypeNames), type)) {
+            result = std::string(name) + " ";
+        }
+        char buffer[32] = {};
+        std::snprintf(buffer, sizeof(buffer), "subtype-0x%x", subtype);
+        result += buffer;
+    }
+
+    // Options are everything that is neither type nor subtype.
+    const auto options = media & ~(IFM_NMASK | IFM_TMASK | IFM_ETH_XTYPE);
+    auto appendOptions = [&](const ifmedia_description* table, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& desc = table[i];
+            if (!desc.ifmt_string || !desc.ifmt_word) {
+                continue;
+            }
+            const auto bit = static_cast<std::uint32_t>(desc.ifmt_word);
+            if ((options & bit) == bit) {
+                result += ' ';
+                result += desc.ifmt_string;
+            }
+        }
+    };
+    appendOptions(kSharedOptionNames, std::size(kSharedOptionNames));
+    if (type == IFM_ETHER) {
+        appendOptions(kEtherOptionNames, std::size(kEtherOptionNames));
+    }
+    return result;
+}
+
+std::optional<std::uint32_t> parseMediaSubtype(const std::string& name)
+{
+    if (auto word = lookupWord(kSharedSubtypeNames, std::size(kSharedSubtypeNames), name)) {
+        return static_cast<std::uint32_t>(*word);
+    }
+    if (auto word = lookupWord(kEtherSubtypeNames, std::size(kEtherSubtypeNames), name)) {
+        return static_cast<std::uint32_t>(*word);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::uint32_t> parseMediaOption(const std::string& name)
+{
+    if (auto word = lookupWord(kSharedOptionNames, std::size(kSharedOptionNames), name)) {
+        return static_cast<std::uint32_t>(*word);
+    }
+    if (auto word = lookupWord(kEtherOptionNames, std::size(kEtherOptionNames), name)) {
+        return static_cast<std::uint32_t>(*word);
+    }
+    return std::nullopt;
+}
+
+Result<std::uint32_t> composeMedia(std::uint32_t current,
+    const std::optional<std::string>& subtype,
+    const std::vector<std::string>& options)
+{
+    std::uint32_t media = current;
+    if (subtype) {
+        auto parsed = parseMediaSubtype(*subtype);
+        if (!parsed) {
+            return fail("unknown media type '" + *subtype + "'");
+        }
+        media = (media & IFM_NMASK) | *parsed;
+    }
+    for (const auto& option : options) {
+        const bool clear = !option.empty() && option.front() == '-';
+        const std::string name = clear ? option.substr(1) : option;
+        auto parsed = parseMediaOption(name);
+        if (!parsed) {
+            return fail("unknown media option '" + name + "'");
+        }
+        if (clear) {
+            media &= ~*parsed;
+        } else {
+            media |= *parsed;
+        }
+    }
+    return media;
+}
+
+Result<int> applyCapabilityChanges(int enabled, int supported,
+    const std::vector<std::string>& changes)
+{
+    for (const auto& change : changes) {
+        const bool clear = !change.empty() && change.front() == '-';
+        const std::string name = clear ? change.substr(1) : change;
+        auto bit = parseCapabilityName(name);
+        if (!bit) {
+            return fail("unknown capability '" + name + "'");
+        }
+        if (clear) {
+            enabled &= ~*bit;
+        } else {
+            enabled |= *bit;
+        }
+    }
+    return enabled & supported;
+}
+
+std::vector<std::string> capabilityNames(int capabilities)
+{
+    std::vector<std::string> result;
+    for (const auto& entry : kCapabilityNames) {
+        if ((capabilities & entry.bit) == entry.bit) {
+            result.emplace_back(entry.name);
+        }
+    }
+    return result;
+}
+
+std::optional<int> parseCapabilityName(const std::string& name)
+{
+    for (const auto& entry : kCapabilityNames) {
+        if (::strcasecmp(entry.name, name.c_str()) == 0) {
+            return entry.bit;
+        }
+    }
+    return std::nullopt;
 }
 
 Interface::Interface(std::string name)
@@ -224,6 +425,97 @@ Result<std::uint32_t> Interface::getFib() const
         return std::unexpected(errnoError("SIOCGIFFIB " + m_name));
     }
     return ifr.ifr_fib;
+}
+
+Result<MediaState> Interface::getMedia() const
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return std::unexpected(errnoError("socket"));
+    }
+
+    ifmediareq request{};
+    ::strlcpy(request.ifm_name, m_name.c_str(), IFNAMSIZ);
+    if (::ioctl(fd.get(), SIOCGIFMEDIA, &request) < 0) {
+        return std::unexpected(errnoError("SIOCGIFMEDIA " + m_name));
+    }
+
+    MediaState state;
+    state.current = static_cast<std::uint32_t>(request.ifm_current);
+    state.active = static_cast<std::uint32_t>(request.ifm_active);
+    state.mask = static_cast<std::uint32_t>(request.ifm_mask);
+    state.status = request.ifm_status;
+
+    std::vector<int> supported(static_cast<std::size_t>(std::max(request.ifm_count, 0)));
+    if (!supported.empty()) {
+        request.ifm_ulist = supported.data();
+        request.ifm_count = static_cast<int>(supported.size());
+        if (::ioctl(fd.get(), SIOCGIFMEDIA, &request) < 0) {
+            return std::unexpected(errnoError("SIOCGIFMEDIA " + m_name));
+        }
+        supported.resize(static_cast<std::size_t>(std::max(request.ifm_count, 0)));
+    }
+    state.supported.reserve(supported.size());
+    for (const int word : supported) {
+        state.supported.push_back(static_cast<std::uint32_t>(word));
+    }
+    return state;
+}
+
+Result<> Interface::setMedia(std::uint32_t media)
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return fail(errnoError("socket").message, errno);
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    ifr.ifr_media = static_cast<int>(media);
+    if (::ioctl(fd.get(), SIOCSIFMEDIA, &ifr) < 0) {
+        return fail(errnoError("SIOCSIFMEDIA " + m_name).message, errno);
+    }
+    return {};
+}
+
+Result<InterfaceCapabilities> Interface::getCapabilities() const
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return std::unexpected(errnoError("socket"));
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    if (::ioctl(fd.get(), SIOCGIFCAP, &ifr) < 0) {
+        return std::unexpected(errnoError("SIOCGIFCAP " + m_name));
+    }
+    // For SIOCGIFCAP the kernel fills ifr_reqcap with the supported set and
+    // ifr_curcap with the enabled one (see ifconfig's setifcap()).
+    return InterfaceCapabilities{
+        .enabled = ifr.ifr_curcap,
+        .supported = ifr.ifr_reqcap,
+    };
+}
+
+Result<> Interface::setCapabilities(int enabled)
+{
+    auto fd = controlSocket(AF_INET);
+    if (!fd) {
+        return fail(errnoError("socket").message, errno);
+    }
+    ifreq ifr{};
+    fillName(ifr, m_name);
+    if (::ioctl(fd.get(), SIOCGIFCAP, &ifr) < 0) {
+        return fail(errnoError("SIOCGIFCAP " + m_name).message, errno);
+    }
+    enabled &= ifr.ifr_reqcap;
+    if (enabled == ifr.ifr_curcap) {
+        return {};
+    }
+    ifr.ifr_reqcap = enabled;
+    if (::ioctl(fd.get(), SIOCSIFCAP, &ifr) < 0) {
+        return fail(errnoError("SIOCSIFCAP " + m_name).message, errno);
+    }
+    return {};
 }
 
 Result<> Interface::addAddress(const Address& address)

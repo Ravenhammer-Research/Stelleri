@@ -6,7 +6,46 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <algorithm>
+
 using namespace netrepo;
+
+TEST(InterfacesConfig, ParsesMediaAndCapabilities)
+{
+    SchemaContext schema(NETREPO_YANG_DIR);
+    const std::string config = R"(
+<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface>
+    <name>lo0</name>
+    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:softwareLoopback</type>
+    <media xmlns="urn:netrepo:params:xml:ns:yang:netrepo">autoselect</media>
+    <media-options xmlns="urn:netrepo:params:xml:ns:yang:netrepo">full-duplex</media-options>
+    <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">rxcsum</capabilities>
+    <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">-tso4</capabilities>
+  </interface>
+</interfaces>)";
+
+    auto parsed = schema.context().parseData(config,
+        libyang::DataFormat::XML,
+        libyang::ParseOptions::Strict,
+        libyang::ValidationOptions::NoState);
+    ASSERT_TRUE(parsed.has_value());
+
+    auto iface = parsed->findPath("/ietf-interfaces:interfaces/interface[name='lo0']");
+    ASSERT_TRUE(iface.has_value());
+    EXPECT_EQ(yang::value(*iface, "media", "netrepo"), "autoselect");
+
+    const auto options = yang::values(*iface, "media-options", "netrepo");
+    ASSERT_EQ(options.size(), 1u);
+    EXPECT_EQ(options[0], "full-duplex");
+
+    // Leaf-lists are system-ordered, so the values come back sorted.
+    auto capabilities = yang::values(*iface, "capabilities", "netrepo");
+    ASSERT_EQ(capabilities.size(), 2u);
+    std::sort(capabilities.begin(), capabilities.end());
+    EXPECT_EQ(capabilities[0], "-tso4");
+    EXPECT_EQ(capabilities[1], "rxcsum");
+}
 
 TEST(InterfacesOperational, AddsKernelState)
 {

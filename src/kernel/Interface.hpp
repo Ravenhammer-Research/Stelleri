@@ -35,6 +35,24 @@ struct InterfaceCounters {
     std::uint64_t discontinuityTime = 0; // epoch seconds when counters were reset
 };
 
+/// Media as reported by SIOCGIFMEDIA (words from net/if_media.h).
+struct MediaState {
+    std::uint32_t current = 0;
+    std::uint32_t active = 0;
+    std::uint32_t mask = 0;
+    int status = 0; // IFM_AVALID / IFM_ACTIVE
+    std::vector<std::uint32_t> supported;
+
+    bool carrier() const;
+    bool activeNow() const;
+};
+
+/// Interface capabilities from SIOCGIFCAP.
+struct InterfaceCapabilities {
+    int enabled = 0;
+    int supported = 0;
+};
+
 struct InterfaceState {
     std::string name;
     unsigned flags = 0;
@@ -62,6 +80,16 @@ public:
     Result<> setFib(std::uint32_t fib);
     Result<std::uint32_t> getFib() const;
 
+    /// Current/active/supported media (SIOCGIFMEDIA).
+    Result<MediaState> getMedia() const;
+    /// Select media (SIOCSIFMEDIA). The interface must be down.
+    Result<> setMedia(std::uint32_t media);
+
+    /// Enabled/supported interface capabilities (SIOCGIFCAP).
+    Result<InterfaceCapabilities> getCapabilities() const;
+    /// Request capabilities (SIOCSIFCAP); unsupported bits are ignored.
+    Result<> setCapabilities(int enabled);
+
     Result<> addAddress(const Address& address);
     Result<> removeAddress(const Address& address);
 
@@ -84,5 +112,30 @@ private:
 };
 
 std::string formatAddress(const Address& address);
+
+/// ifconfig(8)-style name of a media word, e.g. "1000baseT full-duplex".
+std::string mediaName(std::uint32_t media);
+/// Media subtype named `name` (e.g. "1000baseT"), as the raw if_media.h
+/// word. Case-insensitive.
+std::optional<std::uint32_t> parseMediaSubtype(const std::string& name);
+/// Media option named `name` (e.g. "full-duplex"), as the raw if_media.h
+/// word. Case-insensitive.
+std::optional<std::uint32_t> parseMediaOption(const std::string& name);
+
+/// Media word for `subtype` (optional) and `options` on top of `current`.
+/// Options named "-x" are cleared instead of set.
+Result<std::uint32_t> composeMedia(std::uint32_t current,
+    const std::optional<std::string>& subtype,
+    const std::vector<std::string>& options);
+
+/// Apply "name"/"-name" capability changes to `enabled`, bounded by
+/// `supported`.
+Result<int> applyCapabilityChanges(int enabled, int supported,
+    const std::vector<std::string>& changes);
+
+/// ifconfig(8)-style names of the capability bits in `capabilities`.
+std::vector<std::string> capabilityNames(int capabilities);
+/// Capability bit named `name` (e.g. "rxcsum"), or nullopt when unknown.
+std::optional<int> parseCapabilityName(const std::string& name);
 
 } // namespace netrepo::kernel
