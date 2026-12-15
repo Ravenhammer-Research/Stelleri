@@ -194,6 +194,10 @@ class Shell:
         ]
         output.print_table("Interfaces",
             ["name", "type", "address", "mac", "ni", "media", "rate", "id"], rows)
+        output.print_line("[green]green[/green] up   "
+                          "[yellow]yellow[/yellow] administratively down   "
+                          "[red]red[/red] link down   "
+                          "[italic]italic[/italic] unmanaged")
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()
