@@ -2,7 +2,7 @@
 
 #include "core/Plugin.hpp"
 
-namespace netrepo {
+namespace stelleri {
 
 /// Maps ietf-access-control-list ACEs onto ipfw rule sets.
 class FirewallPlugin : public Plugin {
@@ -14,4 +14,4 @@ public:
     Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 };
 
-} // namespace netrepo
+} // namespace stelleri

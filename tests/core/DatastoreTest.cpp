@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -76,11 +76,11 @@ constexpr auto kInterfaceEdit = R"(
 class DatastoreTest : public ::testing::Test {
 protected:
     DatastoreTest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
         , pluginList{&plugin}
-        , startupPath(std::filesystem::temp_directory_path() / ("netrepo-test-" + std::to_string(::getpid()) + ".json"))
+        , startupPath(std::filesystem::temp_directory_path() / ("stelleri-test-" + std::to_string(::getpid()) + ".json"))
         , operationalPath(std::filesystem::temp_directory_path()
-              / ("netrepo-test-" + std::to_string(::getpid()) + "-operational.json"))
+              / ("stelleri-test-" + std::to_string(::getpid()) + "-operational.json"))
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
         std::filesystem::remove(startupPath);

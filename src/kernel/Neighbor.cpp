@@ -9,7 +9,7 @@
 #include <cerrno>
 #include <cstring>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 namespace {
 
@@ -223,4 +223,4 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
     }
 }
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

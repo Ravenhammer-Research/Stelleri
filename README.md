@@ -1,9 +1,9 @@
-# netrepo
+# stelleri
 
 A sysrepo-style YANG configuration datastore and NETCONF server for FreeBSD
 system networking, written in C++26.
 
-netrepo stores configuration described by IETF and IANA YANG models and applies
+stelleri stores configuration described by IETF and IANA YANG models and applies
 it to the running system through kernel interfaces only: `ioctl(2)`, the
 `PF_ROUTE` routing socket, and the `ipfw` control socket. It never forks,
 executes, or pipes to external programs (`ifconfig`, `route`, `ipfw` and friends
@@ -21,7 +21,7 @@ are not used).
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | Operational data | interfaces only |
 | NACM enforcement | protocol-operation, data-node and notification rules |
-| Schema-mount `vrf-root` | not yet (use `netrepo:fib-root`) |
+| Schema-mount `vrf-root` | not yet (use `stelleri:fib-root`) |
 
 See `TODO.md` for the full list.
 
@@ -29,12 +29,12 @@ See `TODO.md` for the full list.
 
 ```
 3rdparty/        vendored dependencies (git subtrees)
-yang/            IETF/IANA/libyang/libnetconf2 models + netrepo augmentations
+yang/            IETF/IANA/libyang/libnetconf2 models + stelleri augmentations
 src/core/        schema context, datastore, sessions, subscriptions
 src/netconf/     NETCONF server built on libnetconf2
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket)
 src/plugins/     interfaces, routing and firewall providers
-src/daemon/      netrepod entry point
+src/daemon/      stellerid entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
 ```
 
@@ -51,9 +51,9 @@ The plugin mapping:
 | --- | --- |
 | `ietf-interfaces:interfaces/interface` | `SIOCSIFFLAGS`, `SIOCSIFMTU`, `SIOCSIFDESCR` |
 | `ietf-ip:ipv4/ipv6 address` | `SIOCAIFADDR`, `SIOCAIFADDR_IN6`, `SIOCDIFADDR*` |
-| `ietf-network-instance:network-instance` + `netrepo:fib` | FIB number; `SIOCSIFFIB` for interfaces bound to it |
+| `ietf-network-instance:network-instance` + `stelleri:fib` | FIB number; `SIOCSIFFIB` for interfaces bound to it |
 | `ietf-routing` static routes | `PF_ROUTE` (`RTM_ADD`/`RTM_DELETE`) per FIB |
-| `ietf-access-control-list` + `netrepo:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
+| `ietf-access-control-list` + `stelleri:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
 
 ## Building
 
@@ -74,10 +74,10 @@ build.
 As root (kernel configuration needs it):
 
 ```sh
-netrepod \
+stellerid \
   --data-dir /var/lib/stelleri \
   --ssh-address 0.0.0.0 --ssh-port 830 \
-  --ssh-hostkey /usr/local/etc/netrepo/ssh_host_rsa_key \
+  --ssh-hostkey /usr/local/etc/stelleri/ssh_host_rsa_key \
   --ssh-user admin \
   --ssh-authorized-keys '/home/%u/.ssh/authorized_keys'
 ```
@@ -92,7 +92,7 @@ For development on a non-root account, use a high port and a temporary
 datastore:
 
 ```sh
-netrepod --no-netconf --startup /tmp/netrepo.json
+stellerid --no-netconf --startup /tmp/stelleri.json
 ```
 
 
@@ -122,10 +122,10 @@ Everything is configured over NETCONF (or through the C++ `Datastore` API).
 ```
 
 Interfaces that do not exist can be created from clone drivers with
-`netrepo:clone-type` (for example `vlan` or `epair`); VLANs also take
-`netrepo:parent-interface` and `netrepo:vlan-id`.
+`stelleri:clone-type` (for example `vlan` or `epair`); VLANs also take
+`stelleri:parent-interface` and `stelleri:vlan-id`.
 
-`netrepo:managed` (default `true`) controls whether netrepo owns an
+`stelleri:managed` (default `true`) controls whether stelleri owns an
 interface. Addresses removed from the YANG tree are removed from the kernel
 only if they were present in the previously committed configuration.
 
@@ -135,10 +135,10 @@ Physical media and capabilities use ifconfig(8) notation:
 <interface>
   <name>em0</name>
   ...
-  <media xmlns="urn:netrepo:params:xml:ns:yang:netrepo">1000baseT</media>
-  <media-options xmlns="urn:netrepo:params:xml:ns:yang:netrepo">full-duplex</media-options>
-  <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">rxcsum</capabilities>
-  <capabilities xmlns="urn:netrepo:params:xml:ns:yang:netrepo">-tso4</capabilities>
+  <media xmlns="urn:stelleri:params:xml:ns:yang:stelleri">1000baseT</media>
+  <media-options xmlns="urn:stelleri:params:xml:ns:yang:stelleri">full-duplex</media-options>
+  <capabilities xmlns="urn:stelleri:params:xml:ns:yang:stelleri">rxcsum</capabilities>
+  <capabilities xmlns="urn:stelleri:params:xml:ns:yang:stelleri">-tso4</capabilities>
 </interface>
 ```
 
@@ -146,7 +146,7 @@ Physical media and capabilities use ifconfig(8) notation:
 option); the interface is briefly disabled when the media changes because the
 kernel only accepts it while down. `capabilities` maps to `SIOCSIFCAP`, where a
 leading `-` disables a capability. The operational datastore reports the
-kernel's view in `netrepo:media-state` and `netrepo:capability-state`.
+kernel's view in `stelleri:media-state` and `stelleri:capability-state`.
 
 ### Network instances and routing
 
@@ -154,25 +154,25 @@ kernel's view in `netrepo:media-state` and `netrepo:capability-state`.
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>
     <name>red</name>
-    <netrepo:fib-root xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/>
-    <netrepo:fib xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo">10</netrepo:fib>
+    <stelleri:fib-root xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri"/>
+    <stelleri:fib xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri">10</stelleri:fib>
   </network-instance>
 </network-instances>
 ```
 
 Both root styles work: `vrf-root`/`vsi-root`/`vv-root` use schema mount, while
-`fib-root` is netrepo's own case that declares a FIB-backed instance without
+`fib-root` is stelleri's own case that declares a FIB-backed instance without
 mounting anything. Mount mode (inline or shared-schema) comes from
 `ietf-yang-schema-mount` operational data, exactly as in sysrepo; for shared
 mounts the operational data must also contain the `ietf-yang-library` subtree
-below the mount point. netrepo creates shared contexts from that data before
+below the mount point. stelleri creates shared contexts from that data before
 parsing configuration. Mounted routing and interface
 data below `vrf-root` is applied to that instance's FIB; mounted ACLs use the
-`netrepo:firewall-set` of the network instance. Interface binding also works globally via `netrepo:network-instance`
+`stelleri:firewall-set` of the network instance. Interface binding also works globally via `stelleri:network-instance`
 under `ietf-interfaces:interface`.
 
 Static routes live below `ietf-routing:routing/control-plane-protocols`.
-`netrepo:network-instance` on a control-plane protocol selects the FIB from
+`stelleri:network-instance` on a control-plane protocol selects the FIB from
 the matching network instance (default FIB 0):
 
 ```xml
@@ -181,7 +181,7 @@ the matching network instance (default FIB 0):
     <control-plane-protocol>
       <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
       <name>static</name>
-      <netrepo:network-instance xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo">red</netrepo:network-instance>
+      <stelleri:network-instance xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri">red</stelleri:network-instance>
       <static-routes>
         <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
           <route>
@@ -197,8 +197,8 @@ the matching network instance (default FIB 0):
 
 ### Firewall
 
-ACLs are mapped to ipfw rule sets. `netrepo:ipfw-set` is mandatory for an ACL
-to be applied, and netrepo owns that set: it is flushed and rebuilt on every
+ACLs are mapped to ipfw rule sets. `stelleri:ipfw-set` is mandatory for an ACL
+to be applied, and stelleri owns that set: it is flushed and rebuilt on every
 relevant commit. Do not point it at a set that contains rules managed by
 anything else.
 
@@ -207,7 +207,7 @@ anything else.
   <acl>
     <name>wan-in</name>
     <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
-    <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</ipfw-set>
+    <ipfw-set xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</ipfw-set>
     <aces>
       <ace>
         <name>allow-ssh</name>
@@ -244,7 +244,7 @@ tree as the ACL, including mounted ACLs below `vrf-root`.
 ## Notifications
 
 The daemon listens on a `PF_ROUTE` socket (needs root) and turns kernel
-route/address/interface events into `netrepo:route-change` notifications.
+route/address/interface events into `stelleri:route-change` notifications.
 Sessions subscribe with the RFC 5277 `create-subscription` operation; the
 server advertises the notification capability. Subtree filters on the
 subscription are applied to each notification, and NACM notification rules are
@@ -268,8 +268,8 @@ Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
 `ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
 NETCONF/NMDA/datastore/yang-library modules, `iana-if-type`,
 `iana-routing-types`, the modules required by libyang and libnetconf2,
-`netrepo@2026-12-13.yang` with the local augmentations and the
-`route-change` notification, and `netrepo-notifications@2026-12-13.yang`
+`stelleri@2026-12-13.yang` with the local augmentations and the
+`route-change` notification, and `stelleri-notifications@2026-12-13.yang`
 (the RFC 5277 subscription RPC). The daemon never reads
 modules from the host: it disables libyang's default search paths and searches
 only the bundled directories.
@@ -304,7 +304,7 @@ Privileged kernel tests (they add and remove a loopback address, a route and
 an ipfw set) run only when explicitly enabled as root:
 
 ```sh
-sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
+sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 ```
 
 ## Security notes

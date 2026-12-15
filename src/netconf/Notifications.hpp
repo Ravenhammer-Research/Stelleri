@@ -4,9 +4,9 @@
 
 #include <string>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
-/// Serialize a routing-socket event as a netrepo:route-change notification.
+/// Serialize a routing-socket event as a stelleri:route-change notification.
 std::string routeChangeXml(const kernel::RouteEvent& event);
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

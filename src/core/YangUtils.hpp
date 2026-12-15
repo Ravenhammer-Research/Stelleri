@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace netrepo::yang {
+namespace stelleri::yang {
 
 inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
     std::string_view name,
@@ -140,4 +140,4 @@ inline std::optional<libyang::DataNode> subtree(const std::optional<libyang::Dat
     return root->findPath(path);
 }
 
-} // namespace netrepo::yang
+} // namespace stelleri::yang

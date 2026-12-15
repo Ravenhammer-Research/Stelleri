@@ -13,13 +13,13 @@
 #include <cstdlib>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 bool privileged()
 {
-    return std::getenv("NETREPO_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
 }
 
 bool hasRoute(int fib, const char* destination)
@@ -46,10 +46,10 @@ bool hasRoute(int fib, const char* destination)
 TEST(PrivilegedRouting, AppliesMountedVrfRoute)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const std::string xml = R"(
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>
@@ -74,7 +74,7 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
         </control-plane-protocols>
       </routing>
     </vrf-root>
-    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
   </network-instance>
 </network-instances>)";
 

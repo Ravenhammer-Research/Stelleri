@@ -11,7 +11,7 @@
 #include <cstring>
 #include <vector>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 namespace {
 
@@ -356,4 +356,4 @@ Result<> IpfwSocket::deleteAll()
     return {};
 }
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

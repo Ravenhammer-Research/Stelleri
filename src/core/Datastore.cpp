@@ -15,7 +15,7 @@
 #include <sstream>
 #include <utility>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -1275,4 +1275,4 @@ Result<> Datastore::copyConfig(DatastoreType from, DatastoreType to)
     }
 }
 
-} // namespace netrepo
+} // namespace stelleri

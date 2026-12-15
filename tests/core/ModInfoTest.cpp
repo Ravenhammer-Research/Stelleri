@@ -6,14 +6,14 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 class ModInfoTest : public ::testing::Test {
 protected:
     ModInfoTest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
     {
     }
 

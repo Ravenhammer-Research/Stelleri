@@ -13,7 +13,7 @@
 #include <sstream>
 #include <string_view>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -380,4 +380,4 @@ Result<> Nacm::checkWritable(const libyang::DataNode& edit,
     return {};
 }
 
-} // namespace netrepo
+} // namespace stelleri

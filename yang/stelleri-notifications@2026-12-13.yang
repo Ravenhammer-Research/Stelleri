@@ -1,4 +1,4 @@
-module netrepo-notifications {
+module stelleri-notifications {
   yang-version 1.1;
   namespace "urn:ietf:params:xml:ns:netconf:notification:1.0";
   prefix ncn;
@@ -10,7 +10,7 @@ module netrepo-notifications {
     prefix nc;
   }
 
-  organization "netrepo";
+  organization "stelleri";
   description
     "The RFC 5277 create-subscription operation expressed as a YANG RPC.
      NETCONF clients send this element in the notification namespace, so

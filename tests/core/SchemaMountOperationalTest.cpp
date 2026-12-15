@@ -16,7 +16,7 @@
 #include <utility>
 #include <unistd.h>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -74,7 +74,7 @@ std::filesystem::path seedOperational(SchemaContext& schema)
                                      .value_or("");
 
     const auto directory = std::filesystem::temp_directory_path()
-        / ("netrepo-sm-oper-" + std::to_string(::getpid()));
+        / ("stelleri-sm-oper-" + std::to_string(::getpid()));
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
 
@@ -107,7 +107,7 @@ bool containsMountedRoute(const std::optional<libyang::DataNode>& vrf)
 
 TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
@@ -129,7 +129,7 @@ TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
 
 TEST(SchemaMountOperational, AutoProvisionsNewInstance)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
@@ -158,7 +158,7 @@ TEST(SchemaMountOperational, AutoProvisionsNewInstance)
 
 TEST(SchemaMountOperational, RebuildsContextsOnOperationalChange)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
@@ -179,13 +179,13 @@ TEST(SchemaMountOperational, RebuildsContextsOnOperationalChange)
 
 TEST(SchemaMountOperational, MigratesContextsWithMountedData)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
     const auto startupPath = std::filesystem::temp_directory_path()
-        / ("netrepo-sm-startup-" + std::to_string(::getpid()) + ".json");
+        / ("stelleri-sm-startup-" + std::to_string(::getpid()) + ".json");
     std::filesystem::remove(startupPath);
     Datastore datastore(schema, plugins, startupPath, true, directory);
 

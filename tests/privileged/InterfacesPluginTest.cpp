@@ -13,13 +13,13 @@
 #include <cstdlib>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 bool privileged()
 {
-    return std::getenv("NETREPO_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
 }
 
 std::string firstUpInterface()
@@ -41,7 +41,7 @@ std::string firstUpInterface()
 TEST(PrivilegedInterfaces, MediaAndCapabilities)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
     auto interfaces = kernel::Interface::list();
@@ -88,7 +88,7 @@ TEST(PrivilegedInterfaces, MediaAndCapabilities)
 TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     const auto parent = firstUpInterface();
     if (parent.empty()) {
@@ -103,7 +103,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
     auto vlan = kernel::Interface(name).setVlan(parent, 4093);
     ASSERT_TRUE(vlan.has_value()) << vlan.error().message;
 
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const std::string xml = R"(
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>
@@ -117,7 +117,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
         </interface>
       </interfaces>
     </vrf-root>
-    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
   </network-instance>
 </network-instances>)";
 

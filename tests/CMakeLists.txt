@@ -6,7 +6,7 @@ endif()
 
 find_package(GTest REQUIRED)
 
-add_executable(netrepo-tests
+add_executable(stelleri-tests
     core/DatastoreTest.cpp
     core/ExamplesTest.cpp
     core/ModInfoTest.cpp
@@ -27,25 +27,25 @@ add_executable(netrepo-tests
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
 )
-target_link_libraries(netrepo-tests PRIVATE netrepo-plugins netrepo-netconf GTest::gtest_main)
-target_include_directories(netrepo-tests PRIVATE ${NETREPO_LIBNETCONF2_INCLUDES})
-target_compile_definitions(netrepo-tests PRIVATE
-    NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
-    NETREPO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf GTest::gtest_main)
+target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
+target_compile_definitions(stelleri-tests PRIVATE
+    STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
+    STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
 
 include(GoogleTest)
-gtest_discover_tests(netrepo-tests)
+gtest_discover_tests(stelleri-tests)
 
-add_executable(netrepo-privileged-tests
+add_executable(stelleri-privileged-tests
     privileged/FirewallPluginTest.cpp
     privileged/InterfacesPluginTest.cpp
     privileged/KernelTest.cpp
     privileged/RoutingPluginTest.cpp
 )
-target_link_libraries(netrepo-privileged-tests PRIVATE netrepo-plugins GTest::gtest_main)
-target_compile_definitions(netrepo-privileged-tests PRIVATE
-    NETREPO_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
-    NETREPO_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest_main)
+target_compile_definitions(stelleri-privileged-tests PRIVATE
+    STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
+    STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
-gtest_discover_tests(netrepo-privileged-tests)
+gtest_discover_tests(stelleri-privileged-tests)

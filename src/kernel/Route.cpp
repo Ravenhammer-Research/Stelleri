@@ -17,7 +17,7 @@
 #include <stdexcept>
 #include <unistd.h>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 namespace {
 
@@ -459,4 +459,4 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
 }
 
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

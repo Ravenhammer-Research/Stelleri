@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 /// Parse a YANG date-and-time (RFC 3339). Fractional seconds are ignored.
 std::optional<std::time_t> parseDateTime(const std::string& value);
@@ -40,4 +40,4 @@ private:
     std::deque<LoggedNotification> m_entries;
 };
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

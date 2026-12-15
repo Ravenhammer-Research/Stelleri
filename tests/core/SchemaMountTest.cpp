@@ -8,13 +8,13 @@
 #include <optional>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 std::optional<libyang::DataNode> parseWithMount()
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const std::string xml = R"(
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>

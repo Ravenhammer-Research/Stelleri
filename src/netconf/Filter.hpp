@@ -10,7 +10,7 @@
 
 #include <optional>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 /// A parsed NETCONF filter: either an XPath expression or a subtree filter.
 struct FilterSpec {
@@ -56,4 +56,4 @@ std::optional<libyang::DataNode> applySubtreeFilter(
     const libyang::DataNode& filter,
     libyang::Context& ctx);
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

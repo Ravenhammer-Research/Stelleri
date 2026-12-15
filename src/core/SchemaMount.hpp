@@ -7,7 +7,7 @@
 
 #include <optional>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Install the schema-mount extension-data callback.
 ///
@@ -40,4 +40,4 @@ Result<> createSharedMountContexts(libyang::Context& context,
 /// exists anymore.
 void destroySharedMountContexts(libyang::Context& context);
 
-} // namespace netrepo
+} // namespace stelleri

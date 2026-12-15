@@ -2,7 +2,7 @@
 
 #include <unistd.h>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 /// Owns a file descriptor.
 class UniqueFd {
@@ -52,4 +52,4 @@ private:
     int m_fd = -1;
 };
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

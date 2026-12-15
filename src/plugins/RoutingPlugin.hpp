@@ -2,7 +2,7 @@
 
 #include "core/Plugin.hpp"
 
-namespace netrepo {
+namespace stelleri {
 
 /// Applies ietf-routing static routes to FreeBSD FIBs through PF_ROUTE.
 class RoutingPlugin : public Plugin {
@@ -14,4 +14,4 @@ public:
     Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 };
 
-} // namespace netrepo
+} // namespace stelleri

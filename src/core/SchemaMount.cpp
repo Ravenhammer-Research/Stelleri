@@ -7,7 +7,7 @@
 #include <cstring>
 #include <string>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -237,4 +237,4 @@ void destroySharedMountContexts(libyang::Context& context)
     });
 }
 
-} // namespace netrepo
+} // namespace stelleri

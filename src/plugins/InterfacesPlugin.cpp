@@ -21,7 +21,7 @@
 #include <vector>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -244,16 +244,16 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
         if (!name) {
             return {};
         }
-        if (auto managed = yang::boolean(iface, "managed", "netrepo"); managed && !*managed) {
+        if (auto managed = yang::boolean(iface, "managed", "stelleri"); managed && !*managed) {
             return {};
         }
 
         kernel::Interface handle(*name);
         auto state = kernel::Interface::get(*name);
         if (!state) {
-            const auto cloneType = yang::value(iface, "clone-type", "netrepo");
+            const auto cloneType = yang::value(iface, "clone-type", "stelleri");
             if (!cloneType) {
-                return fail("interface " + *name + " does not exist and has no netrepo:clone-type");
+                return fail("interface " + *name + " does not exist and has no stelleri:clone-type");
             }
             const auto createName = cloneCreateName(*cloneType, *name);
             if (auto res = kernel::Interface::create(createName); !res && res.error().code != EEXIST) {
@@ -265,9 +265,9 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
             }
         }
 
-        if (yang::value(iface, "clone-type", "netrepo").value_or("") == "vlan") {
-            const auto parent = yang::value(iface, "parent-interface", "netrepo");
-            const auto tag = yang::u16(iface, "vlan-id", "netrepo");
+        if (yang::value(iface, "clone-type", "stelleri").value_or("") == "vlan") {
+            const auto parent = yang::value(iface, "parent-interface", "stelleri");
+            const auto tag = yang::u16(iface, "vlan-id", "stelleri");
             if (!parent || !tag) {
                 return fail("VLAN interface " + *name + " needs parent-interface and vlan-id");
             }
@@ -287,8 +287,8 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
             }
         }
 
-        const auto mediaOptions = yang::values(iface, "media-options", "netrepo");
-        if (auto media = yang::value(iface, "media", "netrepo"); media || !mediaOptions.empty()) {
+        const auto mediaOptions = yang::values(iface, "media-options", "stelleri");
+        if (auto media = yang::value(iface, "media", "stelleri"); media || !mediaOptions.empty()) {
             auto currentMedia = handle.getMedia();
             if (!currentMedia) {
                 return fail("interface " + *name + ": " + currentMedia.error().message);
@@ -318,7 +318,7 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
             }
         }
 
-        const auto capabilityChanges = yang::values(iface, "capabilities", "netrepo");
+        const auto capabilityChanges = yang::values(iface, "capabilities", "stelleri");
         if (!capabilityChanges.empty()) {
             auto caps = handle.getCapabilities();
             if (!caps) {
@@ -337,7 +337,7 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
             if (auto res = handle.setFib(static_cast<std::uint32_t>(*forcedFib)); !res) {
                 return res;
             }
-        } else if (auto networkInstance = yang::value(iface, "network-instance", "netrepo")) {
+        } else if (auto networkInstance = yang::value(iface, "network-instance", "stelleri")) {
             const auto it = fibs.find(*networkInstance);
             if (it == fibs.end()) {
                 return fail("interface " + *name + " references unknown network instance " + *networkInstance);
@@ -446,7 +446,7 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
         }
     }
 
-    // Destroy clone interfaces that netrepo created from a previous
+    // Destroy clone interfaces that stelleri created from a previous
     // configuration and that are no longer present.
     const auto previous = interfaceEntries(running);
     const auto current = interfaceEntries(candidate);
@@ -454,10 +454,10 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
         if (current.contains(name)) {
             continue;
         }
-        if (auto managed = yang::boolean(entry, "managed", "netrepo"); managed && !*managed) {
+        if (auto managed = yang::boolean(entry, "managed", "stelleri"); managed && !*managed) {
             continue;
         }
-        if (!yang::value(entry, "clone-type", "netrepo")) {
+        if (!yang::value(entry, "clone-type", "stelleri")) {
             continue;
         }
         if (kernel::Interface::exists(name)) {
@@ -504,23 +504,23 @@ Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& 
             iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
         }
 
-        if (!yang::child(iface, "media-state", "netrepo")) {
+        if (!yang::child(iface, "media-state", "stelleri")) {
             if (auto media = kernel::Interface(*name).getMedia(); media) {
-                iface.newPath("netrepo:media-state/current", kernel::mediaName(media->current));
-                iface.newPath("netrepo:media-state/active", kernel::mediaName(media->active));
-                iface.newPath("netrepo:media-state/active-now", media->activeNow() ? "true" : "false");
+                iface.newPath("stelleri:media-state/current", kernel::mediaName(media->current));
+                iface.newPath("stelleri:media-state/active", kernel::mediaName(media->active));
+                iface.newPath("stelleri:media-state/active-now", media->activeNow() ? "true" : "false");
                 for (const auto word : media->supported) {
-                    iface.newPath("netrepo:media-state/supported", kernel::mediaName(word));
+                    iface.newPath("stelleri:media-state/supported", kernel::mediaName(word));
                 }
             }
         }
-        if (!yang::child(iface, "capability-state", "netrepo")) {
+        if (!yang::child(iface, "capability-state", "stelleri")) {
             if (auto caps = kernel::Interface(*name).getCapabilities(); caps) {
                 for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
-                    iface.newPath("netrepo:capability-state/enabled", cap);
+                    iface.newPath("stelleri:capability-state/enabled", cap);
                 }
                 for (const auto& cap : kernel::capabilityNames(caps->supported)) {
-                    iface.newPath("netrepo:capability-state/supported", cap);
+                    iface.newPath("stelleri:capability-state/supported", cap);
                 }
             }
         }
@@ -542,4 +542,4 @@ Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& 
     return {};
 }
 
-} // namespace netrepo
+} // namespace stelleri

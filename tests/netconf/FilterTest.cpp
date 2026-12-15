@@ -11,7 +11,7 @@
 #include <optional>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -59,7 +59,7 @@ std::string print(const std::optional<libyang::DataNode>& node)
 class FilterTest : public ::testing::Test {
 protected:
     FilterTest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
     {
         data = schema.context().parseData(std::string(kData),
             libyang::DataFormat::XML,
@@ -161,20 +161,20 @@ TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
 TEST_F(FilterTest, SubscriptionXPathAttributesArePreserved)
 {
     auto subscribed = parseSubscription(R"(
-        <filter type="xpath" select="/netrepo:route-change[netrepo:event='added']"
-                xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/>)");
+        <filter type="xpath" select="/stelleri:route-change[stelleri:event='added']"
+                xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri"/>)");
     ASSERT_TRUE(subscribed.has_value());
-    EXPECT_EQ(subscribed->xpath, "/netrepo:route-change[event='added']");
+    EXPECT_EQ(subscribed->xpath, "/stelleri:route-change[event='added']");
     EXPECT_FALSE(subscribed->subtree.has_value());
 }
 
 TEST_F(FilterTest, NotificationXPathValidation)
 {
     EXPECT_TRUE(netconf::validateNotificationXPath(schema.context(),
-        "/netrepo:route-change[netrepo:event='added']")
+        "/stelleri:route-change[stelleri:event='added']")
                     .has_value());
     EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(),
-        "/netrepo:kernel-routes")
+        "/stelleri:kernel-routes")
                      .has_value());
     EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(), "///bad").has_value());
 }
@@ -182,7 +182,7 @@ TEST_F(FilterTest, NotificationXPathValidation)
 TEST_F(FilterTest, NotificationSubtreeFilter)
 {
     const auto notification = parseNotification(R"(
-<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
   <event>added</event>
   <interface>em0</interface>
 </route-change>)");
@@ -190,7 +190,7 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
 
     auto subscribed = parseSubscription(R"(
         <filter type="subtree">
-          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
             <event>added</event>
           </route-change>
         </filter>)");
@@ -199,7 +199,7 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
 
     auto other = parseSubscription(R"(
         <filter type="subtree">
-          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
             <event>deleted</event>
           </route-change>
         </filter>)");
@@ -208,7 +208,7 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
 
     auto ifaceMismatch = parseSubscription(R"(
         <filter type="subtree">
-          <route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
             <interface>em1</interface>
           </route-change>
         </filter>)");
@@ -219,17 +219,17 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
 TEST_F(FilterTest, NotificationXPathFilter)
 {
     const auto notification = parseNotification(R"(
-<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
   <event>added</event>
 </route-change>)");
     ASSERT_TRUE(notification.has_value());
 
     netconf::FilterSpec subscribed;
-    subscribed.xpath = "/netrepo:route-change[netrepo:event='added']";
+    subscribed.xpath = "/stelleri:route-change[stelleri:event='added']";
     EXPECT_TRUE(netconf::matchesFilter(*notification, subscribed, schema.context()));
 
     netconf::FilterSpec other;
-    other.xpath = "/netrepo:route-change[netrepo:event='deleted']";
+    other.xpath = "/stelleri:route-change[stelleri:event='deleted']";
     EXPECT_FALSE(netconf::matchesFilter(*notification, other, schema.context()));
 }
 

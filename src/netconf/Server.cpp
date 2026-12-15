@@ -23,7 +23,7 @@
 #include <string>
 #include <string_view>
 
-namespace netrepo {
+namespace stelleri {
 
 NetconfServer* NetconfServer::s_instance = nullptr;
 
@@ -162,7 +162,7 @@ Result<> NetconfServer::start()
     if (m_options.unixSocketPath) {
         const std::filesystem::path socketPath(*m_options.unixSocketPath);
         if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
-            || nc_server_config_add_unix_socket(serverCtx, "netrepo-unix",
+            || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
                    socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
                 != 0) {
             lyd_free_all(config);
@@ -170,7 +170,7 @@ Result<> NetconfServer::start()
         }
         passwd* pw = ::getpwuid(::geteuid());
         if (!pw
-            || nc_server_config_add_unix_user_mapping(serverCtx, "netrepo-unix",
+            || nc_server_config_add_unix_user_mapping(serverCtx, "stelleri-unix",
                    pw->pw_name, "*", &config)
                 != 0) {
             lyd_free_all(config);
@@ -180,13 +180,13 @@ Result<> NetconfServer::start()
         if (m_options.hostKey.empty() || m_options.user.empty()) {
             return fail("NETCONF over SSH needs a host key and a user name");
         }
-        if (nc_server_config_add_address_port(serverCtx, "netrepo-ssh", NC_TI_SSH,
+        if (nc_server_config_add_address_port(serverCtx, "stelleri-ssh", NC_TI_SSH,
                 m_options.address.c_str(), m_options.port, &config)
             != 0) {
             lyd_free_all(config);
             return fail("cannot configure the NETCONF SSH endpoint");
         }
-        if (nc_server_config_add_ssh_hostkey(serverCtx, "netrepo-ssh", "hostkey",
+        if (nc_server_config_add_ssh_hostkey(serverCtx, "stelleri-ssh", "hostkey",
                 m_options.hostKey.c_str(), nullptr, &config)
             != 0) {
             lyd_free_all(config);
@@ -196,7 +196,7 @@ Result<> NetconfServer::start()
             lyd_free_all(config);
             return fail("cannot configure the authorized_keys path format");
         }
-        if (nc_server_config_add_ssh_user_authkey(serverCtx, "netrepo-ssh",
+        if (nc_server_config_add_ssh_user_authkey(serverCtx, "stelleri-ssh",
                 m_options.user.c_str(), &config)
             != 0) {
             lyd_free_all(config);
@@ -822,4 +822,4 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, s
     return nc_server_reply_ok();
 }
 
-} // namespace netrepo
+} // namespace stelleri

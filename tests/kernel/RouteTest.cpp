@@ -4,7 +4,7 @@
 
 #include <sys/socket.h>
 
-using namespace netrepo::kernel;
+using namespace stelleri::kernel;
 
 TEST(Route, ListsFibZero)
 {

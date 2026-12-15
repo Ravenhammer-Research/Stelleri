@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 namespace {
 
@@ -311,4 +311,4 @@ std::optional<libyang::DataNode> applySubtreeFilter(
     return kept.front();
 }
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <map>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Map of network-instance name to the FIB configured for it.
 inline std::map<std::string, std::uint32_t> networkInstanceFibs(const std::optional<libyang::DataNode>& tree)
@@ -20,9 +20,9 @@ inline std::map<std::string, std::uint32_t> networkInstanceFibs(const std::optio
         if (!name) {
             continue;
         }
-        result[*name] = yang::u32(instance, "fib", "netrepo").value_or(0);
+        result[*name] = yang::u32(instance, "fib", "stelleri").value_or(0);
     }
     return result;
 }
 
-} // namespace netrepo
+} // namespace stelleri

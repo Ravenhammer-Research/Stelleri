@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 namespace {
 
@@ -68,7 +68,7 @@ std::string addressText(const kernel::Address& address)
 
 std::string routeChangeXml(const kernel::RouteEvent& event)
 {
-    std::string xml = R"(<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">)";
+    std::string xml = R"(<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">)";
     xml += std::string("<event>") + eventName(event.type) + "</event>";
     xml += "<fib>" + std::to_string(event.fib) + "</fib>";
     if (event.family == AF_INET) {
@@ -91,4 +91,4 @@ std::string routeChangeXml(const kernel::RouteEvent& event)
     return xml;
 }
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

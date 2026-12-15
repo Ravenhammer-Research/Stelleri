@@ -10,7 +10,7 @@
 - `libyang/` - libyang's internal modules (same revision as the vendored
   libyang in `3rdparty/libyang/modules`). They are required by the libyang
   context itself (for example `ietf-yang-semver`).
-- `netrepo@2026-12-13.yang` - local augments binding standard models to
+- `stelleri@2026-12-13.yang` - local augments binding standard models to
   FreeBSD objects (FIB per network instance, ipfw set per ACL, managed flag per
   interface).
 

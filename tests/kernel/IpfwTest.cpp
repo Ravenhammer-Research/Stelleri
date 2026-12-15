@@ -8,8 +8,8 @@
 
 #include <arpa/inet.h>
 
-using namespace netrepo;
-using namespace netrepo::kernel;
+using namespace stelleri;
+using namespace stelleri::kernel;
 
 namespace {
 

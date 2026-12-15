@@ -1,7 +1,7 @@
-module netrepo {
+module stelleri {
   yang-version 1.1;
-  namespace "urn:netrepo:params:xml:ns:yang:netrepo";
-  prefix nr;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri";
+  prefix st;
 
   import ietf-interfaces {
     prefix if;
@@ -16,9 +16,9 @@ module netrepo {
     prefix rt;
   }
 
-  organization "netrepo";
+  organization "stelleri";
   description
-    "Local parameters used by the netrepo daemon to bind standard IETF
+    "Local parameters used by the stelleri daemon to bind standard IETF
      models to FreeBSD kernel objects.";
 
   revision 2026-12-13 {
@@ -68,7 +68,7 @@ module netrepo {
   container kernel-routes {
     config false;
     description
-      "Operational copy of the FreeBSD FIB contents relevant to netrepo.";
+      "Operational copy of the FreeBSD FIB contents relevant to stelleri.";
     list route {
       key "fib family destination prefix-length";
       leaf fib {
@@ -112,7 +112,7 @@ module netrepo {
       type boolean;
       default true;
       description
-        "Whether netrepo owns this interface's configuration. Unmanaged
+        "Whether stelleri owns this interface's configuration. Unmanaged
          interfaces are never modified by the interfaces plugin.";
     }
 
@@ -239,7 +239,7 @@ module netrepo {
       type uint16;
       description
         "ipfw rule set used for ACLs mounted below this network instance's
-         vrf-root. netrepo owns and rebuilds this set.";
+         vrf-root. stelleri owns and rebuilds this set.";
     }
   }
 

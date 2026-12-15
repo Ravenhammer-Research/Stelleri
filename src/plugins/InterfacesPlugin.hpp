@@ -2,7 +2,7 @@
 
 #include "core/Plugin.hpp"
 
-namespace netrepo {
+namespace stelleri {
 
 /// Applies ietf-interfaces/ietf-ip configuration through ioctl(2) and binds
 /// interfaces to the FIB of their network instance.
@@ -15,4 +15,4 @@ public:
     Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 };
 
-} // namespace netrepo
+} // namespace stelleri

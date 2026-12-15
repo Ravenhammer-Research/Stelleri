@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Generate ietf-yang-library operational data for the current context,
-/// including the datastores supported by netrepo. Mirrors sysrepo's
+/// including the datastores supported by stelleri. Mirrors sysrepo's
 /// sr_module_data_append_yanglib().
 std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context);
 
@@ -18,4 +18,4 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context);
 std::vector<std::string> dependencyOrder(libyang::Context& context,
     const std::vector<std::string>& modules);
 
-} // namespace netrepo
+} // namespace stelleri

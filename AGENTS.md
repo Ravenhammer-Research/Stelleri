@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for anyone (human or agent) working on netrepo.
+Guidance for anyone (human or agent) working on stelleri.
 
 ## Hard rules
 
@@ -27,7 +27,7 @@ Guidance for anyone (human or agent) working on netrepo.
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
 - `src/plugins/` - YANG-to-kernel providers (interfaces, routing, firewall)
 - `yang/` - bundled models; `ietf/`, `iana/`, `libyang/` and `libnetconf2/`
-  are upstream copies, `netrepo@*.yang` holds local augmentations
+  are upstream copies, `stelleri@*.yang` holds local augmentations
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 
 ## Build and test
@@ -39,10 +39,10 @@ ctest --preset default
 ```
 
 Privileged tests (they change interfaces, routes and firewall state) are only
-run when `NETREPO_PRIVILEGED_TESTS=1` and the test runs as root:
+run when `STELLERI_PRIVILEGED_TESTS=1` and the test runs as root:
 
 ```sh
-sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
+sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 ```
 
 ## Design notes worth knowing
@@ -50,10 +50,10 @@ sudo NETREPO_PRIVILEGED_TESTS=1 ./build/tests/netrepo-privileged-tests
 - FreeBSD stores the FIB per process, not per socket. All `setfib()` calls go
   through `FibScope` in `src/kernel/Route.cpp`; any new socket creation that
   cares about FIB must use the same path.
-- Network instances use `netrepo:fib-root`, a local case of the mandatory
+- Network instances use `stelleri:fib-root`, a local case of the mandatory
   `root-type` choice. Schema-mount cases (`vrf-root`, ...) are not supported
   yet; do not enable cwd search in libyang to make them "work".
-- ipfw sets named by `netrepo:ipfw-set` are owned by netrepo and rebuilt on
+- ipfw sets named by `stelleri:ipfw-set` are owned by stelleri and rebuilt on
   commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
 - Schema mount: the ext-data callback serves the consolidated operational

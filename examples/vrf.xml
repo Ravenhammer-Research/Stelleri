@@ -2,8 +2,8 @@
   <network-instance>
     <name>red</name>
     <enabled>true</enabled>
-    <fib-root xmlns="urn:netrepo:params:xml:ns:yang:netrepo"/>
-    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+    <fib-root xmlns="urn:stelleri:params:xml:ns:yang:stelleri"/>
+    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
   </network-instance>
 </network-instances>
 
@@ -11,7 +11,7 @@
   <interface>
     <name>em1</name>
     <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-    <network-instance xmlns="urn:netrepo:params:xml:ns:yang:netrepo">red</network-instance>
+    <network-instance xmlns="urn:stelleri:params:xml:ns:yang:stelleri">red</network-instance>
   </interface>
 </interfaces>
 
@@ -20,7 +20,7 @@
     <control-plane-protocol>
       <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
       <name>static-red</name>
-      <network-instance xmlns="urn:netrepo:params:xml:ns:yang:netrepo">red</network-instance>
+      <network-instance xmlns="urn:stelleri:params:xml:ns:yang:stelleri">red</network-instance>
       <static-routes>
         <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
           <route>

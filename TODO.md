@@ -38,7 +38,7 @@
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
 - [x] Operational data: ipfw counters mapped to ACL statistics
-- [x] Operational data: kernel routes (netrepo:kernel-routes)
+- [x] Operational data: kernel routes (stelleri:kernel-routes)
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG
 - [x] Neighbor (ARP/NDP) configuration via netlink
@@ -50,10 +50,10 @@
 - [x] Schema-mount shared-schema mount points from operational data
 - [ ] ipfw NAT and dummynet mapping
 - [x] ACL ingress/egress attachment points
-- [x] Apply ACLs mounted below vrf-root (inherits netrepo:firewall-set from the network instance)
+- [x] Apply ACLs mounted below vrf-root (inherits stelleri:firewall-set from the network instance)
 
 ## Daemon and ops
-- [x] netrepod, CLI flags and graceful shutdown
+- [x] stellerid, CLI flags and graceful shutdown
 - [x] README, TODO, AGENTS.md
 - [x] Example YANG payloads under examples/
 - [ ] Example NETCONF session transcripts

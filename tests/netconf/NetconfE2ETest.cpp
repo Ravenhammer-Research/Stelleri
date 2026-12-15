@@ -20,7 +20,7 @@
 #include <thread>
 #include <unistd.h>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -45,7 +45,7 @@ constexpr auto kMountedEdit = R"(<network-instances xmlns="urn:ietf:params:xml:n
         </control-plane-protocols>
       </routing>
     </vrf-root>
-    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
   </network-instance>
 </network-instances>)";
 
@@ -76,13 +76,13 @@ public:
 class NetconfE2ETest : public ::testing::Test {
 protected:
     NetconfE2ETest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
-              / ("netrepo-e2e-" + std::to_string(::getpid()) + ".sock"))
+              / ("stelleri-e2e-" + std::to_string(::getpid()) + ".sock"))
         , startupPath(std::filesystem::temp_directory_path()
-              / ("netrepo-e2e-" + std::to_string(::getpid()) + ".json"))
+              / ("stelleri-e2e-" + std::to_string(::getpid()) + ".json"))
         , operationalPath(std::filesystem::temp_directory_path()
-              / ("netrepo-e2e-" + std::to_string(::getpid()) + "-operational.json"))
+              / ("stelleri-e2e-" + std::to_string(::getpid()) + "-operational.json"))
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
@@ -334,7 +334,7 @@ TEST_F(NetconfE2ETest, SubscriptionXPathFilter)
     ASSERT_TRUE(session);
 
     EXPECT_NO_THROW(session->rpc_or_action(
-        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/netrepo:route-change[event='added']" xmlns:netrepo="urn:netrepo:params:xml:ns:yang:netrepo"/></create-subscription>)"));
+        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/stelleri:route-change[event='added']" xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri"/></create-subscription>)"));
 
     // An XPath that selects no notification is rejected at subscribe time.
     EXPECT_THROW(session->rpc_or_action(

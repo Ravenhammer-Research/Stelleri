@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 struct Address {
     int family = 0; // AF_INET or AF_INET6
@@ -138,4 +138,4 @@ std::vector<std::string> capabilityNames(int capabilities);
 /// Capability bit named `name` (e.g. "rxcsum"), or nullopt when unknown.
 std::optional<int> parseCapabilityName(const std::string& name);
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

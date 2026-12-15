@@ -5,7 +5,7 @@
 #include <string>
 #include <utility>
 
-namespace netrepo {
+namespace stelleri {
 
 struct Error {
     std::string message;
@@ -26,4 +26,4 @@ inline std::unexpected<Error> fail(std::string message, int code = 0)
     return std::unexpected(Error(std::move(message), code));
 }
 
-} // namespace netrepo
+} // namespace stelleri

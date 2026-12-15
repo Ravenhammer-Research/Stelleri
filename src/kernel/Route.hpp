@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 struct Route {
     int family = 0; // AF_INET or AF_INET6
@@ -110,4 +110,4 @@ private:
     int m_fib = 0;
 };
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

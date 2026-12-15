@@ -23,7 +23,7 @@
 #include <thread>
 #include <unistd.h>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -65,13 +65,13 @@ public:
 class NetconfMountE2ETest : public ::testing::Test {
 protected:
     NetconfMountE2ETest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
-              / ("netrepo-mount-e2e-" + std::to_string(::getpid()) + ".sock"))
+              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + ".sock"))
         , operationalDir(std::filesystem::temp_directory_path()
-              / ("netrepo-mount-e2e-" + std::to_string(::getpid()) + "-operational"))
+              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + "-operational"))
         , startupPath(std::filesystem::temp_directory_path()
-              / ("netrepo-mount-e2e-" + std::to_string(::getpid()) + "-startup.json"))
+              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + "-startup.json"))
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalDir)
     {
@@ -88,7 +88,7 @@ protected:
             throw std::runtime_error(started.error().message);
         }
 
-        // Same order as netrepod: operational data (and shared mount
+        // Same order as stellerid: operational data (and shared mount
         // contexts) before startup configuration.
         auto loaded = datastore.loadOperational();
         if (!loaded) {

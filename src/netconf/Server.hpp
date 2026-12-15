@@ -18,7 +18,7 @@ struct nc_pollsession;
 struct nc_server_reply;
 struct nc_session;
 
-namespace netrepo {
+namespace stelleri {
 
 /// One NETCONF notification subscription.
 struct Subscription {
@@ -103,4 +103,4 @@ private:
     static NetconfServer* s_instance;
 };
 
-} // namespace netrepo
+} // namespace stelleri

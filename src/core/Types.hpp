@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace netrepo {
+namespace stelleri {
 
 using SessionId = std::uint32_t;
 
@@ -15,4 +15,4 @@ enum class DatastoreType {
 
 const char* toString(DatastoreType type);
 
-} // namespace netrepo
+} // namespace stelleri

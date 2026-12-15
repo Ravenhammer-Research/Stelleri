@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -35,8 +35,8 @@ constexpr std::array kModules{
     "ietf-access-control-list",
     "iana-if-type",
     "iana-routing-types",
-    "netrepo",
-    "netrepo-notifications",
+    "stelleri",
+    "stelleri-notifications",
 };
 
 std::vector<std::string> featuresFor(std::string_view module)
@@ -80,4 +80,4 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     }
 }
 
-} // namespace netrepo
+} // namespace stelleri

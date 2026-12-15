@@ -4,7 +4,7 @@
 #include <cstring>
 #include <ctime>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 std::optional<std::time_t> parseDateTime(const std::string& value)
 {
@@ -106,4 +106,4 @@ void NotificationLog::clear()
     m_entries.clear();
 }
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

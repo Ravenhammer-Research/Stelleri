@@ -7,14 +7,14 @@
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 class ConfigChangeTest : public ::testing::Test {
 protected:
     ConfigChangeTest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
     {
     }
 

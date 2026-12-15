@@ -22,7 +22,7 @@
 #include <map>
 #include <sstream>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 namespace {
 
@@ -767,4 +767,4 @@ Result<std::vector<InterfaceState>> Interface::list()
     return result;
 }
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

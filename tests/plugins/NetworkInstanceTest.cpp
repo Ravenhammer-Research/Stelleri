@@ -5,24 +5,24 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
-using namespace netrepo;
+using namespace stelleri;
 
 TEST(NetworkInstance, FibMapping)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto data = R"({
       "ietf-network-instance:network-instances": {
         "network-instance": [
           {
             "name": "red",
             "enabled": true,
-            "netrepo:fib-root": {},
-            "netrepo:fib": 10
+            "stelleri:fib-root": {},
+            "stelleri:fib": 10
           },
           {
             "name": "blue",
             "enabled": true,
-            "netrepo:fib-root": {}
+            "stelleri:fib-root": {}
           }
         ]
       }

@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <utility>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 namespace {
 
@@ -134,4 +134,4 @@ std::optional<std::string> configChangeXml(libyang::Context& ctx,
     return result;
 }
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

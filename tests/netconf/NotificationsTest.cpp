@@ -8,11 +8,11 @@
 
 #include <sys/socket.h>
 
-using namespace netrepo;
+using namespace stelleri;
 
 TEST(RouteNotification, SerializesAndParses)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
 
     kernel::RouteEvent event;
     event.type = kernel::RouteEventType::Added;
@@ -39,7 +39,7 @@ TEST(RouteNotification, SerializesAndParses)
         libyang::DataFormat::XML,
         libyang::OperationType::NotificationYang);
     ASSERT_TRUE(parsed.tree.has_value());
-    EXPECT_EQ(parsed.tree->path(), "/netrepo:route-change");
+    EXPECT_EQ(parsed.tree->path(), "/stelleri:route-change");
 
     const auto json = parsed.tree->printStr(libyang::DataFormat::JSON,
         libyang::PrintFlags::Siblings)

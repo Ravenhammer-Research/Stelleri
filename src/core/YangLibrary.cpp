@@ -6,7 +6,7 @@
 #include <functional>
 #include <set>
 
-namespace netrepo {
+namespace stelleri {
 
 std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
 {
@@ -16,7 +16,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
         return std::nullopt;
     }
 
-    // sysrepo appends the supported datastores; netrepo supports the same four.
+    // sysrepo appends the supported datastores; stelleri supports the same four.
     for (const char* datastore : {"ietf-datastores:running", "ietf-datastores:candidate",
              "ietf-datastores:startup", "ietf-datastores:operational"}) {
         const std::string path = std::string("datastore[name='") + datastore + "']/schema";
@@ -82,4 +82,4 @@ std::vector<std::string> dependencyOrder(libyang::Context& context,
     return ordered;
 }
 
-} // namespace netrepo
+} // namespace stelleri

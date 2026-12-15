@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace netrepo::netconf {
+namespace stelleri::netconf {
 
 /// Build the ietf-netconf-notifications:netconf-config-change notification
 /// for the changes in `modInfo`, as XML. Returns no value when there is no
@@ -19,4 +19,4 @@ std::optional<std::string> configChangeXml(libyang::Context& ctx,
     std::string_view username,
     std::uint32_t sessionId);
 
-} // namespace netrepo::netconf
+} // namespace stelleri::netconf

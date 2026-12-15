@@ -7,11 +7,11 @@
 #include <algorithm>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 TEST(YangLibrary, DependencyOrder)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const auto order = dependencyOrder(schema.context(),
         {"ietf-ipv4-unicast-routing", "ietf-routing", "ietf-interfaces", "ietf-ip"});
     ASSERT_EQ(order.size(), 4u);
@@ -26,7 +26,7 @@ TEST(YangLibrary, DependencyOrder)
 
 TEST(YangLibrary, GeneratesSupportedDatastores)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     auto yangLibrary = generateYangLibrary(schema.context());
     ASSERT_TRUE(yangLibrary.has_value());
 

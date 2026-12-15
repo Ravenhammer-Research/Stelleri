@@ -11,7 +11,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -308,4 +308,4 @@ bool ModInfo::diffAt(const std::string& path) const
     }
 }
 
-} // namespace netrepo
+} // namespace stelleri

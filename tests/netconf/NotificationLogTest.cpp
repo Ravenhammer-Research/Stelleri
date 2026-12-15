@@ -4,7 +4,7 @@
 
 #include <ctime>
 
-using namespace netrepo::netconf;
+using namespace stelleri::netconf;
 
 TEST(DateTime, ParsesUtc) {
     auto value = parseDateTime("2026-12-13T12:34:56Z");

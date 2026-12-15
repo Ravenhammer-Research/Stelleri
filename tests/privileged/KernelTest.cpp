@@ -19,14 +19,14 @@
 #include <cstdlib>
 #include <cstring>
 
-using namespace netrepo;
-using namespace netrepo::kernel;
+using namespace stelleri;
+using namespace stelleri::kernel;
 
 namespace {
 
 bool privileged()
 {
-    return std::getenv("NETREPO_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
 }
 
 Address loopback4()
@@ -45,7 +45,7 @@ Address loopback4()
 TEST(PrivilegedKernel, InterfaceAddressRoundTrip)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     Address address;
     address.family = AF_INET;
@@ -66,7 +66,7 @@ TEST(PrivilegedKernel, InterfaceAddressRoundTrip)
 TEST(PrivilegedKernel, RouteRoundTrip)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     auto socket = RouteSocket::open(0);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
@@ -88,7 +88,7 @@ TEST(PrivilegedKernel, RouteRoundTrip)
 TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     auto socket = RouteSocket::open(1);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
@@ -111,7 +111,7 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
 TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
     std::string parent;
@@ -142,7 +142,7 @@ TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
 TEST(PrivilegedKernel, RouteMonitorOpens)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     auto monitor = RouteMonitor::open(0);
     ASSERT_TRUE(monitor.has_value()) << monitor.error().message;
@@ -153,7 +153,7 @@ TEST(PrivilegedKernel, RouteMonitorOpens)
 TEST(PrivilegedKernel, NeighborRoundTrip)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
     std::string interface;
@@ -230,7 +230,7 @@ TEST(PrivilegedKernel, NeighborRoundTrip)
 TEST(PrivilegedKernel, IpfwSetRoundTrip)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
     auto socket = IpfwSocket::open();
     ASSERT_TRUE(socket.has_value()) << socket.error().message;

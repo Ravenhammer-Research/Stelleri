@@ -17,7 +17,7 @@
 #include <set>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -197,9 +197,9 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
     const Directions& directions,
     std::optional<std::uint16_t> forcedSet = std::nullopt)
 {
-    const auto setName = forcedSet ? forcedSet : yang::u16(acl, "ipfw-set", "netrepo");
+    const auto setName = forcedSet ? forcedSet : yang::u16(acl, "ipfw-set", "stelleri");
     if (!setName) {
-        return fail("ACL has no netrepo:ipfw-set (and its network instance has no firewall-set)");
+        return fail("ACL has no stelleri:ipfw-set (and its network instance has no firewall-set)");
     }
     if (*setName > 31) {
         return fail("ipfw set must be 0..31");
@@ -295,7 +295,7 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
                 continue;
             }
             collectDirections(*acls, directions);
-            const auto firewallSet = yang::u16(instance, "firewall-set", "netrepo");
+            const auto firewallSet = yang::u16(instance, "firewall-set", "stelleri");
             for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
                 auto res = addAcl(acl, firewallSet);
                 if (!res) {
@@ -387,7 +387,7 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
     });
 
     for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
-        const auto set = yang::u16(acl, "ipfw-set", "netrepo");
+        const auto set = yang::u16(acl, "ipfw-set", "stelleri");
         if (!set) {
             continue;
         }
@@ -419,4 +419,4 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
     return {};
 }
 
-} // namespace netrepo
+} // namespace stelleri

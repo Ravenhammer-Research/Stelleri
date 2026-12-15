@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 struct NeighborEntry {
     Address ip;
@@ -46,4 +46,4 @@ private:
     std::uint32_t m_seq = 0;
 };
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

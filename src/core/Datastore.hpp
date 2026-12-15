@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Event delivered to datastore change subscribers, following sysrepo's
 /// sr_event_t.
@@ -244,4 +244,4 @@ private:
     friend class DatastoreTestPeer;
 };
 
-} // namespace netrepo
+} // namespace stelleri

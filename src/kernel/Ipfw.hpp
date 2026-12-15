@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace netrepo::kernel {
+namespace stelleri::kernel {
 
 enum class IpfwDirection {
     None,
@@ -83,4 +83,4 @@ private:
     UniqueFd m_fd;
 };
 
-} // namespace netrepo::kernel
+} // namespace stelleri::kernel

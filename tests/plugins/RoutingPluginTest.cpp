@@ -6,11 +6,11 @@
 
 #include <optional>
 
-using namespace netrepo;
+using namespace stelleri;
 
 TEST(RoutingOperational, AddsKernelRoutes)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     RoutingPlugin plugin;
 
     std::optional<libyang::DataNode> root;
@@ -18,7 +18,7 @@ TEST(RoutingOperational, AddsKernelRoutes)
     ASSERT_TRUE(res.has_value()) << res.error().message;
     ASSERT_TRUE(root.has_value());
 
-    auto routes = root->findPath("/netrepo:kernel-routes");
+    auto routes = root->findPath("/stelleri:kernel-routes");
     ASSERT_TRUE(routes.has_value());
     EXPECT_TRUE(routes->child().has_value());
 }

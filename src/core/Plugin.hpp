@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 /// A southbound provider. Plugins translate committed YANG configuration into
 /// kernel state and contribute operational state back into the datastore.
@@ -37,4 +37,4 @@ public:
     virtual Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) = 0;
 };
 
-} // namespace netrepo
+} // namespace stelleri

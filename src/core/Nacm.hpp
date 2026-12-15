@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 struct NacmSubject {
     std::string user;
@@ -85,4 +85,4 @@ public:
     static bool isConfigured(const libyang::DataNode& nacm);
 };
 
-} // namespace netrepo
+} // namespace stelleri

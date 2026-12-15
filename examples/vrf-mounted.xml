@@ -21,6 +21,6 @@
         </control-plane-protocols>
       </routing>
     </vrf-root>
-    <fib xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</fib>
+    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
   </network-instance>
 </network-instances>

@@ -2,7 +2,7 @@
   <acl>
     <name>wan-in</name>
     <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
-    <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">10</ipfw-set>
+    <ipfw-set xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</ipfw-set>
     <aces>
       <ace>
         <name>allow-ssh</name>

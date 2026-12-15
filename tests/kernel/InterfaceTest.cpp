@@ -10,8 +10,8 @@
 #include <optional>
 #include <string>
 
-using namespace netrepo;
-using namespace netrepo::kernel;
+using namespace stelleri;
+using namespace stelleri::kernel;
 
 TEST(Interface, GetLoopback)
 {

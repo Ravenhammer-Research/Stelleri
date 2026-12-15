@@ -17,22 +17,22 @@
 #include <iterator>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 bool privileged()
 {
-    return std::getenv("NETREPO_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
 }
 
 TEST(PrivilegedFirewall, AppliesMountedAcl)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const std::string xml = R"(
 <network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
   <network-instance>
@@ -59,7 +59,7 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
         </acl>
       </acls>
     </vrf-root>
-    <firewall-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">29</firewall-set>
+    <firewall-set xmlns="urn:stelleri:params:xml:ns:yang:stelleri">29</firewall-set>
   </network-instance>
 </network-instances>)";
 
@@ -91,10 +91,10 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
 TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     const std::string xml = R"(
 <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
   <interface>
@@ -106,7 +106,7 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
   <acl>
     <name>attached</name>
     <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
-    <ipfw-set xmlns="urn:netrepo:params:xml:ns:yang:netrepo">28</ipfw-set>
+    <ipfw-set xmlns="urn:stelleri:params:xml:ns:yang:stelleri">28</ipfw-set>
     <aces>
       <ace>
         <name>allow-tcp</name>
@@ -169,11 +169,11 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
 TEST(PrivilegedFirewall, AppliesAclExample)
 {
     if (!privileged()) {
-        GTEST_SKIP() << "set NETREPO_PRIVILEGED_TESTS=1 and run as root";
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
 
-    SchemaContext schema(NETREPO_YANG_DIR);
-    std::ifstream in(std::string(NETREPO_EXAMPLES_DIR) + "/firewall.xml");
+    SchemaContext schema(STELLERI_YANG_DIR);
+    std::ifstream in(std::string(STELLERI_EXAMPLES_DIR) + "/firewall.xml");
     ASSERT_TRUE(in);
     const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 

@@ -8,14 +8,14 @@
 #include <optional>
 #include <string>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
 class NacmTest : public ::testing::Test {
 protected:
     NacmTest()
-        : schema(NETREPO_YANG_DIR)
+        : schema(STELLERI_YANG_DIR)
     {
     }
 
@@ -291,7 +291,7 @@ TEST_F(NacmTest, WriteDefaultDenyAppliesWhenConfigured)
 TEST_F(NacmTest, NotificationRule)
 {
     const std::string notificationXml = R"(
-<route-change xmlns="urn:netrepo:params:xml:ns:yang:netrepo">
+<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
   <event>added</event>
 </route-change>)";
     auto notification = schema.context().parseOp(notificationXml,
@@ -306,7 +306,7 @@ TEST_F(NacmTest, NotificationRule)
     <group>*</group>
     <rule>
       <name>deny-route-change</name>
-      <module-name>netrepo</module-name>
+      <module-name>stelleri</module-name>
       <notification-name>route-change</notification-name>
       <access-operations>exec</access-operations>
       <action>deny</action>
@@ -325,7 +325,7 @@ TEST_F(NacmTest, NotificationRule)
     <group>*</group>
     <rule>
       <name>allow-route-change</name>
-      <module-name>netrepo</module-name>
+      <module-name>stelleri</module-name>
       <notification-name>route-change</notification-name>
       <access-operations>exec</access-operations>
       <action>permit</action>

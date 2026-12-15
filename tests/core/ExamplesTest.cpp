@@ -13,7 +13,7 @@
 #include <string>
 #include <unistd.h>
 
-using namespace netrepo;
+using namespace stelleri;
 
 namespace {
 
@@ -33,17 +33,17 @@ class ExamplesTest : public ::testing::TestWithParam<const char*> {
 
 TEST_P(ExamplesTest, EditsAndCommits)
 {
-    SchemaContext schema(NETREPO_YANG_DIR);
+    SchemaContext schema(STELLERI_YANG_DIR);
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
     const auto startup = std::filesystem::temp_directory_path()
-        / ("netrepo-example-" + std::to_string(::getpid()) + "-" + GetParam() + ".json");
+        / ("stelleri-example-" + std::to_string(::getpid()) + "-" + GetParam() + ".json");
     std::filesystem::remove(startup);
 
     Datastore datastore(schema, plugins, startup, false);
     ASSERT_TRUE(datastore.loadStartup().has_value());
 
-    std::ifstream in(std::filesystem::path(NETREPO_EXAMPLES_DIR) / GetParam());
+    std::ifstream in(std::filesystem::path(STELLERI_EXAMPLES_DIR) / GetParam());
     ASSERT_TRUE(in);
     const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 

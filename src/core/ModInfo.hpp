@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Per-module state of a ModInfo, mirroring sysrepo's MOD_INFO_* flags.
 enum class ModInfoState : std::uint16_t {
@@ -142,4 +142,4 @@ private:
     std::vector<ModInfoModule> m_mods;
 };
 
-} // namespace netrepo
+} // namespace stelleri

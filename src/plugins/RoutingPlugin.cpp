@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 namespace {
 
@@ -114,7 +114,7 @@ void collectRouting(const libyang::DataNode& routing,
     for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
         int fib = forcedFib.value_or(0);
         if (!forcedFib) {
-            if (auto networkInstance = yang::value(protocol, "network-instance", "netrepo")) {
+            if (auto networkInstance = yang::value(protocol, "network-instance", "stelleri")) {
                 const auto it = fibs.find(*networkInstance);
                 if (it != fibs.end()) {
                     fib = static_cast<int>(it->second);
@@ -221,7 +221,7 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
         fibs.insert(static_cast<int>(fib));
     }
 
-    std::string xml = R"(<kernel-routes xmlns="urn:netrepo:params:xml:ns:yang:netrepo">)";
+    std::string xml = R"(<kernel-routes xmlns="urn:stelleri:params:xml:ns:yang:stelleri">)";
     bool any = false;
     for (const int fib : fibs) {
         auto routes = kernel::RouteSocket::list(fib);
@@ -275,4 +275,4 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
     }
 }
 
-} // namespace netrepo
+} // namespace stelleri

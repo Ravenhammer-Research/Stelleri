@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace netrepo {
+namespace stelleri {
 
 /// Owns the libyang schema context and loads the bundled model set.
 class SchemaContext {
@@ -31,4 +31,4 @@ private:
     std::vector<std::string> m_loaded;
 };
 
-} // namespace netrepo
+} // namespace stelleri
