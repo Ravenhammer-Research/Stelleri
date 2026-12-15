@@ -113,6 +113,11 @@ private:
 
 std::string formatAddress(const Address& address);
 
+/// Link-local IPv6 addresses of every interface as "fe80::...%ifname",
+/// suitable for getaddrinfo(3) (NETCONF listeners) and LLDP management
+/// addresses.
+Result<std::vector<std::string>> linkLocalAddresses();
+
 /// ifconfig(8)-style name of a media word, e.g. "1000baseT full-duplex".
 std::string mediaName(std::uint32_t media);
 /// Media subtype named `name` (e.g. "1000baseT"), as the raw if_media.h

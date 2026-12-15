@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 struct lyd_node;
 struct ly_ctx;
@@ -29,12 +30,8 @@ struct Subscription {
 };
 
 struct NetconfOptions {
-    std::string address = "0.0.0.0";
-    std::uint16_t port = 830;
-    std::string hostKey;
-    std::string user;
-    std::string authorizedKeys = "/home/%u/.ssh/authorized_keys";
-    /// When set, listen on this UNIX socket instead of SSH.
+    /// NETCONF UNIX socket path. Without it the server has no endpoint and
+    /// cannot start.
     std::optional<std::string> unixSocketPath;
     /// Maximum number of concurrent sessions, 0 for unlimited.
     std::uint16_t maxSessions = 0;

@@ -26,6 +26,16 @@ include(cmake/Dependencies.cmake)
 add_subdirectory(src)
 add_subdirectory(tests)
 
+option(STELLERI_BUILD_PYTHON "Build the CPython bindings" ON)
+if(STELLERI_BUILD_PYTHON)
+    find_package(Python 3.9 COMPONENTS Interpreter Development.Module)
+    if(Python_FOUND)
+        add_subdirectory(addons/cpython)
+    else()
+        message(STATUS "Python development files not found: skipping addons/cpython")
+    endif()
+endif()
+
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)
 
 # Sparverius service units for running the daemon.

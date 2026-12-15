@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shrike"
+version = "0.1.0"
+description = "The Stelleri shell: UNIX commands plus the Stelleri configuration CLI"
+requires-python = ">=3.9"
+# prompt_toolkit, wcwidth and rich are git subtree imports under 3rdparty/.
+dependencies = []
+
+[project.scripts]
+shrike = "shrike.main:main"
+
+[tool.setuptools.packages.find]
+where = [".", "3rdparty/prompt_toolkit/src", "3rdparty/rich", "3rdparty/wcwidth"]
+include = ["shrike*", "prompt_toolkit*", "rich*", "wcwidth*"]
+exclude = ["tests*", "*.tests*"]

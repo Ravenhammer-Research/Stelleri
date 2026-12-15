@@ -1,0 +1,120 @@
+"""Unit tests for the CLI parser, completion and modes (no prompt_toolkit)."""
+
+import unittest
+
+from shrike import commands, modes
+from shrike.shell import ConfigOperation, ConfigSession, Shell
+
+
+def sample_commands():
+    C = commands.Command
+    L = commands.literal
+    P = commands.param
+    return [
+        C((L("show"), L("version")), lambda shell, params: None, frozenset({"enable"}),
+          "show the version"),
+        C((L("show"), L("interfaces")), lambda shell, params: None, frozenset({"enable"}),
+          "show interfaces"),
+        C((L("interface"), P("interface")), lambda shell, params: None,
+          frozenset({"config"}), "configure an interface"),
+        C((L("description"), P("text")), lambda shell, params: None,
+          frozenset({"config-if"}), "set the description"),
+    ]
+
+
+class ParseTest(unittest.TestCase):
+    def test_exact_match(self):
+        match = commands.parse(["show", "version"], sample_commands(), "enable")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.params, {})
+
+    def test_partial_is_not_a_match(self):
+        self.assertIsNone(commands.parse(["show"], sample_commands(), "enable"))
+
+    def test_unknown_literal(self):
+        self.assertIsNone(commands.parse(["show", "routes"], sample_commands(), "enable"))
+
+    def test_mode_restricts(self):
+        self.assertIsNone(commands.parse(["show", "version"], sample_commands(), "config"))
+        self.assertIsNotNone(commands.parse(["interface", "igb0"], sample_commands(), "config"))
+
+    def test_parameters_are_captured(self):
+        match = commands.parse(["interface", "igb0"], sample_commands(), "config")
+        self.assertEqual(match.params, {"interface": "igb0"})
+
+
+class CompletionTest(unittest.TestCase):
+    def candidates(self, tokens, mode="enable", sources=None):
+        return commands.completion_candidates(tokens, sample_commands(), mode, sources)
+
+    def test_literal_prefix(self):
+        self.assertEqual([text for text, _ in self.candidates(["sh"])], ["show"])
+        self.assertEqual(
+            [text for text, _ in self.candidates(["show", ""])], ["interfaces", "version"]
+        )
+
+    def test_no_candidates_for_unknown_prefix(self):
+        self.assertEqual(self.candidates(["zzz"]), [])
+
+    def test_parameter_values_come_from_sources(self):
+        sources = {"interface": lambda prefix: ["igb0", "igb1", "em0"]}
+        texts = [text for text, _ in self.candidates(["interface", "igb"], "config", sources)]
+        self.assertEqual(texts, ["igb0", "igb1"])
+
+    def test_mode_restricts_completion(self):
+        self.assertEqual(self.candidates(["show", ""], "config"), [])
+
+
+class ModesTest(unittest.TestCase):
+    def test_prompts(self):
+        self.assertEqual(modes.prompt("exec"), "shrike>")
+        self.assertEqual(modes.prompt("enable"), "shrike#")
+        self.assertEqual(modes.prompt("config-if"), "shrike(config-if)#")
+
+    def test_exit_walks_up(self):
+        self.assertEqual(modes.parent("config-if"), "config")
+        self.assertEqual(modes.parent("config"), "enable")
+        self.assertEqual(modes.parent("enable"), "exec")
+        self.assertEqual(modes.parent("exec"), "exec")
+
+
+class SessionTest(unittest.TestCase):
+    def test_render(self):
+        session = ConfigSession()
+        session.add(ConfigOperation(("interfaces", "interface", "igb0", "description"), "uplink"))
+        session.add(ConfigOperation(("interfaces", "interface", "igb1"), None))
+        self.assertEqual(
+            session.render(),
+            "interfaces interface igb0 description uplink\nno interfaces interface igb1",
+        )
+        session.clear()
+        self.assertEqual(session.render(), "")
+
+
+class ShellTest(unittest.TestCase):
+    def test_mode_transitions(self):
+        shell = Shell()
+        shell.cli_enabled = True
+        shell.mode = "enable"
+        shell.execute("configure terminal")
+        self.assertEqual(shell.mode, "config")
+        shell.execute("interface igb0")
+        self.assertEqual(shell.mode, "config-if")
+        shell.execute("end")
+        self.assertEqual(shell.mode, "enable")
+
+    def test_config_line_is_recorded(self):
+        shell = Shell()
+        shell.mode = "config"
+        shell.execute("interface igb0")
+        shell.execute("description lab uplink")
+        self.assertEqual(
+            shell.session.operations,
+            [ConfigOperation(("interfaces", "interface", "igb0", "description"), "lab uplink")],
+        )
+        shell.execute("rollback")
+        self.assertEqual(shell.session.operations, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

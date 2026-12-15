@@ -192,6 +192,31 @@ std::string formatAddress(const Address& address)
     return std::string(buffer) + "/" + std::to_string(address.prefixLength);
 }
 
+Result<std::vector<std::string>> linkLocalAddresses()
+{
+    // Interface::get() deliberately omits link-local addresses, so they are
+    // read from getifaddrs(3) directly here.
+    ifaddrs* ifap = nullptr;
+    if (::getifaddrs(&ifap) != 0) {
+        return std::unexpected(errnoError("getifaddrs"));
+    }
+    std::vector<std::string> result;
+    for (auto* ifa = ifap; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET6) {
+            continue;
+        }
+        const auto* address = reinterpret_cast<const sockaddr_in6*>(ifa->ifa_addr);
+        if (!IN6_IS_ADDR_LINKLOCAL(&address->sin6_addr)) {
+            continue;
+        }
+        char buffer[INET6_ADDRSTRLEN] = {};
+        ::inet_ntop(AF_INET6, &address->sin6_addr, buffer, sizeof(buffer));
+        result.push_back(std::string(buffer) + "%" + ifa->ifa_name);
+    }
+    ::freeifaddrs(ifap);
+    return result;
+}
+
 bool MediaState::carrier() const
 {
     return (status & IFM_AVALID) != 0;

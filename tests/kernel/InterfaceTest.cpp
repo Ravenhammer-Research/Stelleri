@@ -117,3 +117,14 @@ TEST(Interface, FormatAddress)
     v6.bytes[3] = 0xb8;
     EXPECT_EQ(formatAddress(v6), "2001:db8::/64");
 }
+
+TEST(Interface, LinkLocalAddressesAreScoped)
+{
+    auto addresses = linkLocalAddresses();
+    ASSERT_TRUE(addresses.has_value()) << addresses.error().message;
+    EXPECT_FALSE(addresses->empty());
+    for (const auto& address : *addresses) {
+        EXPECT_EQ(address.rfind("fe80:", 0), 0u) << address;
+        EXPECT_NE(address.find('%'), std::string::npos) << address;
+    }
+}

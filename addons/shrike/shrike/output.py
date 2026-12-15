@@ -1,0 +1,41 @@
+"""Output helpers, using rich when it is available."""
+
+from __future__ import annotations
+
+try:
+    from rich.console import Console
+    from rich.table import Table
+
+    _console = Console()
+except ImportError:  # pragma: no cover - rich is vendored, this is a fallback
+    Console = None
+    Table = None
+    _console = None
+
+
+def print_line(text: str = "") -> None:
+    if _console is not None:
+        _console.print(text, highlight=False)
+    else:
+        print(text)
+
+
+def print_table(title: str, columns: list[str], rows: list[list[str]]) -> None:
+    if _console is None or Table is None:
+        print(title)
+        for row in rows:
+            print("  ".join(row))
+        return
+    table = Table(title=title, title_justify="left")
+    for column in columns:
+        table.add_column(column)
+    for row in rows:
+        table.add_row(*row)
+    _console.print(table)
+
+
+def print_error(text: str) -> None:
+    if _console is not None:
+        _console.print(f"[bold red]{text}[/bold red]", highlight=False)
+    else:
+        print(text, file=__import__("sys").stderr)

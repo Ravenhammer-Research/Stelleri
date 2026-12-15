@@ -4,6 +4,9 @@
   (`/usr/local/share/yang/modules/yang/standard/ietf/RFC`), latest revisions
   relevant to interfaces, routing, network instances, ACLs and NETCONF.
 - `iana/` - IANA modules (`iana-if-type`, `iana-routing-types`).
+- `openconfig/` - OpenConfig modules from `openconfig/public` (LLDP and its
+  imports: interfaces, types, VLAN, platform/transport types). The `ietf-*`
+  imports are resolved from `ietf/` instead of being duplicated here.
 - `libnetconf2/` - modules shipped with libnetconf2, used by the NETCONF
   server configuration (`ietf-netconf-server`, `ietf-ssh-server`, keystore and
   truststore models).

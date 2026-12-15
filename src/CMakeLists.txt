@@ -43,6 +43,14 @@ target_include_directories(stelleri-netconf
 target_link_libraries(stelleri-netconf PUBLIC stelleri-core PRIVATE netconf2 yang)
 target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(stelleri-client STATIC
+    client/Lldp.cpp
+    client/Netconf.cpp
+)
+target_include_directories(stelleri-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(stelleri-client PUBLIC stelleri-core PRIVATE lldpctl)
+target_compile_options(stelleri-client PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(stellerid daemon/main.cpp)
 target_link_libraries(stellerid PRIVATE stelleri-netconf stelleri-plugins)
 target_compile_definitions(stellerid PRIVATE

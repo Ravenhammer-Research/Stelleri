@@ -48,11 +48,8 @@ void usage(const char* program)
         "  --data-dir DIR             directory for startup/operational data (default /var/lib/stelleri)\n"
         "  --startup FILE             override the startup datastore path\n"
         "  --no-netconf               do not start the NETCONF server\n"
-        "  --ssh-address ADDR         NETCONF SSH listen address (default 0.0.0.0)\n"
-        "  --ssh-port PORT            NETCONF SSH port (default 830)\n"
-        "  --ssh-hostkey FILE         SSH host private key\n"
-        "  --ssh-user NAME            NETCONF user name\n"
-        "  --ssh-authorized-keys FMT  authorized_keys path format (default /home/%%u/.ssh/authorized_keys)\n"
+        "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
+        "  --no-unix-socket           disable the NETCONF UNIX socket\n"
         "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
         "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
         "  --help                     show this help\n",
@@ -67,6 +64,9 @@ std::optional<Options> parseOptions(int argc, char** argv)
     } else {
         options.yangDir = STELLERI_SOURCE_YANG_DIR;
     }
+    // The daemon listens on a local UNIX socket; network transports are
+    // configured separately.
+    options.netconfOptions.unixSocketPath = "/var/run/stelleri/netconf.sock";
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -100,30 +100,14 @@ std::optional<Options> parseOptions(int argc, char** argv)
             options.startupOverride = *value;
         } else if (arg == "--no-netconf") {
             options.netconf = false;
-        } else if (arg == "--ssh-address") {
+        } else if (arg == "--unix-socket") {
             auto value = next();
             if (!value) {
                 return std::nullopt;
             }
-            options.netconfOptions.address = *value;
-        } else if (arg == "--ssh-port") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.port = static_cast<std::uint16_t>(std::stoul(*value));
-        } else if (arg == "--ssh-hostkey") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.hostKey = *value;
-        } else if (arg == "--ssh-user") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.user = *value;
+            options.netconfOptions.unixSocketPath = *value;
+        } else if (arg == "--no-unix-socket") {
+            options.netconfOptions.unixSocketPath.reset();
         } else if (arg == "--max-sessions") {
             auto value = next();
             if (!value) {
@@ -136,12 +120,6 @@ std::optional<Options> parseOptions(int argc, char** argv)
                 return std::nullopt;
             }
             options.netconfOptions.idleTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
-        } else if (arg == "--ssh-authorized-keys") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.authorizedKeys = *value;
         } else {
             std::fprintf(stderr, "unknown option %s\n", arg.c_str());
             usage(argv[0]);
@@ -190,12 +168,19 @@ int main(int argc, char** argv)
         // context after data trees exist invalidates their schema pointers.
         std::optional<stelleri::NetconfServer> server;
         if (options.netconf) {
+            if (options.netconfOptions.unixSocketPath) {
+                std::error_code error;
+                std::filesystem::create_directories(
+                    std::filesystem::path(*options.netconfOptions.unixSocketPath).parent_path(), error);
+            }
             server.emplace(schema, datastore, options.netconfOptions);
             if (auto res = server->start(); !res) {
                 return report(res.error());
             }
-            std::printf("stellerid: NETCONF over SSH on %s:%u\n",
-                options.netconfOptions.address.c_str(), options.netconfOptions.port);
+            if (options.netconfOptions.unixSocketPath) {
+                std::printf("stellerid: NETCONF on unix socket %s\n",
+                    options.netconfOptions.unixSocketPath->c_str());
+            }
 
             // Committed changes become netconf-config-change notifications,
             // like sysrepo generates them for its notification subscribers.

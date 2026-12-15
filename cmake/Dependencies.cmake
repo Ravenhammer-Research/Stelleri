@@ -16,7 +16,14 @@ set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_TOOLS OFF)
 set(ENABLE_COMMON_TARGETS OFF)
 set(BUILD_SHARED_LIBS OFF)
+# libyang links libcbor and libxxhash when they are installed. Stelleri does
+# not use either and the binaries should not depend on ports libraries (the
+# static xxhash archive is also not PIC), so the lookups are disabled.
+set(CMAKE_DISABLE_FIND_PACKAGE_CBOR ON)
+set(CMAKE_DISABLE_FIND_PACKAGE_XXHash ON)
 add_subdirectory(${STELLERI_3RDPARTY}/libyang ${CMAKE_BINARY_DIR}/3rdparty/libyang EXCLUDE_FROM_ALL)
+unset(CMAKE_DISABLE_FIND_PACKAGE_CBOR)
+unset(CMAKE_DISABLE_FIND_PACKAGE_XXHash)
 unset(ENABLE_TESTS)
 unset(ENABLE_VALGRIND_TESTS)
 unset(ENABLE_TOOLS)
@@ -49,7 +56,10 @@ set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_EXAMPLES OFF)
 set(ENABLE_COMMON_TARGETS OFF)
 set(ENABLE_PAM OFF)
-set(ENABLE_SSH_TLS ON)
+# NETCONF over SSH/TLS is not used: sessions come in over the UNIX socket
+# (and other transports are added to libnetconf2 itself). This also removes
+# the libssh and libcurl dependencies.
+set(ENABLE_SSH_TLS OFF)
 add_subdirectory(${STELLERI_3RDPARTY}/libnetconf2 ${CMAKE_BINARY_DIR}/3rdparty/libnetconf2 EXCLUDE_FROM_ALL)
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     # FreeBSD's clang predefines `unix`, which collides with a struct member
@@ -133,3 +143,8 @@ set_target_properties(yang-cpp netconf2-cpp PROPERTIES
     SYSTEM TRUE
     CXX_CLANG_TIDY ""
 )
+
+# ---------------------------------------------------------------------------
+# lldpd
+# ---------------------------------------------------------------------------
+include(${PROJECT_SOURCE_DIR}/cmake/Lldpd.cmake)

@@ -1,0 +1,238 @@
+"""The shrike shell: mode handling, command dispatch and config sessions."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import sys
+from dataclasses import dataclass, field
+
+from . import commands as command_module
+from . import modes, output
+from .client import ClientError, StelleriClient
+
+# A configuration change in the CLI path form, before YANG mapping.
+@dataclass(frozen=True)
+class ConfigOperation:
+    path: tuple[str, ...]
+    value: str | None = None  # None deletes
+
+
+@dataclass
+class ConfigSession:
+    operations: list[ConfigOperation] = field(default_factory=list)
+
+    def add(self, operation: ConfigOperation) -> None:
+        self.operations.append(operation)
+
+    def clear(self) -> None:
+        self.operations.clear()
+
+    def render(self) -> str:
+        lines = []
+        for operation in self.operations:
+            prefix = "" if operation.value is not None else "no "
+            value = "" if operation.value is None else f" {operation.value}"
+            lines.append(f"{prefix}{' '.join(operation.path)}{value}")
+        return "\n".join(lines)
+
+
+class Shell:
+    def __init__(self, client: StelleriClient | None = None):
+        self.client = client or StelleriClient()
+        self.mode = "enable" if os.geteuid() == 0 else "exec"
+        self.context: dict[str, str] = {}
+        self.session = ConfigSession()
+        self.running = True
+        self.cli_enabled = True
+        self.commands = build_commands()
+        self.value_sources = build_value_sources(self)
+
+    # -- prompt ----------------------------------------------------------
+    def prompt_text(self) -> str:
+        return modes.prompt(self.mode)
+
+    # -- execution -------------------------------------------------------
+    def execute(self, line: str) -> None:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            return
+        try:
+            tokens = shlex.split(line)
+        except ValueError as error:
+            output.print_error(f"parse error: {error}")
+            return
+        if not tokens:
+            return
+        if not self.cli_enabled:
+            self.run_unix(line)
+            return
+        match = command_module.parse(tokens, self.commands, self.mode)
+        if match is not None:
+            try:
+                match.command.handler(self, match.params)
+            except ClientError as error:
+                output.print_error(str(error))
+            return
+        # Comments and no-ops of the config dialects.
+        if tokens[0] in ("!",):
+            return
+        if modes.is_config(self.mode):
+            self.configure_line(tokens)
+            return
+        self.run_unix(line)
+
+    def run_unix(self, line: str) -> None:
+        """Runs a command line through /bin/sh (it is not a scripting shell,
+        but pipes and redirections work like in any shell)."""
+        try:
+            subprocess.run(["/bin/sh", "-c", line], check=False)
+        except OSError as error:
+            output.print_error(str(error))
+
+    def configure_line(self, tokens: list[str]) -> None:
+        """Configuration dialects: `set ...` (Junos) or hierarchical
+        `description ...` (Cisco IOS / FRR).
+
+        The path is kept in CLI form; mapping it to YANG is a later step.
+        """
+        if tokens[0] in ("set", "delete"):
+            path = tuple(tokens[1:])
+            if not path:
+                output.print_error("usage: set <path> [value]")
+                return
+            self.session.add(ConfigOperation(path, None))
+            prefix = "candidate+ " if tokens[0] == "set" else "candidate- "
+            output.print_line(prefix + " ".join(path))
+            return
+        # Hierarchical form: the current context prefixes the path.
+        context = []
+        if "interface" in self.context:
+            context = ["interfaces", "interface", self.context["interface"]]
+        key = tokens[0]
+        value = " ".join(tokens[1:]) if len(tokens) > 1 else None
+        self.session.add(ConfigOperation(tuple(context + [key]), value))
+        output.print_line(
+            "candidate+ " + " ".join(context + [key]) + (f" = {value}" if value else "")
+        )
+
+    # -- handlers --------------------------------------------------------
+    def do_enable(self, params: dict[str, str]) -> None:
+        if self.mode == "exec":
+            self.mode = "enable"
+
+    def do_exit(self, params: dict[str, str]) -> None:
+        if modes.is_config(self.mode) and self.mode == "config":
+            self.mode = "enable"
+            return
+        self.mode = modes.parent(self.mode)
+        if self.mode == "exec":
+            self.context.pop("interface", None)
+
+    def do_end(self, params: dict[str, str]) -> None:
+        self.mode = "enable"
+        self.context.pop("interface", None)
+
+    def do_configure(self, params: dict[str, str]) -> None:
+        self.mode = "config"
+
+    def do_interface(self, params: dict[str, str]) -> None:
+        self.context["interface"] = params["interface"]
+        self.mode = "config-if"
+
+    def do_router(self, params: dict[str, str]) -> None:
+        self.mode = "config-router"
+
+    def do_quit(self, params: dict[str, str]) -> None:
+        if modes.is_config(self.mode) and self.session.operations:
+            output.print_error("uncommitted configuration changes (commit or rollback first)")
+        self.running = False
+
+    def do_show_version(self, params: dict[str, str]) -> None:
+        from . import __version__
+
+        output.print_line(f"Shrike {__version__}")
+        output.print_line(f"Mode: {self.mode}")
+        output.print_line(f"Instance: {self.client.name}")
+
+    def do_show_interfaces(self, params: dict[str, str]) -> None:
+        names = self.client.interfaces()
+        output.print_table("Interfaces", ["name"], [[name] for name in names])
+
+    def do_show_running_config(self, params: dict[str, str]) -> None:
+        text = self.session.render()
+        output.print_line(text if text else "(no candidate changes)")
+
+    def do_show_instances(self, params: dict[str, str]) -> None:
+        instances = self.client.discover()
+        rows = [
+            [getattr(instance, "name", ""), ", ".join(getattr(instance, "management_addresses", []))]
+            for instance in instances
+        ]
+        output.print_table("Discovered instances", ["name", "addresses"], rows)
+
+    def do_commit(self, params: dict[str, str]) -> None:
+        if not self.session.operations:
+            output.print_line("nothing to commit")
+            return
+        self.client.apply(self.session.operations)
+        self.session.clear()
+        output.print_line("commit complete")
+
+    def do_rollback(self, params: dict[str, str]) -> None:
+        self.session.clear()
+        output.print_line("rollback complete")
+
+    def do_help(self, params: dict[str, str]) -> None:
+        rows = []
+        for command in command_module.commands_for(self.commands, self.mode):
+            words = " ".join(
+                word.literal or f"<{word.param}>" for word in command.words
+            )
+            rows.append([words, command.help])
+        output.print_table("Commands", ["command", "description"], rows)
+
+
+def build_value_sources(shell: Shell) -> dict[str, object]:
+    def interfaces(prefix: str) -> list[str]:
+        try:
+            return [name for name in shell.client.interfaces() if name.startswith(prefix)]
+        except ClientError:
+            return []
+
+    return {"interface": interfaces}
+
+
+def build_commands() -> list[command_module.Command]:
+    C = command_module.Command
+    L = command_module.literal
+    P = command_module.param
+    everything = frozenset(modes.MODES)
+    enable = frozenset({"enable", "config", "config-if", "config-router"})
+    config = frozenset({"config", "config-if", "config-router"})
+
+    return [
+        C((L("enable"),), lambda s, p: s.do_enable(p), frozenset({"exec"}), "enter privileged mode"),
+        C((L("exit"),), lambda s, p: s.do_exit(p), everything, "leave this mode"),
+        C((L("end"),), lambda s, p: s.do_end(p), config, "return to privileged mode"),
+        C((L("quit"),), lambda s, p: s.do_quit(p), everything, "leave shrike"),
+        C((L("help"),), lambda s, p: s.do_help(p), everything, "list commands"),
+        C((L("configure"), L("terminal")), lambda s, p: s.do_configure(p), enable,
+          "enter configuration mode"),
+        C((L("configure"),), lambda s, p: s.do_configure(p), enable, "enter configuration mode"),
+        C((L("interface"), P("interface")), lambda s, p: s.do_interface(p), config,
+          "configure an interface"),
+        C((L("router"),), lambda s, p: s.do_router(p), config, "configure routing"),
+        C((L("show"), L("version")), lambda s, p: s.do_show_version(p), everything,
+          "show the shell version"),
+        C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
+          "show interfaces"),
+        C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
+          "show the candidate configuration"),
+        C((L("show"), L("instances")), lambda s, p: s.do_show_instances(p), everything,
+          "discover Stelleri instances with LLDP"),
+        C((L("commit"),), lambda s, p: s.do_commit(p), config, "apply the candidate configuration"),
+        C((L("rollback"),), lambda s, p: s.do_rollback(p), config,
+          "discard the candidate configuration"),
+    ]

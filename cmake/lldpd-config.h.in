@@ -1,0 +1,78 @@
+/* Configuration for building the vendored lldpd client library with CMake.
+ *
+ * Upstream is autotools-only; this file replaces its configure-generated
+ * config.h. It lists what the FreeBSD base system provides. See
+ * cmake/Lldpd.cmake.
+ */
+#ifndef LLDPD_CONFIG_H
+#define LLDPD_CONFIG_H
+
+#define PACKAGE "stelleri"
+#define PACKAGE_NAME "stelleri"
+#define PACKAGE_STRING "stelleri @PROJECT_VERSION@"
+#define PACKAGE_TARNAME "stelleri"
+#define PACKAGE_URL "https://example.invalid/stelleri"
+#define PACKAGE_BUGREPORT ""
+#define PACKAGE_VERSION "@PROJECT_VERSION@"
+#define VERSION "@PROJECT_VERSION@"
+#define BUILD_DATE ""
+#define LLDP_CC "clang"
+#define LLDP_LD "ld"
+
+#define HOST_OS_FREEBSD 1
+#define STDC_HEADERS 1
+
+#define SYSCONFDIR "/usr/local/etc"
+#define LLDPD_CTL_SOCKET "/var/run/lldpd.socket"
+#define LLDPD_PID_FILE "/var/run/lldpd.pid"
+
+/* Protocol atoms enabled in the client library. */
+#define ENABLE_CDP /**/
+#define ENABLE_CUSTOM /**/
+#define ENABLE_DOT1 /**/
+#define ENABLE_DOT3 /**/
+#define ENABLE_EDP /**/
+#define ENABLE_FDP /**/
+#define ENABLE_LLDPMED /**/
+#define ENABLE_SONMP /**/
+
+/* Provided by the FreeBSD base system. */
+#define HAVE_ALIGNOF 1
+#define HAVE_ARPA_NAMESER_H 1
+#define HAVE_ASPRINTF 1
+#define HAVE_DAEMON 1
+#define HAVE_DLFCN_H 1
+#define HAVE_FORK 1
+#define HAVE_GETLINE 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_MALLOC 1
+#define HAVE_NETDB_H 1
+#define HAVE_NETINET_IN_H 1
+#define HAVE_REALLOC 1
+#define HAVE_RESOLV_H 1
+#define HAVE_RES_INIT 1
+#define HAVE_SETPROCTITLE 1
+#define HAVE_SETRESGID 1
+#define HAVE_SETRESUID 1
+#define HAVE_STDINT_H 1
+#define HAVE_STDIO_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRINGS_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STRLCPY 1
+#define HAVE_STRNDUP 1
+#define HAVE_STRNLEN 1
+#define HAVE_STRTONUM 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_TYPEOF 1
+#define HAVE_UINT32_T 1
+#define HAVE_UNISTD_H 1
+#define HAVE_U_INT32_T 1
+#define HAVE_VFORK 1
+#define HAVE_VSYSLOG 1
+#define HAVE_WORKING_FORK 1
+#define HAVE_WORKING_VFORK 1
+#define HAVE___PROGNAME 1
+
+#endif

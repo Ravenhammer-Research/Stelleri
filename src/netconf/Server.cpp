@@ -159,49 +159,24 @@ Result<> NetconfServer::start()
     }
 
     lyd_node* config = nullptr;
-    if (m_options.unixSocketPath) {
-        const std::filesystem::path socketPath(*m_options.unixSocketPath);
-        if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
-            || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
-                   socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
-                != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the NETCONF UNIX socket endpoint");
-        }
-        passwd* pw = ::getpwuid(::geteuid());
-        if (!pw
-            || nc_server_config_add_unix_user_mapping(serverCtx, "stelleri-unix",
-                   pw->pw_name, "*", &config)
-                != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the NETCONF UNIX socket user mapping");
-        }
-    } else {
-        if (m_options.hostKey.empty() || m_options.user.empty()) {
-            return fail("NETCONF over SSH needs a host key and a user name");
-        }
-        if (nc_server_config_add_address_port(serverCtx, "stelleri-ssh", NC_TI_SSH,
-                m_options.address.c_str(), m_options.port, &config)
+    if (!m_options.unixSocketPath) {
+        return fail("no NETCONF endpoint configured (a UNIX socket is required)");
+    }
+    const std::filesystem::path socketPath(*m_options.unixSocketPath);
+    if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
+        || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
+               socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
             != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the NETCONF SSH endpoint");
-        }
-        if (nc_server_config_add_ssh_hostkey(serverCtx, "stelleri-ssh", "hostkey",
-                m_options.hostKey.c_str(), nullptr, &config)
+        lyd_free_all(config);
+        return fail("cannot configure the NETCONF UNIX socket endpoint");
+    }
+    passwd* pw = ::getpwuid(::geteuid());
+    if (!pw
+        || nc_server_config_add_unix_user_mapping(serverCtx, "stelleri-unix",
+               pw->pw_name, "*", &config)
             != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the NETCONF SSH host key");
-        }
-        if (nc_server_ssh_set_authkey_path_format(m_options.authorizedKeys.c_str()) != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the authorized_keys path format");
-        }
-        if (nc_server_config_add_ssh_user_authkey(serverCtx, "stelleri-ssh",
-                m_options.user.c_str(), &config)
-            != 0) {
-            lyd_free_all(config);
-            return fail("cannot configure the NETCONF SSH user");
-        }
+        lyd_free_all(config);
+        return fail("cannot configure the NETCONF UNIX socket user mapping");
     }
     if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) != LY_SUCCESS) {
         lyd_free_all(config);
@@ -285,7 +260,7 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     if (polled & NC_PSPOLL_ERROR) {
         return fail("NETCONF poll failed");
     }
-    if (session && (polled & (NC_PSPOLL_RPC | NC_PSPOLL_BAD_RPC | NC_PSPOLL_SSH_MSG | NC_PSPOLL_SSH_CHANNEL))) {
+    if (session && (polled & (NC_PSPOLL_RPC | NC_PSPOLL_BAD_RPC))) {
         m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
     }
 

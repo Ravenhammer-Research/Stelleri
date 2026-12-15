@@ -7,6 +7,7 @@ endif()
 find_package(GTest REQUIRED)
 
 add_executable(stelleri-tests
+    client/LldpTest.cpp
     core/DatastoreTest.cpp
     core/ExamplesTest.cpp
     core/ModInfoTest.cpp
@@ -27,7 +28,7 @@ add_executable(stelleri-tests
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
 )
-target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf GTest::gtest_main)
+target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest_main)
 target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
 target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
