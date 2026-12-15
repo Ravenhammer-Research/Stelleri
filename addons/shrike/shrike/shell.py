@@ -155,6 +155,12 @@ class Shell:
         output.print_line(f"Mode: {self.mode}")
         output.print_line(f"Instance: {self.client.name}")
 
+    def do_show_licenses(self, params: dict[str, str]) -> None:
+        from . import licenses
+
+        for line in licenses.banner_lines():
+            output.print_line(line)
+
     def do_show_interfaces(self, params: dict[str, str]) -> None:
         interfaces = self.client.interfaces()
         name = params.get("interface")
@@ -293,6 +299,8 @@ def build_commands() -> list[command_module.Command]:
         C((L("router"),), lambda s, p: s.do_router(p), config, "configure routing"),
         C((L("show"), L("version")), lambda s, p: s.do_show_version(p), everything,
           "show the shell version"),
+        C((L("show"), L("licenses")), lambda s, p: s.do_show_licenses(p), everything,
+          "show the copyright and component licenses"),
         C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
           "show interfaces"),
         C((L("show"), L("interfaces"), P("interface")),

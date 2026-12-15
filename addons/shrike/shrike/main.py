@@ -6,7 +6,9 @@ import argparse
 import os
 import sys
 
+from . import licenses
 from .client import StelleriClient
+from .output import print_line
 from .shell import Shell
 
 
@@ -93,6 +95,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if login:
         _source_rc(shell)
+
+    if sys.stdin.isatty():
+        for line in licenses.banner_lines():
+            print_line(line)
+        print_line("")
 
     if not sys.stdin.isatty():
         for line in sys.stdin:
