@@ -29,6 +29,20 @@ struct Interface {
     bool managed{true};
     // "address/prefix-length" for every IPv4 and IPv6 address.
     std::vector<std::string> addresses;
+    std::string mediaActive;
+    std::vector<std::string> mediaSupported;
+    std::vector<std::string> capabilitiesEnabled;
+    std::vector<std::string> capabilitiesSupported;
+    std::uint64_t inOctets{0};
+    std::uint64_t outOctets{0};
+    std::uint64_t inPackets{0};
+    std::uint64_t outPackets{0};
+    std::uint64_t inMulticast{0};
+    std::uint64_t outMulticast{0};
+    std::uint64_t inErrors{0};
+    std::uint64_t outErrors{0};
+    std::uint64_t inDrops{0};
+    std::uint64_t outDrops{0};
 };
 
 /// One kernel route from the instance's operational data.

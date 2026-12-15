@@ -638,7 +638,29 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (auto media = kernel::Interface(state.name).getMedia(); media) {
       add("/stelleri:media-state/current", kernel::mediaName(media->current));
       add("/stelleri:media-state/active", kernel::mediaName(media->active));
+      for (const auto word : media->supported) {
+        add("/stelleri:media-state/supported", kernel::mediaName(word));
+      }
     }
+    if (auto caps = kernel::Interface(state.name).getCapabilities(); caps) {
+      for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
+        add("/stelleri:capability-state/enabled", cap);
+      }
+      for (const auto& cap : kernel::capabilityNames(caps->supported)) {
+        add("/stelleri:capability-state/supported", cap);
+      }
+    }
+    const auto& counters = state.counters;
+    add("/ietf-interfaces:statistics/in-octets", std::to_string(counters.inOctets));
+    add("/ietf-interfaces:statistics/out-octets", std::to_string(counters.outOctets));
+    add("/ietf-interfaces:statistics/in-unicast-pkts", std::to_string(counters.inPackets));
+    add("/ietf-interfaces:statistics/out-unicast-pkts", std::to_string(counters.outPackets));
+    add("/ietf-interfaces:statistics/in-errors", std::to_string(counters.inErrors));
+    add("/ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
+    add("/ietf-interfaces:statistics/in-discards", std::to_string(counters.inDrops));
+    add("/ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
+    add("/ietf-interfaces:statistics/in-multicast-pkts", std::to_string(counters.inMulticast));
+    add("/ietf-interfaces:statistics/out-multicast-pkts", std::to_string(counters.outMulticast));
     for (const auto& address : state.addresses) {
       char ip[INET6_ADDRSTRLEN] = {};
       ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));

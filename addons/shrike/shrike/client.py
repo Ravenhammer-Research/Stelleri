@@ -82,6 +82,20 @@ class StelleriClient:
                     "network_instance": interface.network_instance,
                     "managed": interface.managed,
                     "addresses": list(interface.addresses),
+                    "media_active": interface.media_active,
+                    "media_supported": list(interface.media_supported),
+                    "capabilities_enabled": list(interface.capabilities_enabled),
+                    "capabilities_supported": list(interface.capabilities_supported),
+                    "in_octets": interface.in_octets,
+                    "out_octets": interface.out_octets,
+                    "in_packets": interface.in_packets,
+                    "out_packets": interface.out_packets,
+                    "in_multicast": interface.in_multicast,
+                    "out_multicast": interface.out_multicast,
+                    "in_errors": interface.in_errors,
+                    "out_errors": interface.out_errors,
+                    "in_drops": interface.in_drops,
+                    "out_drops": interface.out_drops,
                 }
                 for interface in session.interfaces()
             ]

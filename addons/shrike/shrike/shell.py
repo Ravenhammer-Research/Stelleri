@@ -38,6 +38,25 @@ class ConfigSession:
         return "\n".join(lines)
 
 
+# Friendly display names for the IANA interface type identities.
+INTERFACE_TYPES = {
+    "softwareLoopback": "loopback",
+    "ethernetCsmacd": "ethernet",
+    "propVirtual": "virtual",
+    "ieee8023adLag": "lag",
+    "l2vlan": "vlan",
+    "bridge": "bridge",
+    "tunnel": "tunnel",
+}
+
+def friendly_type(type_name: str) -> str:
+    if not type_name:
+        return "-"
+    return INTERFACE_TYPES.get(type_name, type_name.lower())
+
+def format_mac(mac: str) -> str:
+    return "0x" + mac.replace(":", "").upper() if mac else "-"
+
 # Keys handled by prompt_toolkit in the interactive prompt.
 KEY_BINDINGS = [
     ["Tab", "complete the current word"],
@@ -177,11 +196,52 @@ class Shell:
         for line in licenses.banner_lines():
             output.print_line(line)
 
+    def print_interface(self, interface: dict) -> None:
+        """Summary of one interface, with everything the instance reports."""
+
+        def line(label: str, value: str) -> None:
+            output.print_line(f"  {label:<20}{value}")
+
+        output.print_line(
+            f"{interface['name']}: type {friendly_type(interface['type'].rsplit(':', 1)[-1])}, "
+            f"oper-status {interface['oper_status']}"
+        )
+        line("mac", format_mac(interface["phys_address"]))
+        line("index", str(interface["if_index"]))
+        line("managed", "yes" if interface["managed"] else "no")
+        line("network-instance", interface["network_instance"] or "-")
+        line("rate", f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-")
+        line("media", interface["media"] or "-")
+        line("media active", interface["media_active"] or "-")
+        line("media supported", " ".join(interface["media_supported"]) or "-")
+        line("capabilities", " ".join(interface["capabilities_enabled"]) or "-")
+        line("cap. supported", " ".join(interface["capabilities_supported"]) or "-")
+        addresses = interface["addresses"]
+        line("addresses", addresses[0] if addresses else "N/A")
+        for address in addresses[1:]:
+            line("", address)
+        line("in-octets", str(interface["in_octets"]))
+        line("out-octets", str(interface["out_octets"]))
+        line("in-pkts", str(interface["in_packets"]))
+        line("out-pkts", str(interface["out_packets"]))
+        line("in-mcast", str(interface["in_multicast"]))
+        line("out-mcast", str(interface["out_multicast"]))
+        line("in-errors", str(interface["in_errors"]))
+        line("out-errors", str(interface["out_errors"]))
+        line("in-drops", str(interface["in_drops"]))
+        line("out-drops", str(interface["out_drops"]))
+
     def do_show_interfaces(self, params: dict[str, str]) -> None:
         interfaces = self.client.interfaces()
         name = params.get("interface")
         if name:
-            interfaces = [interface for interface in interfaces if interface["name"] == name]
+            selected = [interface for interface in interfaces if interface["name"] == name]
+            if not selected:
+                output.print_error(f"interface '{name}' not found")
+                return
+            for interface in selected:
+                self.print_interface(interface)
+            return
         if not interfaces:
             output.print_line("(no interfaces in the instance operational data)")
             return
@@ -203,9 +263,9 @@ class Shell:
         rows = [
             [
                 name_cell(interface),
-                interface["type"].rsplit(":", 1)[-1] if interface["type"] else "-",
+                friendly_type(interface["type"].rsplit(":", 1)[-1]),
                 "\n".join(interface["addresses"]) or "N/A",
-                interface["phys_address"] or "-",
+                format_mac(interface["phys_address"]),
                 interface["network_instance"] or "-",
                 interface["media"] or "-",
                 f"{interface['speed'] / 1_000_000:.0f}Mb/s" if interface["speed"] else "-",

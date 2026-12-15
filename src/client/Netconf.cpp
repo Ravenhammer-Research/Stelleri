@@ -37,6 +37,25 @@ std::uint32_t number(const libyang::DataNode& parent, std::string_view name,
     return text.empty() ? 0 : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
 }
 
+std::uint64_t number64(const libyang::DataNode& parent, std::string_view name,
+    std::string_view module)
+{
+    const auto text = leaf(parent, name, module);
+    return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
+}
+
+std::vector<std::string> leafList(const libyang::DataNode& parent, std::string_view name,
+    std::string_view module)
+{
+    std::vector<std::string> result;
+    for (auto node : yang::children(parent, name, module)) {
+        if (node.isTerm()) {
+            result.push_back(node.asTerm().valueStr());
+        }
+    }
+    return result;
+}
+
 // Top-level data trees are siblings; find one by schema name.
 std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
     std::string_view name, std::string_view module)
@@ -136,6 +155,31 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.networkInstance = leaf(node, "network-instance", "stelleri");
             if (auto mediaState = yang::child(node, "media-state", "stelleri")) {
                 interface.media = yang::value(*mediaState, "current", "stelleri").value_or("");
+                interface.mediaActive
+                    = yang::value(*mediaState, "active", "stelleri").value_or("");
+                interface.mediaSupported = leafList(*mediaState, "supported", "stelleri");
+            }
+            if (auto capabilityState = yang::child(node, "capability-state", "stelleri")) {
+                interface.capabilitiesEnabled
+                    = leafList(*capabilityState, "enabled", "stelleri");
+                interface.capabilitiesSupported
+                    = leafList(*capabilityState, "supported", "stelleri");
+            }
+            if (auto statistics = yang::child(node, "statistics", "ietf-interfaces")) {
+                interface.inOctets = number64(*statistics, "in-octets", "ietf-interfaces");
+                interface.outOctets = number64(*statistics, "out-octets", "ietf-interfaces");
+                interface.inPackets
+                    = number64(*statistics, "in-unicast-pkts", "ietf-interfaces");
+                interface.outPackets
+                    = number64(*statistics, "out-unicast-pkts", "ietf-interfaces");
+                interface.inMulticast
+                    = number64(*statistics, "in-multicast-pkts", "ietf-interfaces");
+                interface.outMulticast
+                    = number64(*statistics, "out-multicast-pkts", "ietf-interfaces");
+                interface.inErrors = number64(*statistics, "in-errors", "ietf-interfaces");
+                interface.outErrors = number64(*statistics, "out-errors", "ietf-interfaces");
+                interface.inDrops = number64(*statistics, "in-discards", "ietf-interfaces");
+                interface.outDrops = number64(*statistics, "out-discards", "ietf-interfaces");
             }
             const auto managed = yang::value(node, "managed", "stelleri");
             interface.managed = !managed || *managed != "false";
