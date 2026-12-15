@@ -127,6 +127,7 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
         for (auto node : yang::children(*interfaces, "interface", "ietf-interfaces")) {
             Interface interface;
             interface.name = leaf(node, "name", "ietf-interfaces");
+            interface.type = leaf(node, "type", "ietf-interfaces");
             interface.operStatus = leaf(node, "oper-status", "ietf-interfaces");
             interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");

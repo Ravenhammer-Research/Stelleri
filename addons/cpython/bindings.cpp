@@ -62,6 +62,7 @@ PYBIND11_MODULE(stelleri, module)
 
     py::class_<stelleri::client::Interface>(module, "Interface")
         .def_readonly("name", &stelleri::client::Interface::name)
+        .def_readonly("type", &stelleri::client::Interface::type)
         .def_readonly("oper_status", &stelleri::client::Interface::operStatus)
         .def_readonly("phys_address", &stelleri::client::Interface::physAddress)
         .def_readonly("if_index", &stelleri::client::Interface::ifIndex)

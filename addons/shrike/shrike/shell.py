@@ -182,6 +182,7 @@ class Shell:
         rows = [
             [
                 name_cell(interface),
+                interface["type"].rsplit(":", 1)[-1] if interface["type"] else "-",
                 "\n".join(interface["addresses"]) or "N/A",
                 interface["phys_address"] or "-",
                 interface["network_instance"] or "-",
@@ -192,7 +193,7 @@ class Shell:
             for interface in interfaces
         ]
         output.print_table("Interfaces",
-            ["name", "address", "mac", "ni", "media", "speed", "id"], rows)
+            ["name", "type", "address", "mac", "ni", "media", "rate", "id"], rows)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()

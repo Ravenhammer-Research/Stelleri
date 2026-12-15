@@ -19,6 +19,7 @@ namespace stelleri::client {
 /// Interface state as reported by the instance.
 struct Interface {
     std::string name;
+    std::string type;
     std::string operStatus;
     std::string physAddress;
     std::uint32_t ifIndex{0};

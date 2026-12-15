@@ -63,6 +63,7 @@ class StelleriClient:
             return [
                 {
                     "name": interface.name,
+                    "type": interface.type,
                     "oper_status": interface.oper_status,
                     "phys_address": interface.phys_address,
                     "if_index": interface.if_index,
