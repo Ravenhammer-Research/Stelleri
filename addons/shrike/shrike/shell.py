@@ -266,7 +266,7 @@ class Shell:
         ]
         if not any(row[1] == "0" for row in rows):
             rows.insert(0, ["default", "0"])
-        output.print_table("Network instances", ["name", "fib"], rows)
+        output.print_table("Routing instances", ["name", "fib"], rows)
 
     def do_show_ip(self, params: dict[str, str]) -> None:
         output.print_line("show ip route    kernel routes")
@@ -393,12 +393,12 @@ def build_commands() -> list[command_module.Command]:
           "show kernel routes (Junos style)"),
         C((L("show"), L("ip"), L("route")), lambda s, p: s.do_show_routes(p), everything,
           "show kernel routes (IOS style)"),
+        C((L("show"), L("route"), L("instance")),
+          lambda s, p: s.do_show_network_instances(p), everything, "show routing instances"),
         C((L("show"), L("route"), L("instance"), P("instance")),
-          lambda s, p: s.do_show_routes(p), everything, "show routes of a network instance"),
+          lambda s, p: s.do_show_routes(p), everything, "show routes of a routing instance"),
         C((L("show"), L("ip"), L("route"), L("vrf"), P("instance")),
           lambda s, p: s.do_show_routes(p), everything, "show routes of a VRF (IOS style)"),
-        C((L("show"), L("network-instances")),
-          lambda s, p: s.do_show_network_instances(p), everything, "show network instances"),
         C((L("show"), L("vrf")), lambda s, p: s.do_show_network_instances(p), everything,
           "show network instances (IOS style)"),
         C((L("show"), L("routing-instances")),
