@@ -164,11 +164,19 @@ class Shell:
         if not interfaces:
             output.print_line("(no interfaces in the instance operational data)")
             return
+        def name_cell(interface: dict) -> str:
+            styles = []
+            if interface["oper_status"] != "up":
+                styles.append("red")
+            if not interface["managed"]:
+                styles.append("italic")
+            if not styles:
+                return interface["name"]
+            return f"[{' '.join(styles)}]{interface['name']}[/]"
+
         rows = [
             [
-                interface["name"]
-                if interface["oper_status"] == "up"
-                else f"[red]{interface['name']}[/red]",
+                name_cell(interface),
                 "\n".join(interface["addresses"]) or "N/A",
                 interface["phys_address"] or "-",
                 str(interface["if_index"]),
