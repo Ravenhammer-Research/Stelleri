@@ -100,8 +100,12 @@ std::string printTree(const std::optional<libyang::DataNode>& tree)
     if (!tree) {
         return {};
     }
-    return tree->printStr(libyang::DataFormat::JSON,
-                             libyang::PrintFlags::WithDefaultsAll | libyang::PrintFlags::Siblings)
+    // Explicit mode (the printer default) keeps every node the user set,
+    // including leaves set to their default value, but drops implicit
+    // defaults. Persisting implicit defaults would turn them into explicit
+    // configuration when the file is parsed back - e.g. the NACM defaults
+    // would switch NACM from "not configured" to enforcing.
+    return tree->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
         .value_or(std::string{});
 }
 
@@ -754,13 +758,21 @@ Result<> Datastore::editConfig(SessionId session, const std::string& xml)
     if (!locked) {
         return locked;
     }
+    // A failed edit must not leave the candidate modified: validate first and
+    // restore the previous candidate on error.
+    auto before = m_candidate
+        ? std::optional(m_candidate->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
     try {
         auto res = applyEditForest(xml, m_candidate, true, true);
-        if (res) {
-            ++m_generation;
+        if (!res) {
+            m_candidate = std::move(before);
+            return res;
         }
+        ++m_generation;
         return res;
     } catch (const std::exception& e) {
+        m_candidate = std::move(before);
         return fail(std::string("edit-config failed: ") + e.what());
     }
 }

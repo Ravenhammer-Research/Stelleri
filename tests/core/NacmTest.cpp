@@ -376,4 +376,83 @@ TEST_F(NacmTest, JsonEncodedNacm)
     EXPECT_TRUE(*allowed);
 }
 
+TEST_F(NacmTest, WheelGroupPermitsWriteByDefault)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <rule-list>
+    <name>unrelated</name>
+    <group>ops</group>
+    <rule>
+      <name>allow-netconf</name>
+      <module-name>ietf-netconf</module-name>
+      <rpc-name>get</rpc-name>
+      <action>permit</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    auto interfaces = parseInterfaces();
+    ASSERT_TRUE(interfaces.has_value());
+
+    // write-default is deny, but the administrator group is covered by the
+    // built-in default rule-list.
+    NacmSubject root{"root", {"wheel"}};
+    auto allowed = Nacm::checkWritable(*interfaces, *nacm, root);
+    EXPECT_TRUE(allowed.has_value()) << allowed.error().message;
+
+    NacmSubject alice{"alice", {}};
+    EXPECT_FALSE(Nacm::checkWritable(*interfaces, *nacm, alice).has_value());
+}
+
+TEST_F(NacmTest, WheelGroupPermitsExecDespiteDefaultDeny)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <exec-default>deny</exec-default>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    NacmSubject root{"root", {"wheel"}};
+    EXPECT_TRUE(*Nacm::checkExec(nacm, root, "ietf-netconf", "edit-config"));
+
+    NacmSubject alice{"alice", {}};
+    EXPECT_FALSE(*Nacm::checkExec(nacm, alice, "ietf-netconf", "edit-config"));
+}
+
+TEST_F(NacmTest, ExplicitDenyBeatsWheelDefault)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <rule-list>
+    <name>admins</name>
+    <group>wheel</group>
+    <rule>
+      <name>no-edit</name>
+      <module-name>ietf-netconf</module-name>
+      <rpc-name>edit-config</rpc-name>
+      <action>deny</action>
+    </rule>
+  </rule-list>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    NacmSubject root{"root", {"wheel"}};
+    EXPECT_FALSE(*Nacm::checkExec(nacm, root, "ietf-netconf", "edit-config"));
+}
+
+TEST_F(NacmTest, WheelDefaultRequiresExternalGroups)
+{
+    auto nacm = parse(R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <enable-external-groups>false</enable-external-groups>
+  <exec-default>deny</exec-default>
+</nacm>)");
+    ASSERT_TRUE(nacm.has_value());
+
+    NacmSubject root{"root", {"wheel"}};
+    EXPECT_FALSE(*Nacm::checkExec(nacm, root, "ietf-netconf", "edit-config"));
+}
+
 } // namespace

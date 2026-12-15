@@ -1,4 +1,5 @@
 #include "core/Datastore.hpp"
+#include "core/Nacm.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
 
@@ -183,6 +184,46 @@ TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
     Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
     ASSERT_TRUE(reloaded.loadStartup().has_value());
     EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, PersistedImplicitDefaultsStayImplicit)
+{
+    Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.commit(1).has_value());
+
+    Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
+    ASSERT_TRUE(reloaded.loadStartup().has_value());
+
+    // Validation adds the NACM defaults to the tree; they must not be stored
+    // as explicit configuration or NACM would become enforcing on reload.
+    auto nacm = reloaded.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    ASSERT_TRUE(nacm.has_value());
+    EXPECT_FALSE(Nacm::isConfigured(*nacm));
+
+    // Explicit configuration in the same tree is still persisted.
+    EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, PersistedExplicitDefaultValueStaysExplicit)
+{
+    Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+    const auto nacmEdit = R"(
+<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
+  <write-default>deny</write-default>
+</nacm>
+)";
+    ASSERT_TRUE(persistent.editConfig(1, nacmEdit).has_value());
+    ASSERT_TRUE(persistent.commit(1).has_value());
+
+    Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
+    ASSERT_TRUE(reloaded.loadStartup().has_value());
+    auto nacm = reloaded.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    ASSERT_TRUE(nacm.has_value());
+    EXPECT_TRUE(Nacm::isConfigured(*nacm));
 }
 
 TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)

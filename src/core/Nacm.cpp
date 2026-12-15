@@ -22,6 +22,18 @@ bool matches(const std::string& pattern, const std::string& value)
     return pattern == "*" || pattern == value;
 }
 
+/// The system administrator group. It acts as a built-in default rule-list
+/// granting the group every operation: configured rules are evaluated first,
+/// so an explicit deny still wins, but otherwise members are never locked out
+/// by a default-deny policy. Transport groups are only included when
+/// enable-external-groups is true (see groupsFor()).
+constexpr std::string_view kAdminGroup = "wheel";
+
+bool isAdministrator(const std::set<std::string>& groups)
+{
+    return groups.count(std::string(kAdminGroup)) != 0;
+}
+
 std::set<std::string> groupsFor(const libyang::DataNode& nacm, const NacmSubject& subject)
 {
     std::set<std::string> groups;
@@ -136,6 +148,12 @@ Result<bool> Nacm::checkExec(const std::optional<libyang::DataNode>& nacm,
             const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
             return action == "permit";
         }
+    }
+
+    // Built-in default rule-list for the administrator group: permit
+    // everything no configured rule matched first.
+    if (isAdministrator(groups)) {
+        return true;
     }
 
     return yang::value(*nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
@@ -286,6 +304,12 @@ bool NacmEvaluator::check(NacmOperation operation,
             const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
             return action == "permit";
         }
+    }
+
+    // Built-in default rule-list for the administrator group: permit
+    // everything no configured rule matched first.
+    if (isAdministrator(m_groups)) {
+        return true;
     }
 
     switch (operation) {
