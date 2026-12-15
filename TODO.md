@@ -10,7 +10,6 @@
 - [x] Confirmed commit with timeout rollback, persist/persist-id and cancel-commit
 - [x] rollback-on-error for edit-config and plugin rollback on failed commit
 - [x] validate RPC
-- [ ] Partial locks
 - [ ] Datastore notifications (sysrepo-style subscriptions)
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
 - [x] Per-module operational data ownership and per-module persistence
