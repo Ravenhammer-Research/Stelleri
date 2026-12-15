@@ -123,19 +123,19 @@ class Shell:
         output.print_error(f"unknown command: {tokens[0]}")
 
     def configure_line(self, tokens: list[str]) -> None:
-        """Configuration dialects: `set ...` (Junos) or hierarchical
-        `description ...` (Cisco IOS / FRR).
+        """Configuration dialects: `set ...`/`delete ...` (Junos) or
+        hierarchical `description ...` (Cisco IOS / FRR).
 
-        The path is kept in CLI form; mapping it to YANG is a later step.
+        The `set`/`delete` forms are translated into the same candidate
+        operations as the hierarchical commands.
         """
         if tokens[0] in ("set", "delete"):
-            path = tuple(tokens[1:])
-            if not path:
-                output.print_error("usage: set <path> [value]")
+            rest = tokens[1:]
+            if not rest:
+                output.print_error(f"usage: {tokens[0]} <path> [value]")
                 return
-            self.session.add(ConfigOperation(path, None))
-            prefix = "candidate+ " if tokens[0] == "set" else "candidate- "
-            output.print_line(prefix + " ".join(path))
+            if not self.translate_set(rest, tokens[0] == "delete"):
+                output.print_error(f"unknown command: {' '.join(tokens)}")
             return
         # Hierarchical form: the current context prefixes the path.
         context = []
@@ -147,6 +147,59 @@ class Shell:
         output.print_line(
             "candidate+ " + " ".join(context + [key]) + (f" = {value}" if value else "")
         )
+
+    def translate_set(self, rest: list[str], delete: bool) -> bool:
+        """Maps a Junos `set`/`delete` line onto a candidate operation."""
+
+        def record(path: tuple[str, ...], value: str = "") -> bool:
+            self.session.add(ConfigOperation(path, None if delete else value))
+            prefix = "candidate- " if delete else "candidate+ "
+            suffix = "" if delete else f" = {value}"
+            output.print_line(prefix + " ".join(path) + suffix)
+            return True
+
+        def located(counts: tuple[int, ...]) -> bool:
+            return len(rest) in counts
+
+        if rest[:2] == ["protocols", "lldp"]:
+            tail = rest[2:]
+            base = ("protocols", "lldp")
+            if tail and tail[0] == "enabled" and len(tail) in (1, 2):
+                return record(base + ("enabled",), tail[1] if len(tail) == 2 else "")
+            if tail and tail[0] == "system-name" and (len(tail) >= 2 or delete):
+                return record(base + ("system-name",), " ".join(tail[1:]))
+            if tail and tail[0] == "system-description" and (len(tail) >= 2 or delete):
+                return record(base + ("system-description",), " ".join(tail[1:]))
+            if tail and tail[0] in ("hello-timer", "ttl") and len(tail) in (1, 2):
+                return record(base + (tail[0],), tail[1] if len(tail) == 2 else "")
+            if (len(tail) == 4 and tail[0] == "interface" and tail[2] == "enabled") or (
+                delete and len(tail) == 3 and tail[0] == "interface" and tail[2] == "enabled"
+            ):
+                value = tail[3] if len(tail) == 4 else ""
+                return record(base + ("interface", tail[1], "enabled"), value)
+            return False
+
+        if rest[:2] == ["interfaces", "interface"] and len(rest) >= 4:
+            name, setting, values = rest[2], rest[3], rest[4:]
+            base = ("interfaces", "interface", name)
+            if setting == "description" and (values or delete):
+                return record(base + ("description",), " ".join(values))
+            if setting == "enabled" and (len(values) == 1 or (delete and not values)):
+                return record(base + ("enabled",), values[0] if values else "")
+            if setting == "mtu" and (len(values) == 1 or (delete and not values)):
+                return record(base + ("mtu",), values[0] if values else "")
+            return False
+
+        if "interface" in self.context:
+            name = self.context["interface"]
+            base = ("interfaces", "interface", name)
+            if rest[0] == "description" and (len(rest) > 1 or delete):
+                return record(base + ("description",), " ".join(rest[1:]))
+            if rest[0] == "enabled" and located((1, 2)):
+                return record(base + ("enabled",), rest[1] if len(rest) == 2 else "")
+            if rest[0] == "mtu" and located((1, 2)):
+                return record(base + ("mtu",), rest[1] if len(rest) == 2 else "")
+        return False
 
     # -- handlers --------------------------------------------------------
     def do_enable(self, params: dict[str, str]) -> None:
@@ -346,6 +399,11 @@ class Shell:
             f"candidate+ interfaces interface {name} {setting} = {value}"
         )
 
+    def record_lldp(self, tail: tuple[str, ...], value: str) -> None:
+        path = ("protocols", "lldp", *tail)
+        self.session.add(ConfigOperation(path, value))
+        output.print_line(f"candidate+ {' '.join(path)} = {value}")
+
     def do_commit(self, params: dict[str, str]) -> None:
         if not self.session.operations:
             output.print_line("nothing to commit")
@@ -353,20 +411,52 @@ class Shell:
         while self.session.operations:
             operation = self.session.operations[0]
             path = operation.path
-            if not (len(path) >= 4 and path[0] == "interfaces" and path[1] == "interface"):
-                output.print_error(f"cannot commit {' '.join(path)}")
-                return
-            name, setting = path[2], path[3]
             value = operation.value or ""
-            if setting == "description":
-                self.client.apply_interface_edit(name, description=value)
-            elif setting == "enabled":
-                self.client.apply_interface_edit(name, enabled=value == "true")
-            elif setting == "mtu":
-                self.client.apply_interface_edit(name, mtu=int(value))
-            else:
+            remove = operation.value is None
+            if len(path) >= 3 and path[:2] == ("protocols", "lldp"):
+                if len(path) == 3:
+                    setting = path[2]
+                    if setting == "enabled":
+                        self.client.apply_lldp_edit(enabled=value == "true", remove=remove)
+                    elif setting == "system-name":
+                        self.client.apply_lldp_edit(system_name=value, remove=remove)
+                    elif setting == "system-description":
+                        self.client.apply_lldp_edit(system_description=value, remove=remove)
+                    elif setting == "hello-timer":
+                        self.client.apply_lldp_edit(
+                            hello_timer=int(value) if value else 0, remove=remove)
+                    elif setting == "ttl":
+                        self.client.apply_lldp_edit(
+                            ttl=int(value) if value else 0, remove=remove)
+                    else:
+                        output.print_error(f"cannot commit {' '.join(path)}")
+                        return
+                elif len(path) == 6 and path[2] == "interface" and path[4] == "enabled":
+                    self.client.apply_lldp_edit(
+                        interface_name=path[3],
+                        interface_enabled=value == "true",
+                        remove=remove,
+                    )
+                else:
+                    output.print_error(f"cannot commit {' '.join(path)}")
+                    return
+            elif not (len(path) >= 4 and path[0] == "interfaces" and path[1] == "interface"):
                 output.print_error(f"cannot commit {' '.join(path)}")
                 return
+            elif remove:
+                output.print_error(f"cannot commit delete of {' '.join(path)}")
+                return
+            else:
+                name, setting = path[2], path[3]
+                if setting == "description":
+                    self.client.apply_interface_edit(name, description=value)
+                elif setting == "enabled":
+                    self.client.apply_interface_edit(name, enabled=value == "true")
+                elif setting == "mtu":
+                    self.client.apply_interface_edit(name, mtu=int(value))
+                else:
+                    output.print_error(f"cannot commit {' '.join(path)}")
+                    return
             self.session.operations.pop(0)
         output.print_line("commit complete")
 
@@ -461,6 +551,25 @@ def build_commands() -> list[command_module.Command]:
         C((L("interface"), P("interface")), lambda s, p: s.do_interface(p), config,
           "configure an interface", "interface igb0"),
         C((L("router"),), lambda s, p: s.do_router(p), config, "configure routing"),
+        C((L("protocols"), L("lldp"), L("enabled"), P("state")),
+          lambda s, p: s.record_lldp(("enabled",), p["state"]), config,
+          "enable or disable LLDP globally", "protocols lldp enabled true"),
+        C((L("protocols"), L("lldp"), L("system-name"), P("text")),
+          lambda s, p: s.record_lldp(("system-name",), p["text"]), config,
+          "set the advertised system name", "protocols lldp system-name lab1"),
+        C((L("protocols"), L("lldp"), L("system-description"), P("text")),
+          lambda s, p: s.record_lldp(("system-description",), p["text"]), config,
+          "set the advertised system description"),
+        C((L("protocols"), L("lldp"), L("hello-timer"), P("seconds")),
+          lambda s, p: s.record_lldp(("hello-timer",), p["seconds"]), config,
+          "set the LLDP transmit interval in seconds"),
+        C((L("protocols"), L("lldp"), L("ttl"), P("seconds")),
+          lambda s, p: s.record_lldp(("ttl",), p["seconds"]), config,
+          "set the LLDP advertisement lifetime in seconds"),
+        C((L("protocols"), L("lldp"), L("interface"), P("interface"), L("enabled"), P("state")),
+          lambda s, p: s.record_lldp(("interface", p["interface"], "enabled"), p["state"]),
+          config, "enable or disable LLDP on one interface",
+          "protocols lldp interface swp0 enabled false"),
         C((L("description"), P("text")),
           lambda s, p: s.record_interface("description", p["text"]), config_if,
           "set the interface description"),

@@ -151,6 +151,56 @@ class ShellTest(unittest.TestCase):
         shell.execute("rollback")
         self.assertEqual(shell.session.operations, [])
 
+    def test_set_protocols_lldp(self):
+        shell = Shell()
+        shell.mode = "config"
+        shell.execute("set protocols lldp enabled false")
+        shell.execute("set protocols lldp system-name lab1")
+        shell.execute("set protocols lldp interface swp0 enabled false")
+        self.assertEqual(
+            shell.session.operations,
+            [
+                ConfigOperation(("protocols", "lldp", "enabled"), "false"),
+                ConfigOperation(("protocols", "lldp", "system-name"), "lab1"),
+                ConfigOperation(("protocols", "lldp", "interface", "swp0", "enabled"), "false"),
+            ],
+        )
+
+    def test_delete_protocols_lldp(self):
+        shell = Shell()
+        shell.mode = "config"
+        shell.execute("set protocols lldp system-name lab1")
+        shell.execute("delete protocols lldp system-name")
+        self.assertEqual(
+            shell.session.operations[-1],
+            ConfigOperation(("protocols", "lldp", "system-name"), None),
+        )
+
+    def test_set_interfaces(self):
+        shell = Shell()
+        shell.mode = "config"
+        shell.execute("set interfaces interface swp0 description lab uplink")
+        self.assertEqual(
+            shell.session.operations,
+            [ConfigOperation(("interfaces", "interface", "swp0", "description"), "lab uplink")],
+        )
+
+    def test_protocols_command_and_commit(self):
+        calls = []
+
+        class FakeClient:
+            name = "fake"
+
+            def apply_lldp_edit(self, **kwargs):
+                calls.append(kwargs)
+
+        shell = Shell(client=FakeClient())
+        shell.mode = "config"
+        shell.execute("protocols lldp hello-timer 10")
+        shell.execute("commit")
+        self.assertEqual(calls, [{"hello_timer": 10, "remove": False}])
+        self.assertEqual(shell.session.operations, [])
+
 
 if __name__ == "__main__":
     unittest.main()

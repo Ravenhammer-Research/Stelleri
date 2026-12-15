@@ -155,3 +155,15 @@ class StelleriClient:
             session.apply_interface_edit(name, description, enabled, mtu)
         except RuntimeError as error:
             raise ClientError(str(error)) from error
+
+    def apply_lldp_edit(self, enabled=None, system_name=None, system_description=None,
+                        hello_timer=None, ttl=None, interface_name=None,
+                        interface_enabled=None, remove: bool = False) -> None:
+        """Apply and commit one LLDP configuration change on the instance."""
+        session = self._session()
+        try:
+            session.apply_lldp_edit(enabled, system_name, system_description,
+                                    hello_timer, ttl, interface_name,
+                                    interface_enabled, remove)
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error

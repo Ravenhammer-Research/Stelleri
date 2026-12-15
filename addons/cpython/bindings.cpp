@@ -160,14 +160,6 @@ PYBIND11_MODULE(stelleri, module)
                 return *xml;
             },
             "The running configuration serialized as XML.")
-        .def("apply_config",
-            [](stelleri::client::NetconfSession& session, const std::string& xml) {
-                auto result = session.applyConfig(xml);
-                if (!result) {
-                    throw std::runtime_error(result.error().message);
-                }
-            },
-            py::arg("xml"), "Edit the candidate with XML and commit it.")
         .def("apply_interface_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> description, std::optional<bool> enabled,
@@ -185,6 +177,33 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("name"), py::arg("description") = std::nullopt,
             py::arg("enabled") = std::nullopt, py::arg("mtu") = std::nullopt,
             "Apply and commit interface settings.")
+        .def("apply_lldp_edit",
+            [](stelleri::client::NetconfSession& session, std::optional<bool> enabled,
+                std::optional<std::string> system_name,
+                std::optional<std::string> system_description,
+                std::optional<std::uint32_t> hello_timer, std::optional<std::uint32_t> ttl,
+                std::optional<std::string> interface_name,
+                std::optional<bool> interface_enabled, bool remove) {
+                stelleri::client::LldpEdit edit;
+                edit.enabled = enabled;
+                edit.systemName = std::move(system_name);
+                edit.systemDescription = std::move(system_description);
+                edit.helloTimer = hello_timer;
+                edit.ttl = ttl;
+                edit.interfaceName = std::move(interface_name);
+                edit.interfaceEnabled = interface_enabled;
+                edit.remove = remove;
+                auto result = session.applyLldpEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("enabled") = std::nullopt, py::arg("system_name") = std::nullopt,
+            py::arg("system_description") = std::nullopt,
+            py::arg("hello_timer") = std::nullopt, py::arg("ttl") = std::nullopt,
+            py::arg("interface_name") = std::nullopt,
+            py::arg("interface_enabled") = std::nullopt, py::arg("remove") = false,
+            "Apply and commit LLDP configuration.")
         .def("discard",
             [](stelleri::client::NetconfSession& session) {
                 auto result = session.discard();
