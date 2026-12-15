@@ -36,7 +36,6 @@ src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket)
 src/plugins/     interfaces, routing and firewall providers
 src/daemon/      netrepod entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
-rc.d/            FreeBSD service script example
 ```
 
 The datastore keeps libyang data trees for `running`, `candidate` and
@@ -96,7 +95,6 @@ datastore:
 netrepod --no-netconf --startup /tmp/netrepo.json
 ```
 
-The `rc.d/netrepod` script shows the rc.conf integration.
 
 ## Configuring
 

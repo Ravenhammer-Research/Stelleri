@@ -54,7 +54,6 @@
 
 ## Daemon and ops
 - [x] netrepod, CLI flags and graceful shutdown
-- [x] rc.d script
 - [x] README, TODO, AGENTS.md
 - [x] Example YANG payloads under examples/
 - [ ] Example NETCONF session transcripts
