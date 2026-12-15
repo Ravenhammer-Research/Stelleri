@@ -165,8 +165,30 @@ class Shell:
             output.print_line(name)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
-        xml = self.client.running_config()
-        output.print_line(xml if xml else "(empty running configuration)")
+        entries = self.client.running_config()
+        if not entries:
+            output.print_line("(empty running configuration)")
+            return
+        for path, value in entries:
+            output.print_line(f"{path} = {value}")
+
+    def do_show_routes(self, params: dict[str, str]) -> None:
+        routes = self.client.routes()
+        if not routes:
+            output.print_line("(no routes in the instance operational data)")
+            return
+        for family in ("ipv4", "ipv6"):
+            selected = [route for route in routes if route["family"] == family]
+            if not selected:
+                continue
+            output.print_line(f"{family.upper()}:")
+            for route in selected:
+                prefix = f"{route['destination']}/{route['prefix_length']}"
+                via = f"via {route['gateway']} " if route["gateway"] else ""
+                device = f"dev {route['interface']}" if route["interface"] else ""
+                output.print_line(
+                    f"  fib {route['fib']}  {prefix:<40} {via}{device}".rstrip()
+                )
 
     def do_show_candidate(self, params: dict[str, str]) -> None:
         text = self.session.render()
@@ -238,6 +260,12 @@ def build_commands() -> list[command_module.Command]:
           "show interfaces"),
         C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
           "show the instance running configuration"),
+        C((L("show"), L("routes")), lambda s, p: s.do_show_routes(p), everything,
+          "show kernel routes"),
+        C((L("show"), L("route")), lambda s, p: s.do_show_routes(p), everything,
+          "show kernel routes (Junos style)"),
+        C((L("show"), L("ip"), L("route")), lambda s, p: s.do_show_routes(p), everything,
+          "show kernel routes (IOS style)"),
         C((L("show"), L("candidate-config")), lambda s, p: s.do_show_candidate(p), everything,
           "show the local candidate changes"),
         C((L("show"), L("instances")), lambda s, p: s.do_show_instances(p), everything,

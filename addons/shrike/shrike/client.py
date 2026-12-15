@@ -1,15 +1,14 @@
 """Adapter for Stelleri instances, local or remote.
 
 Sessions go over NETCONF on the instance's UNIX socket (the CPython bindings
-of the Stelleri client library); LLDP discovery is exposed as well. Both are
-optional so the shell still works as a plain UNIX shell when they are not
-installed.
+of the Stelleri client library) and return structured data - the XML never
+leaves the C++ layer. LLDP discovery is exposed as well. Both are optional so
+the shell still works as a plain UNIX shell when they are not installed.
 """
 
 from __future__ import annotations
 
 import os
-import xml.etree.ElementTree as ElementTree
 
 DEFAULT_SOCKET = "/var/run/stelleri/netconf.sock"
 DEFAULT_YANG_DIR = "/usr/local/share/stelleri/yang"
@@ -17,19 +16,6 @@ DEFAULT_YANG_DIR = "/usr/local/share/stelleri/yang"
 
 class ClientError(RuntimeError):
     pass
-
-
-def _local_name(tag: str) -> str:
-    """Tag name without the ``{namespace}`` prefix."""
-    return tag.rsplit("}", 1)[-1]
-
-
-def _parse_siblings(xml: str) -> ElementTree.Element:
-    """Parses possibly multiple top-level NETCONF data trees under one root."""
-    text = xml
-    if text.startswith("<?xml"):
-        text = text.split("?>", 1)[-1]
-    return ElementTree.fromstring("<root>" + text + "</root>")
 
 
 class StelleriClient:
@@ -74,29 +60,34 @@ class StelleriClient:
         """Interface names from the instance's operational data."""
         session = self._session()
         try:
-            xml = session.get_operational()
+            return [interface.name for interface in session.interfaces()]
         except RuntimeError as error:
             raise ClientError(str(error)) from error
-        if not xml:
-            return []
-        try:
-            root = _parse_siblings(xml)
-        except ElementTree.ParseError as error:
-            raise ClientError(f"invalid operational data: {error}") from error
-        names = []
-        for interface in root.iter():
-            if _local_name(interface.tag) != "interface":
-                continue
-            for child in interface:
-                if _local_name(child.tag) == "name" and child.text:
-                    names.append(child.text)
-                    break
-        return names
 
-    def running_config(self) -> str:
+    def routes(self) -> list[dict]:
+        """Kernel routes from the instance's operational data."""
         session = self._session()
         try:
-            return session.get_config()
+            return [
+                {
+                    "fib": route.fib,
+                    "family": route.family,
+                    "destination": route.destination,
+                    "prefix_length": route.prefix_length,
+                    "gateway": route.gateway,
+                    "interface": route.interface,
+                    "flags": route.flags,
+                }
+                for route in session.routes()
+            ]
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error
+
+    def running_config(self) -> list[tuple[str, str]]:
+        """Flattened running configuration entries (path, value)."""
+        session = self._session()
+        try:
+            return [(entry.path, entry.value) for entry in session.running_config()]
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 

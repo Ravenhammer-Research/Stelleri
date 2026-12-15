@@ -60,6 +60,26 @@ PYBIND11_MODULE(stelleri, module)
         py::arg("management_pattern") = std::string{},
         "Advertise this host as a Stelleri instance through LLDP.");
 
+    py::class_<stelleri::client::Interface>(module, "Interface")
+        .def_readonly("name", &stelleri::client::Interface::name)
+        .def_readonly("oper_status", &stelleri::client::Interface::operStatus)
+        .def_readonly("phys_address", &stelleri::client::Interface::physAddress)
+        .def_readonly("if_index", &stelleri::client::Interface::ifIndex)
+        .def_readonly("managed", &stelleri::client::Interface::managed);
+
+    py::class_<stelleri::client::Route>(module, "Route")
+        .def_readonly("fib", &stelleri::client::Route::fib)
+        .def_readonly("family", &stelleri::client::Route::family)
+        .def_readonly("destination", &stelleri::client::Route::destination)
+        .def_readonly("prefix_length", &stelleri::client::Route::prefixLength)
+        .def_readonly("gateway", &stelleri::client::Route::gateway)
+        .def_readonly("interface", &stelleri::client::Route::interface)
+        .def_readonly("flags", &stelleri::client::Route::flags);
+
+    py::class_<stelleri::client::ConfigEntry>(module, "ConfigEntry")
+        .def_readonly("path", &stelleri::client::ConfigEntry::path)
+        .def_readonly("value", &stelleri::client::ConfigEntry::value);
+
     py::class_<stelleri::client::NetconfSession>(module, "NetconfSession")
         .def_static(
             "connect_unix",
@@ -72,24 +92,33 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("path"), py::arg("yang_dir") = std::string{},
             "Connect to a Stelleri instance over its UNIX socket.")
-        .def("get_config",
+        .def("interfaces",
             [](stelleri::client::NetconfSession& session) {
-                auto xml = session.getConfig();
-                if (!xml) {
-                    throw std::runtime_error(xml.error().message);
+                auto interfaces = session.interfaces();
+                if (!interfaces) {
+                    throw std::runtime_error(interfaces.error().message);
                 }
-                return *xml;
+                return *interfaces;
             },
-            "Running configuration as XML.")
-        .def("get_operational",
-            [](stelleri::client::NetconfSession& session, const std::string& xpath) {
-                auto xml = session.getOperational(xpath);
-                if (!xml) {
-                    throw std::runtime_error(xml.error().message);
+            "Interfaces from the operational datastore.")
+        .def("routes",
+            [](stelleri::client::NetconfSession& session) {
+                auto routes = session.routes();
+                if (!routes) {
+                    throw std::runtime_error(routes.error().message);
                 }
-                return *xml;
+                return *routes;
             },
-            py::arg("xpath") = std::string{}, "Operational data as XML, optionally filtered.")
+            "Kernel routes from the operational datastore.")
+        .def("running_config",
+            [](stelleri::client::NetconfSession& session) {
+                auto entries = session.runningConfig();
+                if (!entries) {
+                    throw std::runtime_error(entries.error().message);
+                }
+                return *entries;
+            },
+            "The running configuration as flattened leaf entries.")
         .def("apply_config",
             [](stelleri::client::NetconfSession& session, const std::string& xml) {
                 auto result = session.applyConfig(xml);

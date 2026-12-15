@@ -4,15 +4,43 @@
 
 #include <libyang-cpp/Context.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace libnetconf::client {
 class Session;
 }
 
 namespace stelleri::client {
+
+/// Interface state as reported by the instance.
+struct Interface {
+    std::string name;
+    std::string operStatus;
+    std::string physAddress;
+    std::uint32_t ifIndex{0};
+    bool managed{true};
+};
+
+/// One kernel route from the instance's operational data.
+struct Route {
+    std::uint32_t fib{0};
+    std::string family;
+    std::string destination;
+    std::uint8_t prefixLength{0};
+    std::string gateway;
+    std::string interface;
+    std::uint32_t flags{0};
+};
+
+/// One leaf of the running configuration, flattened.
+struct ConfigEntry {
+    std::string path;
+    std::string value;
+};
 
 /// NETCONF client session to a Stelleri instance over its UNIX socket.
 class NetconfSession {
@@ -28,10 +56,12 @@ public:
     static Result<NetconfSession> connectUnix(const std::string& path,
         const std::string& yangDir = {});
 
-    /// Running configuration as XML (empty when the datastore is empty).
-    Result<std::string> getConfig();
-    /// Operational data as XML, optionally filtered by an XPath expression.
-    Result<std::string> getOperational(const std::string& xpath = {});
+    /// Interfaces from the operational datastore.
+    Result<std::vector<Interface>> interfaces();
+    /// Kernel routes from the operational datastore.
+    Result<std::vector<Route>> routes();
+    /// The running configuration as flattened leaf entries.
+    Result<std::vector<ConfigEntry>> runningConfig();
     /// Edits the candidate with `xml` and commits it.
     Result<> applyConfig(const std::string& xml);
     /// Discards uncommitted candidate changes.

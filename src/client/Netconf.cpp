@@ -1,5 +1,7 @@
 #include "client/Netconf.hpp"
 
+#include "core/YangUtils.hpp"
+
 #include <libnetconf2-cpp/netconf-client.hpp>
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
@@ -8,8 +10,11 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <optional>
+#include <string_view>
 
 namespace stelleri::client {
 namespace {
@@ -17,6 +22,31 @@ namespace {
 Error wrap(std::string_view action, const std::exception& exception)
 {
     return Error{std::string(action) + ": " + exception.what()};
+}
+
+std::string leaf(const libyang::DataNode& parent, std::string_view name,
+    std::string_view module)
+{
+    return yang::value(parent, name, module).value_or("");
+}
+
+std::uint32_t number(const libyang::DataNode& parent, std::string_view name,
+    std::string_view module)
+{
+    const auto text = leaf(parent, name, module);
+    return text.empty() ? 0 : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+}
+
+// Top-level data trees are siblings; find one by schema name.
+std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
+    std::string_view name, std::string_view module)
+{
+    for (auto sibling : start.siblings()) {
+        if (sibling.schema().name() == name && sibling.schema().module().name() == module) {
+            return sibling;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -46,9 +76,9 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
             return fail("cannot set the NETCONF unix user name");
         }
 
-        // Give libyang an explicit module search path: with the default one it
-        // cannot even load its own modules on a system without installed YANG
-        // modules, and it would search the current directory.
+        // The client context needs the instance's modules: its default search
+        // paths do not exist on a system without installed YANG modules, and
+        // the NETCONF hello names every module the server implements.
         std::optional<libyang::Context> context;
         if (!yangDir.empty()) {
             const std::filesystem::path directory(yangDir);
@@ -82,39 +112,82 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
     }
 }
 
-Result<std::string> NetconfSession::getConfig()
+Result<std::vector<Interface>> NetconfSession::interfaces()
 {
     try {
-        auto data = session_->get();
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        std::vector<Interface> result;
         if (!data) {
-            return std::string{};
+            return result;
         }
-        auto xml = data->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
-        if (!xml) {
-            return fail("cannot serialize the running configuration");
+        auto interfaces = findTopLevel(*data, "interfaces", "ietf-interfaces");
+        if (!interfaces) {
+            return result;
         }
-        return *xml;
+        for (auto node : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+            Interface interface;
+            interface.name = leaf(node, "name", "ietf-interfaces");
+            interface.operStatus = leaf(node, "oper-status", "ietf-interfaces");
+            interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
+            interface.ifIndex = number(node, "if-index", "ietf-interfaces");
+            const auto managed = yang::value(node, "managed", "stelleri");
+            interface.managed = !managed || *managed != "false";
+            if (!interface.name.empty()) {
+                result.push_back(std::move(interface));
+            }
+        }
+        return result;
     } catch (const std::exception& exception) {
-        return std::unexpected(wrap("cannot read the running configuration", exception));
+        return std::unexpected(wrap("cannot read interfaces", exception));
     }
 }
 
-Result<std::string> NetconfSession::getOperational(const std::string& xpath)
+Result<std::vector<Route>> NetconfSession::routes()
 {
     try {
-        const std::optional<std::string> filter
-            = xpath.empty() ? std::nullopt : std::make_optional(xpath);
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, filter);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        std::vector<Route> result;
         if (!data) {
-            return std::string{};
+            return result;
         }
-        auto xml = data->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
-        if (!xml) {
-            return fail("cannot serialize the operational data");
+        auto routes = findTopLevel(*data, "kernel-routes", "stelleri");
+        if (!routes) {
+            return result;
         }
-        return *xml;
+        for (auto node : yang::children(*routes, "route", "stelleri")) {
+            Route route;
+            route.fib = number(node, "fib", "stelleri");
+            route.family = leaf(node, "family", "stelleri");
+            route.destination = leaf(node, "destination", "stelleri");
+            route.prefixLength = static_cast<std::uint8_t>(number(node, "prefix-length", "stelleri"));
+            route.gateway = leaf(node, "gateway", "stelleri");
+            route.interface = leaf(node, "interface", "stelleri");
+            route.flags = number(node, "flags", "stelleri");
+            result.push_back(std::move(route));
+        }
+        return result;
     } catch (const std::exception& exception) {
-        return std::unexpected(wrap("cannot read operational data", exception));
+        return std::unexpected(wrap("cannot read routes", exception));
+    }
+}
+
+Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
+{
+    try {
+        auto data = session_->get();
+        std::vector<ConfigEntry> result;
+        if (!data) {
+            return result;
+        }
+        for (auto node : data->childrenDfs()) {
+            if (!node.isTerm()) {
+                continue;
+            }
+            result.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read the running configuration", exception));
     }
 }
 

@@ -603,6 +603,10 @@ Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& x
                 return fail("operational data from " + plugin->name() + ": " + res.error().message);
             }
         }
+        // Plugins may insert new top-level trees before the current root.
+        if (root) {
+            root = root->firstSibling();
+        }
 
         if (xpath.empty() || xpath == "/") {
             return root;
@@ -631,6 +635,10 @@ Result<std::optional<libyang::DataNode>> Datastore::getOperational(const std::st
             if (!res) {
                 return fail("operational data from " + plugin->name() + ": " + res.error().message);
             }
+        }
+        // Plugins may insert new top-level trees before the current root.
+        if (root) {
+            root = root->firstSibling();
         }
 
         if (xpath.empty() || xpath == "/") {
