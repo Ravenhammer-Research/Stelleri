@@ -22,7 +22,7 @@ MODES: dict[str, Mode] = {
 
 
 def prompt(mode: str) -> str:
-    return MODES[mode].prompt
+    return MODES[mode].prompt + " "
 
 
 def parent(mode: str) -> str:

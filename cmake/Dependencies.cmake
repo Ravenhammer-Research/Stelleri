@@ -16,14 +16,36 @@ set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_TOOLS OFF)
 set(ENABLE_COMMON_TARGETS OFF)
 set(BUILD_SHARED_LIBS OFF)
-# libyang links libcbor and libxxhash when they are installed. Stelleri does
-# not use either and the binaries should not depend on ports libraries (the
-# static xxhash archive is also not PIC), so the lookups are disabled.
-set(CMAKE_DISABLE_FIND_PACKAGE_CBOR ON)
-set(CMAKE_DISABLE_FIND_PACKAGE_XXHash ON)
+
+# Optional libyang dependencies, vendored so the build never picks up ports
+# libraries (the static xxhash from ports is not PIC either).
+set(XXHASH_BUILD_XXHSUM OFF)
+add_subdirectory(${STELLERI_3RDPARTY}/xxhash/build/cmake ${CMAKE_BINARY_DIR}/3rdparty/xxhash EXCLUDE_FROM_ALL)
+unset(XXHASH_BUILD_XXHSUM)
+
+set(WITH_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WITH_TESTS OFF CACHE BOOL "" FORCE)
+set(SANITIZE OFF CACHE BOOL "" FORCE)
+add_subdirectory(${STELLERI_3RDPARTY}/libcbor ${CMAKE_BINARY_DIR}/3rdparty/libcbor EXCLUDE_FROM_ALL)
+unset(WITH_EXAMPLES)
+unset(SANITIZE)
+
+# Point libyang's FindCBOR/FindXXHash modules at the vendored targets.
+set(XXHASH_INCLUDE_DIR ${STELLERI_3RDPARTY}/xxhash CACHE PATH "vendored xxhash" FORCE)
+set(XXHASH_LIBRARY xxhash CACHE FILEPATH "vendored xxhash target" FORCE)
+set(CBOR_INCLUDE_DIR ${STELLERI_3RDPARTY}/libcbor/src CACHE PATH "vendored libcbor" FORCE)
+set(CBOR_LIBRARY cbor CACHE FILEPATH "vendored libcbor target" FORCE)
+
+# PCRE2 is required by libyang; only the 8-bit library is needed.
+set(PCRE2_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "" FORCE)
+set(PCRE2_STATIC_PIC ON CACHE BOOL "" FORCE)
+add_subdirectory(${STELLERI_3RDPARTY}/pcre2 ${CMAKE_BINARY_DIR}/3rdparty/pcre2 EXCLUDE_FROM_ALL)
+# libyang's FindPCRE2 short-circuits when the plural variables are set.
+set(PCRE2_INCLUDE_DIRS ${STELLERI_3RDPARTY}/pcre2/src ${CMAKE_BINARY_DIR}/3rdparty/pcre2)
+set(PCRE2_LIBRARIES pcre2-8)
+
 add_subdirectory(${STELLERI_3RDPARTY}/libyang ${CMAKE_BINARY_DIR}/3rdparty/libyang EXCLUDE_FROM_ALL)
-unset(CMAKE_DISABLE_FIND_PACKAGE_CBOR)
-unset(CMAKE_DISABLE_FIND_PACKAGE_XXHash)
 unset(ENABLE_TESTS)
 unset(ENABLE_VALGRIND_TESTS)
 unset(ENABLE_TOOLS)

@@ -67,9 +67,9 @@ class CompletionTest(unittest.TestCase):
 
 class ModesTest(unittest.TestCase):
     def test_prompts(self):
-        self.assertEqual(modes.prompt("exec"), "shrike>")
-        self.assertEqual(modes.prompt("enable"), "shrike#")
-        self.assertEqual(modes.prompt("config-if"), "shrike(config-if)#")
+        self.assertEqual(modes.prompt("exec"), "> ")
+        self.assertEqual(modes.prompt("enable"), "# ")
+        self.assertEqual(modes.prompt("config-if"), "(config-if)# ")
 
     def test_exit_walks_up(self):
         self.assertEqual(modes.parent("config-if"), "config")

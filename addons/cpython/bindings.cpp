@@ -1,6 +1,7 @@
 #include "client/Lldp.hpp"
 #include "client/Netconf.hpp"
 
+#include <libyang/log.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -25,6 +26,11 @@ void advertise(const std::string& name, const std::string& description,
 PYBIND11_MODULE(stelleri, module)
 {
     module.doc() = "Stelleri client library bindings";
+
+    // Keep libyang's diagnostics queryable (context getErrors) instead of
+    // printing them to the terminal: the bundled IETF modules produce schema
+    // warnings that would otherwise pollute every CLI session.
+    ly_log_options(LY_LOSTORE);
 
     py::class_<stelleri::client::Instance>(module, "Instance")
         .def_readonly("name", &stelleri::client::Instance::name)
@@ -57,14 +63,15 @@ PYBIND11_MODULE(stelleri, module)
     py::class_<stelleri::client::NetconfSession>(module, "NetconfSession")
         .def_static(
             "connect_unix",
-            [](const std::string& path) {
-                auto session = stelleri::client::NetconfSession::connectUnix(path);
+            [](const std::string& path, const std::string& yangDir) {
+                auto session = stelleri::client::NetconfSession::connectUnix(path, yangDir);
                 if (!session) {
                     throw std::runtime_error(session.error().message);
                 }
                 return std::make_unique<stelleri::client::NetconfSession>(std::move(*session));
             },
-            py::arg("path"), "Connect to a Stelleri instance over its UNIX socket.")
+            py::arg("path"), py::arg("yang_dir") = std::string{},
+            "Connect to a Stelleri instance over its UNIX socket.")
         .def("get_config",
             [](stelleri::client::NetconfSession& session) {
                 auto xml = session.getConfig();

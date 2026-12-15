@@ -471,16 +471,25 @@ Result<> InterfacesPlugin::apply(const std::optional<libyang::DataNode>& candida
 
 Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context&)
 {
-    auto interfaces = yang::subtree(root, "/ietf-interfaces:interfaces");
-    if (!interfaces) {
+    if (!root) {
         return {};
     }
+    auto interfaces = yang::subtree(root, "/ietf-interfaces:interfaces");
+    if (!interfaces) {
+        root->newPath("ietf-interfaces:interfaces");
+        interfaces = yang::subtree(root, "/ietf-interfaces:interfaces");
+        if (!interfaces) {
+            return {};
+        }
+    }
 
+    std::vector<std::string> configured;
     for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
         auto name = yang::value(iface, "name", "ietf-interfaces");
         if (!name) {
             continue;
         }
+        configured.push_back(*name);
         auto state = kernel::Interface::get(*name);
         if (!state) {
             continue;
@@ -538,6 +547,38 @@ Result<> InterfacesPlugin::provideOperational(std::optional<libyang::DataNode>& 
             iface.newPath("ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
             iface.newPath("ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
         }
+    }
+
+    // Interfaces that exist in the kernel but are not configured: report them
+    // as unmanaged so operational data reflects the whole system.
+    auto kernelInterfaces = kernel::Interface::list();
+    if (!kernelInterfaces) {
+        return {};
+    }
+    for (const auto& state : *kernelInterfaces) {
+        if (std::find(configured.begin(), configured.end(), state.name) != configured.end()) {
+            continue;
+        }
+        auto node = interfaces->newPath(
+            "ietf-interfaces:interface[name='" + state.name + "']");
+        if (!node) {
+            continue;
+        }
+        node->newPath("ietf-interfaces:type",
+            (state.flags & IFF_LOOPBACK) != 0 ? "iana-if-type:softwareLoopback"
+                                             : "iana-if-type:ethernetCsmacd");
+        const char* status = "down";
+        if ((state.flags & IFF_UP) != 0) {
+            status = (state.flags & IFF_RUNNING) != 0 ? "up" : "lower-layer-down";
+        }
+        node->newPath("ietf-interfaces:oper-status", status);
+        if (state.ifIndex != 0) {
+            node->newPath("ietf-interfaces:if-index", std::to_string(state.ifIndex));
+        }
+        if (!state.physAddress.empty()) {
+            node->newPath("ietf-interfaces:phys-address", state.physAddress);
+        }
+        node->newPath("stelleri:managed", "false");
     }
     return {};
 }

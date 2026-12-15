@@ -47,7 +47,10 @@ add_library(stelleri-client STATIC
     client/Lldp.cpp
     client/Netconf.cpp
 )
-target_include_directories(stelleri-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(stelleri-client
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES}
+)
 target_link_libraries(stelleri-client PUBLIC stelleri-core PRIVATE lldpctl)
 target_compile_options(stelleri-client PRIVATE -Wall -Wextra -Wpedantic)
 

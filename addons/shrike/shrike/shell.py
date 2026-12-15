@@ -158,9 +158,17 @@ class Shell:
 
     def do_show_interfaces(self, params: dict[str, str]) -> None:
         names = self.client.interfaces()
-        output.print_table("Interfaces", ["name"], [[name] for name in names])
+        if not names:
+            output.print_line("(no interfaces in the instance operational data)")
+            return
+        for name in names:
+            output.print_line(name)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
+        xml = self.client.running_config()
+        output.print_line(xml if xml else "(empty running configuration)")
+
+    def do_show_candidate(self, params: dict[str, str]) -> None:
         text = self.session.render()
         output.print_line(text if text else "(no candidate changes)")
 
@@ -229,7 +237,9 @@ def build_commands() -> list[command_module.Command]:
         C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
           "show interfaces"),
         C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
-          "show the candidate configuration"),
+          "show the instance running configuration"),
+        C((L("show"), L("candidate-config")), lambda s, p: s.do_show_candidate(p), everything,
+          "show the local candidate changes"),
         C((L("show"), L("instances")), lambda s, p: s.do_show_instances(p), everything,
           "discover Stelleri instances with LLDP"),
         C((L("commit"),), lambda s, p: s.do_commit(p), config, "apply the candidate configuration"),

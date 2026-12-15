@@ -54,7 +54,10 @@ Result<std::vector<Instance>> discoverInstances()
     try {
         lldpcli::LldpCtl ctl;
         std::vector<Instance> instances;
-        for (auto& port : ctl.GetInterfaces()) {
+        for (auto& interface : ctl.GetInterfaces()) {
+            // Interface atoms from lldpctl_get_interfaces() are deferred: they
+            // have to be converted to a port atom before port data is available.
+            auto port = interface.GetPort();
             for (auto& neighbor : port.GetAtomList(lldpctl_k_port_neighbors)) {
                 auto chassis = neighbor.GetAtom(lldpctl_k_port_chassis);
                 if (!chassis) {

@@ -2,7 +2,10 @@
 
 #include "core/Error.hpp"
 
+#include <libyang-cpp/Context.hpp>
+
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace libnetconf::client {
@@ -20,7 +23,10 @@ public:
     NetconfSession& operator=(NetconfSession&& other) noexcept;
     ~NetconfSession();
 
-    static Result<NetconfSession> connectUnix(const std::string& path);
+    /// Connects to a Stelleri instance over its UNIX socket. `yangDir` sets
+    /// the client-side module search path (needed to parse NETCONF replies).
+    static Result<NetconfSession> connectUnix(const std::string& path,
+        const std::string& yangDir = {});
 
     /// Running configuration as XML (empty when the datastore is empty).
     Result<std::string> getConfig();
@@ -32,8 +38,12 @@ public:
     Result<> discard();
 
 private:
-    explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session);
+    explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
+        std::optional<libyang::Context> context = std::nullopt);
 
+    // Declared before the session so it is destroyed after it: the session
+    // keeps a raw ly_ctx pointer into this context.
+    std::optional<libyang::Context> context_;
     std::unique_ptr<libnetconf::client::Session> session_;
 };
 
