@@ -7,14 +7,14 @@
 #ifndef LLDPD_CONFIG_H
 #define LLDPD_CONFIG_H
 
-#define PACKAGE "stelleri"
-#define PACKAGE_NAME "stelleri"
-#define PACKAGE_STRING "stelleri @PROJECT_VERSION@"
-#define PACKAGE_TARNAME "stelleri"
-#define PACKAGE_URL "https://example.invalid/stelleri"
+#define PACKAGE "lldpd"
+#define PACKAGE_NAME "lldpd"
+#define PACKAGE_STRING "lldpd @LLDPD_VERSION@"
+#define PACKAGE_TARNAME "lldpd"
+#define PACKAGE_URL "https://lldpd.github.io/"
 #define PACKAGE_BUGREPORT ""
-#define PACKAGE_VERSION "@PROJECT_VERSION@"
-#define VERSION "@PROJECT_VERSION@"
+#define PACKAGE_VERSION "@LLDPD_VERSION@"
+#define VERSION "@LLDPD_VERSION@"
 #define BUILD_DATE ""
 #define LLDP_CC "clang"
 #define LLDP_LD "ld"
@@ -25,6 +25,12 @@
 #define SYSCONFDIR "/usr/local/etc"
 #define LLDPD_CTL_SOCKET "/var/run/lldpd.socket"
 #define LLDPD_PID_FILE "/var/run/lldpd.pid"
+
+/* Privilege separation of the lldpd daemon. */
+#define ENABLE_PRIVSEP /**/
+#define PRIVSEP_USER "_lldpd"
+#define PRIVSEP_GROUP "_lldpd"
+#define PRIVSEP_CHROOT "/var/run/lldpd"
 
 /* Protocol atoms enabled in the client library. */
 #define ENABLE_CDP /**/

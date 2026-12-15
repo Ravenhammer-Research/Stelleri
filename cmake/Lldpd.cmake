@@ -6,7 +6,9 @@
 # library from the vendored sources. The lldpd daemon itself is a runtime
 # dependency (see etc/lldpd.service).
 set(LLDPD_SOURCE_DIR ${STELLERI_3RDPARTY}/lldpd)
-set(LLDPD_GENERATED_DIR ${CMAKE_BINARY_DIR}/lldpd)
+# Keep in sync with the pinned subtree tag (see README.md).
+set(LLDPD_VERSION 1.0.23)
+set(LLDPD_GENERATED_DIR ${CMAKE_BINARY_DIR}/lldpd-generated)
 file(MAKE_DIRECTORY ${LLDPD_GENERATED_DIR})
 configure_file(${PROJECT_SOURCE_DIR}/cmake/lldpd-config.h.in
     ${LLDPD_GENERATED_DIR}/config.h @ONLY)
@@ -86,3 +88,53 @@ target_include_directories(lldpctl
         ${LLDPD_SOURCE_DIR}/src
         ${LLDPD_GENERATED_DIR}
 )
+
+# ---------------------------------------------------------------------------
+# lldpd (the daemon)
+# ---------------------------------------------------------------------------
+# Built from the same vendored sources as lldpctl so the daemon and the client
+# library always speak the same (struct-based) control protocol. Only the
+# FreeBSD implementation is wired up; the appliance runs FreeBSD.
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    add_executable(lldpd
+        ${LLDPD_SOURCE_DIR}/src/daemon/main.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/frame.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/client.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/priv.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/privsep.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/privsep_io.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/privsep_fd.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/interfaces.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/event.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/lldpd.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/pattern.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/bitmap.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/protocols/lldp.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/protocols/cdp.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/protocols/sonmp.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/protocols/edp.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/forward-bsd.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/interfaces-bpf.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/interfaces-bsd.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/dmi-freebsd.c
+        ${LLDPD_SOURCE_DIR}/src/daemon/priv-bsd.c
+        # Shared daemon/client code.
+        ${LLDPD_SOURCE_DIR}/src/log.c
+        ${LLDPD_SOURCE_DIR}/src/version.c
+        ${LLDPD_SOURCE_DIR}/src/marshal.c
+        ${LLDPD_SOURCE_DIR}/src/ctl.c
+        ${LLDPD_SOURCE_DIR}/src/lldpd-structs.c
+    )
+    set_target_properties(lldpd PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+    target_compile_definitions(lldpd PRIVATE
+        HAVE_CONFIG_H
+        LLDPCLI_PATH="/usr/local/sbin/lldpcli"
+    )
+    target_include_directories(lldpd PRIVATE
+        ${LLDPD_SOURCE_DIR}/include
+        ${LLDPD_SOURCE_DIR}/src
+        ${LLDPD_GENERATED_DIR}
+    )
+    target_link_libraries(lldpd PRIVATE event)
+    install(TARGETS lldpd RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
+endif()

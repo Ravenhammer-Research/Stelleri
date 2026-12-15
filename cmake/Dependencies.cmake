@@ -167,6 +167,21 @@ set_target_properties(yang-cpp netconf2-cpp PROPERTIES
 )
 
 # ---------------------------------------------------------------------------
+# libevent (the lldpd daemon event loop)
+# ---------------------------------------------------------------------------
+set(EVENT__DISABLE_OPENSSL ON CACHE BOOL "" FORCE)
+set(EVENT__DISABLE_BENCHMARK ON CACHE BOOL "" FORCE)
+set(EVENT__DISABLE_TESTS ON CACHE BOOL "" FORCE)
+set(EVENT__DISABLE_REGRESS ON CACHE BOOL "" FORCE)
+set(EVENT__DISABLE_SAMPLES ON CACHE BOOL "" FORCE)
+add_subdirectory(${STELLERI_3RDPARTY}/libevent ${CMAKE_BINARY_DIR}/3rdparty/libevent EXCLUDE_FROM_ALL)
+unset(EVENT__DISABLE_OPENSSL)
+unset(EVENT__DISABLE_BENCHMARK)
+unset(EVENT__DISABLE_TESTS)
+unset(EVENT__DISABLE_REGRESS)
+unset(EVENT__DISABLE_SAMPLES)
+
+# ---------------------------------------------------------------------------
 # lldpd
 # ---------------------------------------------------------------------------
 include(${PROJECT_SOURCE_DIR}/cmake/Lldpd.cmake)
