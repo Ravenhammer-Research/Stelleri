@@ -307,7 +307,9 @@ class Shell:
                 1 for other in available
                 if other.words[0].literal == command.words[0].literal
             ) > 1
-            description = f"{first} commands (help {first})" if nested else command.help
+            description = (
+                f"{first} commands ([bold]help {first}[/bold])" if nested else command.help
+            )
             rows.append([first, description])
         output.print_table("Commands", ["command", "description"], rows)
         output.print_table("Keyboard", ["key", "action"], KEY_BINDINGS)
