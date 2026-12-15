@@ -38,6 +38,19 @@ class ConfigSession:
         return "\n".join(lines)
 
 
+# Keys handled by prompt_toolkit in the interactive prompt.
+KEY_BINDINGS = [
+    ["Tab", "complete the current word"],
+    ["Ctrl-C", "abandon the current line"],
+    ["Ctrl-D", "log out"],
+    ["Ctrl-L", "clear the screen"],
+    ["Ctrl-R", "search the history"],
+    ["Ctrl-U", "delete from the cursor to the start of the line"],
+    ["Ctrl-W", "delete the word before the cursor"],
+    ["Up/Down", "browse the history"],
+]
+
+
 class Shell:
     def __init__(self, client: StelleriClient | None = None):
         self.client = client or StelleriClient()
@@ -67,6 +80,9 @@ class Shell:
             return
         if not self.cli_enabled:
             self.run_unix(line)
+            return
+        if tokens[0] == "help":
+            self.show_help(tokens[1:])
             return
         match = command_module.parse(tokens, self.commands, self.mode)
         if match is not None:
@@ -254,13 +270,39 @@ class Shell:
         output.print_line("rollback complete")
 
     def do_help(self, params: dict[str, str]) -> None:
-        rows = []
-        for command in command_module.commands_for(self.commands, self.mode):
-            words = " ".join(
-                word.literal or f"<{word.param}>" for word in command.words
-            )
-            rows.append([words, command.help])
+        self.show_help([])
+
+    def show_help(self, words: list[str]) -> None:
+        available = command_module.commands_for(self.commands, self.mode)
+        if words:
+            selected = []
+            for command in available:
+                prefix = command.words[: len(words)]
+                if len(prefix) != len(words):
+                    continue
+                if all(word.literal == token for word, token in zip(prefix, words)):
+                    selected.append(command)
+            if not selected:
+                output.print_line(f"no help for '{' '.join(words)}'")
+                return
+            rows = [
+                [
+                    " ".join(word.literal or f"<{word.param}>" for word in command.words),
+                    command.help,
+                ]
+                for command in selected
+            ]
+            output.print_table(f"Help: {' '.join(words)}", ["command", "description"], rows)
+            return
+        rows = [
+            [
+                " ".join(word.literal or f"<{word.param}>" for word in command.words),
+                command.help,
+            ]
+            for command in available
+        ]
         output.print_table("Commands", ["command", "description"], rows)
+        output.print_table("Keyboard", ["key", "action"], KEY_BINDINGS)
 
 
 def build_value_sources(shell: Shell) -> dict[str, object]:
