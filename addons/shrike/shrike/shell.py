@@ -157,12 +157,25 @@ class Shell:
         output.print_line(f"Instance: {self.client.name}")
 
     def do_show_interfaces(self, params: dict[str, str]) -> None:
-        names = self.client.interfaces()
-        if not names:
+        interfaces = self.client.interfaces()
+        name = params.get("interface")
+        if name:
+            interfaces = [interface for interface in interfaces if interface["name"] == name]
+        if not interfaces:
             output.print_line("(no interfaces in the instance operational data)")
             return
-        for name in names:
-            output.print_line(name)
+        rows = [
+            [
+                interface["name"],
+                interface["oper_status"] or "-",
+                "yes" if interface["managed"] else "no",
+                interface["phys_address"] or "-",
+                str(interface["if_index"]),
+            ]
+            for interface in interfaces
+        ]
+        output.print_table("Interfaces",
+            ["name", "oper-status", "managed", "mac", "index"], rows)
 
     def do_show_running_config(self, params: dict[str, str]) -> None:
         xml = self.client.running_config_xml()
@@ -173,18 +186,21 @@ class Shell:
         if not routes:
             output.print_line("(no routes in the instance operational data)")
             return
-        for family in ("ipv4", "ipv6"):
-            selected = [route for route in routes if route["family"] == family]
-            if not selected:
-                continue
-            output.print_line(f"{family.upper()}:")
-            for route in selected:
-                prefix = f"{route['destination']}/{route['prefix_length']}"
-                via = f"via {route['gateway']} " if route["gateway"] else ""
-                device = f"dev {route['interface']}" if route["interface"] else ""
-                output.print_line(
-                    f"  fib {route['fib']}  {prefix:<40} {via}{device}".rstrip()
-                )
+        rows = [
+            [
+                route["family"] or "-",
+                str(route["fib"]),
+                f"{route['destination']}/{route['prefix_length']}",
+                route["gateway"] or "-",
+                route["interface"] or "-",
+            ]
+            for route in routes
+        ]
+        output.print_table("Routes", ["family", "fib", "destination", "gateway", "interface"],
+            rows)
+
+    def do_show_ip(self, params: dict[str, str]) -> None:
+        output.print_line("show ip route    kernel routes")
 
     def do_show_candidate(self, params: dict[str, str]) -> None:
         text = self.session.render()
@@ -223,9 +239,10 @@ class Shell:
 def build_value_sources(shell: Shell) -> dict[str, object]:
     def interfaces(prefix: str) -> list[str]:
         try:
-            return [name for name in shell.client.interfaces() if name.startswith(prefix)]
+            names = [interface["name"] for interface in shell.client.interfaces()]
         except ClientError:
             return []
+        return [name for name in names if name.startswith(prefix)]
 
     return {"interface": interfaces}
 
@@ -254,6 +271,10 @@ def build_commands() -> list[command_module.Command]:
           "show the shell version"),
         C((L("show"), L("interfaces")), lambda s, p: s.do_show_interfaces(p), everything,
           "show interfaces"),
+        C((L("show"), L("interfaces"), P("interface")),
+          lambda s, p: s.do_show_interfaces(p), everything, "show one interface"),
+        C((L("show"), L("ip")), lambda s, p: s.do_show_ip(p), everything,
+          "show ip commands"),
         C((L("show"), L("running-config")), lambda s, p: s.do_show_running_config(p), everything,
           "show the instance running configuration"),
         C((L("show"), L("routes")), lambda s, p: s.do_show_routes(p), everything,

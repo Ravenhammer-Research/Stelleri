@@ -56,11 +56,20 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
-    def interfaces(self) -> list[str]:
-        """Interface names from the instance's operational data."""
+    def interfaces(self) -> list[dict]:
+        """Interfaces from the instance's operational data."""
         session = self._session()
         try:
-            return [interface.name for interface in session.interfaces()]
+            return [
+                {
+                    "name": interface.name,
+                    "oper_status": interface.oper_status,
+                    "phys_address": interface.phys_address,
+                    "if_index": interface.if_index,
+                    "managed": interface.managed,
+                }
+                for interface in session.interfaces()
+            ]
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
