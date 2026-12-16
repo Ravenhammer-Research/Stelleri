@@ -361,6 +361,27 @@ nc_tls_config_new_wrap(int side)
     return tls_cfg;
 }
 
+void *
+nc_tls_config_new_dtls_wrap(int UNUSED(side))
+{
+    /* DTLS over SCTP needs a datagram SCTP BIO; only the OpenSSL backend
+     * provides one. Stelleri's build forces OpenSSL. */
+    return NULL;
+}
+
+int
+nc_tls_set_sctp_bio_wrap(void *UNUSED(tls_session), int UNUSED(sock))
+{
+    return 1;
+}
+
+void
+nc_tls_set_verify_peer_wrap(void *tls_cfg, int side)
+{
+    mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)tls_cfg,
+            (side == NC_SERVER) ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_OPTIONAL);
+}
+
 void
 nc_tls_config_destroy_wrap(void *tls_cfg)
 {

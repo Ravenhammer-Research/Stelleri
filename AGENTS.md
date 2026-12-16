@@ -19,6 +19,14 @@ Guidance for anyone (human or agent) working on stelleri.
   output nodes.
 - Do not read or write configuration by running `ifconfig`, `route`, `ipfw`,
   `sysrc`, or similar tools.
+- DO NOT FUCKING USE XML STRINGS TO SUBSTITUTE YANG. Never hand-assemble XML
+  text (or string templates that look like it) as a stand-in for YANG data:
+  build edits and operational trees as libyang data nodes, and read replies
+  as libyang data trees, in C++ via the `-cpp` bindings and in shrike via
+  structured client-library results. Serialization happens inside libyang
+  at protocol boundaries only (libnetconf2's C API takes serialized data);
+  XML is otherwise display text for already-serialized output, never input
+  you construct or parse by hand.
 
 ## Layout
 
@@ -99,6 +107,23 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   unless a configured rule denies them. Root gets no special pass beyond
   group membership (for UNIX-socket sessions the subject's system groups
   are used when `enable-external-groups` is on).
+- libnetconf2 carries local SCTP + DTLS-over-SCTP transports
+  (`NC_TI_SCTP`/`NC_TI_SCTP_DTLS`, `session_{server,client}_sctp.c`): plain
+  SCTP sends a NUL-terminated username line before `<hello>` (no transport
+  security, username only feeds NACM); DTLS (OpenSSL backend only, custom
+  datagram BIO in `session_openssl.c`) requires client certificates and
+  optionally a PAM password sent inside the tunnel. SCTP listeners bypass
+  the YANG endpoint choice and register in the server bind registry
+  (`nc_server_add_sctp_listener`); make that a proper endpoint transport
+  when upstreaming the patch. The build forces the OpenSSL backend
+  (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and needs libssh/libcurl/OpenSSL
+  at runtime on the target.
+- The libnetconf2 SCTP/DTLS support is a local delta inside the
+  `3rdparty/libnetconf2` subtree (not upstreamed, not yet a patch series).
+  It is the one documented exception to the no-hand-edit rule: before the
+  next `git subtree pull` of libnetconf2, either send it upstream or turn it
+  into a patch series applied at build time. Do not copy this pattern to
+  other subtrees.
 
 ## Style
 

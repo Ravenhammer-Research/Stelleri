@@ -51,6 +51,12 @@ void usage(const char* program)
         "  --no-netconf               do not start the NETCONF server\n"
         "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
         "  --no-unix-socket           disable the NETCONF UNIX socket\n"
+        "  --sctp ADDR:PORT           listen for NETCONF over SCTP on ADDR:PORT\n"
+        "  --sctp-dtls                use DTLS over SCTP (requires --dtls-cert/--dtls-key/--dtls-ca)\n"
+        "  --dtls-cert PATH           DTLS server certificate PEM\n"
+        "  --dtls-key PATH            DTLS server private key PEM\n"
+        "  --dtls-ca PATH             DTLS client CA PEM\n"
+        "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n"
         "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
         "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
         "  --help                     show this help\n",
@@ -109,6 +115,59 @@ std::optional<Options> parseOptions(int argc, char** argv)
             options.netconfOptions.unixSocketPath = *value;
         } else if (arg == "--no-unix-socket") {
             options.netconfOptions.unixSocketPath.reset();
+        } else if (arg == "--sctp") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            // ADDR:PORT, with [IPv6]:PORT also accepted.
+            std::string address;
+            std::string portText;
+            if (value->front() == '[') {
+                const auto close = value->find(']');
+                if (close == std::string::npos || close + 1 >= value->size() || (*value)[close + 1] != ':') {
+                    std::fprintf(stderr, "bad --sctp address %s\n", value->c_str());
+                    return std::nullopt;
+                }
+                address = value->substr(1, close - 1);
+                portText = value->substr(close + 2);
+            } else {
+                const auto colon = value->rfind(':');
+                if (colon == std::string::npos) {
+                    std::fprintf(stderr, "bad --sctp address %s\n", value->c_str());
+                    return std::nullopt;
+                }
+                address = value->substr(0, colon);
+                portText = value->substr(colon + 1);
+            }
+            options.netconfOptions.sctpAddress = address;
+            options.netconfOptions.sctpPort = static_cast<std::uint16_t>(std::stoul(portText));
+        } else if (arg == "--sctp-dtls") {
+            options.netconfOptions.sctpDtls = true;
+        } else if (arg == "--dtls-cert") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.dtlsCertPath = *value;
+        } else if (arg == "--dtls-key") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.dtlsKeyPath = *value;
+        } else if (arg == "--dtls-ca") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.dtlsCaPath = *value;
+        } else if (arg == "--sctp-pam") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.netconfOptions.pamService = *value;
         } else if (arg == "--max-sessions") {
             auto value = next();
             if (!value) {
@@ -182,6 +241,12 @@ int main(int argc, char** argv)
             if (options.netconfOptions.unixSocketPath) {
                 std::printf("stellerid: NETCONF on unix socket %s\n",
                     options.netconfOptions.unixSocketPath->c_str());
+            }
+            if (options.netconfOptions.sctpPort != 0) {
+                std::printf("stellerid: NETCONF on %s %s:%u\n",
+                    options.netconfOptions.sctpDtls ? "DTLS-over-SCTP" : "SCTP",
+                    options.netconfOptions.sctpAddress.value_or("::").c_str(),
+                    options.netconfOptions.sctpPort);
             }
 
             // Committed changes become netconf-config-change notifications,

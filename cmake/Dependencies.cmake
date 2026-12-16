@@ -77,11 +77,13 @@ set(ENABLE_TESTS OFF)
 set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_EXAMPLES OFF)
 set(ENABLE_COMMON_TARGETS OFF)
-set(ENABLE_PAM OFF)
-# NETCONF over SSH/TLS is not used: sessions come in over the UNIX socket
-# (and other transports are added to libnetconf2 itself). This also removes
-# the libssh and libcurl dependencies.
-set(ENABLE_SSH_TLS OFF)
+set(ENABLE_PAM ON)
+# NETCONF over SSH/TLS (and the SCTP/DTLS transports added in libnetconf2)
+# are built: SSH password auth goes through PAM, DTLS uses OpenSSL.
+# Force the OpenSSL backend: the DTLS-over-SCTP support uses OpenSSL's
+# datagram SCTP BIO, which MbedTLS has no equivalent for here.
+set(CMAKE_DISABLE_FIND_PACKAGE_MbedTLS TRUE)
+set(ENABLE_SSH_TLS ON)
 add_subdirectory(${STELLERI_3RDPARTY}/libnetconf2 ${CMAKE_BINARY_DIR}/3rdparty/libnetconf2 EXCLUDE_FROM_ALL)
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     # FreeBSD's clang predefines `unix`, which collides with a struct member
@@ -94,6 +96,7 @@ unset(ENABLE_EXAMPLES)
 unset(ENABLE_COMMON_TARGETS)
 unset(ENABLE_PAM)
 unset(ENABLE_SSH_TLS)
+unset(CMAKE_DISABLE_FIND_PACKAGE_MbedTLS)
 unset(LIBYANG_LIBRARIES)
 unset(LIBYANG_INCLUDE_DIRS)
 unset(LIBYANG_FOUND)

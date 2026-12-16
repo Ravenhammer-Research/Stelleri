@@ -9,6 +9,8 @@ the shell still works as a plain UNIX shell when they are not installed.
 from __future__ import annotations
 
 import os
+import socket
+from dataclasses import dataclass, field
 
 DEFAULT_SOCKET = "/var/run/stelleri/netconf.sock"
 DEFAULT_YANG_DIR = "/usr/local/share/stelleri/yang"
@@ -16,6 +18,22 @@ DEFAULT_YANG_DIR = "/usr/local/share/stelleri/yang"
 
 class ClientError(RuntimeError):
     pass
+
+
+@dataclass
+class LocalInstance:
+    """The instance this shell is attached to.
+
+    LLDP discovery only ever reports neighbors, so the local instance can
+    never appear in it. The local instance is always reachable over its
+    own UNIX socket, so discovery synthesizes it from structured client
+    data (host name, LLDP operational state, interface addresses) —
+    never from XML text.
+    """
+
+    name: str
+    management_addresses: list[str] = field(default_factory=list)
+    local: bool = True
 
 
 class StelleriClient:
@@ -41,15 +59,46 @@ class StelleriClient:
     def discover_available(self) -> bool:
         return self._bindings is not None
 
+    @staticmethod
+    def _parse_host_port(value: str) -> tuple[str, int]:
+        text = value.strip()
+        if text.startswith("["):
+            close = text.find("]")
+            return text[1:close], int(text[close + 2:])
+        host, _, port = text.rpartition(":")
+        return host, int(port)
+
     def _session(self):
         if self._session_cache is not None:
             return self._session_cache
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
-            self._session_cache = self._bindings.NetconfSession.connect_unix(
-                self.socket, self.yang_dir
-            )
+            # Transports, in order: DTLS/SCTP (STELLERI_SCTP_DTLS=host:port
+            # plus STELLERI_DTLS_CERT/KEY/CA), plain SCTP (STELLERI_SCTP),
+            # else the instance UNIX socket.
+            dtls = os.environ.get("STELLERI_SCTP_DTLS")
+            sctp = os.environ.get("STELLERI_SCTP")
+            if dtls:
+                host, port = self._parse_host_port(dtls)
+                self._session_cache = self._bindings.NetconfSession.connect_sctp_dtls(
+                    host, port,
+                    os.environ.get("STELLERI_DTLS_CERT", ""),
+                    os.environ.get("STELLERI_DTLS_KEY", ""),
+                    os.environ.get("STELLERI_DTLS_CA", ""),
+                    self.yang_dir,
+                    os.environ.get("STELLERI_USERNAME", ""),
+                    os.environ.get("STELLERI_PASSWORD", ""),
+                )
+            elif sctp:
+                host, port = self._parse_host_port(sctp)
+                self._session_cache = self._bindings.NetconfSession.connect_sctp(
+                    host, port, self.yang_dir, os.environ.get("STELLERI_USERNAME", "")
+                )
+            else:
+                self._session_cache = self._bindings.NetconfSession.connect_unix(
+                    self.socket, self.yang_dir
+                )
         except RuntimeError as error:
             raise ClientError(str(error)) from error
         return self._session_cache
@@ -58,13 +107,68 @@ class StelleriClient:
         """Close the session to the instance; the next command reconnects."""
         self._session_cache = None
 
+    def local_instance(self) -> LocalInstance:
+        """This instance, built from structured client data.
+
+        Name: the LLDP system-name if the instance reports one, else the
+        host name. Addresses: the instance's interface addresses (without
+        prefix lengths), from `interfaces()`.
+        """
+        name = ""
+        try:
+            state = self.lldp_state()
+            if state.get("available"):
+                name = state.get("system_name") or ""
+        except ClientError:
+            pass
+        if not name:
+            name = socket.gethostname() or "localhost"
+        addresses: list[str] = []
+        try:
+            for interface in self.interfaces():
+                if interface["name"] == "lo0":
+                    continue
+                for address in interface["addresses"]:
+                    ip = address.split("/", 1)[0]
+                    if ip.startswith("127.") or ip == "::1":
+                        continue
+                    if ip and ip not in addresses:
+                        addresses.append(ip)
+        except ClientError:
+            pass
+        return LocalInstance(name=name, management_addresses=addresses)
+
     def discover(self) -> list[object]:
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
-            return self._bindings.discover_instances()
+            neighbors = list(self._bindings.discover_instances())
         except RuntimeError as error:
             raise ClientError(str(error)) from error
+        # LLDP never reports the local chassis as a neighbor, so add this
+        # instance explicitly: it is reachable over the UNIX socket.
+        local = self.local_instance()
+        return [local, *neighbors]
+
+    def lldp_state(self) -> dict:
+        """LLDP operational state as structured data."""
+        session = self._session()
+        try:
+            state = session.lldp_state()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "available": bool(state.available),
+            "enabled": bool(state.enabled),
+            "hello_timer": int(state.hello_timer),
+            "ttl": int(state.ttl),
+            "system_name": state.system_name,
+            "system_description": state.system_description,
+            "interfaces": [
+                {"name": entry.name, "enabled": bool(entry.enabled)}
+                for entry in state.interfaces
+            ],
+        }
 
     def interfaces(self) -> list[dict]:
         """Interfaces from the instance's operational data."""

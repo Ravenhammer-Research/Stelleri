@@ -805,6 +805,11 @@ nc_session_free_send_transport_shutdown(struct nc_session *session)
             nc_tls_close_notify_wrap(session->ti.tls.session);
         }
         break;
+    case NC_TI_SCTP_DTLS:
+        if (session->ti.dtls.session) {
+            nc_tls_close_notify_wrap(session->ti.dtls.session);
+        }
+        break;
 #endif
     default:
         break;
@@ -964,6 +969,10 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         sock = session->ti.unixsock.sock;
         break;
 
+    case NC_TI_SCTP:
+        sock = session->ti.sctp.sock;
+        break;
+
 #ifdef NC_ENABLED_SSH_TLS
     case NC_TI_SSH: {
         int r;
@@ -1112,6 +1121,17 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         if (session->side == NC_SERVER) {
             nc_tls_cert_destroy_wrap(session->opts.server.client_cert);
         }
+
+        break;
+    case NC_TI_SCTP_DTLS:
+        sock = session->ti.dtls.sock;
+
+        nc_tls_ctx_destroy_wrap(&session->ti.dtls.ctx);
+        memset(&session->ti.dtls.ctx, 0, sizeof session->ti.dtls.ctx);
+        nc_tls_session_destroy_wrap(session->ti.dtls.session);
+        session->ti.dtls.session = NULL;
+        nc_tls_config_destroy_wrap(session->ti.dtls.config);
+        session->ti.dtls.config = NULL;
 
         break;
 #endif /* NC_ENABLED_SSH_TLS */

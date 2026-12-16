@@ -1090,6 +1090,9 @@ struct nc_session {
         struct {
             int sock;            /**< socket file descriptor */
         } unixsock;              /**< NC_TI_UNIX transport implementation structure */
+        struct {
+            int sock;            /**< socket file descriptor */
+        } sctp;                  /**< NC_TI_SCTP transport implementation structure */
 #ifdef NC_ENABLED_SSH_TLS
         struct {
             ssh_channel channel;
@@ -1108,6 +1111,13 @@ struct nc_session {
             void *config;
             struct nc_tls_ctx ctx;
         } tls;
+
+        struct {
+            void *session;
+            void *config;
+            struct nc_tls_ctx ctx;
+            int sock;            /**< underlying SCTP socket file descriptor (for polling) */
+        } dtls;                  /**< NC_TI_SCTP_DTLS transport implementation structure */
 #endif /* NC_ENABLED_SSH_TLS */
     } ti;                          /**< transport implementation data */
     char *username;
@@ -1677,6 +1687,17 @@ int nc_sock_accept(int sock, int timeout, char **peer_host, uint16_t *peer_port)
  * @return Listening socket, -1 on error.
  */
 int nc_sock_listen_inet(const char *address, uint16_t port);
+
+/** @brief Create a listening SCTP socket. Returns -1 on error. */
+int nc_sock_listen_sctp(const char *address, uint16_t port);
+
+/** @brief Accept a plain-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
+int nc_accept_sctp_session(struct nc_session *session, int sock);
+
+#ifdef NC_ENABLED_SSH_TLS
+/** @brief Accept a DTLS-over-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
+int nc_accept_dtls_session(struct nc_session *session, int sock);
+#endif
 
 /**
  * @brief Accept a new connection on any of the given Call Home binds.

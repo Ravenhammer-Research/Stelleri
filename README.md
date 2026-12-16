@@ -341,9 +341,12 @@ git subtree pull --prefix=3rdparty/libyang https://github.com/CESNET/libyang.git
 
 Note: libnetconf2-cpp upstream binds only the NETCONF client. The server in
 `src/netconf/` is our own RAII wrapper over libnetconf2's C server API.
-libnetconf2 is built with SSH/TLS transports disabled
-(`ENABLE_SSH_TLS=OFF`): the daemon serves NETCONF on a UNIX socket only, so
-no libssh/libcurl is linked.
+libnetconf2 is built with SSH/TLS enabled (`ENABLE_SSH_TLS=ON`, PAM on,
+OpenSSL backend forced) and carries local SCTP + DTLS-over-SCTP transports
+(`NC_TI_SCTP`, `NC_TI_SCTP_DTLS`): the daemon serves NETCONF on its UNIX
+socket plus optional SCTP/DTLS listeners (`--sctp`, `--sctp-dtls`); DTLS
+clients authenticate with certificates and optionally a PAM password.
+libssh/libcurl/OpenSSL are runtime dependencies of the installed binaries.
 
 Edits are built as libyang data trees everywhere (client, plugins,
 notifications) and serialized by libyang only at protocol boundaries; no

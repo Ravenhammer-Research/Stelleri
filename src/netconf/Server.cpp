@@ -159,24 +159,28 @@ Result<> NetconfServer::start()
     }
 
     lyd_node* config = nullptr;
-    if (!m_options.unixSocketPath) {
-        return fail("no NETCONF endpoint configured (a UNIX socket is required)");
+    const bool hasUnix = m_options.unixSocketPath.has_value();
+    const bool hasSctp = m_options.sctpPort != 0;
+    if (!hasUnix && !hasSctp) {
+        return fail("no NETCONF endpoint configured (a UNIX socket or SCTP listener is required)");
     }
-    const std::filesystem::path socketPath(*m_options.unixSocketPath);
-    if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
-        || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
-               socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
-            != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF UNIX socket endpoint");
-    }
-    passwd* pw = ::getpwuid(::geteuid());
-    if (!pw
-        || nc_server_config_add_unix_user_mapping(serverCtx, "stelleri-unix",
-               pw->pw_name, "*", &config)
-            != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF UNIX socket user mapping");
+    if (hasUnix) {
+        const std::filesystem::path socketPath(*m_options.unixSocketPath);
+        if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
+            || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
+                   socketPath.filename().c_str(), "0660", nullptr, nullptr, &config)
+                != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF UNIX socket endpoint");
+        }
+        passwd* pw = ::getpwuid(::geteuid());
+        if (!pw
+            || nc_server_config_add_unix_user_mapping(serverCtx, "stelleri-unix",
+                   pw->pw_name, "*", &config)
+                != 0) {
+            lyd_free_all(config);
+            return fail("cannot configure the NETCONF UNIX socket user mapping");
+        }
     }
     if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) != LY_SUCCESS) {
         lyd_free_all(config);
@@ -187,6 +191,23 @@ Result<> NetconfServer::start()
         return fail("cannot apply the NETCONF server configuration");
     }
     lyd_free_all(config);
+
+    if (m_options.sctpPort != 0) {
+        const std::string address = m_options.sctpAddress.value_or("::");
+        const auto orNull = [](const std::optional<std::string>& value) -> const char* {
+            return value && !value->empty() ? value->c_str() : nullptr;
+        };
+        if (nc_server_sctp_set_dtls_params(
+                orNull(m_options.dtlsCertPath), orNull(m_options.dtlsKeyPath),
+                orNull(m_options.dtlsCaPath), orNull(m_options.pamService)) != 0) {
+            return fail("cannot configure the SCTP/DTLS listener parameters");
+        }
+        if (nc_server_add_sctp_listener(address.c_str(), m_options.sctpPort,
+                m_options.sctpDtls ? NC_TI_SCTP_DTLS : NC_TI_SCTP,
+                hasUnix ? "stelleri-unix" : "stelleri-sctp") != 0) {
+            return fail("cannot configure the SCTP listener");
+        }
+    }
 
     m_poll = nc_ps_new();
     if (!m_poll) {

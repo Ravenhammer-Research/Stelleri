@@ -85,6 +85,24 @@ struct LldpEdit {
     bool remove{false};
 };
 
+/// Per-interface LLDP operational state.
+struct LldpInterfaceState {
+    std::string name;
+    bool enabled{false};
+};
+
+/// Global LLDP operational state. `available` is false when the instance
+/// reports no LLDP state (for example, when lldpd is not running).
+struct LldpState {
+    bool available{false};
+    bool enabled{false};
+    std::uint32_t helloTimer{0};
+    std::uint32_t ttl{0};
+    std::string systemName;
+    std::string systemDescription;
+    std::vector<LldpInterfaceState> interfaces;
+};
+
 /// One leaf of the running configuration, flattened.
 struct ConfigEntry {
     std::string path;
@@ -105,12 +123,27 @@ public:
     static Result<NetconfSession> connectUnix(const std::string& path,
         const std::string& yangDir = {});
 
+    /// Connects to a Stelleri instance over plain SCTP. `username` is sent
+    /// before the NETCONF hello and only feeds server-side authorization;
+    /// empty means the current user name.
+    static Result<NetconfSession> connectSctp(const std::string& host, std::uint16_t port,
+        const std::string& yangDir = {}, const std::string& username = {});
+
+    /// Connects to a Stelleri instance over DTLS-on-SCTP with mutual
+    /// certificates. `password` (optional) is sent inside the DTLS tunnel
+    /// and verified with PAM when the server configures a PAM service.
+    static Result<NetconfSession> connectSctpDtls(const std::string& host, std::uint16_t port,
+        const std::string& certPath, const std::string& keyPath, const std::string& caPath,
+        const std::string& yangDir = {}, const std::string& username = {}, const std::string& password = {});
+
     /// Interfaces from the operational datastore.
     Result<std::vector<Interface>> interfaces();
     /// Kernel routes from the operational datastore.
     Result<std::vector<Route>> routes();
     /// Network instances and their FIBs from the running configuration.
     Result<std::vector<NetworkInstance>> networkInstances();
+    /// LLDP operational state from the operational datastore.
+    Result<LldpState> lldpState();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
     /// The running configuration serialized as XML.

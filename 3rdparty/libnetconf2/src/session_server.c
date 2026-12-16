@@ -1155,7 +1155,7 @@ cleanup:
  */
 static int
 nc_server_accept_binds(const struct nc_server_config *config, int timeout, char **host,
-        uint16_t *port, LYA_COUNT_T *idx, int *sock)
+        uint16_t *port, LYA_COUNT_T *idx, int *sock, NC_TRANSPORT_IMPL *ti_out)
 {
     struct pollfd *pollfds = NULL;
     uint16_t pollfd_count = 0, fd_idx = 0, i, bind_count = 0;
@@ -1164,6 +1164,7 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     char **addr_map = NULL;
     uint16_t *port_map = NULL;
     LYA_COUNT_T *endpt_map = NULL;
+    NC_TRANSPORT_IMPL *ti_map = NULL;
 
     /* BINDS LOCK */
     if (nc_mutex_lock(&server_opts.binds_lock, NC_BINDS_LOCK_TIMEOUT, __func__) != 1) {
@@ -1187,6 +1188,8 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     NC_CHECK_ERRMEM_GOTO(!port_map, ret = -1, cleanup);
     endpt_map = malloc(bind_count * sizeof *endpt_map);
     NC_CHECK_ERRMEM_GOTO(!endpt_map, ret = -1, cleanup);
+    ti_map = malloc(bind_count * sizeof *ti_map);
+    NC_CHECK_ERRMEM_GOTO(!ti_map, ret = -1, cleanup);
 
     for (i = 0; i < bind_count; ++i) {
         /* resolve the endpoint of the bind in the pinned configuration, it is immutable so the
@@ -1197,10 +1200,18 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
             }
         }
         if (u == LYA_COUNT(config->endpts)) {
+#ifdef NC_ENABLED_SSH_TLS
+            if ((server_opts.binds[i].ti != NC_TI_SCTP) && (server_opts.binds[i].ti != NC_TI_SCTP_DTLS)) {
+#endif
             /* we would have no endpoint to serve a connection accepted here with, do not poll it */
             continue;
+#ifdef NC_ENABLED_SSH_TLS
+            }
+            /* SCTP/DTLS listeners bypass the YANG endpoint configuration */
+#endif
         }
         endpt_map[pollfd_count] = u;
+        ti_map[pollfd_count] = server_opts.binds[i].ti;
 
         pollfds[pollfd_count].fd = server_opts.binds[i].sock;
         pollfds[pollfd_count].events = POLLIN;
@@ -1232,6 +1243,9 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     if ((ret > 0) && idx) {
         *idx = endpt_map[fd_idx];
     }
+    if ((ret > 0) && ti_out) {
+        *ti_out = ti_map[fd_idx];
+    }
 
 cleanup:
     if (binds_locked) {
@@ -1247,6 +1261,7 @@ cleanup:
     free(addr_map);
     free(port_map);
     free(endpt_map);
+    free(ti_map);
     return ret;
 }
 
@@ -2857,7 +2872,9 @@ nc_ps_poll_session_io(struct nc_session *session, time_t now_mono, char *msg)
         }
         break;
     case NC_TI_TLS:
-        r = nc_tls_get_num_pending_bytes_wrap(session->ti.tls.session);
+    case NC_TI_SCTP_DTLS:
+        r = nc_tls_get_num_pending_bytes_wrap(session->ti_type == NC_TI_SCTP_DTLS ?
+                session->ti.dtls.session : session->ti.tls.session);
         if (!r) {
             /* no data pending in the SSL buffer, poll fd */
             pfd.fd = nc_tls_get_fd_wrap(session);
@@ -2898,7 +2915,9 @@ nc_ps_poll_session_io(struct nc_session *session, time_t now_mono, char *msg)
 #endif /* NC_ENABLED_SSH_TLS */
     case NC_TI_FD:
     case NC_TI_UNIX:
-        pfd.fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in : session->ti.unixsock.sock;
+    case NC_TI_SCTP:
+        pfd.fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in :
+                (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
         pfd.events = POLLIN;
         pfd.revents = 0;
         r = nc_poll(&pfd, 1, 0);
@@ -3239,6 +3258,16 @@ nc_server_bind_and_listen(const struct nc_endpt *endpt, const char *address, uin
         *sock = nc_sock_listen_inet(address, port);
         NC_CHECK_RET(*sock == -1, 1);
         VRB(NULL, "Listening on %s:%" PRIu16 " for TLS connections.", address, port);
+        break;
+    case NC_TI_SCTP:
+        *sock = nc_sock_listen_sctp(address, port);
+        NC_CHECK_RET(*sock == -1, 1);
+        VRB(NULL, "Listening on %s:%" PRIu16 " for SCTP connections.", address, port);
+        break;
+    case NC_TI_SCTP_DTLS:
+        *sock = nc_sock_listen_sctp(address, port);
+        NC_CHECK_RET(*sock == -1, 1);
+        VRB(NULL, "Listening on %s:%" PRIu16 " for DTLS-over-SCTP connections.", address, port);
         break;
 #endif /* NC_ENABLED_SSH_TLS */
     default:
@@ -3768,20 +3797,69 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
         return NC_MSG_ERROR;
     }
 
+    /* try to accept a new connection on any of the listening endpoints */
+    {
+        NC_TRANSPORT_IMPL acc_ti = NC_TI_NONE;
+        ret = nc_server_accept_binds(config, timeout, &host, &port, &endpt_idx, &sock, &acc_ti);
+        if (ret < 0) {
+            msgtype = NC_MSG_ERROR;
+            goto cleanup;
+        } else if (!ret) {
+            /* timeout, no connection established */
+            msgtype = NC_MSG_WOULDBLOCK;
+            goto cleanup;
+        }
+
+#ifdef NC_ENABLED_SSH_TLS
+        /* SCTP/DTLS listeners bypass the YANG endpoint configuration */
+        if ((acc_ti == NC_TI_SCTP)
+#ifdef NC_ENABLED_SSH_TLS
+                || (acc_ti == NC_TI_SCTP_DTLS)
+#endif
+                ) {
+            *session = nc_new_session(NC_SERVER, 0);
+            NC_CHECK_ERRMEM_GOTO(!(*session), msgtype = NC_MSG_ERROR, cleanup);
+            NC_SESSION_STATUS_SET(*session, NC_STATUS_STARTING);
+            (*session)->ctx = (struct ly_ctx *)ctx;
+            (*session)->flags = NC_SESSION_SHAREDCTX;
+            (*session)->host = host;
+            host = NULL;
+            (*session)->port = port;
+#ifdef NC_ENABLED_SSH_TLS
+            if (acc_ti == NC_TI_SCTP_DTLS) {
+                ret = nc_accept_dtls_session(*session, sock);
+            } else
+#endif
+            {
+                ret = nc_accept_sctp_session(*session, sock);
+            }
+            sock = -1;
+            if (ret < 0) {
+                msgtype = NC_MSG_ERROR;
+                goto cleanup;
+            }
+            nc_server_config_release(config);
+            config = NULL;
+            (*session)->id = ATOMIC_INC_RELAXED(server_opts.new_session_id);
+            msgtype = nc_handshake_io(*session);
+            if (msgtype != NC_MSG_HELLO) {
+                nc_session_free(*session, NULL);
+                *session = NULL;
+                return msgtype;
+            }
+            nc_timeouttime_get(&ts_cur, 0);
+            (*session)->opts.server.last_rpc = ts_cur.tv_sec;
+            nc_realtime_get(&ts_cur);
+            (*session)->opts.server.session_start = ts_cur;
+            NC_SESSION_STATUS_SET(*session, NC_STATUS_RUNNING);
+            return msgtype;
+        }
+#endif /* NC_ENABLED_SSH_TLS */
+    }
+
     if (!config->endpts) {
         ERR(NULL, "No endpoints to accept sessions on.");
         msgtype = NC_MSG_ERROR;
-        goto cleanup;
-    }
-
-    /* try to accept a new connection on any of the listening endpoints */
-    ret = nc_server_accept_binds(config, timeout, &host, &port, &endpt_idx, &sock);
-    if (ret < 0) {
-        msgtype = NC_MSG_ERROR;
-        goto cleanup;
-    } else if (!ret) {
-        /* timeout, no connection established */
-        msgtype = NC_MSG_WOULDBLOCK;
         goto cleanup;
     }
 

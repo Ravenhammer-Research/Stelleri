@@ -137,4 +137,38 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     )
     target_link_libraries(lldpd PRIVATE event)
     install(TARGETS lldpd RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
+
+    # lldpcli from the same vendored sources: the daemon and the client
+    # library speak a struct-based control protocol, so a ports lldpcli
+    # (different lldpd version) garbles/crashes against this daemon.
+    # Ship the matching binary alongside the daemon. XML output is not
+    # built (USE_XML is undefined in the generated config.h).
+    add_executable(lldpcli
+        ${LLDPD_SOURCE_DIR}/src/client/lldpcli.c
+        ${LLDPD_SOURCE_DIR}/src/client/display.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-med.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-inv.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-dot3.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-power.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-lldp.c
+        ${LLDPD_SOURCE_DIR}/src/client/conf-system.c
+        ${LLDPD_SOURCE_DIR}/src/client/commands.c
+        ${LLDPD_SOURCE_DIR}/src/client/show.c
+        ${LLDPD_SOURCE_DIR}/src/client/misc.c
+        ${LLDPD_SOURCE_DIR}/src/client/tokenizer.c
+        ${LLDPD_SOURCE_DIR}/src/client/utf8.c
+        ${LLDPD_SOURCE_DIR}/src/client/text_writer.c
+        ${LLDPD_SOURCE_DIR}/src/client/kv_writer.c
+        ${LLDPD_SOURCE_DIR}/src/client/json_writer.c
+    )
+    set_target_properties(lldpcli PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+    target_compile_definitions(lldpcli PRIVATE HAVE_CONFIG_H)
+    target_include_directories(lldpcli PRIVATE
+        ${LLDPD_SOURCE_DIR}/include
+        ${LLDPD_SOURCE_DIR}/src
+        ${LLDPD_GENERATED_DIR}
+    )
+    target_link_libraries(lldpcli PRIVATE lldpctl)
+    install(TARGETS lldpcli RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
 endif()

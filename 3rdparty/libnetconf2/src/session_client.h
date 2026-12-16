@@ -480,6 +480,26 @@ void nc_client_tls_get_trusted_ca_paths(const char **ca_file, const char **ca_di
  */
 struct nc_session *nc_connect_tls(const char *host, uint16_t port, struct ly_ctx *ctx);
 
+/**
+ * @brief Connect to a NETCONF server over plain SCTP (no transport security).
+ *
+ * Sends @p username as a NUL-terminated line before the NETCONF <hello>
+ * (same convention as the UNIX socket transport); the username only feeds
+ * server-side authorization. Use ::nc_connect_sctp_dtls() for an
+ * authenticated/encrypted variant. Default port 830 is used if 0 is given.
+ */
+struct nc_session *nc_connect_sctp(const char *host, uint16_t port, const char *username, struct ly_ctx *ctx);
+
+/**
+ * @brief Connect to a NETCONF server over DTLS on SCTP (RFC 6083).
+ *
+ * Mutual certificate authentication (OpenSSL backend only); @p username and
+ * the optional @p password are sent inside the DTLS tunnel before the
+ * <hello> and verified by the server (PAM when configured there).
+ */
+struct nc_session *nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path,
+        const char *key_path, const char *ca_path, const char *username, const char *password, struct ly_ctx *ctx);
+
 /** @} Client TLS */
 
 #endif /* NC_ENABLED_SSH_TLS */

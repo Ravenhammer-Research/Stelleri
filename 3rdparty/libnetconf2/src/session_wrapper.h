@@ -116,6 +116,34 @@ void nc_tls_session_destroy_wrap(void *tls_session);
 void * nc_tls_config_new_wrap(int side);
 
 /**
+ * @brief Creates a new DTLS configuration (OpenSSL backend only; the MbedTLS
+ * backend has no datagram SCTP BIO and returns NULL).
+ *
+ * @param[in] side Side of the DTLS connection.
+ * @return New DTLS configuration on success, NULL on fail/unsupported.
+ */
+void * nc_tls_config_new_dtls_wrap(int side);
+
+/**
+ * @brief Attach an SCTP socket to a DTLS session via a datagram SCTP BIO
+ * (RFC 6083: one DTLS record per SCTP DATA chunk).
+ *
+ * @param[in] tls_session DTLS session.
+ * @param[in] sock SCTP socket FD (ownership stays with the caller/session).
+ * @return 0 on success, 1 on error/unsupported backend.
+ */
+int nc_tls_set_sctp_bio_wrap(void *tls_session, int sock);
+
+/**
+ * @brief Require a verified peer certificate without the TLS server
+ * certificate-to-name callback (used for DTLS-over-SCTP).
+ *
+ * @param[in] tls_cfg TLS/DTLS configuration.
+ * @param[in] side Side of the connection (NC_SERVER requires peer certs).
+ */
+void nc_tls_set_verify_peer_wrap(void *tls_cfg, int side);
+
+/**
  * @brief Destroys a TLS configuration.
  *
  * @param[in] tls_cfg TLS configuration to destroy.

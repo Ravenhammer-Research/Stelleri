@@ -386,11 +386,41 @@ class Shell:
 
     def do_show_instances(self, params: dict[str, str]) -> None:
         instances = self.client.discover()
-        rows = [
-            [getattr(instance, "name", ""), ", ".join(getattr(instance, "management_addresses", []))]
-            for instance in instances
-        ]
+        rows = []
+        for instance in instances:
+            name = getattr(instance, "name", "")
+            if getattr(instance, "local", False):
+                name = f"{name} (local)" if name else "(local)"
+            rows.append(
+                [name, ", ".join(getattr(instance, "management_addresses", []))]
+            )
         output.print_table("Discovered instances", ["name", "addresses"], rows)
+
+    def do_show_protocols_lldp(self, params: dict[str, str]) -> None:
+        state = self.client.lldp_state()
+        if not state.get("available"):
+            output.print_line(
+                "lldp: no LLDP state reported by the instance (lldpd not running?)"
+            )
+            return
+        output.print_line(f"lldp enabled: {'true' if state['enabled'] else 'false'}")
+        output.print_line(f"hello-timer: {state['hello_timer']}s")
+        output.print_line(f"ttl: {state['ttl']}s")
+        output.print_line(f"system-name: {state['system_name'] or '-'}")
+        output.print_line(f"system-description: {state['system_description'] or '-'}")
+        interfaces = state.get("interfaces") or []
+        if interfaces:
+            rows = [
+                [entry["name"], "true" if entry["enabled"] else "false"]
+                for entry in interfaces
+            ]
+            output.print_table("LLDP interfaces", ["interface", "enabled"], rows)
+
+    def do_set_line(self, rest: list[str], delete: bool) -> None:
+        """Runs a Junos `set`/`delete` line matched by the command tree."""
+        if not self.translate_set(rest, delete):
+            verb = "delete" if delete else "set"
+            output.print_error(f"unknown command: {verb} {' '.join(rest)}")
 
     def record_interface(self, setting: str, value: str) -> None:
         name = self.context.get("interface", "")
@@ -431,7 +461,7 @@ class Shell:
                     else:
                         output.print_error(f"cannot commit {' '.join(path)}")
                         return
-                elif len(path) == 6 and path[2] == "interface" and path[4] == "enabled":
+                elif len(path) == 5 and path[2] == "interface" and path[4] == "enabled":
                     self.client.apply_lldp_edit(
                         interface_name=path[3],
                         interface_enabled=value == "true",
@@ -570,6 +600,93 @@ def build_commands() -> list[command_module.Command]:
           lambda s, p: s.record_lldp(("interface", p["interface"], "enabled"), p["state"]),
           config, "enable or disable LLDP on one interface",
           "protocols lldp interface swp0 enabled false"),
+        # Junos `set`/`delete` dialect, in the command tree so completion
+        # and incomplete-line help work for it (not just execution).
+        C((L("set"), L("protocols"), L("lldp"), L("enabled"), P("state")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "enabled", p["state"]], False),
+          config, "enable or disable LLDP globally (Junos set)",
+          "set protocols lldp enabled true"),
+        C((L("set"), L("protocols"), L("lldp"), L("system-name"), P("text")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "system-name", p["text"]], False),
+          config, "set the advertised system name (Junos set)",
+          "set protocols lldp system-name lab1"),
+        C((L("set"), L("protocols"), L("lldp"), L("system-description"), P("text")),
+          lambda s, p: s.do_set_line(
+              ["protocols", "lldp", "system-description", p["text"]], False),
+          config, "set the advertised system description (Junos set)"),
+        C((L("set"), L("protocols"), L("lldp"), L("hello-timer"), P("seconds")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "hello-timer", p["seconds"]], False),
+          config, "set the LLDP transmit interval in seconds (Junos set)"),
+        C((L("set"), L("protocols"), L("lldp"), L("ttl"), P("seconds")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "ttl", p["seconds"]], False),
+          config, "set the LLDP advertisement lifetime in seconds (Junos set)"),
+        C((L("set"), L("protocols"), L("lldp"), L("interface"), P("interface"),
+           L("enabled"), P("state")),
+          lambda s, p: s.do_set_line(
+              ["protocols", "lldp", "interface", p["interface"], "enabled", p["state"]], False),
+          config, "enable or disable LLDP on one interface (Junos set)",
+          "set protocols lldp interface swp0 enabled false"),
+        C((L("set"), L("interfaces"), L("interface"), P("interface"), L("description"), P("text")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "description", p["text"]], False),
+          config, "set an interface description (Junos set)"),
+        C((L("set"), L("interfaces"), L("interface"), P("interface"), L("enabled"), P("state")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "enabled", p["state"]], False),
+          config, "administratively enable/disable an interface (Junos set)"),
+        C((L("set"), L("interfaces"), L("interface"), P("interface"), L("mtu"), P("mtu")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "mtu", p["mtu"]], False),
+          config, "set an interface MTU (Junos set)"),
+        C((L("set"), L("description"), P("text")),
+          lambda s, p: s.do_set_line(["description", p["text"]], False),
+          config_if, "set the interface description (Junos set)"),
+        C((L("set"), L("enabled"), P("state")),
+          lambda s, p: s.do_set_line(["enabled", p["state"]], False),
+          config_if, "administratively enable/disable the interface (Junos set)"),
+        C((L("set"), L("mtu"), P("mtu")),
+          lambda s, p: s.do_set_line(["mtu", p["mtu"]], False),
+          config_if, "set the interface MTU (Junos set)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("enabled")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "enabled"], True),
+          config, "delete the LLDP enabled setting (Junos delete)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("system-name")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "system-name"], True),
+          config, "delete the advertised system name (Junos delete)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("system-description")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "system-description"], True),
+          config, "delete the advertised system description (Junos delete)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("hello-timer")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "hello-timer"], True),
+          config, "delete the LLDP hello-timer (Junos delete)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("ttl")),
+          lambda s, p: s.do_set_line(["protocols", "lldp", "ttl"], True),
+          config, "delete the LLDP ttl (Junos delete)"),
+        C((L("delete"), L("protocols"), L("lldp"), L("interface"), P("interface"), L("enabled")),
+          lambda s, p: s.do_set_line(
+              ["protocols", "lldp", "interface", p["interface"], "enabled"], True),
+          config, "delete the per-interface LLDP enabled setting (Junos delete)"),
+        C((L("delete"), L("interfaces"), L("interface"), P("interface"), L("description")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "description"], True),
+          config, "delete an interface description (Junos delete)"),
+        C((L("delete"), L("interfaces"), L("interface"), P("interface"), L("enabled")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "enabled"], True),
+          config, "delete an interface enabled setting (Junos delete)"),
+        C((L("delete"), L("interfaces"), L("interface"), P("interface"), L("mtu")),
+          lambda s, p: s.do_set_line(
+              ["interfaces", "interface", p["interface"], "mtu"], True),
+          config, "delete an interface MTU (Junos delete)"),
+        C((L("delete"), L("description")),
+          lambda s, p: s.do_set_line(["description"], True),
+          config_if, "delete the interface description (Junos delete)"),
+        C((L("delete"), L("enabled")),
+          lambda s, p: s.do_set_line(["enabled"], True),
+          config_if, "delete the interface enabled setting (Junos delete)"),
+        C((L("delete"), L("mtu")),
+          lambda s, p: s.do_set_line(["mtu"], True),
+          config_if, "delete the interface MTU (Junos delete)"),
         C((L("description"), P("text")),
           lambda s, p: s.record_interface("description", p["text"]), config_if,
           "set the interface description"),
@@ -614,6 +731,10 @@ def build_commands() -> list[command_module.Command]:
           "show the local candidate changes"),
         C((L("show"), L("instances")), lambda s, p: s.do_show_instances(p), everything,
           "discover Stelleri instances with LLDP"),
+        C((L("show"), L("protocols"), L("lldp")), lambda s, p: s.do_show_protocols_lldp(p),
+          everything, "show LLDP operational state"),
+        C((L("show"), L("lldp")), lambda s, p: s.do_show_protocols_lldp(p),
+          everything, "show LLDP operational state"),
         C((L("commit"),), lambda s, p: s.do_commit(p), config, "apply the candidate configuration"),
         C((L("rollback"),), lambda s, p: s.do_rollback(p), config,
           "discard the candidate configuration"),

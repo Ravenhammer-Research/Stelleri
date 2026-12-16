@@ -185,6 +185,86 @@ class ShellTest(unittest.TestCase):
             [ConfigOperation(("interfaces", "interface", "swp0", "description"), "lab uplink")],
         )
 
+    def test_set_completion(self):
+        shell = Shell()
+        shell.mode = "config"
+        candidates = commands.completion_candidates(
+            ["set", "protocols", "lldp", ""], shell.commands, shell.mode,
+            shell.value_sources)
+        self.assertEqual(
+            [text for text, _ in candidates],
+            ["enabled", "hello-timer", "interface", "system-description",
+             "system-name", "ttl"])
+
+    def test_incomplete_set_shows_help(self):
+        shell = Shell()
+        shell.mode = "config"
+        with mock.patch.object(shell, "show_help") as show_help:
+            shell.execute("set protocols lldp")
+        show_help.assert_called_once_with(["set", "protocols", "lldp"])
+
+    def test_show_protocols_lldp(self):
+        class FakeClient:
+            name = "fake"
+
+            def lldp_state(self):
+                return {
+                    "available": True, "enabled": True, "hello_timer": 30,
+                    "ttl": 120, "system_name": "lab1", "system_description": "Stelleri",
+                    "interfaces": [{"name": "vtnet0", "enabled": True}],
+                }
+
+        shell = Shell(client=FakeClient())
+        lines = []
+        with mock.patch("shrike.shell.output.print_line", lines.append), \
+                mock.patch("shrike.shell.output.print_table"):
+            shell.execute("show protocols lldp")
+        self.assertTrue(any("system-name: lab1" in line for line in lines))
+
+    def test_show_instances_includes_local(self):
+        from shrike.client import LocalInstance
+
+        class Instance:
+            name = "peer1"
+            management_addresses = ["192.0.2.1"]
+            local = False
+
+        class FakeClient:
+            name = "fake"
+
+            def discover(self):
+                return [LocalInstance(name="lab1", management_addresses=["10.0.0.1"]),
+                        Instance()]
+
+        shell = Shell(client=FakeClient())
+        tables = []
+
+        def fake_table(title, columns, rows):
+            tables.append((title, columns, rows))
+
+        with mock.patch("shrike.shell.output.print_table", fake_table):
+            shell.execute("show instances")
+        self.assertEqual(tables[0][2][0], ["lab1 (local)", "10.0.0.1"])
+        self.assertEqual(tables[0][2][1], ["peer1", "192.0.2.1"])
+
+    def test_set_lldp_interface_and_commit(self):
+        calls = []
+
+        class FakeClient:
+            name = "fake"
+
+            def apply_lldp_edit(self, **kwargs):
+                calls.append(kwargs)
+
+        shell = Shell(client=FakeClient())
+        shell.mode = "config"
+        shell.execute("set protocols lldp interface vtnet0 enabled true")
+        shell.execute("commit")
+        self.assertEqual(
+            calls,
+            [{"interface_name": "vtnet0", "interface_enabled": True, "remove": False}])
+        self.assertEqual(shell.session.operations, [])
+
     def test_protocols_command_and_commit(self):
         calls = []
 

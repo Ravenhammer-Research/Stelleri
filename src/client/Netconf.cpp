@@ -135,6 +135,39 @@ std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
     return std::nullopt;
 }
 
+// The client context needs the instance's modules: its default search
+// paths do not exist on a system without installed YANG modules, and the
+// NETCONF hello names every module the server implements.
+Result<std::optional<libyang::Context>> makeClientContext(const std::string& yangDir)
+{
+    std::optional<libyang::Context> context;
+    if (!yangDir.empty()) {
+        const std::filesystem::path directory(yangDir);
+        if (nc_client_set_schema_searchpath(directory.c_str()) != 0) {
+            return fail("cannot set the NETCONF schema search path");
+        }
+        const auto libyangModules = directory / "libyang";
+        context.emplace(
+            std::filesystem::exists(libyangModules)
+                ? std::make_optional(libyangModules)
+                : std::nullopt,
+            libyang::ContextOptions::DisableSearchCwd);
+        for (const auto* subdirectory : {"ietf", "iana", "libnetconf2", "openconfig"}) {
+            if (std::filesystem::exists(directory / subdirectory)) {
+                context->setSearchDir(directory / subdirectory);
+            }
+        }
+        context->setSearchDir(directory);
+    }
+    return context;
+}
+
+std::string currentUsername()
+{
+    passwd* pw = ::getpwuid(::geteuid());
+    return pw != nullptr ? pw->pw_name : "";
+}
+
 } // namespace
 
 NetconfSession::NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
@@ -162,28 +195,11 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
             return fail("cannot set the NETCONF unix user name");
         }
 
-        // The client context needs the instance's modules: its default search
-        // paths do not exist on a system without installed YANG modules, and
-        // the NETCONF hello names every module the server implements.
-        std::optional<libyang::Context> context;
-        if (!yangDir.empty()) {
-            const std::filesystem::path directory(yangDir);
-            if (nc_client_set_schema_searchpath(directory.c_str()) != 0) {
-                return fail("cannot set the NETCONF schema search path");
-            }
-            const auto libyangModules = directory / "libyang";
-            context.emplace(
-                std::filesystem::exists(libyangModules)
-                    ? std::make_optional(libyangModules)
-                    : std::nullopt,
-                libyang::ContextOptions::DisableSearchCwd);
-            for (const auto* subdirectory : {"ietf", "iana", "libnetconf2", "openconfig"}) {
-                if (std::filesystem::exists(directory / subdirectory)) {
-                    context->setSearchDir(directory / subdirectory);
-                }
-            }
-            context->setSearchDir(directory);
+        auto contextResult = makeClientContext(yangDir);
+        if (!contextResult) {
+            return std::unexpected(contextResult.error());
         }
+        auto context = std::move(*contextResult);
 
         // A copy of the context is kept: the session holds a raw ly_ctx
         // pointer that must stay valid until the session is destroyed.
@@ -210,6 +226,65 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap("cannot connect to NETCONF socket '" + path + "'", exception));
+    }
+}
+
+Result<NetconfSession> NetconfSession::connectSctp(const std::string& host, std::uint16_t port,
+    const std::string& yangDir, const std::string& username)
+{
+    try {
+        const std::string user = username.empty() ? currentUsername() : username;
+        if (user.empty()) {
+            return fail("cannot determine the user name");
+        }
+        auto contextResult = makeClientContext(yangDir);
+        if (!contextResult) {
+            return std::unexpected(contextResult.error());
+        }
+        auto context = std::move(*contextResult);
+
+        // Suppress libyang logging while connecting (see connectUnix).
+        const uint32_t previousLogOptions = ly_log_options(0);
+        nc_session* raw = nc_connect_sctp(host.c_str(), port, user.c_str(),
+            context ? retrieveContext(*context) : nullptr);
+        ly_log_options(previousLogOptions);
+        if (!raw) {
+            return fail("cannot connect over SCTP to '" + host + "'");
+        }
+        auto session = std::make_unique<libnetconf::client::Session>(raw);
+        return NetconfSession(std::move(session), std::move(context));
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot connect over SCTP to '" + host + "'", exception));
+    }
+}
+
+Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, std::uint16_t port,
+    const std::string& certPath, const std::string& keyPath, const std::string& caPath,
+    const std::string& yangDir, const std::string& username, const std::string& password)
+{
+    try {
+        const std::string user = username.empty() ? currentUsername() : username;
+        if (user.empty()) {
+            return fail("cannot determine the user name");
+        }
+        auto contextResult = makeClientContext(yangDir);
+        if (!contextResult) {
+            return std::unexpected(contextResult.error());
+        }
+        auto context = std::move(*contextResult);
+
+        const uint32_t previousLogOptions = ly_log_options(0);
+        nc_session* raw = nc_connect_sctp_dtls(host.c_str(), port, certPath.c_str(), keyPath.c_str(),
+            caPath.c_str(), user.c_str(), password.empty() ? nullptr : password.c_str(),
+            context ? retrieveContext(*context) : nullptr);
+        ly_log_options(previousLogOptions);
+        if (!raw) {
+            return fail("cannot connect over DTLS/SCTP to '" + host + "'");
+        }
+        auto session = std::make_unique<libnetconf::client::Session>(raw);
+        return NetconfSession(std::move(session), std::move(context));
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot connect over DTLS/SCTP to '" + host + "'", exception));
     }
 }
 
@@ -342,6 +417,51 @@ Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
         return result;
     } catch (const std::exception& exception) {
         return std::unexpected(wrap("cannot read network instances", exception));
+    }
+}
+
+Result<LldpState> NetconfSession::lldpState()
+{
+    try {
+        // The reply is a libyang data tree (parsed by libnetconf2-cpp from
+        // the server's serialization); read leaves off the nodes. Never
+        // build or parse XML text here.
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        LldpState result;
+        if (!data) {
+            return result;
+        }
+        auto lldp = findTopLevel(*data, "lldp", "openconfig-lldp");
+        if (!lldp) {
+            return result;
+        }
+        result.available = true;
+        if (auto state = yang::child(*lldp, "state", "openconfig-lldp")) {
+            if (auto enabled = yang::boolean(*state, "enabled", "openconfig-lldp")) {
+                result.enabled = *enabled;
+            }
+            result.helloTimer = number(*state, "hello-timer", "openconfig-lldp");
+            result.ttl = number(*state, "ttl", "openconfig-lldp");
+            result.systemName = leaf(*state, "system-name", "openconfig-lldp");
+            result.systemDescription = leaf(*state, "system-description", "openconfig-lldp");
+        }
+        if (auto interfaces = yang::child(*lldp, "interfaces", "openconfig-lldp")) {
+            for (auto node : yang::children(*interfaces, "interface", "openconfig-lldp")) {
+                LldpInterfaceState interface;
+                interface.name = leaf(node, "name", "openconfig-lldp");
+                if (auto state = yang::child(node, "state", "openconfig-lldp")) {
+                    if (auto enabled = yang::boolean(*state, "enabled", "openconfig-lldp")) {
+                        interface.enabled = *enabled;
+                    }
+                }
+                if (!interface.name.empty()) {
+                    result.interfaces.push_back(std::move(interface));
+                }
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read LLDP state", exception));
     }
 }
 

@@ -99,6 +99,19 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("name", &stelleri::client::NetworkInstance::name)
         .def_readonly("fib", &stelleri::client::NetworkInstance::fib);
 
+    py::class_<stelleri::client::LldpInterfaceState>(module, "LldpInterfaceState")
+        .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
+        .def_readonly("enabled", &stelleri::client::LldpInterfaceState::enabled);
+
+    py::class_<stelleri::client::LldpState>(module, "LldpState")
+        .def_readonly("available", &stelleri::client::LldpState::available)
+        .def_readonly("enabled", &stelleri::client::LldpState::enabled)
+        .def_readonly("hello_timer", &stelleri::client::LldpState::helloTimer)
+        .def_readonly("ttl", &stelleri::client::LldpState::ttl)
+        .def_readonly("system_name", &stelleri::client::LldpState::systemName)
+        .def_readonly("system_description", &stelleri::client::LldpState::systemDescription)
+        .def_readonly("interfaces", &stelleri::client::LldpState::interfaces);
+
     py::class_<stelleri::client::ConfigEntry>(module, "ConfigEntry")
         .def_readonly("path", &stelleri::client::ConfigEntry::path)
         .def_readonly("value", &stelleri::client::ConfigEntry::value);
@@ -115,6 +128,35 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("path"), py::arg("yang_dir") = std::string{},
             "Connect to a Stelleri instance over its UNIX socket.")
+        .def_static(
+            "connect_sctp",
+            [](const std::string& host, uint16_t port, const std::string& yangDir,
+                const std::string& username) {
+                auto session = stelleri::client::NetconfSession::connectSctp(host, port, yangDir, username);
+                if (!session) {
+                    throw std::runtime_error(session.error().message);
+                }
+                return std::make_unique<stelleri::client::NetconfSession>(std::move(*session));
+            },
+            py::arg("host"), py::arg("port") = 830, py::arg("yang_dir") = std::string{},
+            py::arg("username") = std::string{},
+            "Connect to a Stelleri instance over plain SCTP.")
+        .def_static(
+            "connect_sctp_dtls",
+            [](const std::string& host, uint16_t port, const std::string& certPath,
+                const std::string& keyPath, const std::string& caPath, const std::string& yangDir,
+                const std::string& username, const std::string& password) {
+                auto session = stelleri::client::NetconfSession::connectSctpDtls(
+                    host, port, certPath, keyPath, caPath, yangDir, username, password);
+                if (!session) {
+                    throw std::runtime_error(session.error().message);
+                }
+                return std::make_unique<stelleri::client::NetconfSession>(std::move(*session));
+            },
+            py::arg("host"), py::arg("port") = 830, py::arg("cert_path"), py::arg("key_path"),
+            py::arg("ca_path"), py::arg("yang_dir") = std::string{},
+            py::arg("username") = std::string{}, py::arg("password") = std::string{},
+            "Connect to a Stelleri instance over DTLS-on-SCTP.")
         .def("interfaces",
             [](stelleri::client::NetconfSession& session) {
                 auto interfaces = session.interfaces();
@@ -142,6 +184,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *instances;
             },
             "Network instances and their FIBs from the running configuration.")
+        .def("lldp_state",
+            [](stelleri::client::NetconfSession& session) {
+                auto state = session.lldpState();
+                if (!state) {
+                    throw std::runtime_error(state.error().message);
+                }
+                return *state;
+            },
+            "LLDP operational state.")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();

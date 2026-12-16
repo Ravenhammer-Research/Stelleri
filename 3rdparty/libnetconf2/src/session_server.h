@@ -142,6 +142,35 @@ struct nc_server_reply *nc_clb_default_close_session(struct lyd_node *rpc, struc
 int nc_server_init(void);
 
 /**
+ * @brief Set the DTLS certificate parameters used by SCTP/DTLS listeners.
+ *
+ * @param[in] cert_path Server certificate PEM path (DTLS only).
+ * @param[in] key_path Server private key PEM path (DTLS only).
+ * @param[in] ca_path CA PEM path for client certificate verification (DTLS only).
+ * @param[in] pam_service PAM service name; when set, DTLS clients must also
+ * send a password (checked with PAM). NULL disables the password check.
+ * @return 0 on success.
+ */
+int nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, const char *ca_path,
+        const char *pam_service);
+
+/**
+ * @brief Start listening for NETCONF-over-SCTP connections on an address/port.
+ *
+ * The listener bypasses the YANG endpoint configuration: it is registered in
+ * the server bind registry under @p endpt_name (typically an existing
+ * endpoint) and accepted by the poll-session loop. Call after the server
+ * configuration has been applied.
+ *
+ * @param[in] address IP address to listen on.
+ * @param[in] port Port to listen on.
+ * @param[in] ti NC_TI_SCTP or NC_TI_SCTP_DTLS.
+ * @param[in] endpt_name Name of an existing configured endpoint.
+ * @return 0 on success, 1 on error.
+ */
+int nc_server_add_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMPL ti, const char *endpt_name);
+
+/**
  * @brief Destroy any dynamically allocated libssh and/or libssl/libcrypto and server resources.
  *
  * No other server API call may run concurrently with this function and there must be no session

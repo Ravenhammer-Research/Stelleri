@@ -104,7 +104,9 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
 
         case NC_TI_FD:
         case NC_TI_UNIX:
-            fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in : session->ti.unixsock.sock;
+        case NC_TI_SCTP:
+            fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in :
+                    (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
             /* read via standard file descriptor */
             r = read(fd, buf + readd, count - readd);
             if (r < 0) {
@@ -153,6 +155,7 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
             break;
 
         case NC_TI_TLS:
+        case NC_TI_SCTP_DTLS:
             r = nc_tls_read_wrap(session, (unsigned char *)buf + readd, count - readd);
             if (r < 0) {
                 /* non-recoverable error */
@@ -472,6 +475,7 @@ nc_read_poll(struct nc_session *session, int io_timeout)
         }
         break;
     case NC_TI_TLS:
+    case NC_TI_SCTP_DTLS:
         ret = nc_tls_get_num_pending_bytes_wrap(session->ti.tls.session);
         if (ret) {
             /* some buffered TLS data available */
@@ -485,10 +489,13 @@ nc_read_poll(struct nc_session *session, int io_timeout)
     /* fallthrough */
     case NC_TI_FD:
     case NC_TI_UNIX:
+    case NC_TI_SCTP:
         if (session->ti_type == NC_TI_FD) {
             fds.fd = session->ti.fd.in;
         } else if (session->ti_type == NC_TI_UNIX) {
             fds.fd = session->ti.unixsock.sock;
+        } else if (session->ti_type == NC_TI_SCTP) {
+            fds.fd = session->ti.sctp.sock;
         }
 
         fds.events = POLLIN;
@@ -598,11 +605,15 @@ nc_session_is_connected(const struct nc_session *session)
     case NC_TI_UNIX:
         fds.fd = session->ti.unixsock.sock;
         break;
+    case NC_TI_SCTP:
+        fds.fd = session->ti.sctp.sock;
+        break;
 #ifdef NC_ENABLED_SSH_TLS
     case NC_TI_SSH:
         fds.fd = ssh_get_fd(session->ti.libssh.session);
         break;
     case NC_TI_TLS:
+    case NC_TI_SCTP_DTLS:
         fds.fd = nc_tls_get_fd_wrap(session);
         break;
 #endif /* NC_ENABLED_SSH_TLS */
@@ -663,7 +674,9 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
         switch (session->ti_type) {
         case NC_TI_FD:
         case NC_TI_UNIX:
-            fd = session->ti_type == NC_TI_FD ? session->ti.fd.out : session->ti.unixsock.sock;
+        case NC_TI_SCTP:
+            fd = session->ti_type == NC_TI_FD ? session->ti.fd.out :
+                    (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
             c = write(fd, (char *)buf + written, count - written);
             if ((c < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK))) {
                 c = 0;
@@ -691,6 +704,7 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
             }
             break;
         case NC_TI_TLS:
+        case NC_TI_SCTP_DTLS:
             c = nc_tls_write_wrap(session, (const unsigned char *)buf + written, count - written);
             if (c < 0) {
                 /* possible client dc, or some socket/TLS communication error */

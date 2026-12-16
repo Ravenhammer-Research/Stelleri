@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 
 #include <ctype.h>
+#include <netinet/sctp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -182,6 +183,164 @@ nc_tls_config_new_wrap(int side)
     NC_CHECK_ERRMEM_RET(!tls_cfg, NULL)
 
     return tls_cfg;
+}
+
+void *
+nc_tls_config_new_dtls_wrap(int side)
+{
+    SSL_CTX *tls_cfg;
+
+    if ((side != NC_SERVER) && (side != NC_CLIENT)) {
+        ERRINT;
+        return NULL;
+    }
+
+    if (side == NC_SERVER) {
+        tls_cfg = SSL_CTX_new(DTLS_server_method());
+    } else {
+        tls_cfg = SSL_CTX_new(DTLS_client_method());
+    }
+    NC_CHECK_ERRMEM_RET(!tls_cfg, NULL)
+
+    return tls_cfg;
+}
+
+/* Datagram BIO over an SCTP association (one BIO operation == one DTLS
+ * record == one SCTP DATA chunk on a one-to-one socket). OpenSSL's own
+ * BIO_s_datagram_sctp is not used: BIO_new_dgram_sctp() fails on connected
+ * sockets with this kernel/OpenSSL combination. The fd stays owned by the
+ * session (ti.dtls.sock), like TLS fds. */
+static int
+nc_bio_sctp_create(BIO *bio)
+{
+    BIO_set_init(bio, 1);
+    BIO_set_data(bio, NULL);
+    BIO_set_flags(bio, 0);
+    return 1;
+}
+
+static int
+nc_bio_sctp_destroy(BIO *bio)
+{
+    if (!bio) {
+        return 0;
+    }
+    BIO_set_init(bio, 0);
+    BIO_set_flags(bio, 0);
+    return 1;
+}
+
+static int
+nc_bio_sctp_read(BIO *bio, char *out, int outl)
+{
+    int fd;
+    ssize_t r;
+
+    if (!out || outl <= 0) {
+        return 0;
+    }
+    fd = (int)(intptr_t)BIO_get_data(bio);
+    r = recv(fd, out, (size_t)outl, 0);
+    if (r < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            BIO_set_retry_read(bio);
+            return -1;
+        }
+        BIO_set_retry_read(bio);
+        return -1;
+    } else if (r == 0) {
+        return 0;
+    }
+    return (int)r;
+}
+
+static int
+nc_bio_sctp_write(BIO *bio, const char *in, int inl)
+{
+    int fd;
+    ssize_t r;
+
+    if (!in || inl <= 0) {
+        return 0;
+    }
+    fd = (int)(intptr_t)BIO_get_data(bio);
+    r = send(fd, in, (size_t)inl, 0);
+    if (r < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            BIO_set_retry_write(bio);
+            return -1;
+        }
+        BIO_set_retry_write(bio);
+        return -1;
+    }
+    return (int)r;
+}
+
+static long
+nc_bio_sctp_ctrl(BIO *bio, int cmd, long num, void *ptr)
+{
+    switch (cmd) {
+    case BIO_CTRL_FLUSH:
+        return 1;
+    case BIO_C_GET_FD:
+        if (ptr) {
+            *(int *)ptr = (int)(intptr_t)BIO_get_data(bio);
+            return 1;
+        }
+        return -1;
+    default:
+        return 0;
+    }
+}
+
+static const BIO_METHOD *
+nc_bio_sctp_method(void)
+{
+    static BIO_METHOD *method = NULL;
+
+    if (!method) {
+        method = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_DESCRIPTOR, "SCTP datagram");
+        if (!method) {
+            return NULL;
+        }
+        BIO_meth_set_write(method, nc_bio_sctp_write);
+        BIO_meth_set_read(method, nc_bio_sctp_read);
+        BIO_meth_set_ctrl(method, nc_bio_sctp_ctrl);
+        BIO_meth_set_create(method, nc_bio_sctp_create);
+        BIO_meth_set_destroy(method, nc_bio_sctp_destroy);
+    }
+    return method;
+}
+
+int
+nc_tls_set_sctp_bio_wrap(void *tls_session, int sock)
+{
+    BIO *bio;
+    const BIO_METHOD *method = nc_bio_sctp_method();
+
+    if (!method) {
+        ERR(NULL, "Creating the SCTP BIO method failed (%s).", ERR_reason_error_string(ERR_get_error()));
+        return 1;
+    }
+    bio = BIO_new((BIO_METHOD *)method);
+    if (!bio) {
+        ERR(NULL, "Creating SCTP BIO failed (%s).", ERR_reason_error_string(ERR_get_error()));
+        return 1;
+    }
+    BIO_set_data(bio, (void *)(intptr_t)sock);
+    BIO_set_init(bio, 1);
+    SSL_set_bio((SSL *)tls_session, bio, bio);
+    return 0;
+}
+
+void
+nc_tls_set_verify_peer_wrap(void *tls_cfg, int side)
+{
+    if (side == NC_SERVER) {
+        SSL_CTX_set_verify((SSL_CTX *)tls_cfg, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+    } else {
+        SSL_CTX_set_verify((SSL_CTX *)tls_cfg, SSL_VERIFY_PEER, NULL);
+    }
 }
 
 void
@@ -1255,7 +1414,7 @@ nc_tls_read_wrap(struct nc_session *session, unsigned char *buf, size_t size)
 {
     int rc, err;
     char *reasons;
-    SSL *tls_session = session->ti.tls.session;
+    SSL *tls_session = (session->ti_type == NC_TI_SCTP_DTLS) ? session->ti.dtls.session : session->ti.tls.session;
 
     ERR_clear_error();
     rc = SSL_read(tls_session, buf, size);
@@ -1303,7 +1462,7 @@ nc_tls_write_wrap(struct nc_session *session, const unsigned char *buf, size_t s
 {
     int rc, err;
     char *reasons;
-    SSL *tls_session = session->ti.tls.session;
+    SSL *tls_session = (session->ti_type == NC_TI_SCTP_DTLS) ? session->ti.dtls.session : session->ti.tls.session;
 
     ERR_clear_error();
     rc = SSL_write(tls_session, buf, size);
@@ -1347,6 +1506,9 @@ nc_tls_get_num_pending_bytes_wrap(void *tls_session)
 int
 nc_tls_get_fd_wrap(const struct nc_session *session)
 {
+    if (session->ti_type == NC_TI_SCTP_DTLS) {
+        return session->ti.dtls.sock;
+    }
     return session->ti.tls.session ? SSL_get_fd(session->ti.tls.session) : -1;
 }
 

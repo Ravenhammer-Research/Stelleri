@@ -32,7 +32,10 @@
 - [x] NACM data-node read/write enforcement
 - [x] NACM notification filtering
 - [x] Built-in wheel administrator rule-list (explicit rules still win)
-- [ ] Network transports (SSH/TLS/SCTP) inside libnetconf2
+- [x] SCTP and DTLS-over-SCTP transports inside libnetconf2 (plain SCTP
+  listener/client, DTLS with mutual certs and optional PAM password auth)
+- [ ] SSH/TLS endpoints configured in stellerid (the library builds with
+  them enabled; stellerid serves UNIX + SCTP/DTLS listeners)
 
 ## Kernel and plugins
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl

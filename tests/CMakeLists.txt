@@ -24,6 +24,7 @@ add_executable(stelleri-tests
     netconf/NetconfMountE2ETest.cpp
     netconf/NotificationLogTest.cpp
     netconf/NotificationsTest.cpp
+    netconf/SctpE2ETest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/LldpPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
@@ -34,6 +35,7 @@ target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDE
 target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
     STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+    STELLERI_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
 
 include(GoogleTest)
