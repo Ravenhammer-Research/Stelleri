@@ -238,6 +238,34 @@ std::vector<std::string> InterfacesPlugin::roots() const {
           "/ietf-network-instance:network-instances"};
 }
 
+Result<> InterfacesPlugin::ensureLoopback() {
+  // Kernel state only: loopback is not configuration data and nothing is
+  // written into the datastore for it.
+  auto state = kernel::Interface::get("lo0");
+  if (!state) {
+    return fail("loopback interface lo0 not found: " + state.error().message);
+  }
+  kernel::Interface handle("lo0");
+  for (const auto& [text, prefix] :
+       {std::pair{"127.0.0.1", std::uint8_t{8}}, std::pair{"::1", std::uint8_t{128}}}) {
+    auto address = parseAddress(text, prefix);
+    if (!address) {
+      return fail(std::string("cannot parse loopback address ") + text);
+    }
+    if (!contains(state->addresses, *address)) {
+      if (auto res = handle.addAddress(*address); !res) {
+        return res;
+      }
+    }
+  }
+  if (!state->enabled()) {
+    if (auto res = handle.setEnabled(true); !res) {
+      return res;
+    }
+  }
+  return {};
+}
+
 Result<>
 InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
                         const std::optional<libyang::DataNode> &running) {

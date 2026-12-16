@@ -22,6 +22,10 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/sctp.h>
+#ifdef __FreeBSD__
+#include <sys/param.h>
+#include <sys/module.h>
+#endif
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -96,6 +100,14 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
     }
 
     sock = socket(is_ipv4 ? AF_INET : AF_INET6, SOCK_STREAM, IPPROTO_SCTP);
+    if (sock == -1 && (errno == EPFNOSUPPORT || errno == EAFNOSUPPORT || errno == EPROTOTYPE || errno == EINVAL)) {
+#ifdef __FreeBSD__
+        /* The SCTP kernel module is not auto-loaded on this system. */
+        if (kldload("sctp") == 0 || errno == EEXIST || kldload("/boot/kernel/sctp.ko") == 0 || errno == EEXIST) {
+            sock = socket(is_ipv4 ? AF_INET : AF_INET6, SOCK_STREAM, IPPROTO_SCTP);
+        }
+#endif
+    }
     if (sock == -1) {
         ERR(NULL, "Failed to create SCTP socket (%s).", strerror(errno));
         return -1;

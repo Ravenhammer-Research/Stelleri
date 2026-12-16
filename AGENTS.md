@@ -118,6 +118,12 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   when upstreaming the patch. The build forces the OpenSSL backend
   (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and needs libssh/libcurl/OpenSSL
   at runtime on the target.
+- `Datastore::loadStartup()` ensures the loopback baseline (`lo0` up,
+  127.0.0.1/8, ::1/128) as data nodes before duplicating startup into
+  running/candidate, then reconciles so plugins apply the loaded config
+  (including lo0) to the kernel at boot. `stellerid --wait-online` only
+  checks that the daemon is serving NETCONF; Sparverius must not inspect
+  interfaces, addresses or routes.
 - The libnetconf2 SCTP/DTLS support is a local delta inside the
   `3rdparty/libnetconf2` subtree (not upstreamed, not yet a patch series).
   It is the one documented exception to the no-hand-edit rule: before the

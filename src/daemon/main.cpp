@@ -1,3 +1,4 @@
+#include "client/Netconf.hpp"
 #include "core/Datastore.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Route.hpp"
@@ -38,6 +39,10 @@ struct Options {
     std::filesystem::path startupPath;
     std::filesystem::path operationalPath;
     bool netconf = true;
+    bool waitOnline = false;
+    // 0 = wait forever; bounding is the service manager's job
+    // (TimeoutStartSec on the wait-online unit), not the daemon's.
+    std::uint32_t waitTimeoutSeconds = 0;
     stelleri::NetconfOptions netconfOptions;
 };
 
@@ -59,6 +64,8 @@ void usage(const char* program)
         "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n"
         "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
         "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
+        "  --wait-online              exit 0 once stellerid is serving NETCONF (daemon up)\n"
+        "  --wait-timeout SECONDS     --wait-online timeout (default: forever)\n"
         "  --help                     show this help\n",
         program);
 }
@@ -180,6 +187,14 @@ std::optional<Options> parseOptions(int argc, char** argv)
                 return std::nullopt;
             }
             options.netconfOptions.idleTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
+        } else if (arg == "--wait-online") {
+            options.waitOnline = true;
+        } else if (arg == "--wait-timeout") {
+            auto value = next();
+            if (!value) {
+                return std::nullopt;
+            }
+            options.waitTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
         } else {
             std::fprintf(stderr, "unknown option %s\n", arg.c_str());
             usage(argv[0]);
@@ -198,6 +213,36 @@ int report(const stelleri::Error& error)
     return 1;
 }
 
+// `stellerid --wait-online`: exit 0 once stellerid itself is serving
+// NETCONF. Sparverius trusts the daemon from that point on: whatever
+// interfaces need to be brought up, stelleri brings up (loopback baseline
+// is applied at startup; everything else comes from its datastore).
+int runWaitOnline(const Options& options)
+{
+    const std::string socketPath = options.netconfOptions.unixSocketPath.value_or("/var/run/stelleri/netconf.sock");
+    const bool bounded = options.waitTimeoutSeconds != 0;
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::seconds(options.waitTimeoutSeconds);
+    if (bounded) {
+        std::fprintf(stdout, "stellerid: waiting for stellerid to come up (timeout %us)\n",
+            options.waitTimeoutSeconds);
+    } else {
+        std::fprintf(stdout, "stellerid: waiting for stellerid to come up\n");
+    }
+    std::fflush(stdout);
+
+    while (!bounded || std::chrono::steady_clock::now() < deadline) {
+        auto session = stelleri::client::NetconfSession::connectUnix(socketPath, options.yangDir.string());
+        if (session) {
+            std::printf("stellerid: up, network-online\n");
+            return 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    std::fprintf(stderr, "stellerid: network-online timeout after %us\n", options.waitTimeoutSeconds);
+    return 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -207,6 +252,10 @@ int main(int argc, char** argv)
         return argc > 1 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0) ? 0 : 1;
     }
     const auto& options = *parsed;
+
+    if (options.waitOnline) {
+        return runWaitOnline(options);
+    }
 
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
@@ -221,6 +270,12 @@ int main(int argc, char** argv)
         stelleri::FirewallPlugin firewall;
         stelleri::LldpPlugin lldp;
         std::array<stelleri::Plugin*, 4> plugins{&interfaces, &routing, &firewall, &lldp};
+
+        // Loopback is owned by stelleri unconditionally (kernel state only,
+        // nothing in the datastore); do it before anything might need it.
+        if (auto res = interfaces.ensureLoopback(); !res) {
+            std::fprintf(stderr, "stellerid: warning: %s\n", res.error().message.c_str());
+        }
 
         stelleri::Datastore datastore(schema, plugins, options.startupPath, true, options.operationalPath);
 
@@ -270,6 +325,12 @@ int main(int argc, char** argv)
         }
         if (auto res = datastore.loadStartup(); !res) {
             return report(res.error());
+        }
+
+        // Network listeners reference addresses stelleri itself provides:
+        // bind them now that the startup configuration has been applied.
+        if (server) {
+            server->startNetworkListeners();
         }
 
         std::optional<stelleri::kernel::RouteMonitor> monitor;

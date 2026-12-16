@@ -140,7 +140,9 @@ TEST_F(DatastoreTest, FailedCommitKeepsRunning)
     plugin.failApply = true;
     auto res = datastore.commit(1);
     EXPECT_FALSE(res.has_value());
-    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    // Running still holds only the loopback baseline, not the failed edit.
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
     EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces").has_value());
     // The failing plugin is rolled back as well as any earlier ones.
     EXPECT_EQ(plugin.rollbacks, 1);
@@ -184,6 +186,19 @@ TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
     Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
     ASSERT_TRUE(reloaded.loadStartup().has_value());
     EXPECT_TRUE(reloaded.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+}
+
+TEST_F(DatastoreTest, LoadStartupAppliesPlugins)
+{
+    Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.commit(1).has_value());
+
+    const int appliedBefore = plugin.applied;
+    Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
+    ASSERT_TRUE(reloaded.loadStartup().has_value());
+    EXPECT_GT(plugin.applied, appliedBefore);
 }
 
 TEST_F(DatastoreTest, PersistedImplicitDefaultsStayImplicit)
@@ -278,7 +293,8 @@ TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)
     EXPECT_TRUE(*ticked);
 
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
-    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
     EXPECT_EQ(plugin.applied, 2); // initial apply + rollback reconcile
 }
 
@@ -331,7 +347,8 @@ TEST_F(DatastoreTest, CancelCommitRollsBack)
 
     ASSERT_TRUE(datastore.cancelCommit(1).has_value());
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
-    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 }
 
 TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
@@ -344,7 +361,8 @@ TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
 
     ASSERT_TRUE(datastore.sessionClosed(1).has_value());
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
-    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 }
 
 TEST_F(DatastoreTest, OperationalDataRoundTrip)
@@ -447,7 +465,8 @@ TEST_F(DatastoreTest, ChangeSubscriberCanVetoCommit)
     ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
     auto res = datastore.commit(1);
     EXPECT_FALSE(res.has_value());
-    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running, "/ietf-interfaces:interfaces").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 
     // The subscriber that processed Change got Abort, the vetoing one did not.
     ASSERT_EQ(first.size(), 2u);

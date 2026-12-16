@@ -13,6 +13,13 @@ public:
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
     Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
+
+    /// Bring lo0 up with 127.0.0.1/8 and ::1/128 through ioctl(2).
+    ///
+    /// Stelleri owns the loopback unconditionally: it is not configuration
+    /// data (nothing is pushed into the datastore) and must not depend on
+    /// the startup datastore contents. Called by stellerid at startup.
+    Result<> ensureLoopback();
 };
 
 } // namespace stelleri

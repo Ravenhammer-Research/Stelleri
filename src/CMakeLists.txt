@@ -57,7 +57,7 @@ target_link_libraries(stelleri-client PUBLIC stelleri-core PRIVATE lldpctl)
 target_compile_options(stelleri-client PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(stellerid daemon/main.cpp)
-target_link_libraries(stellerid PRIVATE stelleri-netconf stelleri-plugins)
+target_link_libraries(stellerid PRIVATE stelleri-netconf stelleri-plugins stelleri-client)
 target_compile_definitions(stellerid PRIVATE
     STELLERI_DEFAULT_YANG_DIR="${CMAKE_INSTALL_FULL_DATADIR}/stelleri/yang"
     STELLERI_SOURCE_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"

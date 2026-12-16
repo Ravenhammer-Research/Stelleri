@@ -160,9 +160,10 @@ Result<> NetconfServer::start()
 
     lyd_node* config = nullptr;
     const bool hasUnix = m_options.unixSocketPath.has_value();
-    const bool hasSctp = m_options.sctpPort != 0;
-    if (!hasUnix && !hasSctp) {
-        return fail("no NETCONF endpoint configured (a UNIX socket or SCTP listener is required)");
+    if (!hasUnix) {
+        // Network listeners are deferred until their addresses exist, so the
+        // UNIX socket is the only endpoint that can serve from startup.
+        return fail("no NETCONF endpoint configured (a UNIX socket is required at startup)");
     }
     if (hasUnix) {
         const std::filesystem::path socketPath(*m_options.unixSocketPath);
@@ -192,23 +193,6 @@ Result<> NetconfServer::start()
     }
     lyd_free_all(config);
 
-    if (m_options.sctpPort != 0) {
-        const std::string address = m_options.sctpAddress.value_or("::");
-        const auto orNull = [](const std::optional<std::string>& value) -> const char* {
-            return value && !value->empty() ? value->c_str() : nullptr;
-        };
-        if (nc_server_sctp_set_dtls_params(
-                orNull(m_options.dtlsCertPath), orNull(m_options.dtlsKeyPath),
-                orNull(m_options.dtlsCaPath), orNull(m_options.pamService)) != 0) {
-            return fail("cannot configure the SCTP/DTLS listener parameters");
-        }
-        if (nc_server_add_sctp_listener(address.c_str(), m_options.sctpPort,
-                m_options.sctpDtls ? NC_TI_SCTP_DTLS : NC_TI_SCTP,
-                hasUnix ? "stelleri-unix" : "stelleri-sctp") != 0) {
-            return fail("cannot configure the SCTP listener");
-        }
-    }
-
     m_poll = nc_ps_new();
     if (!m_poll) {
         return fail("cannot create the NETCONF poll session");
@@ -222,6 +206,44 @@ Result<> NetconfServer::start()
     nc_set_global_rpc_clb(&NetconfServer::rpcTrampoline);
     m_started = true;
     return {};
+}
+
+void NetconfServer::startNetworkListeners()
+{
+    if (!m_started || m_networkListenersBound || m_options.sctpPort == 0) {
+        return;
+    }
+    // The listen address is provided by stelleri itself, so binding can fail
+    // right after startup; retry from runOnce at most every few seconds.
+    const auto now = std::chrono::steady_clock::now();
+    if (m_lastNetworkAttempt != std::chrono::steady_clock::time_point{}
+        && now - m_lastNetworkAttempt < std::chrono::seconds(5)) {
+        return;
+    }
+    m_lastNetworkAttempt = now;
+
+    const std::string address = m_options.sctpAddress.value_or("::");
+    if (!m_dtlsParamsSet) {
+        const auto orNull = [](const std::optional<std::string>& value) -> const char* {
+            return value && !value->empty() ? value->c_str() : nullptr;
+        };
+        if (nc_server_sctp_set_dtls_params(
+                orNull(m_options.dtlsCertPath), orNull(m_options.dtlsKeyPath),
+                orNull(m_options.dtlsCaPath), orNull(m_options.pamService)) != 0) {
+            std::fprintf(stderr, "stellerid: warning: cannot configure the SCTP/DTLS listener parameters\n");
+            return;
+        }
+        m_dtlsParamsSet = true;
+    }
+    if (nc_server_add_sctp_listener(address.c_str(), m_options.sctpPort,
+            m_options.sctpDtls ? NC_TI_SCTP_DTLS : NC_TI_SCTP,
+            m_options.unixSocketPath ? "stelleri-unix" : "stelleri-sctp") != 0) {
+        // The address may not exist yet; the UNIX socket keeps working.
+        std::fprintf(stderr, "stellerid: warning: cannot bind the SCTP listener on %s:%u yet, will retry\n",
+            address.c_str(), m_options.sctpPort);
+        return;
+    }
+    m_networkListenersBound = true;
 }
 
 void NetconfServer::stop()
@@ -249,6 +271,8 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     if (!m_started) {
         return fail("NETCONF server is not running");
     }
+
+    startNetworkListeners();
 
     nc_session* session = nullptr;
     const auto accepted = nc_accept(0, retrieveContext(m_schema.context()), &session);

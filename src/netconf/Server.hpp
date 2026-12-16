@@ -64,6 +64,11 @@ public:
     NetconfServer& operator=(const NetconfServer&) = delete;
 
     Result<> start();
+    /// Bind the network listeners once their listen addresses exist: called
+    /// after the startup configuration was applied to the kernel, and
+    /// retried from runOnce while binding still fails. The UNIX socket is the
+    /// only endpoint available from startup.
+    void startNetworkListeners();
     /// Accept at most one session and process at most one event.
     Result<> runOnce(int timeoutMs);
     void stop();
@@ -104,6 +109,9 @@ private:
     NetconfOptions m_options;
     nc_pollsession* m_poll = nullptr;
     bool m_started = false;
+    bool m_networkListenersBound = false;
+    bool m_dtlsParamsSet = false;
+    std::chrono::steady_clock::time_point m_lastNetworkAttempt{};
     std::map<std::uint32_t, nc_session*> m_sessions;
     std::map<std::uint32_t, std::chrono::steady_clock::time_point> m_lastActivity;
     std::map<std::uint32_t, Subscription> m_subscriptions;

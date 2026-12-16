@@ -15,6 +15,10 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/sctp.h>
+#ifdef __FreeBSD__
+#include <sys/param.h>
+#include <sys/module.h>
+#endif
 #include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -42,6 +46,11 @@ nc_sctp_connect_sock(const char *host, uint16_t port)
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_SCTP;
 
+#ifdef __FreeBSD__
+    if (kldload("sctp") != 0 && errno != EEXIST) {
+        (void)kldload("/boot/kernel/sctp.ko");
+    }
+#endif
     rc = getaddrinfo(host, port_str, &hints, &res);
     if (rc) {
         ERR(NULL, "Cannot resolve \"%s\": %s.", host, gai_strerror(rc));

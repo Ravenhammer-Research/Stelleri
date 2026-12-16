@@ -80,6 +80,14 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
         m_context.loadModule(name, std::nullopt, featuresFor(name));
         m_loaded.emplace_back(name);
     }
+
+    // loadModule() alone does not implement the module, and the ipv4/ipv6
+    // augments into ietf-interfaces only resolve once ietf-ip is
+    // implemented. Do it here, before any data trees exist in this context
+    // (implementing a module afterwards invalidates schema pointers).
+    if (auto ipModule = m_context.getModuleLatest("ietf-ip"); ipModule && !ipModule->implemented()) {
+        ipModule->setImplemented();
+    }
 }
 
 } // namespace stelleri

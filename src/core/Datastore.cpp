@@ -220,6 +220,15 @@ Result<> Datastore::loadStartup()
                               : std::nullopt;
         m_candidate = m_running ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
                                 : std::nullopt;
+        // Apply the loaded configuration to the kernel now: at boot nothing
+        // else commits, so without this the startup datastore would be
+        // reported running/operational but never actually configured.
+        // Plugins whose roots are absent from the tree are not applied.
+        if (m_running) {
+            if (auto applied = reconcileLocked(m_running, std::nullopt); !applied) {
+                return fail("cannot apply the startup configuration: " + applied.error().message);
+            }
+        }
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("cannot load startup datastore: ") + e.what());
