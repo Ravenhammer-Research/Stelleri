@@ -25,6 +25,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
 #include <sstream>
 
 namespace stelleri::kernel {
@@ -773,17 +776,37 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
         }
         return nullptr;
     };
+    // iburst is add-time only and chronyd does not report it
+    // back (no candm field), so track what stelleri last applied
+    // per source name. Unknown (first reconcile after a restart
+    // with the source already present) or changed iburst means
+    // delete+re-add below, once; that churn is the only way to
+    // make a toggle take effect instead of silently doing
+    // nothing. Pool members share the pool name and its entry.
+    static std::map<std::string, bool> appliedIburst;
+    static std::mutex appliedIburstLock;
+    std::lock_guard lock(appliedIburstLock);
+    const auto iburstKey = [&paths](const std::string& name) {
+        return paths.chronySocket.string() + "|" + name;
+    };
+
     // Delete first: undesired sources, and sources whose prefer
-    // flag changed (prefer is an add-time option; there is also
-    // REQ_MODIFY_SELECTOPTS, but delete+add keeps one code path
-    // and re-reads state the same way for every change).
+    // or iburst flag changed (both add-time options; there is
+    // also REQ_MODIFY_SELECTOPTS for prefer, but delete+add
+    // keeps one code path and re-reads state the same way for
+    // every change).
     std::vector<std::string> keptNames;
     for (const auto& source : *current) {
         if (source.associationType == "refclock") {
             continue; // e.g. gpsd PPS: not stelleri's to delete
         }
         const NtpServer* desired = desiredFor(source);
-        if (desired && desired->prefer == source.prefer) {
+        const auto tracked = desired
+            ? appliedIburst.find(iburstKey(desired->address))
+            : appliedIburst.end();
+        if (desired && desired->prefer == source.prefer
+            && tracked != appliedIburst.end()
+            && tracked->second == desired->iburst) {
             keptNames.push_back(desired->address + "|" + desired->associationType);
             continue;
         }
@@ -818,6 +841,16 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
             !ok) {
             return ok;
         }
+        appliedIburst[iburstKey(server.address)] = server.iburst;
+    }
+    // Forget tracked iburst for sources no longer desired, so a
+    // later re-add is not mistaken for already-applied.
+    for (auto it = appliedIburst.begin(); it != appliedIburst.end();) {
+        bool wanted = false;
+        for (const auto& server : servers) {
+            wanted = wanted || it->first == iburstKey(server.address);
+        }
+        it = wanted ? std::next(it) : appliedIburst.erase(it);
     }
     return {};
 }
@@ -1068,31 +1101,197 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
     }
 }
 
+namespace {
+
+// One gpsd control-socket command, reply to EOF. gpsd handles a
+// single command per connection (gpsd.c handle_control).
+Result<std::string> gpsdControlCommand(const SystemPaths& paths,
+    const std::string& command)
+{
+    auto fd = connectUnixStream(paths.gpsdControlSocket, "gpsd control", 5000);
+    if (!fd) {
+        return std::unexpected(fd.error());
+    }
+    if (auto sent = sendAll(fd->get(), command, "gpsd control socket"); !sent) {
+        return std::unexpected(sent.error());
+    }
+    ::shutdown(fd->get(), SHUT_WR);
+    return recvToEof(fd->get(), "gpsd control socket");
+}
+
+/// True when a pool entry is the path_obf masked form of a
+/// configured credentialed source (ntrip://user:pass@host/...):
+/// same scheme, same suffix after the last '@', different
+/// userinfo. The mask token itself is gpsd's business.
+bool gpsdMaskedCounterpart(std::string_view poolEntry,
+    std::string_view configured)
+{
+    const auto poolAt = poolEntry.rfind('@');
+    const auto configuredAt = configured.rfind('@');
+    if (poolAt == std::string_view::npos
+        || configuredAt == std::string_view::npos
+        || poolEntry.substr(poolAt) != configured.substr(configuredAt)
+        || poolEntry.substr(0, poolAt) == configured.substr(0, configuredAt)) {
+        return false;
+    }
+    const auto poolScheme = poolEntry.find("://");
+    const auto configuredScheme = configured.find("://");
+    return poolScheme != std::string_view::npos
+        && configuredScheme != std::string_view::npos
+        && poolEntry.substr(0, poolScheme)
+            == configured.substr(0, configuredScheme);
+}
+
+bool gpsdPoolHas(const std::vector<std::string>& pool,
+    std::string_view device)
+{
+    return std::any_of(pool.begin(), pool.end(),
+        [device](const std::string& name) {
+            return name == device
+                || gpsdMaskedCounterpart(name, device);
+        });
+}
+
+} // namespace
+
+Result<std::vector<std::string>> gpsdListDevices(const SystemPaths& paths)
+{
+    auto reply = gpsdControlCommand(paths, "?devices\n");
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    // One device name per line (empty for free pool slots),
+    // terminated by {"class":"OK"}.
+    std::vector<std::string> devices;
+    std::size_t start = 0;
+    while (start < reply->size()) {
+        const auto newline = reply->find('\n', start);
+        const auto line = trim(std::string_view(*reply).substr(start,
+            newline == std::string::npos ? std::string::npos : newline - start));
+        if (line == "{\"class\":\"OK\"}") {
+            return devices;
+        }
+        if (!line.empty()) {
+            devices.emplace_back(line);
+        }
+        if (newline == std::string::npos) {
+            break;
+        }
+        start = newline + 1;
+    }
+    return fail("gpsd ?devices reply had no OK terminator: " + trim(*reply));
+}
+
 Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add)
 {
     if (device.empty()
         || device.find_first_of(" \t\r\n") != std::string_view::npos) {
         return fail("invalid gpsd device '" + std::string(device) + "'");
     }
-    auto fd = connectUnixStream(paths.gpsdControlSocket, "gpsd control", 5000);
-    if (!fd) {
-        return std::unexpected(fd.error());
+    // Idempotence: gpsd answers {"class":"ERROR"} for adding an
+    // already-active device and for removing an absent one, with
+    // no way to tell those from a real refusal (full pool), so
+    // check the pool first and no-op when already satisfied.
+    // This is also what makes re-asserting the configured pool
+    // after a gpsd restart safe.
+    auto pool = gpsdListDevices(paths);
+    if (!pool) {
+        return std::unexpected(pool.error());
+    }
+    // Masked-aware: a credentialed source is in the pool under
+    // its path_obf name, and removing it by its configured
+    // name must still send the command.
+    const bool present = gpsdPoolHas(*pool, device);
+    if (present == add) {
+        return {};
     }
     const std::string command = std::string(add ? "+" : "-") + std::string(device) + "\n";
-    if (auto sent = sendAll(fd->get(), command, "gpsd control socket"); !sent) {
-        return sent;
-    }
-    ::shutdown(fd->get(), SHUT_WR);
-    auto reply = recvToEof(fd->get(), "gpsd control socket");
+    auto reply = gpsdControlCommand(paths, command);
     if (!reply) {
         return std::unexpected(reply.error());
     }
+    // Success is {"class":"ACK"}, refusal {"class":"ERROR"}
+    // (gpsd.c handle_control); there is no plain "OK" here.
     const auto text = trim(*reply);
-    if (text == "OK" || text.starts_with("OK")) {
+    if (text == "{\"class\":\"ACK\"}") {
         return {};
     }
     return fail("gpsd refused to " + std::string(add ? "add" : "remove") + " device '"
         + std::string(device) + "': " + (text.empty() ? "no reply" : text));
+}
+
+GpsdReconcilePlan gpsdReconcilePlan(
+    const std::vector<std::string>& pool,
+    const std::vector<std::string>& desired,
+    const std::vector<std::string>& previous)
+{
+    const auto contains = [](const std::vector<std::string>& list,
+                              std::string_view value) {
+        return std::find(list.begin(), list.end(), value) != list.end();
+    };
+    GpsdReconcilePlan plan;
+    // Previously configured, no longer desired, and actually in
+    // the pool (exact or masked): remove by configured name.
+    for (const auto& device : previous) {
+        if (!contains(desired, device) && gpsdPoolHas(pool, device)) {
+            plan.remove.push_back(device);
+        }
+    }
+    // Foreign pool entries: not desired, and not the masked
+    // form of a desired/previous entry (those are handled by
+    // configured name above / kept below).
+    for (const auto& entry : pool) {
+        if (contains(desired, entry)) {
+            continue;
+        }
+        const auto maskedOf = [&entry](
+                                  const std::vector<std::string>& list) {
+            return std::any_of(list.begin(), list.end(),
+                [&entry](const std::string& device) {
+                    return gpsdMaskedCounterpart(entry, device);
+                });
+        };
+        if (!maskedOf(desired) && !maskedOf(previous)) {
+            plan.remove.push_back(entry);
+        }
+    }
+    for (const auto& device : desired) {
+        if (contains(pool, device)) {
+            continue;
+        }
+        // Unchanged credentialed entry already in the pool under
+        // its masked name: keep. A changed one (in desired, not
+        // in previous) is removed by its old name above and
+        // re-added here.
+        if (contains(previous, device) && gpsdPoolHas(pool, device)) {
+            continue;
+        }
+        plan.add.push_back(device);
+    }
+    return plan;
+}
+
+Result<> gpsdReconcileDevices(const SystemPaths& paths,
+    const std::vector<std::string>& desired,
+    const std::vector<std::string>& previous)
+{
+    auto pool = gpsdListDevices(paths);
+    if (!pool) {
+        return std::unexpected(pool.error());
+    }
+    const auto plan = gpsdReconcilePlan(*pool, desired, previous);
+    for (const auto& device : plan.remove) {
+        if (auto removed = gpsdSetDevice(paths, device, false);
+            !removed) {
+            return removed;
+        }
+    }
+    for (const auto& device : plan.add) {
+        if (auto added = gpsdSetDevice(paths, device, true); !added) {
+            return added;
+        }
+    }
+    return {};
 }
 
 bool validTimezoneName(std::string_view name)

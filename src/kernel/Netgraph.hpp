@@ -248,6 +248,22 @@ struct NetgraphTeeStats {
 
 struct NetgraphEifaceState {
     std::string interfaceName;
+    /// Link-level addresses from NGM_EIFACE_GET_IFADDRS (the
+    /// sockaddr_dl entries of the interface address list), as MAC
+    /// strings. Empty when the kernel reports none.
+    std::vector<std::string> linkAddresses;
+};
+
+/// ng_hole per-hook discard statistics (struct ng_hole_hookstat).
+struct NetgraphHoleHookStats {
+    std::uint64_t frames = 0;
+    std::uint64_t octets = 0;
+};
+
+/// ng_etf statistics (struct ng_etfstat).
+struct NetgraphEtfStats {
+    std::uint32_t packetsIn = 0; // in from downstream
+    std::uint32_t packetsOut = 0; // out towards downstream
 };
 
 /// ng_ppp (ng_ppp.h). This is the kernel data plane only: LCP,
@@ -402,6 +418,18 @@ struct NetgraphL2tpSessionStats {
     std::uint64_t recvOctets = 0;
 };
 
+/// Initial L2TP control sequence numbers (struct
+/// ng_l2tp_seq_config, NGM_L2TP_SET_SEQ). Only valid on a not yet
+/// enabled node; ng_l2tp(4) requires xack == nr and ns == rack.
+struct NetgraphL2tpSeqConfig {
+    std::uint16_t ns = 0; // sequence number to send next
+    std::uint16_t nr = 0; // sequence number expected next
+    std::uint16_t rack = 0; // last nr received
+    std::uint16_t xack = 0; // last nr sent
+
+    bool operator==(const NetgraphL2tpSeqConfig&) const = default;
+};
+
 /// ng_cisco cached IPv4 address/netmask (struct ng_cisco_ipaddr).
 struct NetgraphCiscoConfig {
     std::string address;
@@ -426,7 +454,7 @@ struct NetgraphEtfFilter {
 
 /// ng_atm interface config state (struct ngm_atm_config). ATM nodes
 /// are auto-created per natm interface, persistent, and ignore
-/// shutdown; CPCS/VCC setup is not modeled here.
+/// shutdown.
 struct NetgraphAtmState {
     std::string interfaceName;
     std::uint32_t pcr = 0;
@@ -435,6 +463,181 @@ struct NetgraphAtmState {
     std::uint32_t maxVpcs = 0;
     std::uint32_t maxVccs = 0;
 };
+
+/// ATM traffic parameters (struct atmio_tparam; the same fields
+/// tail struct ngm_atm_cpcs_init). Rates are 24-bit cell rates.
+struct NetgraphAtmTrafficParams {
+    std::uint32_t pcr = 0; // peak cell rate
+    std::uint32_t scr = 0; // VBR sustainable cell rate
+    std::uint32_t mbs = 0; // VBR maximum burst size
+    std::uint32_t mcr = 0; // minimum cell rate
+    std::uint32_t icr = 0; // ABR initial cell rate
+    std::uint32_t tbe = 0; // ABR transient buffer exposure
+    std::uint8_t nrm = 0; // ABR Nrm
+    std::uint8_t trm = 0; // ABR Trm
+    std::uint8_t cdf = 0; // ABR cutoff decrease factor
+
+    bool operator==(const NetgraphAtmTrafficParams&) const = default;
+};
+
+/// One CPCS/VCC setup for a connected dynamic hook (struct
+/// ngm_atm_cpcs_init, NGM_ATM_CPCS_INIT). Flags/aal/traffic are the
+/// net/if_atm.h names (ATM_PH_AAL5, ATMIO_AAL_5, ATMIO_TRAFFIC_UBR,
+/// ...); the name<->value mapping lives with the encoder below so
+/// no caller hard-codes the numeric values.
+struct NetgraphAtmCpcsConfig {
+    std::string hook;
+    std::vector<std::string> flags;
+    std::uint16_t vpi = 0;
+    std::uint16_t vci = 0;
+    std::uint16_t receiveMtu = 0;
+    std::uint16_t transmitMtu = 0;
+    std::string aal; // ATMIO_AAL_0/34/5/RAW name, empty = 0
+    std::string traffic; // ATMIO_TRAFFIC_* name, empty = 0
+    NetgraphAtmTrafficParams params;
+
+    bool operator==(const NetgraphAtmCpcsConfig&) const = default;
+};
+
+/// One open VCC from the driver table (struct atmio_vcc,
+/// NGM_ATM_GET_VCCS). Includes VCCs opened outside netgraph;
+/// flags distinguish them (ATM_FLAG_NG for netgraph VCCs, and only
+/// then are traffic/params meaningful).
+struct NetgraphAtmVcc {
+    std::vector<std::string> flags;
+    std::uint16_t vpi = 0;
+    std::uint16_t vci = 0;
+    std::uint16_t receiveMtu = 0;
+    std::uint16_t transmitMtu = 0;
+    std::string aal;
+    std::string traffic;
+    NetgraphAtmTrafficParams params;
+};
+
+/// ng_atm statistics (struct ngm_atm_stats, NGM_ATM_GET_STATS).
+struct NetgraphAtmStats {
+    std::uint64_t inPackets = 0;
+    std::uint64_t inErrors = 0;
+    std::uint64_t outPackets = 0;
+    std::uint64_t outErrors = 0;
+};
+
+/// ng_pipe per-direction config (struct ng_pipe_hookcfg subset;
+/// fields not modeled here are preserved by the get/merge/set the
+/// plugin does, never zeroed).
+struct NetgraphPipeHookConfig {
+    std::uint64_t bandwidth = 0; // bits/sec, 0 = unlimited
+    std::uint64_t ber = 0; // avg interval between bit errors (1/BER)
+    std::uint32_t qinSizeLimit = 0;
+    std::uint32_t qoutSizeLimit = 0;
+    std::uint32_t duplicate = 0; // probability, percent
+    bool fifo = false;
+    std::uint32_t drr = 0; // 0 off, 1 = 2048 bytes, else bytes
+    bool wfq = false;
+    bool droptail = false;
+    bool drophead = false;
+
+    bool operator==(const NetgraphPipeHookConfig&) const = default;
+};
+
+/// ng_pipe config (struct ng_pipe_cfg). Hooks: upper, lower;
+/// downstream is upper->lower, upstream lower->upper.
+struct NetgraphPipeConfig {
+    std::uint64_t bandwidth = 0; // bits/sec (both directions)
+    std::uint64_t delayUsec = 0;
+    std::uint32_t headerOffset = 0;
+    std::uint32_t overhead = 0;
+    NetgraphPipeHookConfig downstream;
+    NetgraphPipeHookConfig upstream;
+
+    bool operator==(const NetgraphPipeConfig&) const = default;
+};
+
+struct NetgraphPipeHookStats {
+    std::uint64_t fwdOctets = 0;
+    std::uint64_t fwdFrames = 0;
+    std::uint64_t inDiscOctets = 0;
+    std::uint64_t inDiscFrames = 0;
+    std::uint64_t outDiscOctets = 0;
+    std::uint64_t outDiscFrames = 0;
+};
+
+struct NetgraphPipeStats {
+    NetgraphPipeHookStats downstream;
+    NetgraphPipeHookStats upstream;
+};
+
+/// ng_tcpmss hook config (struct ng_tcpmss_config): packets in on
+/// inHook have their TCP MSS option clamped to maxMss and go out
+/// outHook. Arbitrary hook names.
+struct NetgraphTcpmssConfig {
+    std::string inHook;
+    std::string outHook;
+    std::uint16_t maxMss = 0;
+
+    bool operator==(const NetgraphTcpmssConfig&) const = default;
+};
+
+/// ng_tcpmss per-hook statistics (struct ng_tcpmss_hookstat).
+struct NetgraphTcpmssHookStats {
+    std::uint64_t octets = 0;
+    std::uint64_t packets = 0;
+    std::uint16_t maxMss = 0;
+    std::uint64_t synPackets = 0;
+    std::uint64_t fixedPackets = 0;
+};
+
+/// PPP bypass-daemon control protocol (STELLERI-PPP/1).
+///
+/// ng_ppp forwards LCP/IPCP/IPV6CP/CCP/authentication control
+/// frames to a controlling daemon over its bypass hook (4-byte
+/// prefix: link number and PPP protocol, both network order;
+/// bundle frames use NG_PPP_BUNDLE_LINKNUM). stelleri does not
+/// negotiate PPP itself and does not manage daemon config files:
+/// it pushes the desired session to the daemon over a UNIX stream
+/// socket, one request per connection, and the daemon -- the
+/// controlling entity for the node while the session exists --
+/// owns the bypass hook, the negotiation state machines, timers
+/// and retransmits, and applying the negotiated data-plane config
+/// (NGM_PPP_SET_CONFIG) once LCP/auth/network phases complete.
+/// Links stay disabled in the kernel until then; a connected but
+/// disabled link passes traffic via bypass, which is the
+/// authentication-phase path ng_ppp(4) documents.
+///
+/// Request: a header line "STELLERI-PPP/1 <VERB>", then
+/// "key=value" lines (values percent-encoded), then "END".
+/// Verbs: UPSERT (full desired session; idempotent, keyed by the
+/// node field), DELETE (node field only), STATUS (node field
+/// only). Reply: "OK" or "ERR <code> <message>", then key=value
+/// state lines for UPSERT/STATUS, then "END". The socket path is
+/// configuration (ppp/session/daemon-socket); the daemon creates
+/// it root-only and checks peer credentials -- the fields are not
+/// credentials, and the auth secret field travels only over that
+/// socket, never into operational state or logs. An absent socket
+/// is an explicit commit failure, never a config-file fallback.
+struct PppDaemonField {
+    std::string key;
+    std::string value;
+
+    bool operator==(const PppDaemonField&) const = default;
+};
+
+struct PppDaemonReply {
+    bool ok = false;
+    std::string errorCode;
+    std::string errorMessage;
+    std::vector<PppDaemonField> fields;
+
+    std::optional<std::string> field(const std::string& key) const;
+};
+
+std::string encodePppDaemonRequest(const std::string& verb,
+    const std::vector<PppDaemonField>& fields);
+Result<PppDaemonReply> parsePppDaemonReply(const std::string& text);
+/// Send one request to the daemon socket and read its reply.
+/// Bounded (5s, 64KiB); no retry.
+Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
+    const std::string& verb, const std::vector<PppDaemonField>& fields);
 
 // Pure encoders/parsers for the typed payloads above.
 std::vector<std::uint8_t> encodeNetgraphPppConfig(const NetgraphPppConfig& config);
@@ -445,6 +648,25 @@ Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
     const NetgraphCiscoConfig& config);
 Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(
     std::span<const std::uint8_t> payload);
+std::vector<std::uint8_t> encodeNetgraphL2tpSeq(
+    const NetgraphL2tpSeqConfig& config);
+Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(
+    std::span<const std::uint8_t> payload);
+/// NGM_EIFACE_GET_IFADDRS payload: concatenated sockaddr entries
+/// (stride max(sa_len, sizeof(sockaddr)), as the kernel copies
+/// them); returns the AF_LINK Ethernet addresses among them.
+Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
+    std::span<const std::uint8_t> payload);
+Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
+    const NetgraphAtmCpcsConfig& config);
+Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
+    std::span<const std::uint8_t> payload);
+std::vector<std::uint8_t> encodeNetgraphPipeConfig(
+    const NetgraphPipeConfig& config);
+Result<NetgraphPipeConfig> parseNetgraphPipeConfig(
+    std::span<const std::uint8_t> payload);
+std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(
+    const NetgraphTcpmssConfig& config);
 
 /// One netgraph control socket. The socket itself is a socket node;
 /// creating a node is NGM_MKPEER from ".:" (this node) and the
@@ -593,15 +815,43 @@ public:
         const NetgraphCiscoConfig& config);
     Result<NetgraphCiscoStats> ciscoGetStats(const std::string& path);
 
-    // etf (ng_etf.h): set-only, no getter/delete in the kernel
+    // etf (ng_etf.h): filters are set-only, no getter/delete in
+    // the kernel; statistics are readable.
     Result<> etfSetFilter(const std::string& path,
         const NetgraphEtfFilter& filter);
+    Result<NetgraphEtfStats> etfGetStats(const std::string& path);
 
     // hub (ng_hub.h): one-way persistent flag, no getter/unset
     Result<> hubSetPersistent(const std::string& path);
 
-    // atm (netgraph/atm/ng_atm.h): state only
+    // hole (ng_hole.h): per-hook discard stats; GET only, the
+    // clear variants are never sent by a state read.
+    Result<NetgraphHoleHookStats> holeGetStats(const std::string& path,
+        const std::string& hook);
+
+    // l2tp initial sequence numbers (not-yet-enabled node only)
+    Result<> l2tpSetSeq(const std::string& path,
+        const NetgraphL2tpSeqConfig& config);
+
+    // atm (netgraph/atm/ng_atm.h)
     Result<NetgraphAtmState> atmState(const std::string& path);
+    Result<> atmCpcsInit(const std::string& path,
+        const NetgraphAtmCpcsConfig& config);
+    Result<> atmCpcsTerm(const std::string& path, const std::string& hook);
+    Result<std::vector<NetgraphAtmVcc>> atmGetVccs(const std::string& path);
+    Result<NetgraphAtmStats> atmGetStats(const std::string& path);
+
+    // pipe (ng_pipe.h)
+    Result<NetgraphPipeConfig> pipeGetConfig(const std::string& path);
+    Result<> pipeSetConfig(const std::string& path,
+        const NetgraphPipeConfig& config);
+    Result<NetgraphPipeStats> pipeGetStats(const std::string& path);
+
+    // tcpmss (ng_tcpmss.h)
+    Result<> tcpmssSetConfig(const std::string& path,
+        const NetgraphTcpmssConfig& config);
+    Result<NetgraphTcpmssHookStats> tcpmssGetStats(const std::string& path,
+        const std::string& hook);
 
 private:
     explicit NetgraphSocket(UniqueFd fd)

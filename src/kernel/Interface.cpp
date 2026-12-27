@@ -33,6 +33,7 @@
 #include <sys/nv.h>
 #include <sys/sockio.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -758,6 +759,27 @@ splitCapabilityChanges(const std::vector<std::string>& changes)
         }
     }
     return std::pair{low, cap2};
+}
+
+Result<GlobalIpForwarding> globalIpForwarding()
+{
+    const auto read = [](const char* name) -> Result<bool> {
+        int value = 0;
+        std::size_t length = sizeof(value);
+        if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0) {
+            return fail(errnoError(name).message, errno);
+        }
+        return value != 0;
+    };
+    auto ipv4 = read("net.inet.ip.forwarding");
+    if (!ipv4) {
+        return std::unexpected(ipv4.error());
+    }
+    auto ipv6 = read("net.inet6.ip6.forwarding");
+    if (!ipv6) {
+        return std::unexpected(ipv6.error());
+    }
+    return GlobalIpForwarding { *ipv4, *ipv6 };
 }
 
 std::string base64Encode(const std::uint8_t* data, std::size_t length)
@@ -2548,6 +2570,27 @@ Result<> Interface::setMacLabel(const std::string& labelText)
     if (::ioctl(fd.get(), SIOCSIFMAC, &ifr) < 0) {
         return fail(errnoError("SIOCSIFMAC " + m_name).message, errno);
     }
+    if (labelText.empty()) {
+        // Clearing is setting the empty label (mac_from_text("") is
+        // what ifconfig passes for 'maclabel ' with no elements), but
+        // whether a labeling policy accepts it -- and whether the
+        // empty label really replaces the old one -- is policy
+        // dependent, so verify by reading back instead of claiming
+        // the clear. A retained label is an explicit failure.
+        auto current = macLabel();
+        if (!current) {
+            return fail("clearing maclabel on " + m_name
+                    + ": cannot verify the empty label: "
+                    + current.error().message,
+                current.error().code);
+        }
+        if (*current) {
+            return fail("clearing maclabel on " + m_name
+                + ": kernel retained label '" + **current
+                + "' after setting the empty label (the labeling "
+                  "policy does not accept an empty ifnet label)");
+        }
+    }
     return {};
 }
 
@@ -4034,7 +4077,11 @@ Result<std::vector<CarpVhid>> carpIoctlGet(const std::string& name)
     fillName(ifr, name);
     ifr.ifr_data = reinterpret_cast<caddr_t>(requests.data());
     if (::ioctl(fd.get(), SIOCGVH, &ifr) < 0) {
-        if (errno == ENXIO || errno == EOPNOTSUPP) {
+        // No vhids on the interface is ENOENT (ip_carp.c: if_carp
+        // NULL), the same answer the generic-netlink path maps to an
+        // empty list; ENXIO/EOPNOTSUPP cover no such interface and a
+        // kernel without carp. Anything else is a real failure.
+        if (errno == ENOENT || errno == ENXIO || errno == EOPNOTSUPP) {
             return std::vector<CarpVhid>{};
         }
         return fail(errnoError("SIOCGVH " + name).message, errno);

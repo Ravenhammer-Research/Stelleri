@@ -17,14 +17,17 @@ namespace stelleri {
 /// VNET jail network assignment (`/stelleri-vnet:vnet`): binding
 /// interfaces into existing vnet jails and owning epair pairs.
 ///
-/// Boundary, plainly: jail lifecycle is not stelleri's. Sparverius
-/// supervises jails and the create/start/stop split is undecided,
-/// so this plugin never creates, updates or removes a jail. A
-/// configured jail must already exist with its own network stack
-/// (vnet=new); if it does not, and interfaces are assigned to it,
-/// the commit fails saying so. What stelleri owns is the network
-/// assignment: loaning interfaces in (SIOCSIFVNET), reclaiming
-/// them (SIOCSIFRVNET), and creating/destroying epair pairs.
+/// Boundary, plainly (split decided 2026-12-27): sparverius
+/// supervises jails -- prison create/start/stop over the IPC,
+/// configured through stelleri-jail and reconciled by JailPlugin
+/// before this plugin -- so this plugin never creates, updates
+/// or removes a jail itself. A configured jail must exist with
+/// its own network stack (vnet=new) by the time this plugin
+/// reconciles; if it does not, and interfaces are assigned to
+/// it, the commit fails saying so. What stelleri owns is the
+/// network assignment: loaning interfaces in (SIOCSIFVNET),
+/// reclaiming them (SIOCSIFRVNET), creating/destroying epair
+/// pairs, and applying the mounted per-jail tree (below).
 ///
 /// A loaned interface disappears from the host stack and its host
 /// configuration is stripped by the move, so an assigned
@@ -32,15 +35,20 @@ namespace stelleri {
 /// interfaces plugin, which runs before this one, would try to
 /// configure an absent interface on every later commit), and
 /// addresses / bind-ni-name / wireless configuration for it are
-/// rejected rather than silently dropped. In-jail addresses,
-/// routes and firewall rules are not modeled yet: there is no
-/// per-jail execution context to apply them with, and applying
-/// them host-side would configure the wrong stack. The
-/// operational tree therefore reports jail state, the interfaces
+/// rejected rather than silently dropped; in-jail addressing
+/// belongs in the mounted tree. The per-jail mounted tree is
+/// the vnet-root schema-mount point on the stelleri-jail jail
+/// list: after loaning, this plugin extracts the mounted
+/// desired state and applies it inside the prison through a
+/// forked jail_attach worker (kernel::applyInJail) -- interface
+/// enabled/MTU, IPv4/IPv6 addresses and static routes today.
+/// Mounted configuration beyond that (ACLs, other protocols,
+/// bridge/lagg/vlan/wireless, neighbors) is rejected at commit
+/// naming the node, never accepted and dropped, and never
+/// applied host-side, which would configure the wrong stack.
+/// The operational tree reports jail state, the interfaces
 /// actually present inside each jail, and where each assigned
-/// interface is -- not a schema-mounted per-vnet tree, which
-/// would advertise exactly the configuration that cannot yet be
-/// applied inside the jail.
+/// interface is.
 class VnetPlugin : public Plugin {
 public:
     /// Kernel backends, injectable so unit tests never need root,
@@ -75,6 +83,10 @@ public:
             = [](const std::string& name) {
                   return kernel::Interface(name).destroy();
               };
+        std::function<Result<>(int, const kernel::JailNetworkOps&)>
+            applyInJail = [](int jid, const kernel::JailNetworkOps& ops) {
+                return kernel::applyInJail(jid, ops);
+            };
     };
 
     explicit VnetPlugin(Backend backend = {});
@@ -110,6 +122,19 @@ public:
     /// Pure translation of the /stelleri-vnet:vnet subtree, kept
     /// separate from the kernel calls so it can be unit tested.
     static Desired desiredConfig(
+        const std::optional<libyang::DataNode>& tree);
+
+    /// Desired in-jail network state from one jail's mounted
+    /// vnet-root tree, translated to worker operations.
+    struct MountedConfig {
+        std::vector<kernel::InJailInterface> interfaces;
+        std::vector<kernel::Route> routes;
+    };
+
+    /// Mounted vnet-root configuration by jail name. Unsupported
+    /// mounted nodes are an error naming the node (see the
+    /// class comment), not silently ignored.
+    static Result<std::map<std::string, MountedConfig>> mountedConfig(
         const std::optional<libyang::DataNode>& tree);
 
 private:

@@ -6,6 +6,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <set>
 #include <utility>
 
@@ -29,6 +30,16 @@ std::optional<libyang::DataNode> ensureTree(std::optional<libyang::DataNode>& ro
         root->mergeWithSiblings(std::move(created));
     }
     return yang::subtree(root, path);
+}
+
+// decimal64 leaf text at the YANG fraction-digits precision:
+// std::to_string(double) stops at 6 decimals, which truncates
+// latitude/longitude (fraction-digits 9, ~0.1 m at 6).
+std::string formatDecimal(double value, int fractionDigits)
+{
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", fractionDigits, value);
+    return buffer;
 }
 
 void unlinkChild(const libyang::DataNode& parent, const char* name)
@@ -72,15 +83,25 @@ SystemPlugin::SystemPlugin(kernel::SystemPaths paths,
             return kernel::chronyListSources(paths);
         };
     }
-    if (!m_daemons.setGpsDevice) {
-        m_daemons.setGpsDevice = [paths = m_paths](const std::string& device, bool add) {
-            return kernel::gpsdSetDevice(paths, device, add);
+    if (!m_daemons.applyGpsDevices) {
+        // Desired-vs-pool reconcile in the kernel client
+        // (gpsdListDevices + ACK/ERROR parsing there); no
+        // reply translation in the plugin.
+        m_daemons.applyGpsDevices = [paths = m_paths](
+                                       const std::vector<std::string>& desired,
+                                       const std::vector<std::string>& previous) {
+            return kernel::gpsdReconcileDevices(paths, desired, previous);
         };
     }
     if (!m_daemons.readGpsFix) {
         m_daemons.readGpsFix = [paths = m_paths] {
-            // Operational reads must not stall on a silent gpsd.
-            return kernel::gpsdPollFix(paths, 250);
+            // TPV reports stream at the receiver's rate (1 Hz
+            // typical) after ?WATCH, so the wait must cover a
+            // full report period or the fix is usually absent;
+            // the 2 s cache in provideOperational() bounds how
+            // often this wait is paid. A dead gpsd refuses the
+            // connection at once and does not stall the read.
+            return kernel::gpsdPollFix(paths, 1250);
         };
     }
 }
@@ -321,23 +342,17 @@ Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     }
 
     if (desired.gpsDevices || previous.gpsDevices) {
+        // Reconcile against gpsd's actual pool, not just the
+        // previous configuration: a restarted gpsd has an empty
+        // pool and an unchanged desired set must be re-added.
+        // Removing the gps container reconciles to an empty pool.
         const std::vector<std::string> want
             = desired.gpsDevices ? *desired.gpsDevices : std::vector<std::string>{};
         const std::vector<std::string> had
             = previous.gpsDevices ? *previous.gpsDevices : std::vector<std::string>{};
-        for (const auto& device : had) {
-            if (std::find(want.begin(), want.end(), device) == want.end()) {
-                if (auto removed = m_daemons.setGpsDevice(device, false); !removed) {
-                    return removed;
-                }
-            }
-        }
-        for (const auto& device : want) {
-            if (std::find(had.begin(), had.end(), device) == had.end()) {
-                if (auto added = m_daemons.setGpsDevice(device, true); !added) {
-                    return added;
-                }
-            }
+        if (auto applied = m_daemons.applyGpsDevices(want, had);
+            !applied) {
+            return applied;
         }
     }
     return {};
@@ -405,11 +420,25 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
             }
         }
 
-        // GPS fix (stelleri-system augment on system-state). The
-        // module may not be registered yet (coordinator wires
-        // SchemaContext); a failed tree creation is skipped, not
-        // fatal. gpsd not running likewise leaves it absent.
-        if (auto fix = m_daemons.readGpsFix()) {
+        // GPS fix (stelleri-system augment on system-state;
+        // SchemaContext registers the module). gpsd not running
+        // or no TPV yet leaves the fix absent, not fatal.
+        std::optional<kernel::GpsFix> fix;
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (!m_gpsFixCache
+                || now - m_gpsFixPolled > std::chrono::seconds(2)) {
+                if (auto polled = m_daemons.readGpsFix()) {
+                    m_gpsFixCache = *polled;
+                    m_gpsFixPolled = now;
+                } else if (m_gpsFixCache
+                    && now - m_gpsFixPolled > std::chrono::seconds(30)) {
+                    m_gpsFixCache.reset();
+                }
+            }
+            fix = m_gpsFixCache;
+        }
+        if (fix) {
             try {
                 const auto gps = "stelleri-system:gps";
                 update(*state, std::string(gps) + "/fix-mode", std::to_string(fix->mode));
@@ -421,20 +450,20 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
                 }
                 if (fix->latitude) {
                     update(*state, std::string(gps) + "/latitude",
-                        std::to_string(*fix->latitude));
+                        formatDecimal(*fix->latitude, 9));
                 }
                 if (fix->longitude) {
                     update(*state, std::string(gps) + "/longitude",
-                        std::to_string(*fix->longitude));
+                        formatDecimal(*fix->longitude, 9));
                 }
                 if (fix->height) {
-                    update(*state, std::string(gps) + "/height", std::to_string(*fix->height));
+                    update(*state, std::string(gps) + "/height", formatDecimal(*fix->height, 3));
                 }
                 if (fix->speed) {
-                    update(*state, std::string(gps) + "/speed", std::to_string(*fix->speed));
+                    update(*state, std::string(gps) + "/speed", formatDecimal(*fix->speed, 3));
                 }
                 if (fix->track) {
-                    update(*state, std::string(gps) + "/track", std::to_string(*fix->track));
+                    update(*state, std::string(gps) + "/track", formatDecimal(*fix->track, 3));
                 }
             } catch (const std::exception&) {
                 // stelleri-system not implemented in this context yet.

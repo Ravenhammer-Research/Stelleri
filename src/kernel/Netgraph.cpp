@@ -26,9 +26,15 @@
 #include <netgraph/ng_cisco.h>
 #include <netgraph/ng_etf.h>
 #include <netgraph/ng_hub.h>
+#include <netgraph/ng_hole.h>
+#include <netgraph/ng_pipe.h>
+#include <netgraph/ng_tcpmss.h>
 #include <net/if_atm.h>
+#include <net/if_dl.h>
 #include <netgraph/atm/ng_atm.h>
+#include <sys/un.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -198,6 +204,10 @@ std::optional<std::string> netgraphCreationHook(const std::string& type)
         return "one";
     if (type == "bpf" || type == "echo")
         return "hook";
+    if (type == "pipe")
+        return "upper";
+    if (type == "tcpmss")
+        return "hook"; // arbitrary hook names, configured per hook
     return std::nullopt;
 }
 
@@ -1198,7 +1208,16 @@ Result<NetgraphEifaceState> NetgraphSocket::eifaceState(
     auto name = replyString(*reply, "eiface ifname");
     if (!name)
         return std::unexpected(name.error());
-    return NetgraphEifaceState { *name };
+    NetgraphEifaceState state;
+    state.interfaceName = *name;
+    // Link-level addresses are best-effort state: a node whose
+    // kernel does not answer GET_IFADDRS still reports its name.
+    if (auto addrs = sendMessage(path, NGM_EIFACE_COOKIE,
+            NGM_EIFACE_GET_IFADDRS, {}, true)) {
+        if (auto parsed = parseNetgraphEifaceIfaddrs(*addrs))
+            state.linkAddresses = *parsed;
+    }
+    return state;
 }
 
 Result<> NetgraphSocket::eifaceSetAddress(const std::string& path,
@@ -1456,6 +1475,630 @@ Result<NetgraphAtmState> NetgraphSocket::atmState(const std::string& path)
     state.maxVpcs = raw->max_vpcs;
     state.maxVccs = raw->max_vccs;
     return state;
+}
+
+Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_ETF_COOKIE, NGM_ETF_GET_STATUS, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_etfstat>(*reply, "etf stats");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphEtfStats { raw->packets_in, raw->packets_out };
+}
+
+Result<NetgraphHoleHookStats> NetgraphSocket::holeGetStats(
+    const std::string& path, const std::string& hook)
+{
+    // GET_STATS only: a state read must not clear the counters
+    // (NGM_HOLE_GETCLR_STATS / CLR_STATS are never sent here).
+    auto reply = sendMessage(path, NGM_HOLE_COOKIE, NGM_HOLE_GET_STATS,
+        stringBytes(hook), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_hole_hookstat>(*reply, "hole stats");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphHoleHookStats { raw->frames, raw->octets };
+}
+
+std::vector<std::uint8_t> encodeNetgraphL2tpSeq(
+    const NetgraphL2tpSeqConfig& config)
+{
+    struct ng_l2tp_seq_config raw {};
+    raw.ns = config.ns;
+    raw.nr = config.nr;
+    raw.rack = config.rack;
+    raw.xack = config.xack;
+    return toBytes(raw);
+}
+
+Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(
+    std::span<const std::uint8_t> payload)
+{
+    auto raw = fromBytes<struct ng_l2tp_seq_config>(payload, "l2tp seq");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphL2tpSeqConfig { raw->ns, raw->nr, raw->rack, raw->xack };
+}
+
+Result<> NetgraphSocket::l2tpSetSeq(const std::string& path,
+    const NetgraphL2tpSeqConfig& config)
+{
+    return noReply(sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_SET_SEQ,
+        encodeNetgraphL2tpSeq(config), false));
+}
+
+Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
+    std::span<const std::uint8_t> payload)
+{
+    // The kernel copies each ifaddr's sockaddr with stride
+    // SA_SIZE(sa) = max(sa_len, sizeof(sockaddr)); entries are
+    // mostly sockaddr_dl (AF_LINK) but the list is the interface
+    // address list, so non-link entries are skipped, not errors.
+    std::vector<std::string> result;
+    std::size_t offset = 0;
+    while (offset < payload.size()) {
+        if (payload.size() - offset < 2)
+            return fail("netgraph eiface ifaddrs reply truncated");
+        const std::size_t saLen = payload[offset];
+        const std::size_t stride = std::max(saLen, sizeof(struct sockaddr));
+        if (stride > payload.size() - offset) {
+            // A final entry may be exactly sa_len when sa_len is
+            // smaller than sizeof(sockaddr) only if the kernel
+            // copied it that way, which it does not; treat a short
+            // tail as truncation rather than guessing.
+            return fail("netgraph eiface ifaddrs reply truncated");
+        }
+        const auto* sa = reinterpret_cast<const struct sockaddr*>(
+            payload.data() + offset);
+        if (sa->sa_family == AF_LINK
+            && saLen >= sizeof(struct sockaddr_dl)) {
+            const auto* sdl = reinterpret_cast<const struct sockaddr_dl*>(sa);
+            if (sdl->sdl_alen == 6
+                && static_cast<std::size_t>(sdl->sdl_nlen) + 6
+                    <= saLen - offsetof(struct sockaddr_dl, sdl_data)) {
+                std::array<std::uint8_t, 6> mac {};
+                std::memcpy(mac.data(), sdl->sdl_data + sdl->sdl_nlen, 6);
+                result.push_back(formatMacAddress(mac));
+            }
+        }
+        offset += stride;
+    }
+    return result;
+}
+
+namespace {
+
+// net/if_atm.h name<->value mapping. Values come from the header
+// constants, never hard-coded numbers.
+struct AtmNameValue {
+    const char* name;
+    std::uint32_t value;
+};
+
+constexpr AtmNameValue kAtmFlags[] = {
+    { "aal5", ATM_PH_AAL5 },
+    { "llc-snap", ATM_PH_LLCSNAP },
+    { "netgraph", ATM_FLAG_NG },
+    { "harp", ATM_FLAG_HARP },
+    { "no-rx", ATM_FLAG_NORX },
+    { "no-tx", ATM_FLAG_NOTX },
+    { "pvc", ATMIO_FLAG_PVC },
+};
+
+constexpr AtmNameValue kAtmAal[] = {
+    { "aal0", ATMIO_AAL_0 },
+    { "aal34", ATMIO_AAL_34 },
+    { "aal5", ATMIO_AAL_5 },
+    { "raw", ATMIO_AAL_RAW },
+};
+
+constexpr AtmNameValue kAtmTraffic[] = {
+    { "ubr", ATMIO_TRAFFIC_UBR },
+    { "cbr", ATMIO_TRAFFIC_CBR },
+    { "abr", ATMIO_TRAFFIC_ABR },
+    { "vbr", ATMIO_TRAFFIC_VBR },
+};
+
+template <std::size_t N>
+std::optional<std::uint32_t> atmValue(const AtmNameValue (&table)[N],
+    const std::string& name)
+{
+    for (const auto& entry : table) {
+        if (name == entry.name)
+            return entry.value;
+    }
+    return std::nullopt;
+}
+
+template <std::size_t N>
+std::string atmName(const AtmNameValue (&table)[N], std::uint32_t value)
+{
+    for (const auto& entry : table) {
+        if (value == entry.value)
+            return entry.name;
+    }
+    return std::to_string(value);
+}
+
+NetgraphAtmTrafficParams atmParamsOf(const struct atmio_tparam& raw)
+{
+    return { raw.pcr, raw.scr, raw.mbs, raw.mcr, raw.icr, raw.tbe,
+        raw.nrm, raw.trm, raw.cdf };
+}
+
+} // namespace
+
+Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
+    const NetgraphAtmCpcsConfig& config)
+{
+    struct ngm_atm_cpcs_init raw {};
+    copyFixed(raw.name, config.hook);
+    for (const auto& flag : config.flags) {
+        auto value = atmValue(kAtmFlags, flag);
+        if (!value)
+            return fail("unknown atm flag '" + flag + "'");
+        raw.flags |= *value;
+    }
+    raw.vci = config.vci;
+    raw.vpi = config.vpi;
+    raw.rmtu = config.receiveMtu;
+    raw.tmtu = config.transmitMtu;
+    if (!config.aal.empty()) {
+        auto value = atmValue(kAtmAal, config.aal);
+        if (!value)
+            return fail("unknown atm aal '" + config.aal + "'");
+        raw.aal = static_cast<std::uint8_t>(*value);
+    }
+    if (!config.traffic.empty()) {
+        auto value = atmValue(kAtmTraffic, config.traffic);
+        if (!value)
+            return fail("unknown atm traffic '" + config.traffic + "'");
+        raw.traffic = static_cast<std::uint8_t>(*value);
+    }
+    raw.pcr = config.params.pcr;
+    raw.scr = config.params.scr;
+    raw.mbs = config.params.mbs;
+    raw.mcr = config.params.mcr;
+    raw.icr = config.params.icr;
+    raw.tbe = config.params.tbe;
+    raw.nrm = config.params.nrm;
+    raw.trm = config.params.trm;
+    raw.cdf = config.params.cdf;
+    return toBytes(raw);
+}
+
+Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
+    std::span<const std::uint8_t> payload)
+{
+    // struct atmio_vcctable { uint32_t count; atmio_vcc vccs[]; }
+    if (payload.size() < sizeof(std::uint32_t))
+        return fail("netgraph atm vccs reply too short");
+    std::uint32_t count = 0;
+    std::memcpy(&count, payload.data(), sizeof(count));
+    const std::size_t available =
+        (payload.size() - sizeof(std::uint32_t)) / sizeof(struct atmio_vcc);
+    if (count > available)
+        return fail("netgraph atm vccs reply truncated (count "
+            + std::to_string(count) + ", room for "
+            + std::to_string(available) + ")");
+    std::vector<NetgraphAtmVcc> result;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        struct atmio_vcc raw {};
+        std::memcpy(&raw,
+            payload.data() + sizeof(std::uint32_t)
+                + i * sizeof(struct atmio_vcc),
+            sizeof(raw));
+        NetgraphAtmVcc vcc;
+        for (const auto& entry : kAtmFlags) {
+            if ((raw.flags & entry.value) != 0)
+                vcc.flags.emplace_back(entry.name);
+        }
+        vcc.vpi = raw.vpi;
+        vcc.vci = raw.vci;
+        vcc.receiveMtu = raw.rmtu;
+        vcc.transmitMtu = raw.tmtu;
+        vcc.aal = atmName(kAtmAal, raw.aal);
+        vcc.traffic = atmName(kAtmTraffic, raw.traffic);
+        vcc.params = atmParamsOf(raw.tparam);
+        result.push_back(std::move(vcc));
+    }
+    return result;
+}
+
+Result<> NetgraphSocket::atmCpcsInit(const std::string& path,
+    const NetgraphAtmCpcsConfig& config)
+{
+    auto payload = encodeNetgraphAtmCpcsInit(config);
+    if (!payload)
+        return std::unexpected(payload.error());
+    return noReply(sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_CPCS_INIT,
+        *payload, false));
+}
+
+Result<> NetgraphSocket::atmCpcsTerm(const std::string& path,
+    const std::string& hook)
+{
+    struct ngm_atm_cpcs_term raw {};
+    copyFixed(raw.name, hook);
+    return noReply(sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_CPCS_TERM,
+        toBytes(raw), false));
+}
+
+Result<std::vector<NetgraphAtmVcc>> NetgraphSocket::atmGetVccs(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_VCCS, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    return parseNetgraphAtmVccs(*reply);
+}
+
+Result<NetgraphAtmStats> NetgraphSocket::atmGetStats(const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_STATS, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ngm_atm_stats>(*reply, "atm stats");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphAtmStats { raw->in_packets, raw->in_errors,
+        raw->out_packets, raw->out_errors };
+}
+
+namespace {
+
+struct ng_pipe_hookcfg rawPipeHook(const NetgraphPipeHookConfig& config,
+    const struct ng_pipe_hookcfg& base)
+{
+    struct ng_pipe_hookcfg raw = base;
+    raw.bandwidth = config.bandwidth;
+    raw.ber = config.ber;
+    raw.qin_size_limit = config.qinSizeLimit;
+    raw.qout_size_limit = config.qoutSizeLimit;
+    raw.duplicate = config.duplicate;
+    raw.fifo = config.fifo ? 1 : 0;
+    raw.drr = config.drr;
+    raw.wfq = config.wfq ? 1 : 0;
+    raw.droptail = config.droptail ? 1 : 0;
+    raw.drophead = config.drophead ? 1 : 0;
+    return raw;
+}
+
+NetgraphPipeHookConfig pipeHookOf(const struct ng_pipe_hookcfg& raw)
+{
+    NetgraphPipeHookConfig config;
+    config.bandwidth = raw.bandwidth;
+    config.ber = raw.ber;
+    config.qinSizeLimit = raw.qin_size_limit;
+    config.qoutSizeLimit = raw.qout_size_limit;
+    config.duplicate = raw.duplicate;
+    config.fifo = raw.fifo != 0;
+    config.drr = raw.drr;
+    config.wfq = raw.wfq != 0;
+    config.droptail = raw.droptail != 0;
+    config.drophead = raw.drophead != 0;
+    return config;
+}
+
+NetgraphPipeHookStats pipeStatsOf(const struct ng_pipe_hookstat& raw)
+{
+    return { raw.fwd_octets, raw.fwd_frames, raw.in_disc_octets,
+        raw.in_disc_frames, raw.out_disc_octets, raw.out_disc_frames };
+}
+
+} // namespace
+
+std::vector<std::uint8_t> encodeNetgraphPipeConfig(
+    const NetgraphPipeConfig& config)
+{
+    struct ng_pipe_cfg raw {};
+    raw.bandwidth = config.bandwidth;
+    raw.delay = config.delayUsec;
+    raw.header_offset = config.headerOffset;
+    raw.overhead = config.overhead;
+    raw.downstream = rawPipeHook(config.downstream, raw.downstream);
+    raw.upstream = rawPipeHook(config.upstream, raw.upstream);
+    return toBytes(raw);
+}
+
+Result<NetgraphPipeConfig> parseNetgraphPipeConfig(
+    std::span<const std::uint8_t> payload)
+{
+    auto raw = fromBytes<struct ng_pipe_cfg>(payload, "pipe config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    NetgraphPipeConfig config;
+    config.bandwidth = raw->bandwidth;
+    config.delayUsec = raw->delay;
+    config.headerOffset = raw->header_offset;
+    config.overhead = raw->overhead;
+    config.downstream = pipeHookOf(raw->downstream);
+    config.upstream = pipeHookOf(raw->upstream);
+    return config;
+}
+
+Result<NetgraphPipeConfig> NetgraphSocket::pipeGetConfig(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_GET_CFG, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    return parseNetgraphPipeConfig(*reply);
+}
+
+Result<> NetgraphSocket::pipeSetConfig(const std::string& path,
+    const NetgraphPipeConfig& config)
+{
+    // Merge over the kernel's current struct so hookcfg fields
+    // this wrapper does not model keep their kernel values instead
+    // of being zeroed by a set.
+    auto reply = sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_GET_CFG, {},
+        true);
+    struct ng_pipe_cfg raw {};
+    if (reply) {
+        if (auto current = fromBytes<struct ng_pipe_cfg>(*reply,
+                "pipe config"))
+            raw = *current;
+    }
+    raw.bandwidth = config.bandwidth;
+    raw.delay = config.delayUsec;
+    raw.header_offset = config.headerOffset;
+    raw.overhead = config.overhead;
+    raw.downstream = rawPipeHook(config.downstream, raw.downstream);
+    raw.upstream = rawPipeHook(config.upstream, raw.upstream);
+    return noReply(sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_SET_CFG,
+        toBytes(raw), false));
+}
+
+Result<NetgraphPipeStats> NetgraphSocket::pipeGetStats(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_GET_STATS, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_pipe_stats>(*reply, "pipe stats");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphPipeStats { pipeStatsOf(raw->downstream),
+        pipeStatsOf(raw->upstream) };
+}
+
+std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(
+    const NetgraphTcpmssConfig& config)
+{
+    struct ng_tcpmss_config raw {};
+    copyFixed(raw.inHook, config.inHook);
+    copyFixed(raw.outHook, config.outHook);
+    raw.maxMSS = config.maxMss;
+    return toBytes(raw);
+}
+
+Result<> NetgraphSocket::tcpmssSetConfig(const std::string& path,
+    const NetgraphTcpmssConfig& config)
+{
+    return noReply(sendMessage(path, NGM_TCPMSS_COOKIE, NGM_TCPMSS_CONFIG,
+        encodeNetgraphTcpmssConfig(config), false));
+}
+
+Result<NetgraphTcpmssHookStats> NetgraphSocket::tcpmssGetStats(
+    const std::string& path, const std::string& hook)
+{
+    auto reply = sendMessage(path, NGM_TCPMSS_COOKIE, NGM_TCPMSS_GET_STATS,
+        stringBytes(hook), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_tcpmss_hookstat>(*reply, "tcpmss stats");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphTcpmssHookStats { raw->Octets, raw->Packets, raw->maxMSS,
+        raw->SYNPkts, raw->FixedPkts };
+}
+
+// ---- PPP bypass-daemon protocol --------------------------------------
+
+namespace {
+
+std::string percentEncode(const std::string& value)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string result;
+    for (const unsigned char c : value) {
+        const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+            || c == '/' || c == ':';
+        if (plain) {
+            result += static_cast<char>(c);
+        } else {
+            result += '%';
+            result += kHex[c >> 4];
+            result += kHex[c & 0xf];
+        }
+    }
+    return result;
+}
+
+Result<std::string> percentDecode(const std::string& value)
+{
+    const auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        return -1;
+    };
+    std::string result;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] != '%') {
+            result += value[i];
+            continue;
+        }
+        if (i + 2 >= value.size() || hex(value[i + 1]) < 0
+            || hex(value[i + 2]) < 0)
+            return fail("ppp daemon reply: bad percent-encoding in '"
+                + value + "'");
+        result += static_cast<char>(hex(value[i + 1]) * 16
+            + hex(value[i + 2]));
+        i += 2;
+    }
+    return result;
+}
+
+} // namespace
+
+std::optional<std::string> PppDaemonReply::field(const std::string& key) const
+{
+    for (const auto& entry : fields) {
+        if (entry.key == key)
+            return entry.value;
+    }
+    return std::nullopt;
+}
+
+std::string encodePppDaemonRequest(const std::string& verb,
+    const std::vector<PppDaemonField>& fields)
+{
+    std::string request = "STELLERI-PPP/1 " + verb + "\n";
+    for (const auto& field : fields)
+        request += field.key + "=" + percentEncode(field.value) + "\n";
+    request += "END\n";
+    return request;
+}
+
+Result<PppDaemonReply> parsePppDaemonReply(const std::string& text)
+{
+    PppDaemonReply reply;
+    std::size_t pos = 0;
+    bool first = true;
+    while (pos < text.size()) {
+        const std::size_t eol = text.find('\n', pos);
+        std::string line = text.substr(pos,
+            eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = eol == std::string::npos ? text.size() : eol + 1;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
+            continue;
+        if (first) {
+            first = false;
+            if (line == "OK") {
+                reply.ok = true;
+                continue;
+            }
+            if (line.starts_with("ERR ")) {
+                const std::string rest = line.substr(4);
+                const std::size_t space = rest.find(' ');
+                reply.errorCode = rest.substr(0, space);
+                reply.errorMessage = space == std::string::npos
+                    ? std::string {}
+                    : rest.substr(space + 1);
+                continue;
+            }
+            return fail("ppp daemon reply: expected OK or ERR, got '"
+                + line + "'");
+        }
+        if (line == "END")
+            break;
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos || eq == 0)
+            return fail("ppp daemon reply: malformed line '" + line + "'");
+        auto value = percentDecode(line.substr(eq + 1));
+        if (!value)
+            return std::unexpected(value.error());
+        reply.fields.push_back({ line.substr(0, eq), *value });
+    }
+    if (first)
+        return fail("ppp daemon reply: empty");
+    return reply;
+}
+
+Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
+    const std::string& verb, const std::vector<PppDaemonField>& fields)
+{
+    if (socketPath.empty()
+        || socketPath.size() >= sizeof(sockaddr_un::sun_path))
+        return fail("ppp daemon socket path '" + socketPath
+            + "' does not fit sun_path");
+    UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+    if (!fd)
+        return errnoFail("ppp daemon socket");
+    sockaddr_un address {};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, socketPath.data(), socketPath.size());
+    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
+            sizeof(address))
+        < 0)
+        return fail("ppp bypass daemon at " + socketPath + ": "
+                + std::strerror(errno)
+                + " (the daemon owns PPP negotiation; stelleri does "
+                  "not fall back to a config file)",
+            errno);
+    const std::string request = encodePppDaemonRequest(verb, fields);
+    std::size_t sent = 0;
+    while (sent < request.size()) {
+        const ssize_t written = ::write(fd.get(), request.data() + sent,
+            request.size() - sent);
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            return errnoFail("ppp daemon write " + socketPath);
+        }
+        sent += static_cast<std::size_t>(written);
+    }
+    ::shutdown(fd.get(), SHUT_WR);
+    std::string text;
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::seconds(5);
+    while (text.size() <= 65536) {
+        const auto remaining = std::chrono::duration_cast<
+            std::chrono::milliseconds>(deadline
+            - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0)
+            return fail("ppp bypass daemon at " + socketPath
+                + ": reply timed out after 5s");
+        pollfd pfd {};
+        pfd.fd = fd.get();
+        pfd.events = POLLIN;
+        const int ready = ::poll(&pfd, 1,
+            static_cast<int>(remaining.count()));
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            return errnoFail("ppp daemon poll " + socketPath);
+        }
+        if (ready == 0)
+            return fail("ppp bypass daemon at " + socketPath
+                + ": reply timed out after 5s");
+        char buffer[4096];
+        const ssize_t got = ::read(fd.get(), buffer, sizeof(buffer));
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            return errnoFail("ppp daemon read " + socketPath);
+        }
+        if (got == 0)
+            break;
+        text.append(buffer, static_cast<std::size_t>(got));
+    }
+    if (text.size() > 65536)
+        return fail("ppp bypass daemon at " + socketPath
+            + ": reply exceeds 64KiB");
+    auto reply = parsePppDaemonReply(text);
+    if (!reply)
+        return std::unexpected(reply.error());
+    if (!reply->ok)
+        return fail("ppp bypass daemon at " + socketPath + " refused "
+            + verb + ": " + reply->errorCode + " " + reply->errorMessage);
+    return reply;
 }
 
 } // namespace stelleri::kernel

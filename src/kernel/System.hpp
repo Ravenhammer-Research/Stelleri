@@ -198,11 +198,48 @@ bool gpsdAvailable(const SystemPaths& paths);
 /// current fix. Waits at most `timeoutMs` for a TPV report.
 Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs = 2000);
 
+/// Device source names currently in gpsd's pool, read over the
+/// control socket ("?devices": one name per line, empty lines
+/// for free slots, then {"class":"OK"}). Names are gpsd's
+/// path_obf form: credentials in ntrip:// URLs are masked, so a
+/// credentialed source never string-matches its configured name.
+Result<std::vector<std::string>> gpsdListDevices(const SystemPaths& paths);
+
 /// Add (`add` true, "+<device>") or remove ("-<device>") a device
 /// in gpsd's pool over its control socket. `device` is a gpsd
 /// source name (/dev/cuaU0, tcp://..., ntrip://...); whitespace
 /// and control characters are refused (one command per line).
+/// Idempotent: gpsd replies {"class":"ERROR"} both for adding an
+/// already-active device and removing an absent one, so the pool
+/// is listed first and an already-satisfied request is a no-op.
 Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add);
+
+/// Desired-vs-pool reconcile plan for gpsd devices. `pool` is
+/// gpsdListDevices() output (credentialed ntrip:// names in
+/// path_obf masked form), `desired`/`previous` are configured
+/// names. Pure, for tests.
+struct GpsdReconcilePlan {
+    std::vector<std::string> add;
+    std::vector<std::string> remove;
+    bool operator==(const GpsdReconcilePlan&) const = default;
+};
+GpsdReconcilePlan gpsdReconcilePlan(
+    const std::vector<std::string>& pool,
+    const std::vector<std::string>& desired,
+    const std::vector<std::string>& previous);
+
+/// Reconcile gpsd's pool to `desired`: list the pool, remove
+/// what is not desired (foreign entries included -- gpsd is
+/// started with no devices and stelleri owns the pool while
+/// gps is configured), add what is missing. Re-asserting an
+/// unchanged desired set after a gpsd restart re-adds it,
+/// because the plan is against the pool, not the previous
+/// configuration. Removals run before additions so a changed
+/// ntrip password (same host, masked pool name) replaces the
+/// old entry instead of colliding with it.
+Result<> gpsdReconcileDevices(const SystemPaths& paths,
+    const std::vector<std::string>& desired,
+    const std::vector<std::string>& previous);
 
 /// Snapshot of the timezone files, for baseline capture/restore.
 struct TimezoneState {

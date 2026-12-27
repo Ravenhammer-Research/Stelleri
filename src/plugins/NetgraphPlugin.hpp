@@ -140,8 +140,32 @@ public:
         const std::string& name);
     virtual Result<> etfSetFilter(const std::string& name,
         const kernel::NetgraphEtfFilter& filter);
+    virtual Result<kernel::NetgraphEtfStats> etfGetStats(
+        const std::string& name);
     virtual Result<> hubSetPersistent(const std::string& name);
+    virtual Result<kernel::NetgraphHoleHookStats> holeGetStats(
+        const std::string& name, const std::string& hook);
+    virtual Result<> l2tpSetSeq(const std::string& name,
+        const kernel::NetgraphL2tpSeqConfig& config);
     virtual Result<kernel::NetgraphAtmState> atmState(const std::string& name);
+    virtual Result<> atmCpcsInit(const std::string& name,
+        const kernel::NetgraphAtmCpcsConfig& config);
+    virtual Result<> atmCpcsTerm(const std::string& name,
+        const std::string& hook);
+    virtual Result<std::vector<kernel::NetgraphAtmVcc>> atmGetVccs(
+        const std::string& name);
+    virtual Result<kernel::NetgraphAtmStats> atmGetStats(
+        const std::string& name);
+    virtual Result<kernel::NetgraphPipeConfig> pipeGetConfig(
+        const std::string& name);
+    virtual Result<> pipeSetConfig(const std::string& name,
+        const kernel::NetgraphPipeConfig& config);
+    virtual Result<kernel::NetgraphPipeStats> pipeGetStats(
+        const std::string& name);
+    virtual Result<> tcpmssSetConfig(const std::string& name,
+        const kernel::NetgraphTcpmssConfig& config);
+    virtual Result<kernel::NetgraphTcpmssHookStats> tcpmssGetStats(
+        const std::string& name, const std::string& hook);
 };
 
 /// Reconciles every stelleri-netgraph:netgraph container -- the
@@ -183,6 +207,14 @@ public:
         /// Open one control session. Injectable so unit tests use a
         /// fake graph and never touch the host's netgraph.
         std::function<Result<std::unique_ptr<NetgraphSession>>()> open;
+        /// One PPP bypass-daemon request (STELLERI-PPP/1 over the
+        /// daemon's UNIX socket). Injectable for the same reason;
+        /// the real one is kernel::pppDaemonRequest. There is no
+        /// config-file fallback when the socket is absent.
+        std::function<Result<kernel::PppDaemonReply>(
+            const std::string& socketPath, const std::string& verb,
+            const std::vector<kernel::PppDaemonField>& fields)>
+            pppDaemon;
     };
 
     explicit NetgraphPlugin(Backend backend = {});

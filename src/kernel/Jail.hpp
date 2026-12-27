@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/Error.hpp"
+#include "kernel/Interface.hpp"
+#include "kernel/Route.hpp"
 
 #include <optional>
 #include <string>
@@ -9,13 +11,15 @@
 
 namespace stelleri::kernel {
 
-/// One existing jail as reported by jail_get(2). stelleri binds to
-/// jails; it does not create, update, start, stop or remove them.
-/// Jail lifecycle belongs to sparverius (the supervisor), and the
-/// split is undecided, so there is deliberately no jail_set /
-/// jail_remove wrapper here: a configured jail that does not exist
-/// is an error for the caller to report, never a reason to create
-/// one half-finished.
+/// One existing jail as reported by jail_get(2). Ownership
+/// split (decided 2026-12-27): sparverius supervises jails --
+/// prison create/update/remove and exec-start/stop go over the
+/// sparverius IPC (kernel/Sparverius.hpp, docs/sparverius-ipc.md),
+/// configured through stelleri-jail -- so there is deliberately
+/// no jail_set / jail_remove wrapper here and stellerid never
+/// creates a prison directly. stelleri owns configuration and
+/// networking: binding/loaning interfaces (below) and applying
+/// the mounted per-jail tree inside the prison (applyInJail).
 struct JailInfo {
     int jid = 0;
     std::string name;
@@ -71,5 +75,43 @@ bool validEpairPairName(const std::string& name);
 /// "epair0b"}), or nullopt when `name` is not a pair name.
 std::optional<std::pair<std::string, std::string>> epairEnds(
     const std::string& name);
+
+/// Desired configuration for one interface inside a vnet jail,
+/// from the mounted vnet-root ietf-interfaces tree.
+struct InJailInterface {
+    std::string name;
+    std::optional<bool> enabled;
+    std::optional<std::uint32_t> mtu;
+    std::vector<Address> addresses; // add (already-present is fine)
+};
+
+/// One reconcile pass inside a jail: interface config and
+/// addresses to add, addresses and static routes to remove,
+/// static routes to add. Removals run before additions so an
+/// address/route can move within one commit.
+struct JailNetworkOps {
+    std::vector<InJailInterface> interfaces;
+    std::vector<std::pair<std::string, Address>> removeAddresses;
+    std::vector<Route> removeRoutes;
+    std::vector<Route> addRoutes;
+
+    bool empty() const
+    {
+        return interfaces.empty() && removeAddresses.empty()
+            && removeRoutes.empty() && addRoutes.empty();
+    }
+};
+
+/// Apply network configuration inside a vnet jail. jail_attach(2)
+/// is irreversible for the calling process, so this forks: the
+/// child attaches, then uses the ordinary kernel Interface /
+/// RouteSocket wrappers, which operate on the jail's stack
+/// because the child's vnet is the jail's. The daemon itself
+/// never attaches. The child reports the first failure over a
+/// pipe as text and _exit()s; it runs no C++ destructors and
+/// returns into nothing. Idempotent: an address or route that
+/// already exists, and a removal that is already gone, are
+/// success, so re-committing the same mounted tree is a no-op.
+Result<> applyInJail(int jid, const JailNetworkOps& ops);
 
 } // namespace stelleri::kernel

@@ -1,6 +1,7 @@
 #include "plugins/NetgraphPlugin.hpp"
 
 #include "core/YangUtils.hpp"
+#include "kernel/Interface.hpp" // base64Decode for keystore secrets
 
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
@@ -346,9 +347,70 @@ public:
     {
         return m_socket.hubSetPersistent(kernel::netgraphNodePath(name));
     }
+    Result<kernel::NetgraphEtfStats> etfGetStats(
+        const std::string& name) override
+    {
+        return m_socket.etfGetStats(kernel::netgraphNodePath(name));
+    }
+    Result<kernel::NetgraphHoleHookStats> holeGetStats(
+        const std::string& name, const std::string& hook) override
+    {
+        return m_socket.holeGetStats(kernel::netgraphNodePath(name), hook);
+    }
+    Result<> l2tpSetSeq(const std::string& name,
+        const kernel::NetgraphL2tpSeqConfig& config) override
+    {
+        return m_socket.l2tpSetSeq(kernel::netgraphNodePath(name), config);
+    }
     Result<kernel::NetgraphAtmState> atmState(const std::string& name) override
     {
         return m_socket.atmState(kernel::netgraphNodePath(name));
+    }
+    Result<> atmCpcsInit(const std::string& name,
+        const kernel::NetgraphAtmCpcsConfig& config) override
+    {
+        return m_socket.atmCpcsInit(kernel::netgraphNodePath(name), config);
+    }
+    Result<> atmCpcsTerm(const std::string& name,
+        const std::string& hook) override
+    {
+        return m_socket.atmCpcsTerm(kernel::netgraphNodePath(name), hook);
+    }
+    Result<std::vector<kernel::NetgraphAtmVcc>> atmGetVccs(
+        const std::string& name) override
+    {
+        return m_socket.atmGetVccs(kernel::netgraphNodePath(name));
+    }
+    Result<kernel::NetgraphAtmStats> atmGetStats(
+        const std::string& name) override
+    {
+        return m_socket.atmGetStats(kernel::netgraphNodePath(name));
+    }
+    Result<kernel::NetgraphPipeConfig> pipeGetConfig(
+        const std::string& name) override
+    {
+        return m_socket.pipeGetConfig(kernel::netgraphNodePath(name));
+    }
+    Result<> pipeSetConfig(const std::string& name,
+        const kernel::NetgraphPipeConfig& config) override
+    {
+        return m_socket.pipeSetConfig(kernel::netgraphNodePath(name), config);
+    }
+    Result<kernel::NetgraphPipeStats> pipeGetStats(
+        const std::string& name) override
+    {
+        return m_socket.pipeGetStats(kernel::netgraphNodePath(name));
+    }
+    Result<> tcpmssSetConfig(const std::string& name,
+        const kernel::NetgraphTcpmssConfig& config) override
+    {
+        return m_socket.tcpmssSetConfig(kernel::netgraphNodePath(name),
+            config);
+    }
+    Result<kernel::NetgraphTcpmssHookStats> tcpmssGetStats(
+        const std::string& name, const std::string& hook) override
+    {
+        return m_socket.tcpmssGetStats(kernel::netgraphNodePath(name), hook);
     }
 
 private:
@@ -362,6 +424,7 @@ struct DesiredNode {
     std::string type;
     bool managed = true;
     bool manageHooks = true;
+    std::optional<std::string> interfaceName;
 
     // Typed parameters; presence of the container/leaf is what the
     // operator configured, absent leaves are left alone.
@@ -457,6 +520,35 @@ struct DesiredNode {
     std::vector<kernel::NetgraphEtfFilter> etfFilters;
     bool hasHub = false;
     std::optional<bool> hubPersistent;
+    std::optional<kernel::NetgraphL2tpSeqConfig> l2tpInitialSeq;
+    bool hasAtm = false;
+    std::vector<kernel::NetgraphAtmCpcsConfig> atmCpcs;
+    bool hasPipe = false;
+    struct PipeDesired {
+        std::optional<std::uint64_t> bandwidth, delayUsec;
+        std::optional<std::uint32_t> headerOffset, overhead;
+        struct Hook {
+            std::optional<std::uint64_t> bandwidth, ber;
+            std::optional<std::uint32_t> qinLimit, qoutLimit, duplicate,
+                drr;
+            std::optional<bool> fifo, wfq, droptail, drophead;
+            bool operator==(const Hook&) const = default;
+        };
+        Hook downstream, upstream;
+        bool operator==(const PipeDesired&) const = default;
+    } pipe;
+    bool hasTcpmss = false;
+    std::vector<kernel::NetgraphTcpmssConfig> tcpmssHooks;
+    // PPP bypass-daemon session: the full desired field set pushed
+    // to the daemon (secret resolved, in memory only -- never
+    // logged or reported), plus the socket it goes to. Equality is
+    // the change test for re-pushing.
+    struct PppSessionDesired {
+        std::string socketPath;
+        std::vector<kernel::PppDaemonField> fields;
+        bool operator==(const PppSessionDesired&) const = default;
+    };
+    std::optional<PppSessionDesired> pppSession;
 
     /// The ksocket hook name derived from family/type/protocol.
     std::optional<std::string> ksocketHook() const
@@ -520,6 +612,215 @@ std::vector<libyang::DataNode> netgraphContainers(
     return result;
 }
 
+/// ietf-keystore symmetric-key cleartext material by name, for
+/// resolving PPP session password references (same reading the
+/// wireless plugin does). Hidden/encrypted/non-octet keys do not
+/// resolve; the reference then fails naming itself.
+std::map<std::string, std::string> keystoreSecrets(
+    const std::optional<libyang::DataNode>& root)
+{
+    std::map<std::string, std::string> secrets;
+    auto keystore = yang::subtree(root, "/ietf-keystore:keystore");
+    if (!keystore)
+        return secrets;
+    auto symmetric = yang::child(*keystore, "symmetric-keys",
+        "ietf-keystore");
+    if (!symmetric)
+        return secrets;
+    for (auto key : yang::children(*symmetric, "symmetric-key",
+             "ietf-keystore")) {
+        auto name = yang::value(key, "name", "ietf-keystore");
+        auto cleartext = yang::value(key, "cleartext-symmetric-key");
+        auto format = yang::value(key, "key-format");
+        if (!name || !cleartext || !format
+            || yang::identitySuffix(*format)
+                != "octet-string-key-format")
+            continue;
+        if (auto decoded = kernel::base64Decode(*cleartext))
+            secrets[*name] = std::string(decoded->begin(), decoded->end());
+    }
+    return secrets;
+}
+
+
+/// ppp/session leaves -> the STELLERI-PPP/1 field set. Field keys
+/// are the protocol contract with the daemon (see kernel
+/// Netgraph.hpp); defaults from the YANG are sent explicitly so
+/// the daemon never has to guess stelleri's defaults.
+Result<DesiredNode::PppSessionDesired> parsePppSession(
+    const DesiredNode& node, const libyang::DataNode& sessionNode,
+    const std::map<std::string, std::string>& secrets)
+{
+    DesiredNode::PppSessionDesired desired;
+    desired.socketPath = yang::value(sessionNode, "daemon-socket", kModule)
+                             .value_or("/var/run/stelleri-ppp/control.sock");
+    auto& fields = desired.fields;
+    const auto add = [&fields](std::string key, std::string value) {
+        fields.push_back({ std::move(key), std::move(value) });
+    };
+    const auto addBool = [&add](const char* key,
+                             std::optional<bool> value, bool fallback) {
+        add(key, value.value_or(fallback) ? "true" : "false");
+    };
+    const auto addOptBool = [&add](const char* key,
+                                std::optional<bool> value) {
+        if (value)
+            add(key, *value ? "true" : "false");
+    };
+    const auto addOptText = [&add](const char* key,
+                                std::optional<std::string> value) {
+        if (value)
+            add(key, *value);
+    };
+    const auto addOptNum = [&add](const char* key,
+                               std::optional<std::uint32_t> value) {
+        if (value)
+            add(key, std::to_string(*value));
+    };
+
+    add("node", node.name);
+    if (node.interfaceName)
+        add("interface", *node.interfaceName);
+    addBool("enabled", yang::boolean(sessionNode, "enabled", kModule),
+        true);
+    addOptText("bypass_node",
+        yang::value(sessionNode, "bypass-node", kModule));
+    const std::string role = yang::value(sessionNode, "role", kModule)
+                                 .value_or("client");
+    add("role", role);
+    addOptBool("passive", yang::boolean(sessionNode, "passive", kModule));
+    addOptNum("restart_timer",
+        yang::u32(sessionNode, "restart-timer", kModule));
+    addOptNum("max_configure",
+        yang::u32(sessionNode, "max-configure", kModule));
+    addOptNum("max_terminate",
+        yang::u32(sessionNode, "max-terminate", kModule));
+    addOptNum("max_failure",
+        yang::u32(sessionNode, "max-failure", kModule));
+
+    if (auto lcp = yang::child(sessionNode, "lcp", kModule)) {
+        addOptNum("lcp_mru", yang::u32(*lcp, "mru", kModule));
+        addBool("lcp_magic_number",
+            yang::boolean(*lcp, "magic-number", kModule), true);
+        addOptBool("lcp_pfc",
+            yang::boolean(*lcp, "protocol-field-compression", kModule));
+        addOptBool("lcp_acfc", yang::boolean(*lcp,
+                                   "address-control-field-compression",
+                                   kModule));
+        addOptNum("lcp_accm",
+            yang::u32(*lcp, "async-control-character-map", kModule));
+    }
+
+    std::string authProtocol = "none";
+    bool requirePeer = false;
+    if (auto auth = yang::child(sessionNode, "auth", kModule)) {
+        authProtocol = yang::value(*auth, "protocol", kModule)
+                           .value_or("none");
+        requirePeer = yang::boolean(*auth, "require-peer", kModule)
+                          .value_or(false);
+        add("auth_protocol", authProtocol);
+        add("auth_require_peer", requirePeer ? "true" : "false");
+        addOptText("auth_local_name",
+            yang::value(*auth, "local-name", kModule));
+        addOptText("auth_peer_name",
+            yang::value(*auth, "peer-name", kModule));
+        std::optional<std::string> secret =
+            yang::value(*auth, "password", kModule);
+        if (auto ref = yang::value(*auth, "password-keystore-ref",
+                kModule)) {
+            auto found = secrets.find(*ref);
+            if (found == secrets.end())
+                return fail("netgraph ppp node '" + node.name
+                    + "': password-keystore-ref '" + *ref
+                    + "' does not resolve to a cleartext octet-string "
+                      "symmetric key in ietf-keystore");
+            secret = found->second;
+        }
+        if (secret)
+            add("auth_secret", *secret);
+        if (authProtocol != "none" && authProtocol != "eap" && !secret
+            && (role == "client" || requirePeer))
+            return fail("netgraph ppp node '" + node.name
+                + "': auth protocol " + authProtocol
+                + " needs password or password-keystore-ref");
+    } else {
+        add("auth_protocol", "none");
+        add("auth_require_peer", "false");
+    }
+
+    if (auto ipcp = yang::child(sessionNode, "ipcp", kModule)) {
+        addBool("ipcp_enabled",
+            yang::boolean(*ipcp, "enabled", kModule), true);
+        addOptText("ipcp_local_address",
+            yang::value(*ipcp, "local-address", kModule));
+        addOptText("ipcp_peer_address",
+            yang::value(*ipcp, "peer-address", kModule));
+        addBool("ipcp_accept_local",
+            yang::boolean(*ipcp, "accept-local", kModule), true);
+        addBool("ipcp_accept_peer",
+            yang::boolean(*ipcp, "accept-peer", kModule), true);
+        addOptText("ipcp_primary_dns",
+            yang::value(*ipcp, "primary-dns", kModule));
+        addOptText("ipcp_secondary_dns",
+            yang::value(*ipcp, "secondary-dns", kModule));
+        addBool("ipcp_request_dns",
+            yang::boolean(*ipcp, "request-dns", kModule), false);
+    } else {
+        add("ipcp_enabled", "true");
+    }
+
+    if (auto ipv6cp = yang::child(sessionNode, "ipv6cp", kModule)) {
+        addBool("ipv6cp_enabled",
+            yang::boolean(*ipv6cp, "enabled", kModule), true);
+        addOptText("ipv6cp_local_interface_id",
+            yang::value(*ipv6cp, "local-interface-id", kModule));
+        addOptText("ipv6cp_peer_interface_id",
+            yang::value(*ipv6cp, "peer-interface-id", kModule));
+        addBool("ipv6cp_accept_peer",
+            yang::boolean(*ipv6cp, "accept-peer", kModule), true);
+    } else {
+        add("ipv6cp_enabled", "true");
+    }
+
+    if (auto ccp = yang::child(sessionNode, "ccp", kModule)) {
+        addBool("ccp_enabled", yang::boolean(*ccp, "enabled", kModule),
+            false);
+        std::string protocols;
+        for (const auto& protocol :
+             yang::values(*ccp, "protocol", kModule)) {
+            if (!protocols.empty())
+                protocols += ",";
+            protocols += protocol;
+        }
+        if (!protocols.empty())
+            add("ccp_protocols", protocols);
+        addBool("ccp_required",
+            yang::boolean(*ccp, "required", kModule), false);
+    } else {
+        add("ccp_enabled", "false");
+    }
+
+    if (auto multilink = yang::child(sessionNode, "multilink",
+            kModule)) {
+        addBool("multilink_enabled",
+            yang::boolean(*multilink, "enabled", kModule), false);
+        addOptNum("multilink_endpoint_class",
+            yang::u32(*multilink, "endpoint-discriminator-class",
+                kModule));
+        addOptText("multilink_endpoint_discriminator",
+            yang::value(*multilink, "endpoint-discriminator", kModule));
+        addOptText("multilink_bundle_name",
+            yang::value(*multilink, "bundle-name", kModule));
+        addOptNum("multilink_min_links",
+            yang::u32(*multilink, "min-links", kModule));
+        addOptNum("multilink_max_links",
+            yang::u32(*multilink, "max-links", kModule));
+    } else {
+        add("multilink_enabled", "false");
+    }
+    return desired;
+}
+
 Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
 {
     DesiredGraph graph;
@@ -528,6 +829,7 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
     // endpoint configured twice (e.g. in two mounts) is an error,
     // never a silent fight over one kernel node.
     std::set<std::pair<std::string, std::string>> endpoints;
+    const auto secrets = keystoreSecrets(root);
     for (auto container : netgraphContainers(root)) {
     for (auto entry : yang::children(container, "node", kModule)) {
         DesiredNode node;
@@ -536,6 +838,7 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
         node.managed = yang::boolean(entry, "managed", kModule).value_or(true);
         node.manageHooks = yang::boolean(entry, "manage-hooks", kModule)
                                .value_or(node.managed);
+        node.interfaceName = yang::value(entry, "interface", kModule);
         if (auto ether = yang::child(entry, "ether", kModule)) {
             node.hasEther = true;
             node.etherPromiscuous = yang::boolean(*ether, "promiscuous", kModule);
@@ -758,6 +1061,124 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
             node.hasHub = true;
             node.hubPersistent = yang::boolean(*hub, "persistent", kModule);
         }
+        if (auto l2tp = yang::child(entry, "l2tp", kModule)) {
+            if (auto seq = yang::child(*l2tp, "initial-sequence",
+                    kModule)) {
+                kernel::NetgraphL2tpSeqConfig parsed;
+                parsed.ns = static_cast<std::uint16_t>(
+                    yang::u32(*seq, "ns", kModule).value_or(0));
+                parsed.nr = static_cast<std::uint16_t>(
+                    yang::u32(*seq, "nr", kModule).value_or(0));
+                parsed.rack = static_cast<std::uint16_t>(
+                    yang::u32(*seq, "rack", kModule).value_or(0));
+                parsed.xack = static_cast<std::uint16_t>(
+                    yang::u32(*seq, "xack", kModule).value_or(0));
+                node.l2tpInitialSeq = parsed;
+            }
+        }
+        if (auto atm = yang::child(entry, "atm", kModule)) {
+            node.hasAtm = true;
+            for (auto cpcs : yang::children(*atm, "cpcs", kModule)) {
+                kernel::NetgraphAtmCpcsConfig parsed;
+                parsed.hook = yang::value(cpcs, "hook", kModule)
+                                  .value_or("");
+                parsed.vpi = static_cast<std::uint16_t>(
+                    yang::u32(cpcs, "vpi", kModule).value_or(0));
+                parsed.vci = static_cast<std::uint16_t>(
+                    yang::u32(cpcs, "vci", kModule).value_or(0));
+                parsed.receiveMtu = static_cast<std::uint16_t>(
+                    yang::u32(cpcs, "receive-mtu", kModule).value_or(0));
+                parsed.transmitMtu = static_cast<std::uint16_t>(
+                    yang::u32(cpcs, "transmit-mtu", kModule).value_or(0));
+                parsed.aal = yang::value(cpcs, "aal", kModule).value_or("");
+                parsed.traffic = yang::value(cpcs, "traffic", kModule)
+                                     .value_or("");
+                parsed.flags = yang::values(cpcs, "flags", kModule);
+                parsed.params.pcr =
+                    yang::u32(cpcs, "pcr", kModule).value_or(0);
+                parsed.params.scr =
+                    yang::u32(cpcs, "scr", kModule).value_or(0);
+                parsed.params.mbs =
+                    yang::u32(cpcs, "mbs", kModule).value_or(0);
+                parsed.params.mcr =
+                    yang::u32(cpcs, "mcr", kModule).value_or(0);
+                parsed.params.icr =
+                    yang::u32(cpcs, "icr", kModule).value_or(0);
+                parsed.params.tbe =
+                    yang::u32(cpcs, "tbe", kModule).value_or(0);
+                parsed.params.nrm = static_cast<std::uint8_t>(
+                    yang::u32(cpcs, "nrm", kModule).value_or(0));
+                parsed.params.trm = static_cast<std::uint8_t>(
+                    yang::u32(cpcs, "trm", kModule).value_or(0));
+                parsed.params.cdf = static_cast<std::uint8_t>(
+                    yang::u32(cpcs, "cdf", kModule).value_or(0));
+                node.atmCpcs.push_back(std::move(parsed));
+            }
+        }
+        if (auto pipe = yang::child(entry, "pipe", kModule)) {
+            node.hasPipe = true;
+            const auto u64 = [](const libyang::DataNode& parent,
+                                 const char* leaf) {
+                auto text = yang::value(parent, leaf, kModule);
+                if (!text)
+                    return std::optional<std::uint64_t> {};
+                try {
+                    return std::optional<std::uint64_t>(
+                        std::stoull(*text));
+                } catch (...) {
+                    return std::optional<std::uint64_t> {};
+                }
+            };
+            node.pipe.bandwidth = u64(*pipe, "bandwidth");
+            node.pipe.delayUsec = u64(*pipe, "delay");
+            node.pipe.headerOffset = yang::u32(*pipe, "header-offset",
+                kModule);
+            node.pipe.overhead = yang::u32(*pipe, "overhead", kModule);
+            for (const auto& [container, hook] :
+                 { std::pair { "downstream", &node.pipe.downstream },
+                     std::pair { "upstream", &node.pipe.upstream } }) {
+                auto childNode = yang::child(*pipe, container, kModule);
+                if (!childNode)
+                    continue;
+                hook->bandwidth = u64(*childNode, "bandwidth");
+                hook->ber = u64(*childNode, "ber");
+                hook->qinLimit = yang::u32(*childNode, "qin-size-limit",
+                    kModule);
+                hook->qoutLimit = yang::u32(*childNode, "qout-size-limit",
+                    kModule);
+                hook->duplicate = yang::u32(*childNode, "duplicate",
+                    kModule);
+                hook->drr = yang::u32(*childNode, "drr", kModule);
+                hook->fifo = yang::boolean(*childNode, "fifo", kModule);
+                hook->wfq = yang::boolean(*childNode, "wfq", kModule);
+                hook->droptail = yang::boolean(*childNode, "droptail",
+                    kModule);
+                hook->drophead = yang::boolean(*childNode, "drophead",
+                    kModule);
+            }
+        }
+        if (auto tcpmss = yang::child(entry, "tcpmss", kModule)) {
+            node.hasTcpmss = true;
+            for (auto hook : yang::children(*tcpmss, "hook", kModule)) {
+                node.tcpmssHooks.push_back(
+                    { yang::value(hook, "in-hook", kModule).value_or(""),
+                        yang::value(hook, "out-hook", kModule)
+                            .value_or(""),
+                        static_cast<std::uint16_t>(
+                            yang::u32(hook, "max-mss", kModule)
+                                .value_or(0)) });
+            }
+        }
+        if (auto ppp = yang::child(entry, "ppp", kModule)) {
+            if (auto sessionNode = yang::child(*ppp, "session",
+                    kModule)) {
+                auto parsed = parsePppSession(node, *sessionNode,
+                    secrets);
+                if (!parsed)
+                    return std::unexpected(parsed.error());
+                node.pppSession = std::move(*parsed);
+            }
+        }
         const std::string nodeName = node.name;
         if (!graph.nodes.emplace(nodeName, std::move(node)).second)
             return fail("netgraph node '" + nodeName
@@ -840,6 +1261,10 @@ struct Reconciler {
     std::map<std::string, std::vector<kernel::NetgraphHookInfo>> kernelHooks;
     Journal journal;
     std::set<std::string> created; // nodes created by this apply
+    std::function<Result<kernel::PppDaemonReply>(
+        const std::string&, const std::string&,
+        const std::vector<kernel::PppDaemonField>&)>
+        pppDaemon;
 
     Result<> loadSnapshot()
     {
@@ -990,6 +1415,293 @@ struct Reconciler {
                     + "' to be created needs family, socket-type and "
                       "protocol: they name its single hook");
         }
+        // Session/typed-parameter validation that needs the whole
+        // desired graph (hook wiring, previous entries).
+        for (const auto& [name, node] : desired.nodes) {
+            const DesiredNode* previous = runningNode(name);
+            if (node.pppSession) {
+                // The daemon negotiates over the bypass hook; with
+                // manage-hooks on, an unmodeled bypass connection
+                // would be disconnected as undesired, so the graph
+                // must state it.
+                if (!desiredHookConnected(name, "bypass"))
+                    return fail("netgraph ppp node '" + name
+                        + "' has a session but no connection on its "
+                          "bypass hook; connect bypass to the daemon's "
+                          "socket node (unmanaged) so negotiation has "
+                          "a path");
+                const auto field = [&](const char* key) {
+                    for (const auto& entry : node.pppSession->fields)
+                        if (entry.key == key)
+                            return entry.value;
+                    return std::string {};
+                };
+                const auto minLinks = field("multilink_min_links");
+                const auto maxLinks = field("multilink_max_links");
+                if (!minLinks.empty() && !maxLinks.empty()
+                    && std::stoul(minLinks) > std::stoul(maxLinks))
+                    return fail("netgraph ppp node '" + name
+                        + "': multilink min-links exceeds max-links");
+                if (field("ccp_required") == "true"
+                    && field("ccp_enabled") != "true")
+                    return fail("netgraph ppp node '" + name
+                        + "': ccp required needs ccp enabled");
+            }
+            std::set<std::pair<std::uint16_t, std::uint16_t>> vccs;
+            for (const auto& cpcs : node.atmCpcs) {
+                if (!vccs.emplace(cpcs.vpi, cpcs.vci).second)
+                    return fail("netgraph atm node '" + name
+                        + "': duplicate cpcs vpi/vci "
+                        + std::to_string(cpcs.vpi) + "/"
+                        + std::to_string(cpcs.vci));
+                if (!desiredHookConnected(name, cpcs.hook))
+                    return fail("netgraph atm node '" + name
+                        + "': cpcs hook '" + cpcs.hook
+                        + "' is not connected; CPCS init needs the "
+                          "dynamic hook to exist");
+            }
+            for (const auto& hook : node.tcpmssHooks) {
+                if (hook.inHook == hook.outHook)
+                    return fail("netgraph tcpmss node '" + name
+                        + "': in-hook and out-hook are the same hook '"
+                        + hook.inHook + "'");
+                if (!desiredHookConnected(name, hook.inHook)
+                    || !desiredHookConnected(name, hook.outHook))
+                    return fail("netgraph tcpmss node '" + name
+                        + "': hooks '" + hook.inHook + "'/'" + hook.outHook
+                        + "' must both be connected before config");
+            }
+            if (node.l2tpInitialSeq
+                && (node.l2tpInitialSeq->xack != node.l2tpInitialSeq->nr
+                    || node.l2tpInitialSeq->ns
+                        != node.l2tpInitialSeq->rack))
+                return fail("netgraph l2tp node '" + name
+                    + "': initial-sequence needs xack = nr and "
+                      "ns = rack (ng_l2tp(4))");
+            if (!previous)
+                continue;
+            // Session removal with the hook kept: pppoe/tcpmss
+            // have no kernel delete/disable, so refuse instead of
+            // claiming removal. pptpgre/l2tp are disabled in
+            // removeKernelSessions() and may keep their hook.
+            for (const auto& entry : previous->pppoeSessions) {
+                const bool kept = std::any_of(node.pppoeSessions.begin(),
+                    node.pppoeSessions.end(),
+                    [&](const DesiredNode::Session& candidate) {
+                        return candidate.hook == entry.hook;
+                    });
+                if (!kept && desiredHookConnected(name, entry.hook))
+                    return fail("netgraph pppoe node '" + name
+                        + "': removing session hook '" + entry.hook
+                        + "' while keeping its connection cannot end "
+                          "the kernel session; remove the connection "
+                          "too");
+            }
+            for (const auto& entry : previous->tcpmssHooks) {
+                const bool kept = std::any_of(node.tcpmssHooks.begin(),
+                    node.tcpmssHooks.end(),
+                    [&](const kernel::NetgraphTcpmssConfig& candidate) {
+                        return candidate.inHook == entry.inHook;
+                    });
+                if (!kept && desiredHookConnected(name, entry.inHook)
+                    && desiredHookConnected(name, entry.outHook))
+                    return fail("netgraph tcpmss node '" + name
+                        + "': removing hook '" + entry.inHook
+                        + "' config while both hooks stay connected "
+                          "cannot unconfigure it in the kernel; "
+                          "disconnect a hook or recreate the node");
+            }
+        }
+        return {};
+    }
+
+
+    bool desiredHookConnected(const std::string& name,
+        const std::string& hook) const
+    {
+        for (const auto& connection : desired.connections) {
+            if ((connection.node == name && connection.hook == hook)
+                || (connection.peerNode == name
+                    && connection.peerHook == hook))
+                return true;
+        }
+        return false;
+    }
+
+    Result<kernel::PppDaemonReply> daemonRequest(
+        const DesiredNode::PppSessionDesired& sessionDesired,
+        const std::string& verb)
+    {
+        if (!pppDaemon)
+            return fail("netgraph ppp session: no daemon backend");
+        return pppDaemon(sessionDesired.socketPath, verb,
+            sessionDesired.fields);
+    }
+
+    /// DELETE sessions that were running but are gone (node or
+    /// session removed, or the daemon socket moved) before any
+    /// hook disconnect or node shutdown, so the daemon tears
+    /// negotiation down while the bypass hook still exists.
+    /// Rollback re-UPSERTs the previous session.
+    Result<> deleteRemovedPppSessions()
+    {
+        for (const auto& [name, previous] : running.nodes) {
+            if (!previous.pppSession)
+                continue;
+            auto desiredNode = desired.nodes.find(name);
+            const bool kept = desiredNode != desired.nodes.end()
+                && desiredNode->second.pppSession
+                && desiredNode->second.pppSession->socketPath
+                    == previous.pppSession->socketPath;
+            if (kept)
+                continue;
+            journal.record("restore ppp session on '" + name + "'",
+                [this, old = *previous.pppSession] {
+                    auto reply = daemonRequest(old, "UPSERT");
+                    if (!reply)
+                        return Result<>(std::unexpected(reply.error()));
+                    return Result<>();
+                });
+            if (auto reply = daemonRequest(*previous.pppSession,
+                    "DELETE");
+                !reply)
+                return std::unexpected(reply.error());
+        }
+        return {};
+    }
+
+    /// UPSERT new/changed sessions after the graph is wired: the
+    /// daemon needs the bypass hook connected before it can
+    /// negotiate. An absent daemon socket fails the commit here
+    /// and the journal rolls the graph back; negotiation itself
+    /// is asynchronous and reported in session state.
+    Result<> applyPppSessions()
+    {
+        for (const auto& [name, node] : desired.nodes) {
+            if (!node.pppSession)
+                continue;
+            const DesiredNode* previous = runningNode(name);
+            const bool unchanged = previous && previous->pppSession
+                && *previous->pppSession == *node.pppSession
+                && !fresh(name);
+            if (unchanged)
+                continue;
+            if (previous && previous->pppSession
+                && previous->pppSession->socketPath
+                    == node.pppSession->socketPath) {
+                journal.record("restore ppp session on '" + name + "'",
+                    [this, old = *previous->pppSession] {
+                        auto reply = daemonRequest(old, "UPSERT");
+                        if (!reply)
+                            return Result<>(
+                                std::unexpected(reply.error()));
+                        return Result<>();
+                    });
+            } else {
+                journal.record("delete ppp session on '" + name + "'",
+                    [this, current = *node.pppSession] {
+                        auto reply = daemonRequest(current, "DELETE");
+                        if (!reply)
+                            return Result<>(
+                                std::unexpected(reply.error()));
+                        return Result<>();
+                    });
+            }
+            if (auto reply = daemonRequest(*node.pppSession, "UPSERT");
+                !reply)
+                return std::unexpected(reply.error());
+        }
+        return {};
+    }
+
+    /// Kernel session entries removed from a node that stays:
+    /// pptpgre/l2tp sessions are disabled/zeroed before their
+    /// hook disconnects (there is no kernel delete), ATM CPCS
+    /// entries are terminated. PPPoE/tcpmss removal with the hook
+    /// kept was refused in validate(); with the hook removed,
+    /// disconnect is the kernel removal.
+    Result<> removeKernelSessions()
+    {
+        for (const auto& [name, previous] : running.nodes) {
+            auto desiredNode = desired.nodes.find(name);
+            if (desiredNode == desired.nodes.end())
+                continue; // node removal: shutdown/disconnect owns it
+            const DesiredNode& node = desiredNode->second;
+            if (!kernel.contains(name) || fresh(name))
+                continue;
+            for (const auto& entry : previous.pptpgreSessions) {
+                const bool kept = std::any_of(node.pptpgreSessions.begin(),
+                    node.pptpgreSessions.end(),
+                    [&](const DesiredNode::PptpgreSession& candidate) {
+                        return candidate.cid == entry.cid;
+                    });
+                if (kept)
+                    continue;
+                auto current = session.pptpgreGetConfig(name,
+                    static_cast<std::uint16_t>(entry.cid));
+                if (!current)
+                    continue; // no kernel session to disable
+                kernel::NetgraphPptpgreConfig disabled = *current;
+                disabled.enabled = false;
+                if (disabled == *current)
+                    continue;
+                journal.record("restore pptpgre session "
+                        + std::to_string(entry.cid) + " on '" + name + "'",
+                    [this, name, old = *current] {
+                        return session.pptpgreSetConfig(name, old);
+                    });
+                if (auto result = session.pptpgreSetConfig(name, disabled);
+                    !result)
+                    return result;
+            }
+            for (const auto& entry : previous.l2tpSessions) {
+                const bool kept = std::any_of(node.l2tpSessions.begin(),
+                    node.l2tpSessions.end(),
+                    [&](const DesiredNode::L2tpSession& candidate) {
+                        return candidate.sessionId == entry.sessionId;
+                    });
+                if (kept)
+                    continue;
+                auto current = session.l2tpGetSessionConfig(name,
+                    static_cast<std::uint16_t>(entry.sessionId));
+                if (!current)
+                    continue;
+                kernel::NetgraphL2tpSessionConfig zeroed = *current;
+                zeroed.peerId = 0;
+                zeroed.controlDseq = false;
+                zeroed.enableDseq = false;
+                zeroed.includeLength = false;
+                if (zeroed == *current)
+                    continue;
+                journal.record("restore l2tp session "
+                        + std::to_string(entry.sessionId) + " on '" + name
+                        + "'",
+                    [this, name, old = *current] {
+                        return session.l2tpSetSessionConfig(name, old);
+                    });
+                if (auto result = session.l2tpSetSessionConfig(name,
+                        zeroed);
+                    !result)
+                    return result;
+            }
+            for (const auto& entry : previous.atmCpcs) {
+                const bool kept = std::any_of(node.atmCpcs.begin(),
+                    node.atmCpcs.end(),
+                    [&](const kernel::NetgraphAtmCpcsConfig& candidate) {
+                        return candidate.hook == entry.hook;
+                    });
+                if (kept)
+                    continue; // changed entries term+init post-connect
+                journal.record("restore atm cpcs on '" + name + ":"
+                        + entry.hook + "'",
+                    [this, name, old = entry] {
+                        return session.atmCpcsInit(name, old);
+                    });
+                if (auto result = session.atmCpcsTerm(name, entry.hook);
+                    !result)
+                    return result;
+            }
+        }
         return {};
     }
 
@@ -1040,7 +1752,16 @@ struct Reconciler {
                 return result;
             if (auto result = applyPppoeSessions(*previous); !result)
                 return result;
-            return applyPostConnect(*previous, false);
+            if (auto result = applyPostConnect(*previous, false); !result)
+                return result;
+            if (previous->pppSession) {
+                auto reply = daemonRequest(*previous->pppSession,
+                    "UPSERT");
+                if (!reply)
+                    return std::unexpected(reply.error());
+            }
+            return {};
+
         };
     }
 
@@ -1477,7 +2198,12 @@ struct Reconciler {
                 !result)
                 return result;
         }
-        if (node.hasPpp) {
+        if (node.hasPpp && !node.pppSession) {
+            // With a session configured the bypass daemon is the
+            // controlling entity and applies negotiated config
+            // itself; the static leaves are its desired limits
+            // (sent in the session fields' node), not a second
+            // writer fighting it after negotiation.
             auto current = session.pppGetConfig(name);
             if (!current)
                 return std::unexpected(current.error());
@@ -1633,6 +2359,74 @@ struct Reconciler {
                     return result;
             }
         }
+        if (node.hasL2tp && node.l2tpInitialSeq
+            && (isFresh || !previous
+                || previous->l2tpInitialSeq != node.l2tpInitialSeq)) {
+            // NGM_L2TP_SET_SEQ is only valid before enabling. If
+            // the kernel tunnel is enabled and the sequence
+            // changed, refuse: silently skipping would claim a
+            // handoff state the kernel does not have.
+            auto current = session.l2tpGetConfig(name);
+            if (current && current->enabled && !isFresh)
+                return fail("netgraph l2tp node '" + name
+                    + "': initial-sequence changed on an enabled "
+                      "tunnel; disable the tunnel (or recreate a "
+                      "managed node) before setting sequence numbers");
+            if (auto result = session.l2tpSetSeq(name,
+                    *node.l2tpInitialSeq);
+                !result)
+                return result;
+        }
+        if (node.hasPipe) {
+            auto current = session.pipeGetConfig(name);
+            if (!current)
+                return std::unexpected(current.error());
+            kernel::NetgraphPipeConfig wanted = *current;
+            const auto& d = node.pipe;
+            if (d.bandwidth)
+                wanted.bandwidth = *d.bandwidth;
+            if (d.delayUsec)
+                wanted.delayUsec = *d.delayUsec;
+            if (d.headerOffset)
+                wanted.headerOffset = *d.headerOffset;
+            if (d.overhead)
+                wanted.overhead = *d.overhead;
+            const auto mergeHook = [](const DesiredNode::PipeDesired::Hook&
+                                          from,
+                                       kernel::NetgraphPipeHookConfig& to) {
+                if (from.bandwidth)
+                    to.bandwidth = *from.bandwidth;
+                if (from.ber)
+                    to.ber = *from.ber;
+                if (from.qinLimit)
+                    to.qinSizeLimit = *from.qinLimit;
+                if (from.qoutLimit)
+                    to.qoutSizeLimit = *from.qoutLimit;
+                if (from.duplicate)
+                    to.duplicate = *from.duplicate;
+                if (from.drr)
+                    to.drr = *from.drr;
+                if (from.fifo)
+                    to.fifo = *from.fifo;
+                if (from.wfq)
+                    to.wfq = *from.wfq;
+                if (from.droptail)
+                    to.droptail = *from.droptail;
+                if (from.drophead)
+                    to.drophead = *from.drophead;
+            };
+            mergeHook(d.downstream, wanted.downstream);
+            mergeHook(d.upstream, wanted.upstream);
+            if (!(wanted == *current)) {
+                record("restore pipe config on '" + name + "'",
+                    [this, name, old = *current] {
+                        return session.pipeSetConfig(name, old);
+                    });
+                if (auto result = session.pipeSetConfig(name, wanted);
+                    !result)
+                    return result;
+            }
+        }
         if (node.hasHub && node.hubPersistent && *node.hubPersistent
             && (isFresh || !previous
                 || previous->hubPersistent != node.hubPersistent)) {
@@ -1696,6 +2490,59 @@ struct Reconciler {
                     != before.end())
                     continue;
                 if (auto result = session.etfSetFilter(name, filter); !result)
+                    return result;
+            }
+        }
+        if (node.hasAtm) {
+            // CPCS init needs the dynamic hook connected. A
+            // changed entry is terminated and re-initialized;
+            // rollback restores the previous entry the same way.
+            for (const auto& cpcs : node.atmCpcs) {
+                const kernel::NetgraphAtmCpcsConfig* before = nullptr;
+                if (previous && !fresh(name)) {
+                    for (const auto& candidate : previous->atmCpcs) {
+                        if (candidate.hook == cpcs.hook)
+                            before = &candidate;
+                    }
+                }
+                if (before && *before == cpcs)
+                    continue;
+                if (before) {
+                    record("restore atm cpcs on '" + name + ":"
+                            + cpcs.hook + "'",
+                        [this, name, old = *before] {
+                            if (auto result = session.atmCpcsTerm(name,
+                                    old.hook);
+                                !result)
+                                return result;
+                            return session.atmCpcsInit(name, old);
+                        });
+                    if (auto result = session.atmCpcsTerm(name, cpcs.hook);
+                        !result)
+                        return result;
+                } else {
+                    record("terminate atm cpcs on '" + name + ":"
+                            + cpcs.hook + "'",
+                        [this, name, hook = cpcs.hook] {
+                            return session.atmCpcsTerm(name, hook);
+                        });
+                }
+                if (auto result = session.atmCpcsInit(name, cpcs); !result)
+                    return result;
+            }
+        }
+        if (node.hasTcpmss) {
+            // No getter: reconcile against previously committed
+            // hook config (fresh nodes get all of it).
+            for (const auto& hook : node.tcpmssHooks) {
+                const bool unchanged = previous && !fresh(name)
+                    && std::find(previous->tcpmssHooks.begin(),
+                           previous->tcpmssHooks.end(), hook)
+                        != previous->tcpmssHooks.end();
+                if (unchanged)
+                    continue;
+                if (auto result = session.tcpmssSetConfig(name, hook);
+                    !result)
                     return result;
             }
         }
@@ -1803,9 +2650,13 @@ struct Reconciler {
             return result;
         if (auto result = validate(); !result)
             return result;
-        Result<> result = shutdownRemovedAndReplaced();
+        Result<> result = deleteRemovedPppSessions();
+        if (result)
+            result = shutdownRemovedAndReplaced();
         if (result)
             result = createMissing();
+        if (result)
+            result = removeKernelSessions();
         if (result)
             result = disconnectUndesired();
         if (result) {
@@ -1835,6 +2686,8 @@ struct Reconciler {
                     break;
             }
         }
+        if (result)
+            result = applyPppSessions();
         if (!result) {
             const std::string rollbackFailures = journal.rollback();
             if (!rollbackFailures.empty())
@@ -2167,6 +3020,78 @@ Result<kernel::NetgraphAtmState> NetgraphSession::atmState(const std::string&)
 {
     STELLERI_NETGRAPH_UNSUPPORTED();
 }
+
+Result<kernel::NetgraphEtfStats> NetgraphSession::etfGetStats(
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<kernel::NetgraphHoleHookStats> NetgraphSession::holeGetStats(
+    const std::string&, const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<> NetgraphSession::l2tpSetSeq(const std::string&,
+    const kernel::NetgraphL2tpSeqConfig&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<> NetgraphSession::atmCpcsInit(const std::string&,
+    const kernel::NetgraphAtmCpcsConfig&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<> NetgraphSession::atmCpcsTerm(const std::string&,
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<std::vector<kernel::NetgraphAtmVcc>> NetgraphSession::atmGetVccs(
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<kernel::NetgraphAtmStats> NetgraphSession::atmGetStats(
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<kernel::NetgraphPipeConfig> NetgraphSession::pipeGetConfig(
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<> NetgraphSession::pipeSetConfig(const std::string&,
+    const kernel::NetgraphPipeConfig&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<kernel::NetgraphPipeStats> NetgraphSession::pipeGetStats(
+    const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<> NetgraphSession::tcpmssSetConfig(const std::string&,
+    const kernel::NetgraphTcpmssConfig&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
+
+Result<kernel::NetgraphTcpmssHookStats> NetgraphSession::tcpmssGetStats(
+    const std::string&, const std::string&)
+{
+    STELLERI_NETGRAPH_UNSUPPORTED();
+}
 #undef STELLERI_NETGRAPH_UNSUPPORTED
 
 NetgraphPlugin::NetgraphPlugin(Backend backend)
@@ -2180,6 +3105,14 @@ NetgraphPlugin::NetgraphPlugin(Backend backend)
             return std::make_unique<SocketSession>(std::move(*socket));
         };
     }
+    if (!m_backend.pppDaemon) {
+        m_backend.pppDaemon = [](const std::string& socketPath,
+                                  const std::string& verb,
+                                  const std::vector<kernel::PppDaemonField>&
+                                      fields) {
+            return kernel::pppDaemonRequest(socketPath, verb, fields);
+        };
+    }
 }
 
 std::vector<std::string> NetgraphPlugin::roots() const
@@ -2188,7 +3121,11 @@ std::vector<std::string> NetgraphPlugin::roots() const
     // netgraph data still triggers reconciliation (same root the
     // interfaces plugin declares for mounted interfaces); apply is
     // idempotent when the graph did not change.
-    return { kRootPath, "/ietf-network-instance:network-instances" };
+    // The keystore is a root too: rotating a symmetric key a PPP
+    // session auth reference points at changes no netgraph leaf,
+    // but the daemon must be re-pushed the new secret.
+    return { kRootPath, "/ietf-network-instance:network-instances",
+        "/ietf-keystore:keystore" };
 }
 
 Result<> NetgraphPlugin::apply(const std::optional<libyang::DataNode>& candidate,
@@ -2208,7 +3145,8 @@ Result<> NetgraphPlugin::apply(const std::optional<libyang::DataNode>& candidate
     auto session = m_backend.open();
     if (!session)
         return std::unexpected(session.error());
-    Reconciler reconciler { **session, desired, previous, {}, {}, {}, {} };
+    Reconciler reconciler { **session, desired, previous, {}, {}, {}, {},
+        m_backend.pppDaemon };
     return reconciler.run();
 }
 
@@ -2487,9 +3425,13 @@ Result<> NetgraphPlugin::provideOperational(
                     }
                 }
             } else if (type == "eiface") {
+                if (auto eiface = yang::child(entry, "eiface", kModule))
+                    unlinkChildren(*eiface, "link-address");
                 if (auto state = graph.eifaceState(name)) {
                     update(entry, "eiface/interface-name",
                         state->interfaceName);
+                    for (const auto& address : state->linkAddresses)
+                        entry.newPath("eiface/link-address", address);
                 }
             } else if (type == "ppp") {
                 const auto fillStats = [&entry](const std::string& base,
@@ -2521,6 +3463,88 @@ Result<> NetgraphPlugin::provideOperational(
                             fillStats("ppp/link[index='"
                                     + std::to_string(index) + "']",
                                 *stats);
+                    }
+                    // Every connected link<N>, configured or not:
+                    // a multilink bundle's links are negotiated,
+                    // not all present as config entries.
+                    unlinkChildren(*ppp, "link-statistics");
+                    for (const auto& hook : hooks) {
+                        if (!hook.hook.starts_with("link"))
+                            continue;
+                        std::uint32_t index = 0;
+                        try {
+                            std::size_t used = 0;
+                            index = static_cast<std::uint32_t>(
+                                std::stoul(hook.hook.substr(4), &used));
+                            if (used != hook.hook.size() - 4 || index > 15)
+                                continue;
+                        } catch (...) {
+                            continue;
+                        }
+                        if (auto stats = graph.pppGetLinkStats(name,
+                                static_cast<std::uint16_t>(index)))
+                            fillStats("ppp/link-statistics[index='"
+                                    + std::to_string(index) + "']",
+                                *stats);
+                    }
+                    if (auto sessionNode = yang::child(*ppp, "session",
+                            kModule)) {
+                        unlinkChildren(*sessionNode, "state");
+                        const std::string socketPath = yang::value(
+                            *sessionNode, "daemon-socket", kModule)
+                            .value_or("/var/run/stelleri-ppp/control.sock");
+                        auto reply = m_backend.pppDaemon
+                            ? m_backend.pppDaemon(socketPath, "STATUS",
+                                  { { "node", name } })
+                            : Result<kernel::PppDaemonReply>(
+                                  std::unexpected(Error {
+                                      "no daemon backend" }));
+                        if (!reply) {
+                            update(entry,
+                                "ppp/session/state/daemon-reachable",
+                                "false");
+                            update(entry, "ppp/session/state/error",
+                                reply.error().message);
+                        } else {
+                            update(entry,
+                                "ppp/session/state/daemon-reachable",
+                                "true");
+                            const std::pair<const char*, const char*>
+                                stateLeaves[] = {
+                                    { "bypass_node", "bypass-node" },
+                                    { "phase", "phase" },
+                                    { "lcp_state", "lcp-state" },
+                                    { "auth_state", "auth-state" },
+                                    { "ipcp_state", "ipcp-state" },
+                                    { "ipv6cp_state", "ipv6cp-state" },
+                                    { "ccp_state", "ccp-state" },
+                                    { "negotiated_mru",
+                                        "negotiated-mru" },
+                                    { "negotiated_mrru",
+                                        "negotiated-mrru" },
+                                    { "peer_name", "peer-name" },
+                                    { "local_address", "local-address" },
+                                    { "peer_address", "peer-address" },
+                                    { "primary_dns", "primary-dns" },
+                                    { "secondary_dns", "secondary-dns" },
+                                    { "local_interface_id",
+                                        "local-interface-id" },
+                                    { "peer_interface_id",
+                                        "peer-interface-id" },
+                                    { "compression", "compression" },
+                                    { "multilink_bundle",
+                                        "multilink-bundle" },
+                                    { "links_up", "links-up" },
+                                    { "last_error", "last-error" },
+                                };
+                            for (const auto& [field, leaf] : stateLeaves) {
+                                if (auto value = reply->field(field))
+                                    update(entry,
+                                        std::string("ppp/session/state/")
+                                            + leaf,
+                                        *value);
+                            }
+                        }
                     }
                 }
             } else if (type == "pptpgre") {
@@ -2621,6 +3645,122 @@ Result<> NetgraphPlugin::provideOperational(
                         std::to_string(state->maxVpcs));
                     update(entry, "atm/max-vccs",
                         std::to_string(state->maxVccs));
+                }
+                if (auto stats = graph.atmGetStats(name)) {
+                    update(entry, "atm/statistics/in-packets",
+                        std::to_string(stats->inPackets));
+                    update(entry, "atm/statistics/in-errors",
+                        std::to_string(stats->inErrors));
+                    update(entry, "atm/statistics/out-packets",
+                        std::to_string(stats->outPackets));
+                    update(entry, "atm/statistics/out-errors",
+                        std::to_string(stats->outErrors));
+                }
+                if (auto atm = yang::child(entry, "atm", kModule))
+                    unlinkChildren(*atm, "vcc");
+                if (auto vccs = graph.atmGetVccs(name)) {
+                    for (const auto& vcc : *vccs) {
+                        const std::string base = "atm/vcc[vpi='"
+                            + std::to_string(vcc.vpi) + "'][vci='"
+                            + std::to_string(vcc.vci) + "']";
+                        for (const auto& flag : vcc.flags)
+                            entry.newPath(base + "/flags", flag);
+                        update(entry, base + "/receive-mtu",
+                            std::to_string(vcc.receiveMtu));
+                        update(entry, base + "/transmit-mtu",
+                            std::to_string(vcc.transmitMtu));
+                        if (!vcc.aal.empty())
+                            update(entry, base + "/aal", vcc.aal);
+                        if (!vcc.traffic.empty())
+                            update(entry, base + "/traffic", vcc.traffic);
+                        const std::pair<const char*, std::uint32_t>
+                            params[] = {
+                                { "pcr", vcc.params.pcr },
+                                { "scr", vcc.params.scr },
+                                { "mbs", vcc.params.mbs },
+                                { "mcr", vcc.params.mcr },
+                                { "icr", vcc.params.icr },
+                                { "tbe", vcc.params.tbe },
+                                { "nrm", vcc.params.nrm },
+                                { "trm", vcc.params.trm },
+                                { "cdf", vcc.params.cdf },
+                            };
+                        for (const auto& [leaf, value] : params)
+                            update(entry, base + "/" + leaf,
+                                std::to_string(value));
+                    }
+                }
+            } else if (type == "etf") {
+                if (auto stats = graph.etfGetStats(name)) {
+                    update(entry, "etf/statistics/packets-in",
+                        std::to_string(stats->packetsIn));
+                    update(entry, "etf/statistics/packets-out",
+                        std::to_string(stats->packetsOut));
+                }
+            } else if (type == "hole") {
+                if (auto hole = yang::child(entry, "hole", kModule))
+                    unlinkChildren(*hole, "hook-statistics");
+                for (const auto& hook : hooks) {
+                    auto stats = graph.holeGetStats(name, hook.hook);
+                    if (!stats)
+                        continue;
+                    const std::string base = "hole/hook-statistics[hook='"
+                        + hook.hook + "']";
+                    update(entry, base + "/frames",
+                        std::to_string(stats->frames));
+                    update(entry, base + "/octets",
+                        std::to_string(stats->octets));
+                }
+            } else if (type == "pipe") {
+                if (auto stats = graph.pipeGetStats(name)) {
+                    const std::pair<const char*,
+                        const kernel::NetgraphPipeHookStats&>
+                        perDirection[] = {
+                            { "downstream", stats->downstream },
+                            { "upstream", stats->upstream },
+                        };
+                    for (const auto& [direction, hookStats] :
+                         perDirection) {
+                        const std::string base = std::string(
+                                                     "pipe/statistics/")
+                            + direction;
+                        update(entry, base + "/fwd-octets",
+                            std::to_string(hookStats.fwdOctets));
+                        update(entry, base + "/fwd-frames",
+                            std::to_string(hookStats.fwdFrames));
+                        update(entry, base + "/in-disc-octets",
+                            std::to_string(hookStats.inDiscOctets));
+                        update(entry, base + "/in-disc-frames",
+                            std::to_string(hookStats.inDiscFrames));
+                        update(entry, base + "/out-disc-octets",
+                            std::to_string(hookStats.outDiscOctets));
+                        update(entry, base + "/out-disc-frames",
+                            std::to_string(hookStats.outDiscFrames));
+                    }
+                }
+            } else if (type == "tcpmss") {
+                if (auto tcpmss = yang::child(entry, "tcpmss", kModule)) {
+                    for (auto hookEntry : yang::children(*tcpmss, "hook",
+                             kModule)) {
+                        const std::string inHook = yang::value(hookEntry,
+                            "in-hook", kModule)
+                            .value_or("");
+                        auto stats = graph.tcpmssGetStats(name, inHook);
+                        if (!stats)
+                            continue;
+                        const std::string base = "tcpmss/hook[in-hook='"
+                            + inHook + "']";
+                        update(entry, base + "/octets",
+                            std::to_string(stats->octets));
+                        update(entry, base + "/packets",
+                            std::to_string(stats->packets));
+                        update(entry, base + "/syn-packets",
+                            std::to_string(stats->synPackets));
+                        update(entry, base + "/fixed-packets",
+                            std::to_string(stats->fixedPackets));
+                        update(entry, base + "/max-mss-state",
+                            std::to_string(stats->maxMss));
+                    }
                 }
             }
         }

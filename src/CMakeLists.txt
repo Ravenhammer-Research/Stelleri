@@ -45,9 +45,11 @@ add_library(stelleri-kernel STATIC
     kernel/Neighbor.cpp
     kernel/Netgraph.cpp
     kernel/Route.cpp
+    kernel/Sparverius.cpp
     kernel/System.cpp
     kernel/Jail.cpp
     kernel/Wireless.cpp
+    kernel/WlanLongTail.cpp
 )
 target_include_directories(stelleri-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # devinfo: libdevinfo device-tree snapshot for kernel/Hardware.cpp.
@@ -63,8 +65,11 @@ add_library(stelleri-plugins STATIC
     plugins/LldpPlugin.cpp
     plugins/NetgraphPlugin.cpp
     plugins/RoutingPlugin.cpp
+    plugins/JailPlugin.cpp
     plugins/SystemPlugin.cpp
+    plugins/VmPlugin.cpp
     plugins/VnetPlugin.cpp
+    plugins/ZfsPlugin.cpp
     plugins/WirelessPlugin.cpp
 )
 target_include_directories(stelleri-plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -88,6 +93,7 @@ target_link_libraries(stelleri-netconf PUBLIC stelleri-core stelleri-kernel PRIV
 target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-client STATIC
+    client/JailVmZfs.cpp
     client/Lldp.cpp
     client/Netgraph.cpp
     client/Netconf.cpp

@@ -356,4 +356,166 @@ std::optional<std::pair<std::string, std::string>> epairEnds(
     return std::pair{name + "a", name + "b"};
 }
 
+
+Result<> applyInJail(int jid, const JailNetworkOps& ops)
+{
+    if (jid <= 0) {
+        return fail("applyInJail: invalid jail id " + std::to_string(jid));
+    }
+    if (ops.empty()) {
+        return {};
+    }
+    int pipeFds[2];
+    if (::pipe(pipeFds) != 0) {
+        return std::unexpected(errnoError("pipe for in-jail apply"));
+    }
+    UniqueFd readEnd(pipeFds[0]);
+    UniqueFd writeEnd(pipeFds[1]);
+
+    const pid_t child = ::fork();
+    if (child < 0) {
+        return std::unexpected(errnoError("fork for in-jail apply"));
+    }
+    if (child == 0) {
+        // Child: attach (irreversible, hence a child), apply with
+        // the ordinary kernel wrappers -- they now operate on the
+        // jail's stack -- report one line, _exit. No destructors,
+        // no return into the daemon.
+        readEnd.reset();
+        const int out = writeEnd.release();
+        auto report = [out](const std::string& line, int code) [[noreturn]] {
+            std::size_t offset = 0;
+            while (offset < line.size()) {
+                const auto written
+                    = ::write(out, line.data() + offset, line.size() - offset);
+                if (written <= 0) {
+                    break;
+                }
+                offset += static_cast<std::size_t>(written);
+            }
+            ::_exit(code);
+        };
+        if (::jail_attach(jid) != 0) {
+            report("ERR jail_attach jail " + std::to_string(jid) + ": "
+                    + std::strerror(errno) + "\n",
+                1);
+        }
+        const auto ignored = [](const Result<>& res, int code) {
+            return res || res.error().code == code;
+        };
+        for (const auto& [interface, address] : ops.removeAddresses) {
+            auto res = Interface(interface).removeAddress(address);
+            // EADDRNOTAVAIL: already gone, which is the goal.
+            if (!ignored(res, EADDRNOTAVAIL)) {
+                report("ERR remove address from " + interface + " in jail "
+                        + std::to_string(jid) + ": " + res.error().message
+                        + "\n",
+                    2);
+            }
+        }
+        if (!ops.removeRoutes.empty() || !ops.addRoutes.empty()) {
+            auto socket = RouteSocket::open(0);
+            if (!socket) {
+                report("ERR open route socket in jail "
+                        + std::to_string(jid) + ": " + socket.error().message
+                        + "\n",
+                    2);
+            }
+            for (const auto& route : ops.removeRoutes) {
+                auto res = socket->remove(route);
+                if (!ignored(res, ESRCH)) {
+                    report("ERR remove route in jail " + std::to_string(jid)
+                            + ": " + res.error().message + "\n",
+                        2);
+                }
+            }
+            for (const auto& route : ops.addRoutes) {
+                auto res = socket->add(route);
+                if (!ignored(res, EEXIST)) {
+                    report("ERR add route in jail " + std::to_string(jid)
+                            + ": " + res.error().message + "\n",
+                        2);
+                }
+            }
+        }
+        for (const auto& interface : ops.interfaces) {
+            Interface target(interface.name);
+            if (interface.mtu) {
+                if (auto res = target.setMtu(*interface.mtu); !res) {
+                    report("ERR set mtu on " + interface.name + " in jail "
+                            + std::to_string(jid) + ": " + res.error().message
+                            + "\n",
+                        2);
+                }
+            }
+            for (const auto& address : interface.addresses) {
+                auto res = target.addAddress(address);
+                if (!ignored(res, EEXIST)) {
+                    report("ERR add address to " + interface.name
+                            + " in jail " + std::to_string(jid) + ": "
+                            + res.error().message + "\n",
+                        2);
+                }
+            }
+            if (interface.enabled) {
+                if (auto res = target.setEnabled(*interface.enabled); !res) {
+                    report("ERR set enabled on " + interface.name
+                            + " in jail " + std::to_string(jid) + ": "
+                            + res.error().message + "\n",
+                        2);
+                }
+            }
+        }
+        report("OK\n", 0);
+    }
+
+    writeEnd.reset();
+    std::string text;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+        const auto count = ::read(readEnd.get(), buffer.data(), buffer.size());
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            const Error error = errnoError("read in-jail apply result");
+            int status = 0;
+            while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
+            }
+            return std::unexpected(error);
+        }
+        if (count == 0) {
+            break;
+        }
+        text.append(buffer.data(), static_cast<std::size_t>(count));
+        if (text.size() > 64 * 1024) {
+            int status = 0;
+            while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
+            }
+            return fail("in-jail apply result is implausibly large");
+        }
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return std::unexpected(errnoError("waitpid for in-jail apply"));
+        }
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0
+        && text.starts_with("OK")) {
+        return {};
+    }
+    if (text.starts_with("ERR ")) {
+        std::string message = text.substr(4);
+        while (!message.empty()
+            && (message.back() == '\n' || message.back() == '\r')) {
+            message.pop_back();
+        }
+        return fail(message);
+    }
+    return fail("in-jail apply for jail " + std::to_string(jid)
+        + " failed without a report (child status "
+        + std::to_string(status) + ")");
+}
+
 } // namespace stelleri::kernel

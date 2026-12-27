@@ -6,6 +6,9 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <set>
@@ -245,8 +248,9 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
                     + "' is assigned to vnet jail '" + jail + "' but has "
                     + container
                     + " configuration; the move strips host "
-                      "configuration and in-jail addressing is not "
-                      "modeled yet");
+                      "configuration -- address it in the jail's "
+                      "mounted vnet-root ietf-interfaces tree "
+                      "instead");
             }
         }
         if (yang::value(entry->second, "bind-ni-name",
@@ -305,6 +309,268 @@ void unlinkChildren(const libyang::DataNode& parent, const char* name)
 
 } // namespace
 
+
+namespace {
+
+std::optional<kernel::Address> parseInJailAddress(const std::string& text,
+    int family, std::uint8_t prefixLength)
+{
+    kernel::Address address;
+    address.family = family;
+    address.prefixLength = prefixLength;
+    if (::inet_pton(family, text.c_str(), address.bytes.data()) != 1) {
+        return std::nullopt;
+    }
+    return address;
+}
+
+Result<> rejectUnsupported(const libyang::DataNode& parent,
+    const std::set<std::string>& allowed, const std::string& where)
+{
+    for (auto child : parent.immediateChildren()) {
+        const std::string name(child.schema().name());
+        if (!allowed.contains(name)) {
+            return fail(where + ": mounted node '" + name
+                + "' (" + std::string(child.schema().module().name())
+                + ") is not applied inside a jail yet; refusing "
+                  "rather than accepting configuration that would "
+                  "be silently dropped or applied to the host stack");
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+Result<std::map<std::string, VnetPlugin::MountedConfig>>
+VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
+{
+    std::map<std::string, MountedConfig> result;
+    auto jails = yang::subtree(tree, "/stelleri-jail:jails");
+    if (!jails) {
+        return result;
+    }
+    for (auto jail : yang::children(*jails, "jail", "stelleri-jail")) {
+        const std::string jailName
+            = yang::value(jail, "name", "stelleri-jail").value_or("");
+        auto root = yang::child(jail, "vnet-root", kModule);
+        if (!root || jailName.empty()) {
+            continue;
+        }
+        const std::string where = "jail '" + jailName + "' vnet-root";
+        if (auto res = rejectUnsupported(*root,
+                {"interfaces", "routing", "yang-library"}, where);
+            !res) {
+            return std::unexpected(res.error());
+        }
+        MountedConfig mounted;
+        if (auto interfaces
+            = yang::child(*root, "interfaces", "ietf-interfaces")) {
+            for (auto entry : yang::children(*interfaces, "interface",
+                     "ietf-interfaces")) {
+                kernel::InJailInterface interface;
+                interface.name = yang::value(entry, "name",
+                                     "ietf-interfaces")
+                                     .value_or("");
+                const std::string iwhere
+                    = where + " interface '" + interface.name + "'";
+                if (auto res = rejectUnsupported(entry,
+                        {"name", "type", "enabled", "mtu", "ipv4", "ipv6"},
+                        iwhere);
+                    !res) {
+                    return std::unexpected(res.error());
+                }
+                interface.enabled
+                    = yang::boolean(entry, "enabled", "ietf-interfaces");
+                interface.mtu
+                    = yang::u32(entry, "mtu", "ietf-interfaces");
+                for (const auto& [container, family, keyLeaf] :
+                    {std::tuple{"ipv4", AF_INET, "ip"},
+                        std::tuple{"ipv6", AF_INET6, "ip"}}) {
+                    auto ip = yang::child(entry, container, "ietf-ip");
+                    if (!ip) {
+                        continue;
+                    }
+                    if (auto res = rejectUnsupported(*ip,
+                            {"enabled", "address"}, iwhere);
+                        !res) {
+                        return std::unexpected(res.error());
+                    }
+                    if (auto enabled
+                        = yang::boolean(*ip, "enabled", "ietf-ip");
+                        enabled && !*enabled) {
+                        return fail(iwhere + ": " + container
+                            + " enabled=false is not applied inside a "
+                              "jail; remove the addresses instead");
+                    }
+                    for (auto addressEntry
+                        : yang::children(*ip, "address", "ietf-ip")) {
+                        if (auto res = rejectUnsupported(addressEntry,
+                                {keyLeaf, "prefix-length", "netmask"},
+                                iwhere);
+                            !res) {
+                            return std::unexpected(res.error());
+                        }
+                        const auto ipText
+                            = yang::value(addressEntry, keyLeaf, "ietf-ip");
+                        auto prefix = yang::u32(addressEntry,
+                            "prefix-length", "ietf-ip");
+                        if (!prefix
+                            && yang::value(addressEntry, "netmask",
+                                "ietf-ip")) {
+                            return fail(iwhere
+                                + ": netmask form is not applied "
+                                  "inside a jail; use prefix-length");
+                        }
+                        if (!ipText || !prefix || *prefix > 128) {
+                            return fail(iwhere
+                                + ": address needs ip and "
+                                  "prefix-length");
+                        }
+                        auto parsed = parseInJailAddress(*ipText, family,
+                            static_cast<std::uint8_t>(*prefix));
+                        if (!parsed) {
+                            return fail(iwhere + ": invalid address '"
+                                + *ipText + "'");
+                        }
+                        interface.addresses.push_back(*parsed);
+                    }
+                }
+                if (!interface.name.empty()) {
+                    mounted.interfaces.push_back(std::move(interface));
+                }
+            }
+        }
+        if (auto routing = yang::child(*root, "routing", "ietf-routing")) {
+            if (auto res = rejectUnsupported(*routing,
+                    {"control-plane-protocols", "ribs"}, where);
+                !res) {
+                return std::unexpected(res.error());
+            }
+            if (auto protocols = yang::child(*routing,
+                    "control-plane-protocols", "ietf-routing")) {
+                for (auto protocol : yang::children(*protocols,
+                         "control-plane-protocol", "ietf-routing")) {
+                    const std::string type = yang::identitySuffix(
+                        yang::value(protocol, "type", "ietf-routing")
+                            .value_or(""));
+                    if (type != "static") {
+                        return fail(where
+                            + ": routing protocol '" + type
+                            + "' is not applied inside a jail; only "
+                              "static routes are");
+                    }
+                    if (auto res = rejectUnsupported(protocol,
+                            {"type", "name", "static-routes"}, where);
+                        !res) {
+                        return std::unexpected(res.error());
+                    }
+                    auto staticRoutes = yang::child(protocol,
+                        "static-routes", "ietf-routing");
+                    if (!staticRoutes) {
+                        continue;
+                    }
+                    for (const auto& [familyName, family, module] :
+                        {std::tuple{"ipv4", AF_INET,
+                             "ietf-ipv4-unicast-routing"},
+                            std::tuple{"ipv6", AF_INET6,
+                                "ietf-ipv6-unicast-routing"}}) {
+                        auto familyNode = yang::child(*staticRoutes,
+                            familyName, module);
+                        if (!familyNode) {
+                            continue;
+                        }
+                        for (auto routeNode
+                            : yang::children(*familyNode, "route", module)) {
+                            const auto prefix = yang::value(routeNode,
+                                "destination-prefix", module);
+                            if (!prefix) {
+                                return fail(where
+                                    + ": static route is missing "
+                                      "destination-prefix");
+                            }
+                            const auto slash = prefix->rfind('/');
+                            if (slash == std::string::npos) {
+                                return fail(where
+                                    + ": invalid destination-prefix '"
+                                    + *prefix + "'");
+                            }
+                            int prefixLength = -1;
+                            try {
+                                prefixLength
+                                    = std::stoi(prefix->substr(slash + 1));
+                            } catch (...) {
+                            }
+                            auto destination = parseInJailAddress(
+                                prefix->substr(0, slash), family,
+                                static_cast<std::uint8_t>(
+                                    prefixLength < 0 ? 0 : prefixLength));
+                            if (!destination || prefixLength < 0
+                                || prefixLength > 128) {
+                                return fail(where
+                                    + ": invalid destination-prefix '"
+                                    + *prefix + "'");
+                            }
+                            kernel::Route route;
+                            route.family = family;
+                            route.destination = *destination;
+                            auto nextHop
+                                = yang::child(routeNode, "next-hop", module);
+                            if (!nextHop) {
+                                return fail(where + ": static route "
+                                    + *prefix + " is missing next-hop");
+                            }
+                            if (yang::child(*nextHop, "next-hop-list",
+                                    module)) {
+                                return fail(where + ": static route "
+                                    + *prefix
+                                    + ": next-hop-list is not applied "
+                                      "inside a jail");
+                            }
+                            if (auto special = yang::value(*nextHop,
+                                    "special-next-hop")) {
+                                const std::string kind
+                                    = yang::identitySuffix(*special);
+                                if (kind == "blackhole") {
+                                    route.blackhole = true;
+                                } else if (kind == "unreachable"
+                                    || kind == "prohibit") {
+                                    route.reject = true;
+                                } else {
+                                    return fail(where + ": static route "
+                                        + *prefix
+                                        + ": special-next-hop '" + kind
+                                        + "' is not applied inside a "
+                                          "jail");
+                                }
+                            }
+                            if (auto gateway = yang::value(*nextHop,
+                                    "next-hop-address", module)) {
+                                auto parsed = parseInJailAddress(*gateway,
+                                    family, 0);
+                                if (!parsed) {
+                                    return fail(where + ": static route "
+                                        + *prefix
+                                        + ": invalid next-hop-address '"
+                                        + *gateway + "'");
+                                }
+                                route.gateway = *parsed;
+                            }
+                            if (auto outgoing = yang::value(*nextHop,
+                                    "outgoing-interface", module)) {
+                                route.interface = *outgoing;
+                            }
+                            mounted.routes.push_back(std::move(route));
+                        }
+                    }
+                }
+            }
+        }
+        result[jailName] = std::move(mounted);
+    }
+    return result;
+}
+
 VnetPlugin::VnetPlugin(Backend backend)
     : m_backend(std::move(backend))
 {
@@ -316,7 +582,8 @@ std::vector<std::string> VnetPlugin::roots() const
     // assigned-entry validation run on interface-only commits;
     // apply() returns immediately when neither tree has vnet
     // configuration and no peer leaf is present.
-    return {kRootPath, "/ietf-interfaces:interfaces"};
+    return {kRootPath, "/ietf-interfaces:interfaces",
+        "/stelleri-jail:jails"};
 }
 
 VnetPlugin::Desired VnetPlugin::desiredConfig(
@@ -357,21 +624,71 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     if (auto res = validateDesired(desired, candidate); !res) {
         return res;
     }
-    if (desired.empty() && previous.empty()) {
+    auto mounted = mountedConfig(candidate);
+    if (!mounted) {
+        return std::unexpected(mounted.error());
+    }
+    auto previousMounted = mountedConfig(running);
+    if (!previousMounted) {
+        // The running tree was validated when committed; if it
+        // no longer parses as mounted config, say so rather than
+        // skipping in-jail removals silently.
+        return std::unexpected(previousMounted.error());
+    }
+    if (desired.empty() && previous.empty() && mounted->empty()
+        && previousMounted->empty()) {
         return {};
+    }
+    // Mounted interfaces must be assigned to that jail (or be
+    // its lo0): the in-jail worker cannot configure an interface
+    // that is not inside the prison.
+    {
+        const auto assigned = assignments(desired);
+        for (const auto& [jailName, config] : *mounted) {
+            auto binding = desired.jails.find(jailName);
+            if (binding == desired.jails.end() || !binding->second.enabled) {
+                return fail("jail '" + jailName
+                    + "' has a mounted vnet-root tree but no enabled "
+                      "vnet jail binding; bind it (vnet jail "
+                    + jailName + ") so its interfaces are loaned in "
+                      "before the mounted tree is applied");
+            }
+            for (const auto& interface : config.interfaces) {
+                if (interface.name == "lo0") {
+                    continue;
+                }
+                const auto owner = assigned.find(interface.name);
+                if (owner == assigned.end() || owner->second != jailName) {
+                    return fail("jail '" + jailName
+                        + "' vnet-root interface '" + interface.name
+                        + "' is not assigned to that jail; assign it "
+                          "in the vnet binding or epair pair first");
+                }
+            }
+        }
     }
 
     const auto desiredAssignments = assignments(desired);
     const auto previousAssignments = assignments(previous);
 
-    // Resolve every jail that will receive an interface before
-    // changing anything. stelleri does not create jails: absent
-    // or non-vnet is a plain error naming the boundary. A binding
+    // Resolve every jail that will receive an interface (or has
+    // a mounted tree) before changing anything. This plugin does
+    // not create jails -- JailPlugin/sparverius already ran --
+    // so absent or non-vnet is a plain error naming the
+    // boundary. A binding
     // with no assignments may name a jail that does not exist yet
     // (pre-provisioned; sparverius may create it later), and a
     // disabled binding never needs the jail.
     std::map<std::string, kernel::JailInfo> jailInfos;
+    std::set<std::string> jailsToResolve;
     for (const auto& [_, jailName] : desiredAssignments) {
+        jailsToResolve.insert(jailName);
+    }
+    for (const auto& [jailName, config] : *mounted) {
+        [[maybe_unused]] const auto& mountedConfigForJail = config;
+        jailsToResolve.insert(jailName);
+    }
+    for (const auto& jailName : jailsToResolve) {
         if (jailInfos.contains(jailName)) {
             continue;
         }
@@ -381,9 +698,10 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         }
         if (!*info) {
             return fail("vnet jail '" + jailName
-                + "' does not exist; stelleri binds interfaces to "
-                  "existing jails and does not create them -- create "
-                  "the jail (vnet=new) with sparverius first");
+                + "' does not exist; define it in stelleri-jail "
+                  "(vnet=new) in the same commit so sparverius "
+                  "creates it before interfaces are loaned, or "
+                  "create it with sparverius first");
         }
         if (!(*info)->vnet) {
             return fail("jail '" + jailName
@@ -393,8 +711,9 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
                         ? std::string{})
                         : std::string{", or this kernel has no VIMAGE "
                                       "vnet parameter"})
-                + "); interfaces cannot be loaned into it and "
-                  "stelleri does not recreate jails");
+                + "); interfaces cannot be loaned into it -- set "
+                  "vnet=new in stelleri-jail so sparverius recreates "
+                  "the prison with its own stack");
         }
         jailInfos.emplace(jailName, **info);
     }
@@ -517,6 +836,86 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
             + jailName
             + "' (it does not exist, or it is already in another "
               "jail)");
+    }
+    // 5. Mounted vnet-root trees, inside each jail, after the
+    //    loans above. Diff against the running mounted tree:
+    //    addresses/routes that went away are removed in-jail,
+    //    the desired interfaces/routes are (re)applied
+    //    idempotently by the worker.
+    for (const auto& [jailName, config] : *mounted) {
+        kernel::JailNetworkOps ops;
+        ops.interfaces = config.interfaces;
+        ops.addRoutes = config.routes;
+        if (auto before = previousMounted->find(jailName);
+            before != previousMounted->end()) {
+            for (const auto& interface : before->second.interfaces) {
+                for (const auto& address : interface.addresses) {
+                    bool kept = false;
+                    for (const auto& desiredInterface : config.interfaces) {
+                        if (desiredInterface.name != interface.name) {
+                            continue;
+                        }
+                        for (const auto& keptAddress
+                            : desiredInterface.addresses) {
+                            if (keptAddress == address) {
+                                kept = true;
+                            }
+                        }
+                    }
+                    if (!kept) {
+                        ops.removeAddresses.emplace_back(interface.name,
+                            address);
+                    }
+                }
+            }
+            for (const auto& route : before->second.routes) {
+                if (std::find(config.routes.begin(), config.routes.end(),
+                        route)
+                    == config.routes.end()) {
+                    ops.removeRoutes.push_back(route);
+                }
+            }
+        }
+        if (ops.empty()) {
+            continue;
+        }
+        const int jid = jailInfos.at(jailName).jid;
+        if (auto res = m_backend.applyInJail(jid, ops); !res) {
+            return fail("cannot apply mounted vnet-root tree in jail '"
+                + jailName + "' (jid " + std::to_string(jid)
+                + "): " + res.error().message);
+        }
+    }
+    // A mounted tree that was deleted entirely while the jail
+    // stays bound: remove its addresses/routes in-jail. (If the
+    // binding also went away, interfaces were reclaimed above
+    // and the in-jail state died with the loan.)
+    for (const auto& [jailName, config] : *previousMounted) {
+        if (mounted->contains(jailName)) {
+            continue;
+        }
+        auto binding = desired.jails.find(jailName);
+        if (binding == desired.jails.end() || !binding->second.enabled) {
+            continue;
+        }
+        auto info = m_backend.findJail(jailName);
+        if (!info || !*info || !(*info)->vnet) {
+            continue;
+        }
+        kernel::JailNetworkOps ops;
+        for (const auto& interface : config.interfaces) {
+            for (const auto& address : interface.addresses) {
+                ops.removeAddresses.emplace_back(interface.name, address);
+            }
+        }
+        ops.removeRoutes = config.routes;
+        if (!ops.empty()) {
+            if (auto res = m_backend.applyInJail((*info)->jid, ops); !res) {
+                return fail("cannot remove mounted vnet-root tree in "
+                            "jail '"
+                    + jailName + "': " + res.error().message);
+            }
+        }
     }
     return {};
 }

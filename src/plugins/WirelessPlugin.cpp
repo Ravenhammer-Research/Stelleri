@@ -7,6 +7,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -230,6 +231,197 @@ KeystoreMaterial keystoreMaterial(
     return material;
 }
 
+
+/// Translate the stelleri-wireless long-tail container to the
+/// kernel struct. Pure translation like configFrom; validation
+/// is kernel::validateWlanLongTail (apply() and applyWireless
+/// both run it before touching the VAP).
+kernel::WlanLongTailConfig longTailFrom(const libyang::DataNode& node)
+{
+    kernel::WlanLongTailConfig config;
+    config.ampduTx = yang::boolean(node, "ampdu-tx", kModule);
+    config.ampduRx = yang::boolean(node, "ampdu-rx", kModule);
+    config.amsduTx = yang::boolean(node, "amsdu-tx", kModule);
+    config.amsduRx = yang::boolean(node, "amsdu-rx", kModule);
+    config.vht = yang::boolean(node, "vht", kModule);
+    config.vht40 = yang::boolean(node, "vht40", kModule);
+    config.vht80 = yang::boolean(node, "vht80", kModule);
+    config.vht160 = yang::boolean(node, "vht160", kModule);
+    config.vht80p80 = yang::boolean(node, "vht80p80", kModule);
+    config.vhtStbcTx = yang::boolean(node, "vht-stbc-tx", kModule);
+    config.vhtStbcRx = yang::boolean(node, "vht-stbc-rx", kModule);
+    config.htCompat = yang::boolean(node, "ht-compat", kModule);
+    config.shortGi = yang::boolean(node, "short-gi", kModule);
+    config.rifs = yang::boolean(node, "rifs", kModule);
+    config.greenfield = yang::boolean(node, "greenfield", kModule);
+    config.stbc = yang::boolean(node, "stbc", kModule);
+    config.ldpc = yang::boolean(node, "ldpc", kModule);
+    config.uapsd = yang::boolean(node, "uapsd", kModule);
+    config.pureG = yang::boolean(node, "pure-g", kModule);
+    config.pureN = yang::boolean(node, "pure-n", kModule);
+    config.apBridge = yang::boolean(node, "ap-bridge", kModule);
+    config.hideSsid = yang::boolean(node, "hide-ssid", kModule);
+    config.inactivity = yang::boolean(node, "inactivity", kModule);
+    config.tsn = yang::boolean(node, "tsn", kModule);
+    config.dwds = yang::boolean(node, "dwds", kModule);
+    config.burst = yang::boolean(node, "burst", kModule);
+    config.fastFrames = yang::boolean(node, "fast-frames", kModule);
+    config.dynamicTurbo = yang::boolean(node, "dynamic-turbo", kModule);
+    config.dfs = yang::boolean(node, "dfs", kModule);
+    config.dotd = yang::boolean(node, "dotd", kModule);
+    config.doth = yang::boolean(node, "doth", kModule);
+    config.wps = yang::boolean(node, "wps", kModule);
+    config.quiet = yang::boolean(node, "quiet", kModule);
+    config.meshPeering = yang::boolean(node, "mesh-peering", kModule);
+    config.meshForward = yang::boolean(node, "mesh-forward", kModule);
+    config.meshGate = yang::boolean(node, "mesh-gate", kModule);
+    config.wme = yang::boolean(node, "wme", kModule);
+    config.ampduLimitBytes = yang::u32(node, "ampdu-limit", kModule);
+    config.amsduLimitBytes = yang::u32(node, "amsdu-limit", kModule);
+    config.beaconIntervalTu = yang::u32(node, "beacon-interval", kModule);
+    config.dtimPeriod = yang::u32(node, "dtim-period", kModule);
+    config.bmissThreshold = yang::u32(node, "bmiss-threshold", kModule);
+    config.bgscanIdleMs = yang::u32(node, "bgscan-idle", kModule);
+    config.bgscanIntervalSec = yang::u32(node, "bgscan-interval", kModule);
+    config.scanValidSec = yang::u32(node, "scan-valid", kModule);
+    config.fragThresholdBytes = yang::u32(node, "frag-threshold", kModule);
+    config.rtsThresholdBytes = yang::u32(node, "rts-threshold", kModule);
+    config.powersaveSleepTu = yang::u32(node, "powersave-sleep", kModule);
+    config.quietPeriod = yang::u32(node, "quiet-period", kModule);
+    config.quietCount = yang::u32(node, "quiet-count", kModule);
+    config.quietOffsetTu = yang::u32(node, "quiet-offset", kModule);
+    config.quietDurationTu = yang::u32(node, "quiet-duration", kModule);
+    config.meshTtl = yang::u32(node, "mesh-ttl", kModule);
+    config.hwmpMaxHops = yang::u32(node, "hwmp-max-hops", kModule);
+    config.hwmpTtl = yang::u32(node, "hwmp-ttl", kModule);
+    config.tdmaSlot = yang::u32(node, "tdma-slot", kModule);
+    config.tdmaSlotCount = yang::u32(node, "tdma-slot-count", kModule);
+    config.tdmaSlotLengthUs = yang::u32(node, "tdma-slot-length", kModule);
+    config.tdmaBeaconInterval = yang::u32(node, "tdma-beacon-interval", kModule);
+    config.wepTxKey = yang::u32(node, "wep-tx-key", kModule);
+    config.htConf = leaf(node, "ht-conf");
+    config.smps = leaf(node, "smps");
+    config.htProtMode = leaf(node, "ht-prot-mode");
+    config.protMode = leaf(node, "prot-mode");
+    config.stationName = leaf(node, "station-name");
+    config.wepMode = leaf(node, "wep-mode");
+    config.meshId = leaf(node, "mesh-id");
+    config.meshMetric = leaf(node, "mesh-metric");
+    config.meshPath = leaf(node, "mesh-path");
+    config.hwmpRootMode = leaf(node, "hwmp-root-mode");
+    config.macAclPolicy = leaf(node, "mac-acl-policy");
+    if (auto auth = leaf(node, "auth-mode")) {
+        // YANG enum cannot start with a digit.
+        config.authMode = *auth == "ieee8021x" ? "8021x" : *auth;
+    }
+    const auto decimal = [&node](const char* name)
+        -> std::optional<double> {
+        if (auto text = leaf(node, name)) {
+            return std::strtod(text->c_str(), nullptr);
+        }
+        return std::nullopt;
+    };
+    config.ampduDensityUs = decimal("ampdu-density");
+    config.txPowerDbm = decimal("tx-power");
+    if (auto channel = yang::child(node, "desired-channel", kModule)) {
+        kernel::WlanLongTailConfig::DesiredChannel desired;
+        desired.frequencyMhz
+            = yang::u32(*channel, "frequency", kModule).value_or(0);
+        desired.channel
+            = yang::u32(*channel, "channel", kModule).value_or(0);
+        desired.widthMhz
+            = yang::u32(*channel, "width", kModule).value_or(0);
+        desired.mode = leaf(*channel, "mode").value_or("");
+        if (desired.frequencyMhz != 0 || desired.channel != 0
+            || desired.widthMhz != 0 || !desired.mode.empty()) {
+            config.desiredChannel = desired;
+        }
+    }
+    if (yang::child(node, "chan-list", kModule)) {
+        std::vector<std::uint32_t> channels;
+        for (const auto& text : yang::values(node, "chan-list", kModule)) {
+            channels.push_back(static_cast<std::uint32_t>(
+                std::strtoul(text.c_str(), nullptr, 10)));
+        }
+        config.chanList = std::move(channels);
+    }
+    if (yang::child(node, "mac-acl-entry", kModule)) {
+        config.macAclEntries
+            = yang::values(node, "mac-acl-entry", kModule);
+    }
+    const auto phyMode = [](std::string mode) {
+        // ieee11a (YANG) -> 11a (kernel IEEE80211_MODE_* name).
+        if (mode.starts_with("ieee11")) {
+            mode.erase(0, 4);
+        }
+        return mode;
+    };
+    const auto entryDecimal = [](const libyang::DataNode& entry,
+                                  const char* name)
+        -> std::optional<double> {
+        if (auto text = leaf(entry, name)) {
+            return std::strtod(text->c_str(), nullptr);
+        }
+        return std::nullopt;
+    };
+    for (auto entry : yang::children(node, "tx-params", kModule)) {
+        kernel::WlanLongTailConfig::TxParams params;
+        params.mode = phyMode(leaf(entry, "mode").value_or(""));
+        params.unicastRateMbps = entryDecimal(entry, "unicast-rate");
+        params.unicastMcs = yang::u32(entry, "unicast-mcs", kModule);
+        params.multicastRateMbps
+            = entryDecimal(entry, "multicast-rate");
+        params.managementRateMbps
+            = entryDecimal(entry, "management-rate");
+        params.maxRetry = yang::u32(entry, "max-retry", kModule);
+        config.txParams.push_back(std::move(params));
+    }
+    for (auto entry : yang::children(node, "roam-params", kModule)) {
+        kernel::WlanLongTailConfig::RoamParams params;
+        params.mode = phyMode(leaf(entry, "mode").value_or(""));
+        params.rssiDbm = entryDecimal(entry, "rssi");
+        params.rateMbps = entryDecimal(entry, "rate");
+        params.rateMcs = yang::u32(entry, "rate-mcs", kModule);
+        config.roamParams.push_back(std::move(params));
+    }
+    for (auto entry : yang::children(node, "wme-ac", kModule)) {
+        kernel::WlanLongTailConfig::WmeAc ac;
+        ac.ac = leaf(entry, "ac").value_or("");
+        ac.ackPolicy = yang::boolean(entry, "ack-policy", kModule);
+        ac.acm = yang::boolean(entry, "acm", kModule);
+        ac.aifs = yang::u32(entry, "aifs", kModule);
+        ac.cwMinLog2 = yang::u32(entry, "cwmin", kModule);
+        ac.cwMaxLog2 = yang::u32(entry, "cwmax", kModule);
+        ac.txopLimitMs = yang::u32(entry, "txop-limit", kModule);
+        ac.bssAifs = yang::u32(entry, "bss-aifs", kModule);
+        ac.bssCwMinLog2 = yang::u32(entry, "bss-cwmin", kModule);
+        ac.bssCwMaxLog2 = yang::u32(entry, "bss-cwmax", kModule);
+        ac.bssTxopLimitMs = yang::u32(entry, "bss-txop-limit", kModule);
+        config.wmeAcs.push_back(std::move(ac));
+    }
+    for (auto entry : yang::children(node, "wep-key", kModule)) {
+        kernel::WlanLongTailConfig::WepKey key;
+        key.index = yang::u32(entry, "index", kModule).value_or(0);
+        // Binary leaf: libyang reports canonical base64. Absent
+        // or undecodable is the empty key, which clears the
+        // slot -- never a guessed key.
+        if (auto text = leaf(entry, "key")) {
+            key.key = base64Decode(*text).value_or("");
+        }
+        config.wepKeys.push_back(std::move(key));
+    }
+    for (auto entry : yang::children(node, "app-ie", kModule)) {
+        kernel::WlanLongTailConfig::AppIe ie;
+        ie.frameType
+            = yang::u32(entry, "frame-type", kModule).value_or(0);
+        if (auto text = leaf(entry, "data")) {
+            ie.data = base64Decode(*text).value_or("");
+        }
+        config.appIes.push_back(std::move(ie));
+    }
+    return config;
+}
+
 kernel::WirelessConfig configFrom(const libyang::DataNode& wireless,
     const KeystoreMaterial& material)
 {
@@ -402,9 +594,362 @@ kernel::WirelessConfig configFrom(const libyang::DataNode& wireless,
                 ap.radiusAuthSecret = it->second;
             }
         }
+        ap.htCapab = yang::values(*hostap, "ht-capab", kModule);
+        ap.vhtCapab = yang::values(*hostap, "vht-capab", kModule);
+        ap.eapServer = yang::boolean(*hostap, "eap-server", kModule);
+        ap.eapUserFile = leaf(*hostap, "eap-user-file");
+        ap.eapCaCertificate = leaf(*hostap, "eap-ca-certificate");
+        ap.eapServerCertificate = leaf(*hostap, "server-certificate");
+        ap.eapPrivateKey = leaf(*hostap, "private-key");
+        ap.eapPrivateKeyPassphrase
+            = leaf(*hostap, "private-key-passphrase");
+        ap.eapServerId = leaf(*hostap, "server-id");
+        ap.eapAsymmetricKeyRef = leaf(*hostap, "asymmetric-key");
+        ap.eapCertificateRef = leaf(*hostap, "certificate");
+        if (ap.eapAsymmetricKeyRef) {
+            if (auto it = material.asymmetric.find(
+                    *ap.eapAsymmetricKeyRef);
+                it != material.asymmetric.end()) {
+                ap.eapPrivateKeyPem = it->second.privateKeyPem;
+                if (ap.eapCertificateRef) {
+                    if (auto cert = it->second.certificatePems.find(
+                            *ap.eapCertificateRef);
+                        cert != it->second.certificatePems.end()) {
+                        ap.eapServerCertificatePem = cert->second;
+                    }
+                } else if (it->second.certificatePems.size() == 1) {
+                    ap.eapServerCertificatePem
+                        = it->second.certificatePems.begin()->second;
+                }
+            }
+        }
+        ap.eapCaTruststoreRef
+            = leaf(*hostap, "ca-certificate-truststore-ref");
+        if (ap.eapCaTruststoreRef && !ap.eapCaCertificate) {
+            if (auto it = material.caBags.find(*ap.eapCaTruststoreRef);
+                it != material.caBags.end()) {
+                ap.eapCaPem = it->second;
+            }
+        }
+        ap.eapPrivateKeyPassphraseKeystoreRef
+            = leaf(*hostap, "private-key-passphrase-keystore-ref");
+        if (ap.eapPrivateKeyPassphraseKeystoreRef
+            && !ap.eapPrivateKeyPassphrase) {
+            if (auto it = secrets.find(
+                    *ap.eapPrivateKeyPassphraseKeystoreRef);
+                it != secrets.end()) {
+                ap.eapPrivateKeyPassphrase = it->second;
+            }
+        }
+        ap.mobilityDomain = leaf(*hostap, "mobility-domain");
+        ap.nasIdentifier = leaf(*hostap, "nas-identifier");
+        ap.r0KeyLifetimeMinutes
+            = yang::u32(*hostap, "r0-key-lifetime", kModule);
+        ap.r1KeyHolder = leaf(*hostap, "r1-key-holder");
+        ap.reassociationDeadlineMs
+            = yang::u32(*hostap, "reassociation-deadline", kModule);
+        ap.ftOverDs = yang::boolean(*hostap, "ft-over-ds", kModule);
+        ap.ftPskGenerateLocal
+            = yang::boolean(*hostap, "ft-psk-generate-local", kModule);
+        ap.pmkR1Push = yang::boolean(*hostap, "pmk-r1-push", kModule);
+        for (auto holder : yang::children(*hostap, "r0kh", kModule)) {
+            kernel::WirelessFtKeyHolder entry;
+            entry.mac = leaf(holder, "mac").value_or("");
+            entry.id = leaf(holder, "nas-id").value_or("");
+            entry.key = leaf(holder, "key").value_or("");
+            ap.r0kh.push_back(std::move(entry));
+        }
+        for (auto holder : yang::children(*hostap, "r1kh", kModule)) {
+            kernel::WirelessFtKeyHolder entry;
+            entry.mac = leaf(holder, "mac").value_or("");
+            entry.id = leaf(holder, "r1kh-id").value_or("");
+            entry.key = leaf(holder, "key").value_or("");
+            ap.r1kh.push_back(std::move(entry));
+        }
+        ap.filsRealm = leaf(*hostap, "fils-realm");
+        ap.filsCacheId = leaf(*hostap, "fils-cache-id");
+        ap.filsDhGroup = yang::u32(*hostap, "fils-dh-group", kModule);
+        ap.dppConfiguratorConnectivity
+            = leaf(*hostap, "dpp-configurator-connectivity");
+        ap.dppMudUrl = leaf(*hostap, "dpp-mud-url");
         config.hostap = std::move(ap);
     }
+    if (auto longTail = yang::child(wireless, "long-tail", kModule)) {
+        config.longTail = longTailFrom(*longTail);
+    }
     return config;
+}
+
+
+/// Fill wireless/long-tail/state from readWlanLongTail
+/// (best-effort per ioctl: unsupported leaves stay absent).
+/// Values the YANG ranges cannot carry are skipped, never
+/// clamped or fabricated. WEP keys/app-IEs are not read back.
+void fillLongTailState(libyang::DataNode node,
+    const std::string& interface)
+{
+    auto read = kernel::readWlanLongTail(interface);
+    if (!read) {
+        return;
+    }
+    const auto& values = read->values;
+    const std::string base = std::string(kModule)
+        + ":wireless/long-tail/state/";
+    const auto add = [&node, &base](const std::string& path,
+                                     const std::string& value) {
+        node.newPath(base + path, value,
+            libyang::CreationOptions::Update);
+    };
+    const auto addList = [&node, &base](const std::string& path,
+                                         const std::string& value) {
+        node.newPath(base + path, value);
+    };
+    const auto addBool = [&add](const char* name,
+                                 const std::optional<bool>& value) {
+        if (value) {
+            add(name, *value ? "true" : "false");
+        }
+    };
+    const auto addU32 = [&add](const char* name,
+                                const std::optional<std::uint32_t>& value,
+                                std::uint32_t low, std::uint32_t high) {
+        if (value && *value >= low && *value <= high) {
+            add(name, std::to_string(*value));
+        }
+    };
+    const auto addString = [&add](const char* name,
+                                   const std::optional<std::string>& value) {
+        // Length guards mirror the YANG string lengths
+        // (station-name/mesh-id 32, mesh-metric/mesh-path 11).
+        const std::size_t limit
+            = (std::string(name) == "mesh-metric"
+                  || std::string(name) == "mesh-path")
+            ? 11
+            : 32;
+        if (value && !value->empty() && value->size() <= limit) {
+            add(name, *value);
+        }
+    };
+    const auto decimal = [](double value, int digits) {
+        char buffer[32] = {};
+        std::snprintf(buffer, sizeof(buffer), "%.*f", digits, value);
+        return std::string(buffer);
+    };
+    addBool("ampdu-tx", values.ampduTx);
+    addBool("ampdu-rx", values.ampduRx);
+    addBool("amsdu-tx", values.amsduTx);
+    addBool("amsdu-rx", values.amsduRx);
+    addBool("vht", values.vht);
+    addBool("vht40", values.vht40);
+    addBool("vht80", values.vht80);
+    addBool("vht160", values.vht160);
+    addBool("vht80p80", values.vht80p80);
+    addBool("vht-stbc-tx", values.vhtStbcTx);
+    addBool("vht-stbc-rx", values.vhtStbcRx);
+    addBool("ht-compat", values.htCompat);
+    addBool("short-gi", values.shortGi);
+    addBool("rifs", values.rifs);
+    addBool("greenfield", values.greenfield);
+    addBool("stbc", values.stbc);
+    addBool("ldpc", values.ldpc);
+    addBool("uapsd", values.uapsd);
+    addBool("pure-g", values.pureG);
+    addBool("pure-n", values.pureN);
+    addBool("ap-bridge", values.apBridge);
+    addBool("hide-ssid", values.hideSsid);
+    addBool("inactivity", values.inactivity);
+    addBool("tsn", values.tsn);
+    addBool("dwds", values.dwds);
+    addBool("burst", values.burst);
+    addBool("fast-frames", values.fastFrames);
+    addBool("dynamic-turbo", values.dynamicTurbo);
+    addBool("dfs", values.dfs);
+    addBool("dotd", values.dotd);
+    addBool("doth", values.doth);
+    addBool("wps", values.wps);
+    addBool("quiet", values.quiet);
+    addBool("mesh-peering", values.meshPeering);
+    addBool("mesh-forward", values.meshForward);
+    addBool("mesh-gate", values.meshGate);
+    addBool("wme", values.wme);
+    addU32("ampdu-limit", values.ampduLimitBytes, 0u, 4294967295u);
+    addU32("amsdu-limit", values.amsduLimitBytes, 0u, 4294967295u);
+    addU32("beacon-interval", values.beaconIntervalTu, 1u, 65535u);
+    addU32("dtim-period", values.dtimPeriod, 1u, 15u);
+    addU32("bmiss-threshold", values.bmissThreshold, 1u, 255u);
+    addU32("bgscan-idle", values.bgscanIdleMs, 100u, 65535u);
+    addU32("bgscan-interval", values.bgscanIntervalSec, 15u, 65535u);
+    addU32("scan-valid", values.scanValidSec, 10u, 65535u);
+    addU32("frag-threshold", values.fragThresholdBytes, 256u, 2346u);
+    addU32("rts-threshold", values.rtsThresholdBytes, 1u, 2346u);
+    addU32("powersave-sleep", values.powersaveSleepTu, 0u, 65535u);
+    addU32("quiet-period", values.quietPeriod, 0u, 255u);
+    addU32("quiet-count", values.quietCount, 1u, 255u);
+    addU32("quiet-offset", values.quietOffsetTu, 0u, 65535u);
+    addU32("quiet-duration", values.quietDurationTu, 0u, 65535u);
+    addU32("mesh-ttl", values.meshTtl, 0u, 255u);
+    addU32("hwmp-max-hops", values.hwmpMaxHops, 0u, 255u);
+    addU32("hwmp-ttl", values.hwmpTtl, 0u, 255u);
+    addU32("tdma-slot", values.tdmaSlot, 0u, 7u);
+    addU32("tdma-slot-count", values.tdmaSlotCount, 1u, 8u);
+    addU32("tdma-slot-length", values.tdmaSlotLengthUs, 150u, 65000u);
+    addU32("tdma-beacon-interval", values.tdmaBeaconInterval, 1u, 65535u);
+    addU32("wep-tx-key", values.wepTxKey, 0u, 16u);
+    addString("ht-conf", values.htConf);
+    addString("smps", values.smps);
+    addString("ht-prot-mode", values.htProtMode);
+    addString("prot-mode", values.protMode);
+    addString("station-name", values.stationName);
+    addString("wep-mode", values.wepMode);
+    addString("mesh-id", values.meshId);
+    addString("mesh-metric", values.meshMetric);
+    addString("mesh-path", values.meshPath);
+    addString("hwmp-root-mode", values.hwmpRootMode);
+    addString("mac-acl-policy", values.macAclPolicy);
+    if (values.authMode) {
+        add("auth-mode",
+            *values.authMode == "8021x" ? "ieee8021x" : *values.authMode);
+    }
+    if (values.ampduDensityUs) {
+        add("ampdu-density", decimal(*values.ampduDensityUs, 2));
+    }
+    if (values.txPowerDbm) {
+        add("tx-power", decimal(*values.txPowerDbm, 1));
+    }
+    // In state, desired-channel is the current channel.
+    const auto current = read->currentChannel
+        ? read->currentChannel
+        : values.desiredChannel;
+    if (current) {
+        if (current->frequencyMhz != 0) {
+            add("desired-channel/frequency",
+                std::to_string(current->frequencyMhz));
+        }
+        if (current->channel >= 1 && current->channel <= 255) {
+            add("desired-channel/channel",
+                std::to_string(current->channel));
+        }
+        if (current->widthMhz != 0) {
+            add("desired-channel/width",
+                std::to_string(current->widthMhz));
+        }
+        if (!current->mode.empty()) {
+            add("desired-channel/mode", current->mode);
+        }
+    }
+    if (values.chanList) {
+        for (const auto channel : *values.chanList) {
+            if (channel >= 1 && channel <= 255) {
+                addList("chan-list", std::to_string(channel));
+            }
+        }
+    }
+    if (values.macAclEntries) {
+        for (const auto& entry : *values.macAclEntries) {
+            addList("mac-acl-entry", entry);
+        }
+    }
+    const auto yangPhyMode = [](const std::string& mode)
+        -> std::optional<std::string> {
+        // Kernel names the YANG enum carries (fh/auto are not
+        // in it; those rows are skipped, not renamed).
+        static const std::set<std::string> kModes = {"11a", "11b",
+            "11g", "11na", "11ng", "turboA", "turboG", "sturbo",
+            "half", "quarter", "11acg", "11ac"};
+        if (!kModes.contains(mode)) {
+            return std::nullopt;
+        }
+        return std::isdigit(static_cast<unsigned char>(mode.front()))
+            ? "ieee" + mode
+            : mode;
+    };
+    for (const auto& params : values.txParams) {
+        auto mode = yangPhyMode(params.mode);
+        if (!mode) {
+            continue;
+        }
+        const std::string entry = "tx-params[mode='" + *mode + "']";
+        add(entry + "/mode", *mode);
+        if (params.unicastRateMbps) {
+            add(entry + "/unicast-rate",
+                decimal(*params.unicastRateMbps, 1));
+        }
+        if (params.unicastMcs && *params.unicastMcs <= 127) {
+            add(entry + "/unicast-mcs",
+                std::to_string(*params.unicastMcs));
+        }
+        if (params.multicastRateMbps) {
+            add(entry + "/multicast-rate",
+                decimal(*params.multicastRateMbps, 1));
+        }
+        if (params.managementRateMbps) {
+            add(entry + "/management-rate",
+                decimal(*params.managementRateMbps, 1));
+        }
+        if (params.maxRetry && *params.maxRetry <= 255) {
+            add(entry + "/max-retry", std::to_string(*params.maxRetry));
+        }
+    }
+    for (const auto& params : values.roamParams) {
+        auto mode = yangPhyMode(params.mode);
+        if (!mode) {
+            continue;
+        }
+        const std::string entry = "roam-params[mode='" + *mode + "']";
+        add(entry + "/mode", *mode);
+        if (params.rssiDbm) {
+            add(entry + "/rssi", decimal(*params.rssiDbm, 1));
+        }
+        if (params.rateMbps) {
+            add(entry + "/rate", decimal(*params.rateMbps, 1));
+        }
+        if (params.rateMcs && *params.rateMcs <= 127) {
+            add(entry + "/rate-mcs", std::to_string(*params.rateMcs));
+        }
+    }
+    for (const auto& ac : values.wmeAcs) {
+        const std::string entry = "wme-ac[ac='" + ac.ac + "']";
+        add(entry + "/ac", ac.ac);
+        const auto acBool = [&add, &entry](const char* name,
+                                            const std::optional<bool>& v) {
+            if (v) {
+                add(entry + "/" + name, *v ? "true" : "false");
+            }
+        };
+        const auto acU32 = [&add, &entry](
+                               const char* name,
+                               const std::optional<std::uint32_t>& v,
+                               std::uint32_t high) {
+            if (v && *v <= high) {
+                add(entry + "/" + name, std::to_string(*v));
+            }
+        };
+        acBool("ack-policy", ac.ackPolicy);
+        acBool("acm", ac.acm);
+        acU32("aifs", ac.aifs, 255);
+        acU32("cwmin", ac.cwMinLog2, 15);
+        acU32("cwmax", ac.cwMaxLog2, 15);
+        acU32("txop-limit", ac.txopLimitMs, 4294967295u);
+        acU32("bss-aifs", ac.bssAifs, 255);
+        acU32("bss-cwmin", ac.bssCwMinLog2, 15);
+        acU32("bss-cwmax", ac.bssCwMaxLog2, 15);
+        acU32("bss-txop-limit", ac.bssTxopLimitMs, 4294967295u);
+    }
+    if (read->numWepKeys) {
+        add("num-wep-keys", std::to_string(*read->numWepKeys));
+    }
+    for (const auto& route : read->meshRoutes) {
+        const std::string entry
+            = "mesh-route[destination='" + route.destination + "']";
+        add(entry + "/destination", route.destination);
+        add(entry + "/next-hop", route.nextHop);
+        add(entry + "/hops", std::to_string(route.hops));
+        add(entry + "/metric", std::to_string(route.metric));
+        add(entry + "/lifetime", std::to_string(route.lifetimeSec));
+        add(entry + "/valid", route.valid ? "true" : "false");
+        add(entry + "/gate", route.gate ? "true" : "false");
+        add(entry + "/proxy", route.proxy ? "true" : "false");
+    }
 }
 
 bool configsEqual(const kernel::WirelessConfig& a,
@@ -467,6 +1012,8 @@ kernel::WirelessRadioConfig radioConfigFrom(
     kernel::WirelessRadioConfig config;
     config.country = leaf(radio, "country");
     config.regdomain = leaf(radio, "regdomain");
+    config.location = leaf(radio, "location");
+    config.ecm = yang::boolean(radio, "ecm", kModule);
     if (auto txPower = leaf(radio, "tx-power-max")) {
         config.txPowerMaxDb = std::strtod(txPower->c_str(), nullptr);
     }
@@ -591,6 +1138,19 @@ Result<> WirelessPlugin::apply(
             "radio")) {
         return fail(*conflict, EINVAL);
     }
+    // Multi-BSS: hostap VAPs sharing one parent radio are BSSs
+    // of that radio and must agree on channel/hw-mode/country;
+    // checked over the whole desired set before any VAP is
+    // touched, so a conflicting BSS fails the commit instead of
+    // moving a sibling BSS when its hostapd ENABLEs.
+    {
+        std::vector<std::pair<std::string, kernel::WirelessConfig>>
+            desiredList(desired.begin(), desired.end());
+        if (auto res = kernel::validateHostapBssSet(desiredList);
+            !res) {
+            return res;
+        }
+    }
 
     // Validate changed radio config before touching any VAP, so a
     // bad radio leaf fails before a same-commit VAP is cloned.
@@ -605,6 +1165,23 @@ Result<> WirelessPlugin::apply(
         if (auto res = kernel::validateWirelessRadioConfig(name, config);
             !res) {
             return res;
+        }
+    }
+
+    // Validate changed long-tail config before touching any
+    // VAP, so a bad leaf combination (ampdu-tx without
+    // ampdu-rx, ...) fails before a same-commit VAP is cloned.
+    for (const auto& [name, config] : desired) {
+        const kernel::WirelessConfig empty;
+        const auto& had = previous.contains(name)
+            ? previous.at(name)
+            : empty;
+        if (config.longTail == had.longTail) {
+            continue;
+        }
+        if (auto valid = kernel::validateWlanLongTail(config.longTail);
+            !valid) {
+            return valid;
         }
     }
 
@@ -829,6 +1406,10 @@ Result<> WirelessPlugin::provideOperational(
                         std::to_string(*result.beaconIntervalMs));
                 }
             }
+            if (auto name = yang::value(node, "name",
+                    "ietf-interfaces")) {
+                fillLongTailState(node, *name);
+            }
         };
         for (const auto& iface : *kernelInterfaces) {
             if (!kernel::isWirelessInterface(iface.name)) {
@@ -980,6 +1561,13 @@ Result<> WirelessPlugin::provideOperational(
                           if (state.regdomain) {
                               add("regdomain", *state.regdomain);
                           }
+                          if (state.location) {
+                              add("location", *state.location);
+                          }
+                          if (state.ecm) {
+                              add("ecm",
+                                  *state.ecm ? "true" : "false");
+                          }
                           {
                               // Pending = configured radio leaves
                               // the kernel does not have (yet):
@@ -991,9 +1579,13 @@ Result<> WirelessPlugin::provideOperational(
                                   = leaf(entry, "regdomain");
                               const auto cfgTx
                                   = leaf(entry, "tx-power-max");
+                              const auto cfgLocation
+                                  = leaf(entry, "location");
+                              const auto cfgEcm
+                                  = leaf(entry, "ecm");
                               bool pending = false;
                               if (cfgCountry || cfgRegdomain
-                                  || cfgTx) {
+                                  || cfgTx || cfgLocation || cfgEcm) {
                                   if (!state.present
                                       || state.vaps.empty()) {
                                       pending = true;
@@ -1006,6 +1598,19 @@ Result<> WirelessPlugin::provideOperational(
                                       && state.regdomain
                                           != cfgRegdomain) {
                                       pending = true;
+                                  }
+                                  if (cfgLocation
+                                      && state.location
+                                          != cfgLocation) {
+                                      pending = true;
+                                  }
+                                  if (cfgEcm) {
+                                      const bool want
+                                          = *cfgEcm == "true";
+                                      if (!state.ecm
+                                          || *state.ecm != want) {
+                                          pending = true;
+                                      }
                                   }
                                   if (cfgTx) {
                                       const double want = std::strtod(

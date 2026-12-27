@@ -5,6 +5,7 @@
 
 #include <libyang-cpp/DataNode.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -70,7 +71,9 @@ public:
         std::function<Result<std::vector<std::string>>()> readDnsForwarders;
         std::function<Result<>(const std::vector<kernel::NtpServer>&)> applyNtpSources;
         std::function<Result<std::vector<kernel::ChronySource>>()> readNtpSources;
-        std::function<Result<>(const std::string&, bool)> setGpsDevice;
+        std::function<Result<>(const std::vector<std::string>&,
+            const std::vector<std::string>&)>
+            applyGpsDevices;
         std::function<Result<kernel::GpsFix>()> readGpsFix;
     };
 
@@ -133,6 +136,12 @@ private:
     HostnameBackend m_hostname;
     DaemonBackend m_daemons;
     std::optional<std::string> m_sparveriusSocketPath;
+    /// Last gpsd fix and when it was polled. Operational reads
+    /// reuse it for up to 2 s instead of polling gpsd (250 ms
+    /// cap) on every get; a failed poll keeps the last fix for
+    /// up to 30 s, then the fix goes absent rather than stale.
+    mutable std::optional<kernel::GpsFix> m_gpsFixCache;
+    mutable std::chrono::steady_clock::time_point m_gpsFixPolled{};
 
     // Baselines captured lazily, just before stelleri first manages each
     // domain, so removing the configuration (or rolling a failed commit

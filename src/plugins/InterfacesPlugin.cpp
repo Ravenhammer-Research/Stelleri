@@ -490,12 +490,15 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     // link-up-down-trap-enable=true has no FreeBSD mechanism (no
     // SNMP trap generation in stelleri) and is rejected rather than
     // silently ignored. false is genuinely satisfied: no traps are
-    // ever sent. Likewise ipv4 enabled=true, forwarding=false and
+    // ever sent. Likewise ipv4 enabled=true and
     // create-temporary-addresses=false below are accepted as the
-    // state stelleri maintains (it never enables forwarding or
-    // temporary addresses per-interface); the true/enabled=false
-    // forms are rejected because FreeBSD has only the global
-    // sysctls for them.
+    // state stelleri maintains; ipv4 enabled=false is rejected
+    // because FreeBSD has no per-interface IPv4 disable. The
+    // ietf-ip forwarding leaves are checked against the global
+    // router-mode sysctls (the only forwarding switch FreeBSD has):
+    // a value equal to the global state is genuinely satisfied on
+    // every interface, a differing value cannot be made true
+    // per-interface and is rejected naming the sysctl.
     if (auto trap = yang::boolean(iface, "link-up-down-trap-enable",
             "ietf-interfaces");
         trap && *trap) {
@@ -540,9 +543,14 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
           enabled && !*enabled) {
         return fail("interface " + *name + ": ietf-ip ipv4 enabled=false is not supported (FreeBSD has no per-interface IPv4 disable)");
       }
-      if (auto forwarding = yang::boolean(*ipv4, "forwarding", "ietf-ip");
-          forwarding && *forwarding) {
-        return fail("interface " + *name + ": ietf-ip ipv4 forwarding is a global sysctl (net.inet.ip.forwarding), not per-interface");
+      if (auto forwarding = yang::boolean(*ipv4, "forwarding", "ietf-ip")) {
+        auto global = kernel::globalIpForwarding();
+        if (!global) {
+          return fail("interface " + *name + ": cannot read global forwarding state: " + global.error().message);
+        }
+        if (*forwarding != global->ipv4) {
+          return fail("interface " + *name + ": ietf-ip ipv4 forwarding=" + (*forwarding ? "true" : "false") + " cannot be set per-interface; FreeBSD forwarding is the global sysctl net.inet.ip.forwarding, currently " + (global->ipv4 ? "1" : "0"));
+        }
       }
       if (auto mtu = yang::u16(*ipv4, "mtu", "ietf-ip")) {
         desiredMtu = *mtu;
@@ -550,9 +558,14 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
     if (auto ipv6 = yang::child(iface, "ipv6", "ietf-ip")) {
       ipv6Enabled = yang::boolean(*ipv6, "enabled", "ietf-ip");
-      if (auto forwarding = yang::boolean(*ipv6, "forwarding", "ietf-ip");
-          forwarding && *forwarding) {
-        return fail("interface " + *name + ": ietf-ip ipv6 forwarding is a global sysctl (net.inet6.ip6.forwarding), not per-interface");
+      if (auto forwarding = yang::boolean(*ipv6, "forwarding", "ietf-ip")) {
+        auto global = kernel::globalIpForwarding();
+        if (!global) {
+          return fail("interface " + *name + ": cannot read global forwarding state: " + global.error().message);
+        }
+        if (*forwarding != global->ipv6) {
+          return fail("interface " + *name + ": ietf-ip ipv6 forwarding=" + (*forwarding ? "true" : "false") + " cannot be set per-interface; FreeBSD forwarding is the global sysctl net.inet6.ip6.forwarding, currently " + (global->ipv6 ? "1" : "0"));
+        }
       }
       if (auto dad = yang::u32(*ipv6, "dup-addr-detect-transmits", "ietf-ip")) {
         if (*dad == 0) {
@@ -618,10 +631,12 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (*effectiveClone == "ppp" || *effectiveClone == "sppp"
           || *effectiveClone == "pppoe") {
         return fail("interface " + *name + ": " + *effectiveClone +
-                    " has no if_clone cloner on FreeBSD; it is a "
-                    "netgraph interface (ng_iface/ng_pppoe, "
-                    "stelleri-netgraph) with LCP/IPCP/authentication "
-                    "owned by an mpd/ppp daemon");
+                    " has no if_clone cloner on FreeBSD; model it in "
+                    "stelleri-netgraph (ng_ppp/ng_pppoe nodes, the "
+                    "ng_iface interface referenced from the node) with "
+                    "the PPP session under ppp/session, negotiated by "
+                    "the bypass daemon stelleri configures over its "
+                    "control socket");
       }
       if (*effectiveClone == "bridge" && rootName == "vrf-root") {
         return fail("interface " + *name +
@@ -2196,9 +2211,79 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (state.speed != 0) {
       add("ietf-interfaces:speed", std::to_string(state.speed));
     }
-    // Lower-layer interfaces for the clone kinds that have them.
+    // ietf-ip family state. IPv4 has no per-interface disable on
+    // FreeBSD, so enabled is true for every existing interface (the
+    // config side rejects enabled=false for the same reason).
+    // IPv6 enabled is ND6_IFF_IFDISABLED inverted; when the ND6
+    // flags cannot be read the leaf is omitted, not guessed.
+    // Forwarding is the global router-mode sysctl value, effective
+    // on every interface; there is no per-interface source.
+    add("ietf-ip:ipv4/enabled", "true");
+    if (state.mtu >= 68 && state.mtu <= 65535) {
+      add("ietf-ip:ipv4/mtu", std::to_string(state.mtu));
+    }
+    if (auto nd6 = kernel::Interface(name).nd6Flags()) {
+      add("ietf-ip:ipv6/enabled", nd6->ifDisabled ? "false" : "true");
+    }
+    if (state.mtu >= 1280) {
+      add("ietf-ip:ipv6/mtu", std::to_string(state.mtu));
+    }
+    if (auto forwarding = kernel::globalIpForwarding()) {
+      add("ietf-ip:ipv4/forwarding",
+          forwarding->ipv4 ? "true" : "false");
+      add("ietf-ip:ipv6/forwarding",
+          forwarding->ipv6 ? "true" : "false");
+    }
+    // Driver-gated state containers must not key off the current
+    // name prefix alone: a renamed interface (rename-from, or an
+    // unmanaged interface renamed outside stelleri) keeps its
+    // driver but not its prefix. The configured entry names the
+    // driver (clone-type, rename-from prefix, type identity); when
+    // none of those is a gated kind, probe the driver-specific
+    // getters -- each fails on other drivers (SIOCGETVLAN,
+    // BRDGGIFS, SIOCGLAGG and the vxlan/geneve/pfsync ioctls are
+    // driver-private), so a success identifies the driver. gif/gre
+    // share SIOCGIFPHYADDR with other point-to-point interfaces, so
+    // they are only claimed when their own option getters succeed.
     kernel::Interface handle(name);
-    const std::string driver = kernel::stelleriIfType(name);
+    std::string driver = kernel::stelleriIfType(name);
+    if (auto cloneType = localyang::value(iface, "clone-type")) {
+      driver = *cloneType;
+    } else if (auto renameFrom = localyang::value(iface, "rename-from")) {
+      driver = kernel::stelleriIfType(*renameFrom);
+    } else if (auto type = yang::value(iface, "type", "ietf-interfaces")) {
+      const std::string identity = yang::identitySuffix(*type);
+      if (auto mapped = kernel::cloneDriverForIanaType(identity)) {
+        driver = *mapped;
+      } else if (kernel::isStelleriIfType(identity)) {
+        driver = identity;
+      }
+    }
+    const auto gated = [](const std::string& value) {
+      return value == "bridge" || value == "lagg" || value == "vlan"
+          || value == "gif" || value == "gre" || value == "vxlan"
+          || value == "geneve" || value == "pfsync" || value == "wg";
+    };
+    if (!gated(driver)) {
+      if (handle.vlan()) {
+        driver = "vlan";
+      } else if (handle.bridgeMembers()) {
+        driver = "bridge";
+      } else if (handle.laggProtocol()) {
+        driver = "lagg";
+      } else if (handle.vxlanConfig()) {
+        driver = "vxlan";
+      } else if (handle.geneveConfig()) {
+        driver = "geneve";
+      } else if (handle.pfsyncConfig()) {
+        driver = "pfsync";
+      } else if (handle.gifOptions()) {
+        driver = "gif";
+      } else if (handle.greKey()) {
+        driver = "gre";
+      }
+    }
+    // Lower-layer interfaces for the clone kinds that have them.
     std::vector<std::string> lower;
     if (driver == "bridge") {
       if (auto members = handle.bridgeMembers()) {
@@ -2606,8 +2691,24 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
             std::to_string(*config->fwmark), true);
       }
       for (const auto& peer : config->peers) {
+        // The peer list is keyed by a YANG binary leaf, so the path
+        // predicate carries base64 (which may contain '+' and '/'
+        // and always ends in '=' padding for a 32-byte key). Create
+        // the entry through rx-bytes first and check it landed; if
+        // the predicate form is ever refused, fall back to creating
+        // the entry by its key leaf and retry, rather than silently
+        // dropping the peer from operational state.
         const std::string base = "wg-state/peer[public-key='"
             + encodeKey(peer.publicKey) + "']";
+        if (!localyang::add(iface, base + "/rx-bytes",
+                std::to_string(peer.rxBytes), true)) {
+          localyang::add(iface, "wg-state/peer/public-key",
+              encodeKey(peer.publicKey), true);
+          if (!localyang::add(iface, base + "/rx-bytes",
+                  std::to_string(peer.rxBytes), true)) {
+            continue;
+          }
+        }
         if (peer.endpointAddress) {
           char text[INET6_ADDRSTRLEN] = {};
           ::inet_ntop(peer.endpointAddress->family,

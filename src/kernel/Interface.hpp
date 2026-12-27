@@ -670,6 +670,20 @@ std::optional<std::string> cap2CanonicalName(const std::string& name);
 /// "IPSEC", net/if_strings.h), or nullopt when not in the table.
 std::optional<std::string> cap2KernelName(const std::string& canonical);
 
+/// Effective IP forwarding. FreeBSD has no per-interface forwarding
+/// switch: net.inet.ip.forwarding / net.inet6.ip6.forwarding are
+/// global router-mode sysctls that apply to datagrams received on
+/// every interface. This is the only faithful source for the
+/// ietf-ip forwarding operational leaves; a per-interface config
+/// value that differs from it cannot be satisfied.
+struct GlobalIpForwarding {
+    bool ipv4 = false;
+    bool ipv6 = false;
+
+    bool operator==(const GlobalIpForwarding&) const = default;
+};
+Result<GlobalIpForwarding> globalIpForwarding();
+
 /// Base64 for wg(4) keys (YANG binary is base64 on the wire).
 /// Decoding rejects characters outside the alphabet and bad padding.
 std::string base64Encode(const std::uint8_t* data, std::size_t length);
