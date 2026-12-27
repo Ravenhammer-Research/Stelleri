@@ -1,10 +1,10 @@
 # Vendored dependency wiring.
 #
-# The four dependencies are git subtrees under 3rdparty/. Upstream ships the
-# C++ bindings as separate projects which locate the C libraries through
-# pkg-config. Inside a single CMake tree there are no installed .pc files yet,
-# so we build the C++ bindings as first-party targets here, linking directly to
-# the in-tree C targets. No vendored file is modified.
+# Dependencies are git subtrees under 3rdparty/. Upstream ships the C++
+# bindings as separate projects which locate the C libraries through pkg-config.
+# Inside a single CMake tree there are no installed .pc files yet, so we build
+# the C++ bindings as first-party targets here, linking directly to the in-tree
+# C targets.
 
 set(STELLERI_3RDPARTY ${CMAKE_SOURCE_DIR}/3rdparty)
 

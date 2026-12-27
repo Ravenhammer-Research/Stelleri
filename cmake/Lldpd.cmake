@@ -3,8 +3,7 @@
 # ---------------------------------------------------------------------------
 # lldpd is autotools-only upstream, so it is wrapped instead of patched:
 # CMake generates config.h and the atom dispatch glue and compiles the client
-# library from the vendored sources. The lldpd daemon itself is a runtime
-# dependency (see etc/lldpd.service).
+# library and the lldpd/lldpcli binaries from the vendored sources.
 set(LLDPD_SOURCE_DIR ${STELLERI_3RDPARTY}/lldpd)
 # Keep in sync with the pinned subtree tag (see README.md).
 set(LLDPD_VERSION 1.0.23)
@@ -125,10 +124,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
         ${LLDPD_SOURCE_DIR}/src/ctl.c
         ${LLDPD_SOURCE_DIR}/src/lldpd-structs.c
     )
+    set(STELLERI_LLDPCLI_PATH "${CMAKE_INSTALL_FULL_SBINDIR}/lldpcli" CACHE STRING "Path to the lldpcli binary reported by lldpd")
     set_target_properties(lldpd PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
     target_compile_definitions(lldpd PRIVATE
         HAVE_CONFIG_H
-        LLDPCLI_PATH="/usr/local/sbin/lldpcli"
+        LLDPCLI_PATH="${STELLERI_LLDPCLI_PATH}"
     )
     target_include_directories(lldpd PRIVATE
         ${LLDPD_SOURCE_DIR}/include
