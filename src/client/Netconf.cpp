@@ -229,6 +229,49 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
     }
 }
 
+Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(const std::string& target)
+{
+    if (target.empty()) {
+        return fail("missing host:port");
+    }
+    if (target.front() == '[') {
+        const auto close = target.find(']');
+        if (close == std::string::npos || close + 2 > target.size() || target[close + 1] != ':') {
+            return fail("invalid IPv6 host:port '" + target + "'");
+        }
+        const auto host = target.substr(1, close - 1);
+        const auto portText = target.substr(close + 2);
+        try {
+            const auto port = std::stoul(portText);
+            if (port == 0 || port > 65535) {
+                return fail("invalid port in '" + target + "'");
+            }
+            return std::pair{host, static_cast<std::uint16_t>(port)};
+        } catch (...) {
+            return fail("invalid port in '" + target + "'");
+        }
+    }
+
+    const auto pos = target.rfind(':');
+    if (pos == std::string::npos || pos == 0 || pos + 1 >= target.size()) {
+        return fail("invalid host:port '" + target + "'");
+    }
+    const auto host = target.substr(0, pos);
+    const auto portText = target.substr(pos + 1);
+    if (host.find(':') != std::string::npos) {
+        return fail("IPv6 address must be bracketed as [addr]:port");
+    }
+    try {
+        const auto port = std::stoul(portText);
+        if (port == 0 || port > 65535) {
+            return fail("invalid port in '" + target + "'");
+        }
+        return std::pair{host, static_cast<std::uint16_t>(port)};
+    } catch (...) {
+        return fail("invalid port in '" + target + "'");
+    }
+}
+
 Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, std::uint16_t port,
     const std::string& certPath, const std::string& keyPath, const std::string& caPath,
     const std::string& yangDir, const std::string& username, const std::string& password)

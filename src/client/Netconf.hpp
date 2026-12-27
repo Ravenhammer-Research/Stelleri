@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace libnetconf::client {
@@ -129,6 +130,9 @@ public:
     static Result<NetconfSession> connectSctpDtls(const std::string& host, std::uint16_t port,
         const std::string& certPath, const std::string& keyPath, const std::string& caPath,
         const std::string& yangDir = {}, const std::string& username = {}, const std::string& password = {});
+
+    /// Parse host:port (or [ipv6]:port) target string.
+    static Result<std::pair<std::string, std::uint16_t>> parseHostPort(const std::string& target);
 
     /// Interfaces from the operational datastore.
     Result<std::vector<Interface>> interfaces();
