@@ -28,7 +28,8 @@ struct Attachment {
 
 using Attachments = std::vector<Attachment>;
 
-void collectDirections(const libyang::DataNode& acls, std::map<std::string, Attachments>& result)
+void collectDirections(const libyang::DataNode& acls, std::map<std::string, Attachments>& result,
+    const std::string& scope = {})
 {
     auto attachment = yang::child(acls, "attachment-points");
     if (!attachment) {
@@ -49,7 +50,8 @@ void collectDirections(const libyang::DataNode& acls, std::map<std::string, Atta
             }
             for (auto aclSet : yang::children(*sets, "acl-set")) {
                 if (auto name = yang::value(aclSet, "name")) {
-                    result[*name].push_back(Attachment{direction, interfaceId});
+                    const auto key = scope.empty() ? *name : scope + "\0" + *name;
+                    result[key].push_back(Attachment{direction, interfaceId});
                 }
             }
         }
@@ -268,9 +270,11 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
 
     std::map<std::string, Attachments> attachments;
     auto addAcl = [&result, &attachments](const libyang::DataNode& acl,
-                       std::optional<std::uint16_t> forcedSet) -> Result<> {
+                       std::optional<std::uint16_t> forcedSet,
+                       const std::string& scope = {}) -> Result<> {
         const auto aclName = yang::value(acl, "name").value_or("");
-        const auto attachmentIt = attachments.find(aclName);
+        const auto key = scope.empty() ? aclName : scope + "\0" + aclName;
+        const auto attachmentIt = attachments.find(key);
         static const Attachments none;
         auto plan = planAcl(acl,
             attachmentIt != attachments.end() ? attachmentIt->second : none,
@@ -310,10 +314,11 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             if (!acls) {
                 continue;
             }
-            collectDirections(*acls, attachments);
+            const auto instanceName = yang::value(instance, "name", "ietf-network-instance").value_or("");
+            collectDirections(*acls, attachments, instanceName);
             const auto firewallSet = yang::u16(instance, "firewall-set", "stelleri");
             for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
-                auto res = addAcl(acl, firewallSet);
+                auto res = addAcl(acl, firewallSet, instanceName);
                 if (!res) {
                     if (strict) {
                         return std::unexpected(res.error());
