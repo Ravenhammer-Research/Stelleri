@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 
 #include <ctype.h>
+#include <limits.h>
 #include <netinet/sctp.h>
 #include <poll.h>
 #include <pthread.h>
@@ -27,7 +28,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
+#include <arpa/inet.h>
 
 #include <curl/curl.h>
 
@@ -202,6 +206,16 @@ nc_tls_config_new_dtls_wrap(int side)
     }
     NC_CHECK_ERRMEM_RET(!tls_cfg, NULL)
 
+    /* DTLS 1.0/1.1 are obsolete; SCTP associations are reliable, so there is
+     * no interoperability reason to offer them. Compression is never useful
+     * for NETCONF and only adds a CRIME-style oracle. */
+    if (!SSL_CTX_set_min_proto_version(tls_cfg, DTLS1_2_VERSION)) {
+        ERR(NULL, "Setting the DTLS minimum version failed (%s).", ERR_reason_error_string(ERR_get_error()));
+        SSL_CTX_free(tls_cfg);
+        return NULL;
+    }
+    SSL_CTX_set_options(tls_cfg, SSL_OP_NO_COMPRESSION);
+
     return tls_cfg;
 }
 
@@ -213,7 +227,7 @@ nc_tls_config_new_dtls_wrap(int side)
 static int
 nc_bio_sctp_create(BIO *bio)
 {
-    BIO_set_init(bio, 1);
+    BIO_set_init(bio, 0);
     BIO_set_data(bio, NULL);
     BIO_set_flags(bio, 0);
     return 1;
@@ -225,6 +239,8 @@ nc_bio_sctp_destroy(BIO *bio)
     if (!bio) {
         return 0;
     }
+    /* The fd is owned by the session (ti.dtls.sock), never by the BIO. */
+    BIO_set_data(bio, NULL);
     BIO_set_init(bio, 0);
     BIO_set_flags(bio, 0);
     return 1;
@@ -235,21 +251,47 @@ nc_bio_sctp_read(BIO *bio, char *out, int outl)
 {
     int fd;
     ssize_t r;
+    struct iovec iov = {out, (size_t)outl};
+    struct msghdr msg = {0};
 
+    BIO_clear_retry_flags(bio);
     if (!out || outl <= 0) {
         return 0;
     }
     fd = (int)(intptr_t)BIO_get_data(bio);
-    r = recv(fd, out, (size_t)outl, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    r = recvmsg(fd, &msg, 0);
     if (r < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)) {
             BIO_set_retry_read(bio);
-            return -1;
         }
+        /* Any other error (ECONNRESET, ENOTCONN, ...) is fatal: do not set a
+         * retry flag, or the handshake/read loops spin until their timeout
+         * and report a timeout instead of the real failure. */
+        return -1;
+    }
+    if (msg.msg_flags & MSG_NOTIFICATION) {
+        /* An SCTP event notification, not DTLS data. It carries no record;
+         * ask OpenSSL to retry so the next user message is read instead of
+         * feeding the notification struct to the DTLS parser. */
         BIO_set_retry_read(bio);
         return -1;
-    } else if (r == 0) {
-        return 0;
+    }
+    if (msg.msg_flags & MSG_TRUNC) {
+        /* The DTLS record did not fit and its tail was discarded by the
+         * kernel. Returning the truncated prefix would corrupt the record
+         * stream; fail the session instead. */
+        ERR(NULL, "DTLS record over SCTP truncated (%d byte buffer).", outl);
+        return -1;
+    }
+    if (r == 0) {
+        /* Zero-length SCTP user message: not a DTLS record. */
+        BIO_set_retry_read(bio);
+        return -1;
     }
     return (int)r;
 }
@@ -260,17 +302,28 @@ nc_bio_sctp_write(BIO *bio, const char *in, int inl)
     int fd;
     ssize_t r;
 
+    BIO_clear_retry_flags(bio);
     if (!in || inl <= 0) {
         return 0;
     }
     fd = (int)(intptr_t)BIO_get_data(bio);
+    if (fd < 0) {
+        return -1;
+    }
+    /* One BIO write is one DTLS record is one SCTP user message (RFC 6083).
+     * send() on a one-to-one SCTP socket queues the whole message or fails;
+     * a short count would split the record across two user messages, which
+     * the peer cannot reassemble, so treat it as fatal rather than letting
+     * OpenSSL retry with the remainder as a second message. */
     r = send(fd, in, (size_t)inl, 0);
     if (r < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR) || (errno == ENOBUFS)) {
             BIO_set_retry_write(bio);
-            return -1;
         }
-        BIO_set_retry_write(bio);
+        return -1;
+    }
+    if (r != inl) {
+        ERR(NULL, "Short SCTP send of a DTLS record (%zd of %d bytes).", r, inl);
         return -1;
     }
     return (int)r;
@@ -285,38 +338,66 @@ nc_bio_sctp_ctrl(BIO *bio, int cmd, long num, void *ptr)
     case BIO_C_GET_FD:
         if (ptr) {
             *(int *)ptr = (int)(intptr_t)BIO_get_data(bio);
-            return 1;
+            return *(int *)ptr;
         }
         return -1;
+    case BIO_CTRL_DGRAM_QUERY_MTU:
+    case BIO_CTRL_DGRAM_GET_MTU:
+        /* RFC 6083: the DTLS path MTU over SCTP is considered to be 2^14;
+         * SCTP fragments larger user messages itself. Reporting 0 here made
+         * OpenSSL fall back to a minimal handshake flight size. */
+        return 16384;
+    case BIO_CTRL_DGRAM_SET_MTU:
+        return num > 0 ? num : 0;
+    case BIO_CTRL_DGRAM_GET_PEER:
+    case BIO_CTRL_DGRAM_SET_CONNECTED:
+        /* One-to-one socket: the peer is fixed by connect()/accept(). */
+        return 1;
     default:
         return 0;
     }
 }
 
+static BIO_METHOD *nc_bio_sctp_method_singleton = NULL;
+static pthread_once_t nc_bio_sctp_method_once = PTHREAD_ONCE_INIT;
+
+static void
+nc_bio_sctp_method_init(void)
+{
+    BIO_METHOD *method;
+
+    method = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_DESCRIPTOR, "SCTP datagram");
+    if (!method) {
+        return;
+    }
+    BIO_meth_set_write(method, nc_bio_sctp_write);
+    BIO_meth_set_read(method, nc_bio_sctp_read);
+    BIO_meth_set_ctrl(method, nc_bio_sctp_ctrl);
+    BIO_meth_set_create(method, nc_bio_sctp_create);
+    BIO_meth_set_destroy(method, nc_bio_sctp_destroy);
+    nc_bio_sctp_method_singleton = method;
+}
+
 static const BIO_METHOD *
 nc_bio_sctp_method(void)
 {
-    static BIO_METHOD *method = NULL;
-
-    if (!method) {
-        method = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_DESCRIPTOR, "SCTP datagram");
-        if (!method) {
-            return NULL;
-        }
-        BIO_meth_set_write(method, nc_bio_sctp_write);
-        BIO_meth_set_read(method, nc_bio_sctp_read);
-        BIO_meth_set_ctrl(method, nc_bio_sctp_ctrl);
-        BIO_meth_set_create(method, nc_bio_sctp_create);
-        BIO_meth_set_destroy(method, nc_bio_sctp_destroy);
-    }
-    return method;
+    /* Two sessions racing their first DTLS handshake must not both create
+     * the method (leak, and BIO_get_new_index() called twice). */
+    pthread_once(&nc_bio_sctp_method_once, nc_bio_sctp_method_init);
+    return nc_bio_sctp_method_singleton;
 }
 
 int
 nc_tls_set_sctp_bio_wrap(void *tls_session, int sock)
 {
     BIO *bio;
-    const BIO_METHOD *method = nc_bio_sctp_method();
+    const BIO_METHOD *method;
+
+    if (!tls_session || (sock < 0)) {
+        ERR(NULL, "Invalid SCTP BIO arguments.");
+        return 1;
+    }
+    method = nc_bio_sctp_method();
 
     if (!method) {
         ERR(NULL, "Creating the SCTP BIO method failed (%s).", ERR_reason_error_string(ERR_get_error()));
@@ -339,7 +420,7 @@ nc_tls_set_verify_peer_wrap(void *tls_cfg, int side)
     if (side == NC_SERVER) {
         SSL_CTX_set_verify((SSL_CTX *)tls_cfg, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
     } else {
-        SSL_CTX_set_verify((SSL_CTX *)tls_cfg, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_verify((SSL_CTX *)tls_cfg, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
     }
 }
 
@@ -1201,10 +1282,24 @@ nc_client_tls_set_hostname_wrap(void *tls_session, const char *hostname)
     vpm = X509_VERIFY_PARAM_new();
     NC_CHECK_ERRMEM_RET(!vpm, 1);
 
-    if (!X509_VERIFY_PARAM_set1_host(vpm, hostname, 0)) {
-        ERR(NULL, "Failed to set expected hostname (%s).", ERR_reason_error_string(ERR_get_error()));
-        ret = 1;
-        goto cleanup;
+    /* An IP literal must be matched against iPAddress SANs, not dNSName
+     * SANs/CN: set1_host() alone accepts a certificate issued for a DNS
+     * name that merely looks like the address. */
+    {
+        struct in_addr addr4;
+        struct in6_addr addr6;
+
+        if ((inet_pton(AF_INET, hostname, &addr4) == 1) || (inet_pton(AF_INET6, hostname, &addr6) == 1)) {
+            if (!X509_VERIFY_PARAM_set1_ip_asc(vpm, hostname)) {
+                ERR(NULL, "Failed to set expected IP address (%s).", ERR_reason_error_string(ERR_get_error()));
+                ret = 1;
+                goto cleanup;
+            }
+        } else if (!X509_VERIFY_PARAM_set1_host(vpm, hostname, 0)) {
+            ERR(NULL, "Failed to set expected hostname (%s).", ERR_reason_error_string(ERR_get_error()));
+            ret = 1;
+            goto cleanup;
+        }
     }
     if (!SSL_set1_param(tls_session, vpm)) {
         ERR(NULL, "Failed to set verify param (%s).", ERR_reason_error_string(ERR_get_error()));
@@ -1230,17 +1325,32 @@ nc_tls_init_ctx_wrap(void *cert, void *pkey, void *cert_store,
 int
 nc_tls_setup_config_from_ctx_wrap(struct nc_tls_ctx *tls_ctx, void *tls_cfg)
 {
+    if (!tls_ctx || !tls_cfg || !tls_ctx->cert || !tls_ctx->pkey || !tls_ctx->cert_store) {
+        ERR(NULL, "Invalid TLS context for config setup.");
+        goto fail;
+    }
     if (SSL_CTX_use_certificate(tls_cfg, tls_ctx->cert) != 1) {
         ERR(NULL, "Setting up TLS certificate failed (%s).", ERR_reason_error_string(ERR_get_error()));
-        return 1;
+        goto fail;
     }
 
     if (SSL_CTX_use_PrivateKey(tls_cfg, tls_ctx->pkey) != 1) {
         ERR(NULL, "Setting up TLS private key failed (%s).", ERR_reason_error_string(ERR_get_error()));
-        return 1;
+        goto fail;
     }
 
+    /* use_PrivateKey() does not check that the key belongs to the
+     * certificate; without this a mismatched cert/key pair is only
+     * discovered as an opaque handshake failure per connection. */
+    if (SSL_CTX_check_private_key(tls_cfg) != 1) {
+        ERR(NULL, "TLS private key does not match the certificate (%s).",
+                ERR_reason_error_string(ERR_get_error()));
+        goto fail;
+    }
+
+    /* Takes ownership of the store. */
     SSL_CTX_set_cert_store(tls_cfg, tls_ctx->cert_store);
+    tls_ctx->cert_store = NULL;
 
     X509_free(tls_ctx->cert);
     tls_ctx->cert = NULL;
@@ -1248,6 +1358,81 @@ nc_tls_setup_config_from_ctx_wrap(struct nc_tls_ctx *tls_ctx, void *tls_cfg)
     tls_ctx->pkey = NULL;
 
     return 0;
+
+fail:
+    /* Ownership of cert/pkey/cert_store was transferred to tls_ctx by
+     * nc_tls_init_ctx_wrap(); freeing them here (and NULLing the fields)
+     * keeps every caller from leaking them on this path or double-freeing
+     * them through stale local pointers. */
+    if (tls_ctx) {
+        X509_free(tls_ctx->cert);
+        tls_ctx->cert = NULL;
+        EVP_PKEY_free(tls_ctx->pkey);
+        tls_ctx->pkey = NULL;
+        X509_STORE_free(tls_ctx->cert_store);
+        tls_ctx->cert_store = NULL;
+    }
+    return 1;
+}
+
+/* Stelleri DTLS-over-SCTP delta: reference-count a shared server config so a
+ * cached SSL_CTX can be handed to each session, whose free path destroys
+ * ti.dtls.config. Declared in session_p.h (delta section). */
+int
+nc_tls_config_up_ref_wrap(void *tls_cfg)
+{
+    return tls_cfg && SSL_CTX_up_ref((SSL_CTX *)tls_cfg) ? 0 : 1;
+}
+
+/* Stelleri DTLS-over-SCTP delta: does the verified peer certificate name
+ * @p username? A dNSName/URI/email SAN, when present, is authoritative;
+ * otherwise the subject CN is used. Without this check any certificate
+ * signed by the configured CA could claim any username (including wheel
+ * members) in the in-tunnel username line. Returns 0 on match, 1 else. */
+int
+nc_tls_peer_cert_matches_username_wrap(void *tls_session, const char *username)
+{
+    X509 *cert;
+    GENERAL_NAMES *sans;
+    int i, matched = 1, saw_name_san = 0;
+
+    if (!tls_session || !username || !*username) {
+        return 1;
+    }
+    cert = SSL_get_peer_certificate((SSL *)tls_session);
+    if (!cert) {
+        return 1;
+    }
+    sans = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
+    if (sans) {
+        for (i = 0; i < sk_GENERAL_NAME_num(sans); ++i) {
+            const GENERAL_NAME *san = sk_GENERAL_NAME_value(sans, i);
+            const unsigned char *value;
+            int length;
+
+            if ((san->type != GEN_DNS) && (san->type != GEN_URI) && (san->type != GEN_EMAIL)) {
+                continue;
+            }
+            saw_name_san = 1;
+            value = ASN1_STRING_get0_data(san->d.ia5);
+            length = ASN1_STRING_length(san->d.ia5);
+            if (value && (length == (int)strlen(username)) && !memcmp(value, username, (size_t)length)) {
+                matched = 0;
+                break;
+            }
+        }
+        sk_GENERAL_NAME_pop_free(sans, GENERAL_NAME_free);
+    }
+    if (matched && !saw_name_san) {
+        char cn[256];
+        int length = X509_NAME_get_text_by_NID(X509_get_subject_name(cert), NID_commonName, cn, sizeof cn);
+
+        if ((length > 0) && !strcmp(cn, username)) {
+            matched = 0;
+        }
+    }
+    X509_free(cert);
+    return matched;
 }
 
 uint32_t
@@ -1416,8 +1601,12 @@ nc_tls_read_wrap(struct nc_session *session, unsigned char *buf, size_t size)
     char *reasons;
     SSL *tls_session = (session->ti_type == NC_TI_SCTP_DTLS) ? session->ti.dtls.session : session->ti.tls.session;
 
+    if (!tls_session || !buf || (size > INT_MAX)) {
+        return -1;
+    }
     ERR_clear_error();
-    rc = SSL_read(tls_session, buf, size);
+    errno = 0;
+    rc = SSL_read(tls_session, buf, (int)size);
     if (rc <= 0) {
         err = SSL_get_error(tls_session, rc);
         switch (err) {
@@ -1464,8 +1653,12 @@ nc_tls_write_wrap(struct nc_session *session, const unsigned char *buf, size_t s
     char *reasons;
     SSL *tls_session = (session->ti_type == NC_TI_SCTP_DTLS) ? session->ti.dtls.session : session->ti.tls.session;
 
+    if (!tls_session || !buf || (size > INT_MAX)) {
+        return -1;
+    }
     ERR_clear_error();
-    rc = SSL_write(tls_session, buf, size);
+    errno = 0;
+    rc = SSL_write(tls_session, buf, (int)size);
     if (rc < 1) {
         err = SSL_get_error(tls_session, rc);
         switch (err) {

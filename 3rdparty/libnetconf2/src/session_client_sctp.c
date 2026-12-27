@@ -1,11 +1,15 @@
 /**
  * @file session_client_sctp.c
- * @brief libnetconf2 - SCTP and DTLS-over-SCTP client transports (Stelleri patch)
+ * @brief libnetconf2 - DTLS-over-SCTP client transport (Stelleri patch)
  *
- * Plain SCTP sends a NUL-terminated username line before the NETCONF <hello>
- * (same convention as the UNIX socket transport). DTLS (RFC 6083, OpenSSL
- * backend) additionally sends an optional PAM password line inside the DTLS
- * tunnel when one is provided.
+ * Plain SCTP does not exist in this delta and must not be re-added: the
+ * only SCTP transport is DTLS-over-SCTP (RFC 6083, OpenSSL backend).
+ * Inside the tunnel the client always sends two NUL-terminated lines
+ * before the NETCONF <hello>: username, then password (empty when none
+ * was provided), so a PAM/no-PAM mismatch cannot desynchronise the
+ * stream. The server certificate must verify against the CA and name
+ * the host that was connected to; the client certificate must name the
+ * username (enforced by the server).
  */
 
 #define _GNU_SOURCE /* strdup */
@@ -39,7 +43,7 @@ nc_sctp_connect_sock(const char *host, uint16_t port)
 {
     struct addrinfo hints = {0}, *res = NULL, *rp;
     char port_str[8];
-    int sock = -1, rc;
+    int sock = -1, rc, last_errno = 0;
 
     snprintf(port_str, sizeof port_str, "%u", (unsigned)port);
     hints.ai_family = AF_UNSPEC;
@@ -59,24 +63,74 @@ nc_sctp_connect_sock(const char *host, uint16_t port)
 
     for (rp = res; rp; rp = rp->ai_next) {
         struct pollfd pfd;
-        int flags, err = 0;
+        struct sctp_initmsg initmsg = {0};
+        int flags, err = 0, opt = 1;
         socklen_t err_len = sizeof err;
+        struct timespec ts_timeout;
 
         sock = socket(rp->ai_family, SOCK_STREAM, IPPROTO_SCTP);
         if (sock == -1) {
+            last_errno = errno;
             continue;
         }
         flags = fcntl(sock, F_GETFL);
-        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-        if (connect(sock, rp->ai_addr, rp->ai_addrlen) == -1 && errno != EINPROGRESS) {
+        if ((flags == -1) || (fcntl(sock, F_SETFL, flags | O_NONBLOCK) == -1)) {
+            last_errno = errno;
             close(sock);
             sock = -1;
             continue;
         }
-        pfd.fd = sock;
-        pfd.events = POLLOUT;
-        pfd.revents = 0;
-        if (poll(&pfd, 1, 10000) <= 0 || getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &err_len) == -1 || err) {
+        /* Stream 0 only (RFC 6083), no Nagle-style delay on handshake
+         * flights or small NETCONF messages. Multihoming note: the
+         * association itself can use every address the peer advertises
+         * in its INIT, but the local side binds one address (no
+         * sctp_bindx() of all local addresses); see the delta doc. */
+        initmsg.sinit_num_ostreams = 1;
+        initmsg.sinit_max_instreams = 1;
+        if ((setsockopt(sock, IPPROTO_SCTP, SCTP_INITMSG, &initmsg, sizeof initmsg) == -1) ||
+                (setsockopt(sock, IPPROTO_SCTP, SCTP_NODELAY, &opt, sizeof opt) == -1)) {
+            last_errno = errno;
+            close(sock);
+            sock = -1;
+            continue;
+        }
+        if (connect(sock, rp->ai_addr, rp->ai_addrlen) == -1 && errno != EINPROGRESS) {
+            last_errno = errno;
+            close(sock);
+            sock = -1;
+            continue;
+        }
+        nc_timeouttime_get(&ts_timeout, 10000);
+        while (1) {
+            int32_t remaining = nc_timeouttime_cur_diff(&ts_timeout);
+
+            if (remaining < 1) {
+                last_errno = ETIMEDOUT;
+                break;
+            }
+            pfd.fd = sock;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            rc = poll(&pfd, 1, remaining);
+            if (rc == -1 && errno == EINTR) {
+                continue;
+            }
+            if (rc <= 0) {
+                last_errno = rc ? errno : ETIMEDOUT;
+                break;
+            }
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &err_len) == -1) {
+                last_errno = errno;
+                break;
+            }
+            if (err) {
+                last_errno = err;
+                break;
+            }
+            last_errno = 0;
+            break;
+        }
+        if (last_errno) {
             close(sock);
             sock = -1;
             continue;
@@ -85,7 +139,8 @@ nc_sctp_connect_sock(const char *host, uint16_t port)
     }
     freeaddrinfo(res);
     if (sock == -1) {
-        ERR(NULL, "Unable to connect to %s:%u over SCTP (%s).", host, (unsigned)port, strerror(errno));
+        ERR(NULL, "Unable to connect to %s:%u over SCTP (%s).", host, (unsigned)port,
+                strerror(last_errno ? last_errno : EADDRNOTAVAIL));
     }
     return sock;
 }
@@ -103,9 +158,15 @@ nc_sctp_send_line_dtls(struct nc_session *session, const char *line)
         if (r < 0) {
             return -1;
         } else if (r == 0) {
-            usleep(NC_TIMEOUT_STEP);
-            if (nc_timeouttime_cur_diff(&ts_timeout) < 1) {
+            int32_t remaining = nc_timeouttime_cur_diff(&ts_timeout);
+            struct pollfd pfd = {session->ti.dtls.sock, POLLOUT, 0};
+
+            if (remaining < 1) {
                 ERR(session, "Failed to write to the DTLS session for too long.");
+                return -1;
+            }
+            if (poll(&pfd, 1, remaining < 100 ? remaining : 100) == -1 && errno != EINTR) {
+                ERR(session, "Polling the DTLS session failed (%s).", strerror(errno));
                 return -1;
             }
             continue;
@@ -125,19 +186,20 @@ nc_sctp_finish_client(struct nc_session *session, struct ly_ctx *ctx, const char
     if (nc_handshake_io(session) != NC_MSG_HELLO) {
         goto fail;
     }
+    /* Identity first: a monitoring thread must never observe a running
+     * session with no host/username. */
+    session->host = strdup(host);
+    session->port = port;
+    session->username = strdup(username);
+    if (!session->host || !session->username) {
+        ERRMEM;
+        goto fail;
+    }
     NC_SESSION_STATUS_SET(session, NC_STATUS_RUNNING);
     if (nc_ctx_check_and_fill(session) == -1) {
         goto fail;
     }
     if (nc_client_monitoring_session_start(session)) {
-        goto fail;
-    }
-
-    session->host = strdup(host);
-    session->port = port;
-    session->username = strdup(username ? username : "sctp");
-    if (!session->host || !session->username) {
-        ERRMEM;
         goto fail;
     }
     return session;
@@ -160,6 +222,10 @@ nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, con
     int sock, rc = -1;
 
     NC_CHECK_ARG_RET(NULL, host, cert_path, key_path, ca_path, username, NULL);
+    if (!*host || !*username || (strlen(username) > 64)) {
+        ERR(NULL, "Invalid DTLS host/username.");
+        return NULL;
+    }
     if (!port) {
         port = 830;
     }
@@ -199,6 +265,12 @@ nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, con
     if (!tls_session) {
         goto fail;
     }
+    /* The server certificate must name the host we asked for, not merely
+     * chain to the CA: otherwise any client certificate from the same CA
+     * could impersonate the server. */
+    if (nc_client_tls_set_hostname_wrap(tls_session, host)) {
+        goto fail;
+    }
     if (nc_tls_set_sctp_bio_wrap(tls_session, sock)) {
         goto fail;
     }
@@ -216,9 +288,17 @@ nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, con
 
     nc_timeouttime_get(&ts_timeout, NC_TRANSPORT_HANDSHAKE_TIMEOUT);
     while ((rc = nc_client_tls_handshake_step_wrap(session->ti.dtls.session, session->ti.dtls.sock)) == 0) {
-        usleep(NC_TIMEOUT_STEP);
-        if (nc_timeouttime_cur_diff(&ts_timeout) < 1) {
+        int32_t remaining = nc_timeouttime_cur_diff(&ts_timeout);
+        struct pollfd pfd = {session->ti.dtls.sock, POLLIN, 0};
+
+        if (remaining < 1) {
             ERR(session, "DTLS handshake timeout.");
+            goto fail;
+        }
+        /* 100 ms slice re-enters SSL_connect() to drive DTLS
+         * retransmission timers when a flight is lost. */
+        if (poll(&pfd, 1, remaining < 100 ? remaining : 100) == -1 && errno != EINTR) {
+            ERR(session, "Polling the DTLS handshake failed (%s).", strerror(errno));
             goto fail;
         }
     }
@@ -234,7 +314,10 @@ nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, con
     if (nc_sctp_send_line_dtls(session, username)) {
         goto fail;
     }
-    if (password && nc_sctp_send_line_dtls(session, password)) {
+    /* Always send the password line, empty when there is none: the server
+     * always reads it, so PAM configuration mismatch cannot desync the
+     * stream into the <hello>. */
+    if (nc_sctp_send_line_dtls(session, password ? password : "")) {
         goto fail;
     }
 

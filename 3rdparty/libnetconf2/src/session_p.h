@@ -1691,6 +1691,14 @@ int nc_sock_listen_sctp(const char *address, uint16_t port);
 #ifdef NC_ENABLED_SSH_TLS
 /** @brief Accept a DTLS-over-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
 int nc_accept_dtls_session(struct nc_session *session, int sock);
+
+/* Stelleri DTLS-over-SCTP delta (OpenSSL backend only; the MbedTLS backend
+ * needs failing stubs for these two before it can build the transport).
+ * Plain SCTP does not exist: NC_TI_SCTP_DTLS is the only SCTP transport. */
+/** @brief Up-ref a TLS config so a cached config can be shared per session. 0 ok, 1 error. */
+int nc_tls_config_up_ref_wrap(void *tls_cfg);
+/** @brief 0 when the verified peer certificate names @p username (SAN, else CN), 1 otherwise. */
+int nc_tls_peer_cert_matches_username_wrap(void *tls_session, const char *username);
 #endif
 
 /**
