@@ -115,7 +115,7 @@
 - [ ] ipfw NAT and dummynet mapping (YANG design first — stelleri augment vs ACL actions — then `IpfwRule` fields, `O_NAT`/`O_PIPE`/`O_QUEUE` encoder support in `src/kernel/Ipfw.*`, `FirewallPlugin` wiring, unit + privileged tests; currently zero support, and encoder-only `Count` action is never emitted by the plugin)
 - [ ] ACL ingress/egress attachment points — direction only, `interface-id` discarded (see Firewall above)
 - [x] Apply ACLs mounted below vrf-root (inherits stelleri:firewall-set from the network instance; trigger/statistics gaps above)
-- [ ] Honour network-instance `enabled` (currently ignored: disabled instance still supplies FIB/`firewall-set`) and range-check `stelleri:fib` `uint32`→`int` casts
+- [x] Honour network-instance `enabled` (currently ignored: disabled instance still supplies FIB/`firewall-set`) and range-check `stelleri:fib` `uint32`→`int` casts
 - [ ] Resolve orphan kernel APIs: `Interface::getFib()`, `linkLocalAddresses()`, `IpfwSocket::deleteAll()`, plugin emission of `O_COUNT`, shrike use of `client::advertiseInstance()`
 
 ## Transports, daemon and packaging

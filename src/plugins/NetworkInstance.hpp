@@ -3,6 +3,7 @@
 #include "core/YangUtils.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <map>
 
 namespace stelleri {
@@ -20,7 +21,15 @@ inline std::map<std::string, std::uint32_t> networkInstanceFibs(const std::optio
         if (!name) {
             continue;
         }
-        result[*name] = yang::u32(instance, "fib", "stelleri").value_or(0);
+        auto enabled = yang::boolean(instance, "enabled", "ietf-network-instance");
+        if (enabled && !*enabled) {
+            continue;
+        }
+        const auto fib = yang::u32(instance, "fib", "stelleri").value_or(0);
+        if (fib > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+            continue;
+        }
+        result[*name] = fib;
     }
     return result;
 }
