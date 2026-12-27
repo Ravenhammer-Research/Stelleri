@@ -4,6 +4,7 @@
 
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/ip_dummynet.h>
 #include <netinet/ip_fw.h>
 
 #include <arpa/inet.h>
@@ -117,7 +118,11 @@ TEST(IpfwEncoder, DirectionInstructions)
     auto egress = encodeIpfwRule(rule);
     ASSERT_TRUE(egress.has_value()) << egress.error().message;
     auto egressOps = opcodes(*egress);
-    EXPECT_NE(std::find(egressOps.begin(), egressOps.end(), O_XMIT), egressOps.end());
+    // Bare egress is "not in": O_IN with F_NOT, never a bare O_XMIT.
+    EXPECT_EQ(std::find(egressOps.begin(), egressOps.end(), O_XMIT), egressOps.end());
+    auto decoded = decodeIpfwRule(egress->words);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->direction, IpfwDirection::Egress);
     const auto* egressAction = reinterpret_cast<const ipfw_insn*>(egress->words.data() + egress->actionOffset);
     EXPECT_EQ(egressAction->opcode, O_ACCEPT);
 }
@@ -142,4 +147,162 @@ TEST(IpfwEncoder, RejectsInvalidSet)
     IpfwRule rule;
     rule.set = 32;
     EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+}
+
+TEST(IpfwEncoder, NatPipeQueueCountReject)
+{
+    IpfwRule rule;
+    rule.family = AF_INET;
+    rule.action = IpfwAction::Accept;
+    rule.natInstance = 7;
+    rule.pipe = 3;
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    const auto ops = opcodes(*encoded);
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_NAT), ops.end());
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_PIPE), ops.end());
+    auto decoded = decodeIpfwRule(encoded->words);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->natInstance, 7);
+    EXPECT_EQ(decoded->pipe, 3);
+    EXPECT_EQ(decoded->action, IpfwAction::Accept);
+
+    rule.pipe.reset();
+    rule.queue = 9;
+    encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value());
+    EXPECT_NE(std::find(opcodes(*encoded).begin(), opcodes(*encoded).end(), O_QUEUE),
+        opcodes(*encoded).end());
+
+    rule.action = IpfwAction::Count;
+    rule.natInstance.reset();
+    rule.queue.reset();
+    encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value());
+    EXPECT_EQ(decodeIpfwRule(encoded->words)->action, IpfwAction::Count);
+
+    rule.action = IpfwAction::Reject;
+    encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value());
+    EXPECT_EQ(decodeIpfwRule(encoded->words)->action, IpfwAction::Reject);
+}
+
+TEST(IpfwEncoder, NatPipeQueueValidation)
+{
+    IpfwRule rule;
+    rule.family = AF_INET6;
+    rule.natInstance = 1;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value()); // NAT44 is IPv4 only
+
+    rule.family = AF_INET;
+    rule.natInstance = 0;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+    rule.natInstance = 65535;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+    rule.natInstance.reset();
+    rule.pipe = 1;
+    rule.queue = 2;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+}
+
+TEST(IpfwEncoder, Ipv6PortsAndSetBoundary)
+{
+    IpfwRule rule;
+    rule.family = AF_INET6;
+    rule.protocol = IPPROTO_UDP;
+    rule.source = v6("2001:db8::", 32);
+    rule.destinationPort = std::pair<std::uint16_t, std::uint16_t>{53, 53};
+    rule.set = 31;
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    const auto ops = opcodes(*encoded);
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_IP6_SRC_MASK), ops.end());
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_IP_DSTPORT), ops.end());
+    rule.set = 32;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+}
+
+TEST(IpfwDecoder, InterfaceDirectionAndTruncation)
+{
+    IpfwRule rule;
+    rule.family = AF_INET;
+    rule.direction = IpfwDirection::Ingress;
+    rule.interface = "em0";
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value());
+    auto decoded = decodeIpfwRule(encoded->words);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->direction, IpfwDirection::Ingress);
+    EXPECT_EQ(decoded->interface, "em0");
+
+    auto truncated = encoded->words;
+    truncated.pop_back();
+    EXPECT_FALSE(decodeIpfwRule(truncated).has_value());
+}
+
+TEST(DummynetEncoder, PipeLayout)
+{
+    DummynetPipe pipe;
+    pipe.number = 3;
+    pipe.bandwidth = 10000000;
+    pipe.delayMs = 50;
+    pipe.queueSize = 100;
+    auto encoded = encodeDummynetPipe(pipe);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    // DN_CMD_CONFIG header + dn_sch + dn_link + dn_fs, each object
+    // starting with a dn_id whose len walks to the next object.
+    ASSERT_GE(encoded->size(), sizeof(dn_id) * 4);
+    std::size_t offset = 0;
+    std::vector<int> types;
+    while (offset < encoded->size()) {
+        dn_id oid{};
+        std::memcpy(&oid, encoded->data() + offset, sizeof(oid));
+        types.push_back(oid.type);
+        ASSERT_GT(oid.len, 0);
+        offset += oid.len;
+    }
+    EXPECT_EQ(offset, encoded->size());
+    EXPECT_EQ(types, (std::vector<int>{DN_CMD_CONFIG, DN_SCH, DN_LINK, DN_FS}));
+
+    pipe.number = 0;
+    EXPECT_FALSE(encodeDummynetPipe(pipe).has_value());
+    pipe.number = 65535;
+    EXPECT_FALSE(encodeDummynetPipe(pipe).has_value());
+    pipe.number = 3;
+    pipe.delayMs = 10001;
+    EXPECT_FALSE(encodeDummynetPipe(pipe).has_value());
+}
+
+TEST(DummynetEncoder, QueueAndDeleteLayout)
+{
+    DummynetQueue queue;
+    queue.number = 9;
+    queue.pipe = 3;
+    queue.weight = 10;
+    auto encoded = encodeDummynetQueue(queue);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    dn_id header{};
+    std::memcpy(&header, encoded->data(), sizeof(header));
+    EXPECT_EQ(header.type, DN_CMD_CONFIG);
+    EXPECT_EQ(header.id, static_cast<std::uint32_t>(DN_API_VERSION));
+    dn_fs fs{};
+    std::memcpy(&fs, encoded->data() + sizeof(dn_id), sizeof(fs));
+    EXPECT_EQ(fs.oid.type, DN_FS);
+    EXPECT_EQ(fs.fs_nr, 9u);
+    EXPECT_EQ(fs.sched_nr, 3u);
+    EXPECT_EQ(fs.par[0], 10);
+
+    queue.pipe = 0;
+    EXPECT_FALSE(encodeDummynetQueue(queue).has_value());
+
+    auto del = encodeDummynetDelete(true, 3);
+    ASSERT_TRUE(del.has_value());
+    std::memcpy(&header, del->data(), sizeof(header));
+    EXPECT_EQ(header.type, DN_CMD_DELETE);
+    EXPECT_EQ(header.subtype, DN_LINK);
+    del = encodeDummynetDelete(false, 9);
+    ASSERT_TRUE(del.has_value());
+    std::memcpy(&header, del->data(), sizeof(header));
+    EXPECT_EQ(header.subtype, DN_FS);
+    EXPECT_FALSE(encodeDummynetDelete(true, 0).has_value());
 }

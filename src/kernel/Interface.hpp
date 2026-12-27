@@ -53,6 +53,17 @@ struct InterfaceCapabilities {
     int supported = 0;
 };
 
+/// One address as reported by the kernel, with provenance for ietf-ip
+/// origin/status. origin is an ietf-ip ip-address-origin identity suffix
+/// (static/dhcp/link-layer/...), status an ietf-ip address status enum.
+struct AddressInfo {
+    Address address;
+    std::string origin = "static";
+    std::string status = "preferred";
+    bool tentative = false;
+    bool duplicated = false;
+};
+
 struct InterfaceState {
     std::string name;
     unsigned flags = 0;
@@ -63,7 +74,12 @@ struct InterfaceState {
     std::string physAddress;
     std::string description;
     std::vector<Address> addresses;
+    std::vector<AddressInfo> addressInfo;
     InterfaceCounters counters;
+    std::uint64_t lastChange = 0; // epoch seconds, if_data.ifi_lastchange
+    std::uint8_t linkState = 0; // LINK_STATE_* from net/if.h
+    std::uint32_t fib = 0;
+    bool fibKnown = false;
 
     bool enabled() const;
 };
@@ -88,7 +104,8 @@ public:
 
     /// Enabled/supported interface capabilities (SIOCGIFCAP).
     Result<InterfaceCapabilities> getCapabilities() const;
-    /// Request capabilities (SIOCSIFCAP); unsupported bits are ignored.
+    /// Request capabilities (SIOCSIFCAP). Bits outside the supported set,
+    /// and changes to IFCAP_CANTCHANGE bits, are an error, never masked.
     Result<> setCapabilities(int enabled);
 
     Result<> addAddress(const Address& address);
@@ -101,6 +118,50 @@ public:
     Result<> destroy() const;
     /// Configure this VLAN interface's parent and tag (SIOCSETVLAN).
     Result<> setVlan(const std::string& parent, std::uint16_t tag);
+    /// Clear VLAN parent/tag (SIOCSETVLAN with empty parent, tag 0).
+    Result<> clearVlan();
+
+    // Bridge members (SIOCSDRVSPEC/SIOCGDRVSPEC, BRDGADD/BRDGDEL/BRDGGIFS
+    // from net/if_bridgevar.h).
+    Result<std::vector<std::string>> bridgeMembers() const;
+    Result<> addBridgeMember(const std::string& member);
+    Result<> removeBridgeMember(const std::string& member);
+
+    // LAGG ports/protocol (SIOCGLAGG/SIOCSLAGGPORT/SIOCSLAGGDELPORT/
+    // SIOCSLAGG from net/if_lagg.h). Protocol names are the LAGG_PROTOS
+    // names: failover, fec, lacp, loadbalance, roundrobin, broadcast, none.
+    Result<std::vector<std::string>> laggPorts() const;
+    Result<std::string> laggProtocol() const;
+    Result<> addLaggPort(const std::string& port);
+    Result<> removeLaggPort(const std::string& port);
+    Result<> setLaggProtocol(const std::string& protocol);
+
+    // Tunnel outer addresses (SIOCSIFPHYADDR/SIOCGIFPHYADDR/SIOCDIFPHYADDR)
+    // for gif/gre/vxlan-style clones. Both addresses must share a family.
+    Result<> setTunnel(const Address& source, const Address& destination);
+    Result<> clearTunnel();
+    Result<std::optional<std::pair<Address, Address>>> tunnel() const;
+
+    // IPv6 ND6 per-interface flags (SIOCGIFINFO_IN6/SIOCSIFINFO_IN6,
+    // in6_ndireq from netinet6/nd6.h): accept_rtadv is the autoconf/SLAAC
+    // switch, ifdisabled disables IPv6 on the interface, no_dad disables
+    // duplicate address detection. There is no per-interface DAD transmit
+    // count or temporary-address lifetime in FreeBSD; those YANG leaves
+    // are rejected by the plugin, not mapped here.
+    struct Nd6Flags {
+        bool acceptRtadv = false;
+        bool ifDisabled = false;
+        bool noDad = false;
+        bool autoLinkLocal = false;
+        std::uint32_t raw = 0;
+    };
+    Result<Nd6Flags> nd6Flags() const;
+    Result<> setNd6Flags(const Nd6Flags& flags);
+
+    /// Names of interface cloners available on this system
+    /// (SIOCGIFCLONERS), e.g. bridge, epair, gif, lagg, tap, tun, vlan.
+    static Result<std::vector<std::string>> cloneTypes();
+    static bool isCloneType(const std::string& name);
 
     static bool exists(const std::string& name);
 
@@ -142,6 +203,29 @@ Result<int> applyCapabilityChanges(int enabled, int supported,
 /// ifconfig(8)-style names of the capability bits in `capabilities`.
 std::vector<std::string> capabilityNames(int capabilities);
 /// Capability bit named `name` (e.g. "rxcsum"), or nullopt when unknown.
+/// Covers every low-32 IFCAP_* bit in net/if.h plus the ifconfig(8)
+/// aliases (tso, wol, toe, hwcsum, ...). IFCAP2 bits (>=32, NV ioctl
+/// only) are deliberately not returned: SIOCGIFCAP cannot report them.
 std::optional<int> parseCapabilityName(const std::string& name);
+/// True for names that exist but need the IFCAP2/NV interface
+/// (rxtls4, rxtls6, ipsec_offload, geneve_hwcsum, geneve_hwtso), so the
+/// plugin can reject them explicitly instead of "unknown capability".
+bool isCap2Name(const std::string& name);
+
+/// IANA ifType identity suffix for a kernel ifi_type (net/if_types.h),
+/// e.g. IFT_L2VLAN -> "l2vlan". Unknown types map to "other", never to a
+/// guessed ethernet/loopback.
+std::string ianaIfType(std::uint8_t ifType);
+/// FreeBSD clone driver for an IANA ifType identity suffix, or nullopt
+/// when the type is physical/ambiguous (ethernetCsmacd, other, ...).
+std::optional<std::string> cloneDriverForIanaType(const std::string& identity);
+/// Expected IANA identity suffix for a FreeBSD clone driver, or nullopt.
+std::optional<std::string> ianaTypeForCloneDriver(const std::string& driver);
+/// stelleri-if-type supplement value for a clone driver / interface name:
+/// the driver name itself for FreeBSD-only kinds that iana-if-type cannot
+/// distinguish (epair, tap, tun, disc, carp, enc, pflog, pfsync, stf,
+/// vxlan, wg, ...). This is the value the YANG supplement leaf carries;
+/// ietf-interfaces:type stays primary.
+std::string stelleriIfType(const std::string& cloneDriverOrName);
 
 } // namespace stelleri::kernel

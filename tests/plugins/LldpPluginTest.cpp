@@ -86,3 +86,78 @@ TEST_F(LldpPluginTest, InterfaceOverridesBecomePattern)
     ASSERT_TRUE(settings.ifacePattern.has_value());
     EXPECT_EQ(*settings.ifacePattern, "*,!swp0,!!swp1");
 }
+
+TEST_F(LldpPluginTest, TimerClamps)
+{
+    auto tree = build({
+        {"/openconfig-lldp:lldp/config/hello-timer", "99999"},
+        {"/openconfig-lldp:lldp/config/ttl", "65535"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    auto settings = LldpPlugin::desiredSettings(tree);
+    EXPECT_EQ(settings.helloTimer, 3600);
+    EXPECT_EQ(settings.ttl, 65535);
+
+    tree = build({
+        {"/openconfig-lldp:lldp/config/hello-timer", "0"},
+        {"/openconfig-lldp:lldp/config/ttl", "0"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    settings = LldpPlugin::desiredSettings(tree);
+    EXPECT_EQ(settings.helloTimer, 30);
+    EXPECT_EQ(settings.ttl, 120);
+}
+
+TEST_F(LldpPluginTest, AdvertiseManagementWiring)
+{
+    auto tree = build({
+        {"/openconfig-lldp:lldp/config/management-interface", "lo0"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_TRUE(LldpPlugin::desiredSettings(tree).advertiseManagement);
+
+    tree = build({
+        {"/openconfig-lldp:lldp/config/suppress-tlv-advertisement",
+            "openconfig-lldp-types:MANAGEMENT_ADDRESS"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(LldpPlugin::desiredSettings(tree).advertiseManagement);
+
+    tree = build({
+        {"/openconfig-lldp:lldp/config/suppress-tlv-advertisement",
+            "openconfig-lldp-types:SYSTEM_CAPABILITIES"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(LldpPlugin::desiredSettings(tree).advertiseCapabilities);
+}
+
+TEST_F(LldpPluginTest, ChassisIdAndRejects)
+{
+    auto tree = build({
+        {"/openconfig-lldp:lldp/config/chassis-id", "lab-chassis"},
+        {"/openconfig-lldp:lldp/config/chassis-id-type", "LOCAL"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_EQ(LldpPlugin::desiredSettings(tree).chassisId, "lab-chassis");
+
+    LldpPlugin plugin;
+    tree = build({
+        {"/openconfig-lldp:lldp/config/chassis-id-type", "MAC_ADDRESS"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/openconfig-lldp:lldp/config/suppress-tlv-advertisement",
+            "openconfig-lldp-types:SYSTEM_NAME"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/openconfig-lldp:lldp/interfaces/interface[name='em0']/config/name", "em0"},
+        {"/openconfig-lldp:lldp/interfaces/interface[name='em0']/config/port-description", "uplink"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+}

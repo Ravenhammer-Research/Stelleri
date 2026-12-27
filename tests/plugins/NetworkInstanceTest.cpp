@@ -1,41 +1,66 @@
 #include "core/SchemaContext.hpp"
+#include "plugins/LocalYang.hpp"
 #include "plugins/NetworkInstance.hpp"
 
 #include <gtest/gtest.h>
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <optional>
+#include <utility>
+#include <vector>
+
 using namespace stelleri;
+
+namespace {
+
+std::optional<libyang::DataNode> build(SchemaContext& schema,
+    const std::vector<std::pair<std::string, std::string>>& leaves)
+{
+    std::optional<libyang::DataNode> root;
+    for (const auto& [path, value] : leaves) {
+        if (!root) {
+            root = schema.context().newPath(path, value);
+            if (!root) {
+                return std::nullopt;
+            }
+        } else if (!root->newPath(path, value, libyang::CreationOptions::Update)) {
+            return std::nullopt;
+        }
+    }
+    return root;
+}
+
+} // namespace
 
 TEST(NetworkInstance, FibMapping)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
-    const auto data = R"({
-      "ietf-network-instance:network-instances": {
-        "network-instance": [
-          {
-            "name": "red",
-            "enabled": true,
-            "stelleri:fib-root": {},
-            "stelleri:fib": 10
-          },
-          {
-            "name": "blue",
-            "enabled": true,
-            "stelleri:fib-root": {}
-          }
-        ]
-      }
-    })";
-
-    auto tree = schema.context().parseData(std::string(data),
-        libyang::DataFormat::JSON,
-        libyang::ParseOptions::Strict,
-        libyang::ValidationOptions::NoState);
+    auto tree = build(schema, {
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/enabled", "true"},
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-network-instance:fib-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-network-instance:fib", "10"},
+        {"/ietf-network-instance:network-instances/network-instance[name='blue']/enabled", "true"},
+        {"/ietf-network-instance:network-instances/network-instance[name='blue']/stelleri-network-instance:fib-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='off']/enabled", "false"},
+        {"/ietf-network-instance:network-instances/network-instance[name='off']/stelleri-network-instance:fib", "11"},
+    });
     ASSERT_TRUE(tree.has_value());
 
     const auto map = networkInstanceFibs(tree);
-    ASSERT_EQ(map.size(), 2u);
+    ASSERT_EQ(map.size(), 2u); // disabled instance excluded
     EXPECT_EQ(map.at("red"), 10u);
     EXPECT_EQ(map.at("blue"), 0u);
+
+    const auto all = networkInstances(tree);
+    ASSERT_EQ(all.size(), 3u);
+    EXPECT_EQ(all[0].rootName, "fib-root");
+}
+
+TEST(LocalYang, RootLayerChecks)
+{
+    EXPECT_TRUE(localyang::checkRootAllows("vv-root", true, "x").has_value());
+    EXPECT_TRUE(localyang::checkRootAllows("vrf-root", true, "x").has_value());
+    EXPECT_FALSE(localyang::checkRootAllows("vsi-root", true, "x").has_value());
+    EXPECT_TRUE(localyang::checkRootAllows("vsi-root", false, "x").has_value());
 }

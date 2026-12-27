@@ -2,12 +2,14 @@
 
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netinet/ip_dummynet.h>
 #include <netinet/ip_fw.h>
 #include <sys/socket.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -59,6 +61,17 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
 {
     if (rule.set > 31) {
         return fail("ipfw set must be 0..31");
+    }
+    if (rule.pipe && rule.queue) {
+        return fail("ipfw rule cannot have both pipe and queue");
+    }
+    for (const auto arg : {rule.natInstance, rule.pipe, rule.queue}) {
+        if (arg && (*arg < IPFW_ARG_MIN || *arg > IPFW_ARG_MAX)) {
+            return fail("ipfw nat/pipe/queue argument must be 1..65534");
+        }
+    }
+    if (rule.natInstance && rule.family == AF_INET6) {
+        return fail("ipfw NAT44 action requires an IPv4 rule");
     }
     if ((rule.sourcePort || rule.destinationPort) && !rule.protocol) {
         return fail("port matches require a protocol");
@@ -161,9 +174,12 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         insn.name[sizeof(insn.name) - 1] = '\0';
         append(words, insn);
     } else if (rule.direction == IpfwDirection::Ingress || rule.direction == IpfwDirection::Egress) {
+        // There is no bare "out" opcode: egress is "not in" (O_IN with
+        // the F_NOT flag in the length byte).
         ipfw_insn insn{};
-        insn.opcode = rule.direction == IpfwDirection::Ingress ? O_IN : O_XMIT;
-        insn.len = F_INSN_SIZE(ipfw_insn);
+        insn.opcode = O_IN;
+        insn.len = F_INSN_SIZE(ipfw_insn)
+            | (rule.direction == IpfwDirection::Egress ? F_NOT : 0);
         append(words, insn);
     }
 
@@ -176,6 +192,22 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         insn.o.opcode = O_LOG;
         insn.o.len = F_INSN_SIZE(ipfw_insn_log);
         insn.max_log = 0;
+        append(words, insn);
+    }
+
+    if (rule.natInstance) {
+        ipfw_insn_nat insn{};
+        insn.o.opcode = O_NAT;
+        insn.o.len = F_INSN_SIZE(ipfw_insn_nat);
+        insn.o.arg1 = *rule.natInstance;
+        insn.nat = nullptr; // kernel resolves the instance by arg1
+        append(words, insn);
+    }
+    if (rule.pipe || rule.queue) {
+        ipfw_insn insn{};
+        insn.opcode = rule.pipe ? O_PIPE : O_QUEUE;
+        insn.len = F_INSN_SIZE(ipfw_insn);
+        insn.arg1 = rule.pipe ? *rule.pipe : *rule.queue;
         append(words, insn);
     }
 
@@ -347,20 +379,296 @@ Result<std::vector<IpfwRuleState>> IpfwSocket::listRules()
     return result;
 }
 
-Result<> IpfwSocket::deleteAll()
-{
-    ipfw_range_header header{};
-    header.opheader.opcode = IP_FW_XDEL;
-    header.opheader.version = IP_FW3_OPVER;
-    header.range.head.type = IPFW_TLV_RANGE;
-    header.range.head.length = sizeof(ipfw_range_tlv);
-    header.range.flags = IPFW_RCFLAG_ALL;
 
-    socklen_t length = sizeof(header);
-    if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &header, &length) != 0) {
-        return fail(errnoError("ipfw delete all").message, errno);
+Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
+{
+    DecodedRule decoded;
+    std::size_t offset = 0;
+    while (offset < words.size()) {
+        ipfw_insn insn{};
+        std::memcpy(&insn, &words[offset], sizeof(insn));
+        const std::size_t length = insn.len & ~F_NOT & ~F_OR;
+        if (length == 0 || offset + length > words.size()) {
+            return fail("truncated ipfw instruction stream");
+        }
+        const bool negated = (insn.len & F_NOT) != 0;
+        switch (insn.opcode) {
+        case O_IN:
+            decoded.direction = negated ? IpfwDirection::Egress
+                                        : IpfwDirection::Ingress;
+            break;
+        case O_RECV:
+        case O_XMIT: {
+            ipfw_insn_if ifInsn{};
+            if (length * sizeof(std::uint32_t) < sizeof(ifInsn)) {
+                return fail("truncated ipfw interface instruction");
+            }
+            std::memcpy(&ifInsn, &words[offset], sizeof(ifInsn));
+            decoded.direction = insn.opcode == O_RECV
+                ? IpfwDirection::Ingress : IpfwDirection::Egress;
+            decoded.interface = ifInsn.name;
+            break;
+        }
+        case O_LOG:
+            decoded.log = true;
+            break;
+        case O_ACCEPT:
+            decoded.action = IpfwAction::Accept;
+            break;
+        case O_DENY:
+            decoded.action = IpfwAction::Deny;
+            break;
+        case O_REJECT:
+            decoded.action = IpfwAction::Reject;
+            break;
+        case O_COUNT:
+            decoded.action = IpfwAction::Count;
+            break;
+        case O_NAT:
+            decoded.natInstance = insn.arg1;
+            break;
+        case O_PIPE:
+            decoded.pipe = insn.arg1;
+            break;
+        case O_QUEUE:
+            decoded.queue = insn.arg1;
+            break;
+        default:
+            break;
+        }
+        offset += length;
+    }
+    return decoded;
+}
+
+Result<> IpfwSocket::configureNat44(std::uint16_t instance,
+    const std::optional<Address>& address, const std::string& interface)
+{
+    if (instance < IPFW_ARG_MIN || instance > IPFW_ARG_MAX) {
+        return fail("ipfw NAT instance must be 1..65534");
+    }
+    if (address && address->family != AF_INET) {
+        return fail("ipfw NAT44 address must be IPv4");
+    }
+    if (!address && interface.empty()) {
+        return fail("ipfw NAT44 instance needs an address or an interface");
+    }
+    if (address && !interface.empty()) {
+        return fail("ipfw NAT44 instance takes an address or an interface, not both");
+    }
+    struct {
+        ip_fw3_opheader opheader;
+        nat44_cfg_nat config;
+    } request{};
+    request.opheader.opcode = IP_FW_NAT44_XCONFIG;
+    const std::string name = std::to_string(instance);
+    std::strncpy(request.config.name, name.c_str(), sizeof(request.config.name) - 1);
+    if (!interface.empty()) {
+        std::strncpy(request.config.if_name, interface.c_str(),
+            sizeof(request.config.if_name) - 1);
+    }
+    request.config.size = sizeof(request.config);
+    if (address) {
+        std::memcpy(&request.config.ip, address->bytes.data(), 4);
+    }
+    if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
+        return fail(errnoError("IP_FW_NAT44_XCONFIG " + name).message, errno);
     }
     return {};
+}
+
+Result<> IpfwSocket::destroyNat44(std::uint16_t instance)
+{
+    struct {
+        ip_fw3_opheader opheader;
+        char name[64];
+    } request{};
+    request.opheader.opcode = IP_FW_NAT44_DESTROY;
+    const std::string name = std::to_string(instance);
+    std::strncpy(request.name, name.c_str(), sizeof(request.name) - 1);
+    if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
+        return fail(errnoError("IP_FW_NAT44_DESTROY " + name).message, errno);
+    }
+    return {};
+}
+
+namespace {
+
+bool validDummynetNumber(std::uint16_t number)
+{
+    return number >= IPFW_ARG_MIN && number <= IPFW_ARG_MAX;
+}
+
+void fillOid(dn_id& oid, std::size_t len, int type, std::uint32_t id)
+{
+    oid.len = static_cast<std::uint16_t>(len);
+    oid.type = static_cast<std::uint8_t>(type);
+    oid.subtype = 0;
+    oid.id = id;
+}
+
+template <typename T>
+void appendObject(std::vector<std::uint8_t>& buffer, const T& object)
+{
+    const auto offset = buffer.size();
+    buffer.resize(offset + sizeof(T));
+    std::memcpy(buffer.data() + offset, &object, sizeof(T));
+}
+
+std::vector<std::uint8_t> dummynetHeader(int command)
+{
+    std::vector<std::uint8_t> buffer;
+    dn_id header{};
+    fillOid(header, sizeof(header), command, DN_API_VERSION);
+    appendObject(buffer, header);
+    return buffer;
+}
+
+void initFlowset(dn_fs& fs)
+{
+    // Scheduler parameters the caller does not set stay at -1 so the
+    // kernel reuses/defaults them (the ipfw userland convention).
+    for (auto& par : fs.par) {
+        par = -1;
+    }
+}
+
+} // namespace
+
+Result<std::vector<std::uint8_t>> encodeDummynetPipe(const DummynetPipe& pipe)
+{
+    if (!validDummynetNumber(pipe.number)) {
+        return fail("dummynet pipe number must be 1..65534");
+    }
+    if (pipe.delayMs > 10000) {
+        return fail("dummynet pipe delay must be 0..10000 ms");
+    }
+    if (pipe.packetLossRate < 0) {
+        return fail("dummynet pipe packet loss rate must not be negative");
+    }
+    if (pipe.queueSize > 0x7fffffffu) {
+        return fail("dummynet pipe queue size out of range");
+    }
+    // A pipe is a WF2Q+ scheduler + link + FIFO flowset, exactly as
+    // "ipfw pipe N config" sends it: the FIFO scheduler and its link
+    // are derived in the kernel from the DN_PIPE_CMD scheduler.
+    auto buffer = dummynetHeader(DN_CMD_CONFIG);
+
+    dn_sch sch{};
+    fillOid(sch.oid, sizeof(sch), DN_SCH, 0);
+    sch.sched_nr = pipe.number;
+    sch.flags |= DN_PIPE_CMD;
+    appendObject(buffer, sch);
+
+    dn_link link{};
+    fillOid(link.oid, sizeof(link), DN_LINK, 0);
+    link.link_nr = pipe.number;
+    link.bandwidth = pipe.bandwidth;
+    link.delay = pipe.delayMs;
+    link.burst = pipe.burst;
+    appendObject(buffer, link);
+
+    dn_fs fs{};
+    fillOid(fs.oid, sizeof(fs), DN_FS, 0);
+    initFlowset(fs);
+    fs.fs_nr = pipe.number + 2 * DN_MAX_ID;
+    fs.sched_nr = pipe.number + DN_MAX_ID;
+    fs.qsize = static_cast<int>(pipe.queueSize);
+    fs.plr = pipe.packetLossRate;
+    if (pipe.queueSizeBytes) {
+        fs.flags |= DN_QSIZE_BYTES;
+    }
+    if (pipe.noError) {
+        fs.flags |= DN_NOERROR;
+    }
+    appendObject(buffer, fs);
+    return buffer;
+}
+
+Result<std::vector<std::uint8_t>> encodeDummynetQueue(const DummynetQueue& queue)
+{
+    if (!validDummynetNumber(queue.number) || !validDummynetNumber(queue.pipe)) {
+        return fail("dummynet queue and pipe numbers must be 1..65534");
+    }
+    if (queue.queueSize > 0x7fffffffu) {
+        return fail("dummynet queue size out of range");
+    }
+    auto buffer = dummynetHeader(DN_CMD_CONFIG);
+
+    dn_fs fs{};
+    fillOid(fs.oid, sizeof(fs), DN_FS, 0);
+    initFlowset(fs);
+    fs.fs_nr = queue.number;
+    fs.sched_nr = queue.pipe;
+    fs.qsize = static_cast<int>(queue.queueSize);
+    fs.buckets = queue.buckets;
+    if (queue.weight) {
+        fs.par[0] = *queue.weight;
+    }
+    if (queue.queueSizeBytes) {
+        fs.flags |= DN_QSIZE_BYTES;
+    }
+    appendObject(buffer, fs);
+    return buffer;
+}
+
+Result<std::vector<std::uint8_t>> encodeDummynetDelete(bool pipe, std::uint16_t number)
+{
+    if (!validDummynetNumber(number)) {
+        return fail("dummynet pipe/queue number must be 1..65534");
+    }
+    struct {
+        dn_id oid;
+        std::uintptr_t entries[1];
+    } request{};
+    fillOid(request.oid, sizeof(request), DN_CMD_DELETE, DN_API_VERSION);
+    request.oid.subtype = pipe ? DN_LINK : DN_FS;
+    request.entries[0] = number;
+    std::vector<std::uint8_t> buffer;
+    appendObject(buffer, request);
+    return buffer;
+}
+
+namespace {
+
+Result<> sendDummynet(int fd, const Result<std::vector<std::uint8_t>>& request,
+    const std::string& what)
+{
+    if (!request) {
+        return std::unexpected(request.error());
+    }
+    if (::setsockopt(fd, IPPROTO_IP, IP_DUMMYNET3, request->data(),
+            static_cast<socklen_t>(request->size()))
+        < 0) {
+        return fail(errnoError(what.c_str()).message, errno);
+    }
+    return {};
+}
+
+} // namespace
+
+Result<> IpfwSocket::configureDummynetPipe(const DummynetPipe& pipe)
+{
+    return sendDummynet(m_fd.get(), encodeDummynetPipe(pipe),
+        "IP_DUMMYNET3 pipe " + std::to_string(pipe.number));
+}
+
+Result<> IpfwSocket::configureDummynetQueue(const DummynetQueue& queue)
+{
+    return sendDummynet(m_fd.get(), encodeDummynetQueue(queue),
+        "IP_DUMMYNET3 queue " + std::to_string(queue.number));
+}
+
+Result<> IpfwSocket::destroyDummynetPipe(std::uint16_t number)
+{
+    return sendDummynet(m_fd.get(), encodeDummynetDelete(true, number),
+        "IP_DUMMYNET3 delete pipe " + std::to_string(number));
+}
+
+Result<> IpfwSocket::destroyDummynetQueue(std::uint16_t number)
+{
+    return sendDummynet(m_fd.get(), encodeDummynetDelete(false, number),
+        "IP_DUMMYNET3 delete queue " + std::to_string(number));
 }
 
 } // namespace stelleri::kernel

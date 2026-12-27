@@ -210,9 +210,17 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
                     haveMac = true;
                 }
             }
-            if (!haveIp || !haveMac) {
+            if (!haveIp) {
                 continue;
             }
+            // Dynamic cache entries without a link-layer address
+            // (incomplete) are operational state too; keep them.
+            parsed.hasMac = haveMac;
+            parsed.state = entry->ndm_state;
+            parsed.flags = entry->ndm_flags;
+            parsed.isRouter = (entry->ndm_flags & NTF_ROUTER) != 0;
+            parsed.permanent = (entry->ndm_flags & NTF_STICKY) != 0
+                || entry->ndm_state == NUD_PERMANENT;
             parsed.ip.prefixLength = parsed.ip.family == AF_INET ? 32 : 128;
             char name[IFNAMSIZ] = {};
             if (entry->ndm_ifindex > 0 && ::if_indextoname(static_cast<unsigned>(entry->ndm_ifindex), name)) {
@@ -220,6 +228,24 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
             }
             result.push_back(std::move(parsed));
         }
+    }
+}
+
+
+std::optional<std::string> neighborStateName(std::uint16_t nudState, bool hasMac)
+{
+    switch (nudState) {
+    case NUD_INCOMPLETE: return "incomplete";
+    case NUD_REACHABLE: return "reachable";
+    case NUD_STALE: return "stale";
+    case NUD_DELAY: return "delay";
+    case NUD_PROBE: return "probe";
+    case NUD_FAILED: return "incomplete";
+    case NUD_PERMANENT: return "reachable";
+    case NUD_NOARP: return "reachable";
+    case NUD_NONE: return hasMac ? std::optional<std::string>("stale")
+                                 : std::optional<std::string>("incomplete");
+    default: return std::nullopt;
     }
 }
 

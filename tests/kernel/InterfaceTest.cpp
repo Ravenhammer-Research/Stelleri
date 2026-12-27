@@ -4,6 +4,7 @@
 
 #include <net/if.h>
 #include <net/if_media.h>
+#include <net/if_types.h>
 #include <sys/socket.h>
 
 #include <algorithm>
@@ -126,4 +127,40 @@ TEST(Interface, LinkLocalAddressesAreScoped)
         EXPECT_EQ(address.rfind("fe80:", 0), 0u) << address;
         EXPECT_NE(address.find('%'), std::string::npos) << address;
     }
+}
+
+TEST(InterfaceCapabilities, FullTableAndNoMasking)
+{
+    // Every low-32 IFCAP bit has a name; aliases parse.
+    EXPECT_EQ(parseCapabilityName("vxlanhwtso"),
+        std::optional<int>(IFCAP_VXLAN_HWTSO));
+    EXPECT_EQ(parseCapabilityName("tso"), std::optional<int>(IFCAP_TSO));
+    EXPECT_EQ(parseCapabilityName("wol"), std::optional<int>(IFCAP_WOL));
+    const auto names = capabilityNames(IFCAP_TSO4 | IFCAP_TSO6);
+    EXPECT_NE(std::find(names.begin(), names.end(), "tso4"), names.end());
+    EXPECT_NE(std::find(names.begin(), names.end(), "tso6"), names.end());
+    // Unknown bits are reported, never dropped.
+    const auto unknown = capabilityNames(static_cast<int>(1u << 31));
+    EXPECT_FALSE(unknown.empty());
+    // IFCAP2 names are recognized and rejected explicitly.
+    EXPECT_TRUE(isCap2Name("rxtls4"));
+    EXPECT_FALSE(applyCapabilityChanges(0, ~0, {"rxtls4"}).has_value());
+    // CANTCHANGE bits cannot be flipped.
+    EXPECT_FALSE(applyCapabilityChanges(0, IFCAP_NETMAP, {"netmap"}).has_value());
+}
+
+TEST(InterfaceTypes, IanaAndCloneMapping)
+{
+    EXPECT_EQ(ianaIfType(IFT_ETHER), "ethernetCsmacd");
+    EXPECT_EQ(ianaIfType(IFT_L2VLAN), "l2vlan");
+    EXPECT_EQ(ianaIfType(0xff), "other"); // never guessed
+    EXPECT_EQ(cloneDriverForIanaType("l2vlan"), std::optional<std::string>("vlan"));
+    EXPECT_EQ(cloneDriverForIanaType("epair"), std::optional<std::string>("epair"));
+    EXPECT_FALSE(cloneDriverForIanaType("tunnel").has_value());
+    EXPECT_FALSE(cloneDriverForIanaType("ethernetCsmacd").has_value());
+    EXPECT_EQ(ianaTypeForCloneDriver("gif"), std::optional<std::string>("gif"));
+    EXPECT_EQ(ianaTypeForCloneDriver("bridge"), std::optional<std::string>("bridge"));
+    EXPECT_EQ(stelleriIfType("epair3a"), "epair");
+    EXPECT_EQ(stelleriIfType("vlan12"), "vlan");
+    EXPECT_EQ(stelleriIfType("em0"), "em");
 }

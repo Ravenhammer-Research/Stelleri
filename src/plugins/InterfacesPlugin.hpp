@@ -2,6 +2,11 @@
 
 #include "core/Plugin.hpp"
 
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+
 namespace stelleri {
 
 /// Applies ietf-interfaces/ietf-ip configuration through ioctl(2) and binds
@@ -20,6 +25,18 @@ public:
     /// data (nothing is pushed into the datastore) and must not depend on
     /// the startup datastore contents. Called by stellerid at startup.
     Result<> ensureLoopback();
+
+private:
+    /// Kernel state captured before stelleri first changes an interface,
+    /// so removing the mtu/capabilities/media leaves reverts to it.
+    /// Limitation: after a daemon restart the baseline is whatever the
+    /// kernel already has (the driver default MTU is not knowable).
+    struct Baseline {
+        std::optional<std::uint32_t> mtu;
+        std::optional<int> capsEnabled;
+        std::optional<std::uint32_t> media;
+    };
+    std::map<std::string, Baseline> m_baselines;
 };
 
 } // namespace stelleri

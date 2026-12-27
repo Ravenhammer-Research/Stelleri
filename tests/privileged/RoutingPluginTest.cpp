@@ -57,50 +57,38 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     auto created = kernel::Interface::create(ifName);
     ASSERT_TRUE(created.has_value()) << created.error().message;
     kernel::Interface a(ifName + "a");
-    ASSERT_TRUE(a.setFib(10).has_value()) << a.setFib(10).error().message;
-    ASSERT_TRUE(a.setEnabled(true).has_value()) << a.setEnabled(true).error().message;
+    auto setFib = a.setFib(10);
+    ASSERT_TRUE(setFib.has_value()) << setFib.error().message;
+    auto setEnabled = a.setEnabled(true);
+    ASSERT_TRUE(setEnabled.has_value()) << setEnabled.error().message;
     kernel::Address local{};
     local.family = AF_INET;
     local.prefixLength = 24;
     in_addr localAddr{};
     inet_pton(AF_INET, "198.51.100.1", &localAddr);
     std::memcpy(local.bytes.data(), &localAddr, 4);
-    ASSERT_TRUE(a.addAddress(local).has_value()) << a.addAddress(local).error().message;
+    auto addAddress = a.addAddress(local);
+    ASSERT_TRUE(addAddress.has_value()) << addAddress.error().message;
 
     SchemaContext schema(STELLERI_YANG_DIR);
-    const std::string xml = R"(
-<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
-  <network-instance>
-    <name>red</name>
-    <vrf-root>
-      <routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
-        <control-plane-protocols>
-          <control-plane-protocol>
-            <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
-            <name>static-red</name>
-            <static-routes>
-              <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
-                <route>
-                  <destination-prefix>203.0.113.0/24</destination-prefix>
-                  <next-hop>
-                    <next-hop-address>198.51.100.2</next-hop-address>
-                  </next-hop>
-                </route>
-              </ipv4>
-            </static-routes>
-          </control-plane-protocol>
-        </control-plane-protocols>
-      </routing>
-    </vrf-root>
-    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
-  </network-instance>
-</network-instances>)";
-
-    auto candidate = schema.context().parseData(xml,
-        libyang::DataFormat::XML,
-        libyang::ParseOptions::Strict,
-        libyang::ValidationOptions::NoState);
+    const std::string base =
+        "/ietf-network-instance:network-instances/network-instance[name='red']";
+    const std::string proto = base
+        + "/vrf-root/ietf-routing:routing/control-plane-protocols"
+          "/control-plane-protocol[type='ietf-routing:static'][name='static-red']";
+    const std::string route = proto
+        + "/static-routes/ietf-ipv4-unicast-routing:ipv4"
+          "/route[destination-prefix='203.0.113.0/24']";
+    std::optional<libyang::DataNode> candidate;
+    ASSERT_NO_THROW(candidate = schema.context().newPath(
+        base + "/stelleri-network-instance:fib", "10"));
     ASSERT_TRUE(candidate.has_value());
+    ASSERT_TRUE(candidate->newPath(
+        route + "/next-hop/ietf-ipv4-unicast-routing:next-hop-address",
+        "198.51.100.2", libyang::CreationOptions::Update).has_value());
+    while (auto parent = candidate->parent()) {
+        candidate = *parent;
+    }
 
     RoutingPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
@@ -159,4 +147,40 @@ TEST(PrivilegedRouting, AppliesBlackholeRoute)
     auto removed = plugin.apply(std::nullopt, candidate);
     EXPECT_TRUE(removed.has_value()) << removed.error().message;
     EXPECT_FALSE(hasRoute(0, "198.51.100.0"));
+}
+
+TEST(PrivilegedRouting, AppliesIpv6Route)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
+    }
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string route =
+        "/ietf-routing:routing/control-plane-protocols"
+        "/control-plane-protocol[type='ietf-routing:static'][name='static6']"
+        "/static-routes/ietf-ipv6-unicast-routing:ipv6"
+        "/route[destination-prefix='2001:db8:ffff::/48']";
+    std::optional<libyang::DataNode> candidate;
+    ASSERT_NO_THROW(candidate = schema.context().newPath(
+        route + "/next-hop/special-next-hop", "blackhole"));
+    ASSERT_TRUE(candidate.has_value());
+    while (auto parent = candidate->parent()) {
+        candidate = *parent;
+    }
+    RoutingPlugin plugin;
+    auto applied = plugin.apply(candidate, std::nullopt);
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    bool found = false;
+    if (auto routes = kernel::RouteSocket::list(0)) {
+        for (const auto& entry : *routes) {
+            if (entry.family == AF_INET6
+                && entry.destination.prefixLength == 48
+                && (entry.flags & RTF_BLACKHOLE) != 0) {
+                found = true;
+            }
+        }
+    }
+    EXPECT_TRUE(found);
+    auto removed = plugin.apply(std::nullopt, candidate);
+    EXPECT_TRUE(removed.has_value()) << removed.error().message;
 }

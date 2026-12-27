@@ -16,7 +16,19 @@ struct NeighborEntry {
     Address ip;
     std::array<std::uint8_t, 6> mac{};
     std::string interface;
+    bool hasMac = false;
+    std::uint16_t state = 0; // NUD_* from netlink/route/neigh.h
+    std::uint8_t flags = 0; // NTF_* (NTF_ROUTER, NTF_STICKY, ...)
+    bool isRouter = false;
+    bool permanent = false; // NTF_STICKY / NUD_PERMANENT
 };
+
+/// ietf-ip neighbor state enum for a netlink NUD_* value:
+/// incomplete/reachable/stale/delay/probe (RFC 8344). Permanent and
+/// noarp entries report "reachable"; unknown values report "incomplete"
+/// only when there is no link-layer address, else "stale" is wrong, so
+/// they are returned as-is via neighborStateName() returning nullopt.
+std::optional<std::string> neighborStateName(std::uint16_t nudState, bool hasMac);
 
 /// ARP/NDP neighbor entries through the FreeBSD netlink route API.
 class NeighborSocket {

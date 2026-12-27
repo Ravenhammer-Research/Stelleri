@@ -3,6 +3,7 @@
 #include "core/YangUtils.hpp"
 #include "kernel/Interface.hpp"
 #include "kernel/Neighbor.hpp"
+#include "plugins/LocalYang.hpp"
 #include "plugins/NetworkInstance.hpp"
 
 #include <arpa/inet.h>
@@ -16,6 +17,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -72,7 +74,7 @@ std::optional<std::uint8_t> netmaskToPrefix(const std::string& text)
   return prefix;
 }
 
-std::vector<kernel::Address>
+Result<std::vector<kernel::Address>>
 interfaceAddresses(const libyang::DataNode &iface) {
   std::vector<kernel::Address> result;
   for (const auto *familyName : {"ipv4", "ipv6"}) {
@@ -84,7 +86,7 @@ interfaceAddresses(const libyang::DataNode &iface) {
       auto ip = yang::value(address, "ip", "ietf-ip");
       auto prefixLength = yang::u16(address, "prefix-length", "ietf-ip");
       if (!ip) {
-        continue;
+        return fail("ietf-ip address entry missing ip");
       }
       std::optional<std::uint8_t> prefix;
       if (prefixLength) {
@@ -95,11 +97,17 @@ interfaceAddresses(const libyang::DataNode &iface) {
         }
       }
       if (!prefix) {
-        continue;
+        return fail("ietf-ip address " + *ip + " missing prefix-length/netmask");
       }
-      if (auto parsed = parseAddress(*ip, *prefix)) {
-        result.push_back(*parsed);
+      auto parsed = parseAddress(*ip, *prefix);
+      if (!parsed) {
+        return fail("invalid ietf-ip address '" + *ip + "'");
       }
+      const int wantFamily = std::string_view(familyName) == "ipv4" ? AF_INET : AF_INET6;
+      if (parsed->family != wantFamily) {
+        return fail("ietf-ip address '" + *ip + "' is in the wrong family container");
+      }
+      result.push_back(*parsed);
     }
   }
   return result;
@@ -231,8 +239,9 @@ configuredAddresses(const std::optional<libyang::DataNode> &tree) {
         continue;
       }
       auto &addresses = result[*name];
-      const auto configured = interfaceAddresses(iface);
-      addresses.insert(addresses.end(), configured.begin(), configured.end());
+      if (auto configured = interfaceAddresses(iface)) {
+        addresses.insert(addresses.end(), configured->begin(), configured->end());
+      }
     }
   };
   collect(*interfaces);
@@ -353,42 +362,73 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
                         const std::optional<libyang::DataNode> &running) {
   const auto fibs = networkInstanceFibs(candidate);
   const auto previousAddresses = configuredAddresses(running);
+  const auto previousEntries = interfaceEntries(running);
   const auto previousNeighbors = configuredNeighbors(running);
 
   auto configure = [&](const libyang::DataNode &iface,
-                       std::optional<int> forcedFib) -> Result<> {
+                       std::optional<int> forcedFib,
+                       const std::string& rootName = "") -> Result<> {
     auto name = yang::value(iface, "name", "ietf-interfaces");
     if (!name) {
       return {};
     }
-    if (auto managed = yang::boolean(iface, "managed", "stelleri");
+    if (auto managed = localyang::boolean(iface, "managed");
         managed && !*managed) {
       return {};
     }
+    // link-up-down-trap-enable has no FreeBSD mechanism (no SNMP trap
+    // generation in stelleri); explicit presence is rejected rather
+    // than silently ignored.
     if (yang::value(iface, "link-up-down-trap-enable", "ietf-interfaces")) {
-      return fail("interface " + *name + ": link-up-down-trap-enable is not supported");
+      return fail("interface " + *name + ": link-up-down-trap-enable is not supported (no SNMP trap mechanism)");
+    }
+    const bool hasIpv4 = yang::child(iface, "ipv4", "ietf-ip").has_value();
+    const bool hasIpv6 = yang::child(iface, "ipv6", "ietf-ip").has_value();
+    if (auto res = localyang::checkRootAllows(rootName, hasIpv4 || hasIpv6,
+            "IP configuration on interface " + *name); !res) {
+      return res;
     }
     std::optional<std::uint32_t> desiredMtu;
+    std::optional<bool> ipv6Enabled;
+    std::optional<bool> acceptRtadv;
+    std::optional<bool> noDad;
     if (auto ipv4 = yang::child(iface, "ipv4", "ietf-ip")) {
-      if (yang::value(*ipv4, "enabled", "ietf-ip") || yang::value(*ipv4, "forwarding", "ietf-ip")) {
-        return fail("interface " + *name + ": ietf-ip ipv4 enabled/forwarding is not supported");
+      // FreeBSD has no per-interface IPv4 disable; enabled=false would
+      // have to mean removing addresses, which is not the same thing.
+      if (auto enabled = yang::boolean(*ipv4, "enabled", "ietf-ip");
+          enabled && !*enabled) {
+        return fail("interface " + *name + ": ietf-ip ipv4 enabled=false is not supported (FreeBSD has no per-interface IPv4 disable)");
+      }
+      if (auto forwarding = yang::boolean(*ipv4, "forwarding", "ietf-ip");
+          forwarding && *forwarding) {
+        return fail("interface " + *name + ": ietf-ip ipv4 forwarding is a global sysctl (net.inet.ip.forwarding), not per-interface");
       }
       if (auto mtu = yang::u16(*ipv4, "mtu", "ietf-ip")) {
         desiredMtu = *mtu;
       }
     }
     if (auto ipv6 = yang::child(iface, "ipv6", "ietf-ip")) {
-      if (yang::value(*ipv6, "enabled", "ietf-ip") || yang::value(*ipv6, "forwarding", "ietf-ip") ||
-          yang::value(*ipv6, "dup-addr-detect-transmits", "ietf-ip")) {
-        return fail("interface " + *name + ": ietf-ip ipv6 enabled/forwarding/dup-addr-detect-transmits is not supported");
+      ipv6Enabled = yang::boolean(*ipv6, "enabled", "ietf-ip");
+      if (auto forwarding = yang::boolean(*ipv6, "forwarding", "ietf-ip");
+          forwarding && *forwarding) {
+        return fail("interface " + *name + ": ietf-ip ipv6 forwarding is a global sysctl (net.inet6.ip6.forwarding), not per-interface");
       }
-      auto autoconf = yang::child(*ipv6, "autoconf", "ietf-ip");
-      if (autoconf) {
-        if (yang::value(*autoconf, "create-global-addresses", "ietf-ip") ||
-            yang::value(*autoconf, "create-temporary-addresses", "ietf-ip") ||
-            yang::value(*autoconf, "temporary-valid-lifetime", "ietf-ip") ||
+      if (auto dad = yang::u32(*ipv6, "dup-addr-detect-transmits", "ietf-ip")) {
+        if (*dad == 0) {
+          noDad = true; // ND6_IFF_NO_DAD
+        } else {
+          return fail("interface " + *name + ": dup-addr-detect-transmits=" + std::to_string(*dad) + " is not supported (FreeBSD has no per-interface DAD transmit count; 0 maps to ND6_IFF_NO_DAD)");
+        }
+      }
+      if (auto autoconf = yang::child(*ipv6, "autoconf", "ietf-ip")) {
+        acceptRtadv = yang::boolean(*autoconf, "create-global-addresses", "ietf-ip");
+        if (auto temporary = yang::boolean(*autoconf, "create-temporary-addresses", "ietf-ip");
+            temporary && *temporary) {
+          return fail("interface " + *name + ": autoconf create-temporary-addresses is a global sysctl (net.inet6.ip6.use_tempaddr), not per-interface");
+        }
+        if (yang::value(*autoconf, "temporary-valid-lifetime", "ietf-ip") ||
             yang::value(*autoconf, "temporary-preferred-lifetime", "ietf-ip")) {
-          return fail("interface " + *name + ": ietf-ip ipv6 autoconf is not supported");
+          return fail("interface " + *name + ": autoconf temporary lifetimes are global sysctls, not per-interface");
         }
       }
       if (auto mtu = yang::u32(*ipv6, "mtu", "ietf-ip")) {
@@ -400,35 +440,49 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
     kernel::Interface handle(*name);
+    const auto cloneType = localyang::value(iface, "clone-type");
+    const auto typeIdentity = yang::value(iface, "type", "ietf-interfaces")
+        ? std::optional<std::string>(yang::identitySuffix(
+              *yang::value(iface, "type", "ietf-interfaces")))
+        : std::nullopt;
+    // stelleri-if-type identities (epair/tap/tun/gif) and the IANA
+    // identities with one driver mapping name the clone driver; the
+    // rest (ethernetCsmacd, ieee80211 physical; tunnel/other/
+    // propVirtual ambiguous) do not.
+    std::optional<std::string> driverFromType;
+    if (typeIdentity) {
+      driverFromType = kernel::cloneDriverForIanaType(*typeIdentity);
+    }
+    if (cloneType && driverFromType && *cloneType != *driverFromType) {
+      return fail("interface " + *name + ": type '" + *typeIdentity +
+                  "' conflicts with clone-type '" + *cloneType + "'");
+    }
+    const std::optional<std::string> effectiveClone =
+        cloneType ? cloneType : driverFromType;
+    if (effectiveClone) {
+      if (*effectiveClone == "bridge" && rootName == "vrf-root") {
+        return fail("interface " + *name +
+                    ": bridge clone below a vrf-root (L3) network instance");
+      }
+      if (!kernel::Interface::isCloneType(*effectiveClone)) {
+        return fail("interface " + *name + ": '" + *effectiveClone +
+                    "' is not a FreeBSD clone type (SIOCGIFCLONERS)");
+      }
+      const std::string driver = kernel::stelleriIfType(*name);
+      if (driver != *effectiveClone && *effectiveClone != "lo") {
+        return fail("interface " + *name + ": name does not match clone-type '" +
+                    *effectiveClone + "'");
+      }
+    }
+
     auto state = kernel::Interface::get(*name);
     if (!state) {
-      auto cloneType = yang::value(iface, "clone-type", "stelleri");
-      if (!cloneType) {
-        if (auto ifType = yang::value(iface, "type", "ietf-interfaces")) {
-          const auto t = yang::identitySuffix(*ifType);
-          if (t == "l2vlan") {
-            cloneType = "vlan";
-          } else if (t == "ieee8023adLag") {
-            cloneType = "lagg";
-          } else if (t == "ieee8021dBridge" || t == "bridge") {
-            cloneType = "bridge";
-          } else if (t == "softwareLoopback") {
-            cloneType = "lo";
-          } else if (t == "other" || t == "propVirtual") {
-            // No single driver mapping; require explicit clone-type.
-          } else if (t == "ethernetCsmacd" || t == "ieee80211") {
-            // Physical interfaces are not cloned.
-          } else {
-            // Best-effort: use the IANA identity name as the FreeBSD clone driver.
-            cloneType = t;
-          }
-        }
-      }
-      if (!cloneType) {
+      if (!effectiveClone) {
         return fail("interface " + *name +
-                    " does not exist and has no stelleri:clone-type (or mappable ietf-interfaces:type)");
+                    " does not exist and has no clone-type or mappable type "
+                    "(physical and tunnel/other/propVirtual types need clone-type)");
       }
-      const auto createName = cloneCreateName(*cloneType, *name);
+      const auto createName = cloneCreateName(*effectiveClone, *name);
       if (auto res = kernel::Interface::create(createName);
           !res && res.error().code != EEXIST) {
         return res;
@@ -438,25 +492,51 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return fail("created clone interface " + createName + " but " + *name +
                     " did not appear");
       }
+    } else if (typeIdentity) {
+      // Existing interface: the configured type must match the kernel.
+      const std::string driver = kernel::stelleriIfType(*name);
+      const bool stelleriIdentity = *typeIdentity == "epair"
+          || *typeIdentity == "tap" || *typeIdentity == "tun"
+          || *typeIdentity == "gif";
+      if (stelleriIdentity && driver != *typeIdentity) {
+        return fail("interface " + *name + ": type '" + *typeIdentity +
+                    "' does not match the existing interface");
+      }
+      if (!stelleriIdentity && !effectiveClone
+          && kernel::ianaIfType(state->ifType) != *typeIdentity
+          && !(*typeIdentity == "ieee8021dBridge"
+               && kernel::ianaIfType(state->ifType) == "bridge")) {
+        return fail("interface " + *name + ": type '" + *typeIdentity +
+                    "' does not match kernel type '" +
+                    kernel::ianaIfType(state->ifType) + "'");
+      }
     }
 
-    if (auto ifType = yang::value(iface, "type", "ietf-interfaces")) {
-      const auto t = yang::identitySuffix(*ifType);
-      const auto cloneType = yang::value(iface, "clone-type", "stelleri");
-      if (cloneType && *cloneType == "vlan" && t != "l2vlan") {
-        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with vlan clone-type");
+    // Capture the pre-stelleri baseline once, before changing anything.
+    auto& baseline = m_baselines[*name];
+    if (!baseline.mtu) {
+      baseline.mtu = state->mtu;
+    }
+    if (!baseline.capsEnabled) {
+      if (auto caps = handle.getCapabilities()) {
+        baseline.capsEnabled = caps->enabled;
       }
-      if (cloneType && (*cloneType == "bridge") && t != "bridge" && t != "ieee8021dBridge") {
-        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with bridge clone-type");
-      }
-      if (cloneType && *cloneType == "lagg" && t != "ieee8023adLag") {
-        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with lagg clone-type");
+    }
+    if (!baseline.media) {
+      if (auto media = handle.getMedia()) {
+        baseline.media = media->current;
       }
     }
 
-    if (yang::value(iface, "clone-type", "stelleri").value_or("") == "vlan") {
-      const auto parent = yang::value(iface, "parent-interface", "stelleri");
-      const auto tag = yang::u16(iface, "vlan-id", "stelleri");
+    // Member/parent configuration per clone type. The member leaves
+    // (member-interfaces, lagg-protocol, tunnel-source,
+    // tunnel-destination) are the stelleri-interfaces augment leaves,
+    // read by leaf name like the other local leaves.
+    const auto members = localyang::values(iface, "member-interfaces");
+    const std::string clone = effectiveClone.value_or("");
+    if (clone == "vlan") {
+      const auto parent = localyang::value(iface, "parent-interface");
+      const auto tag = localyang::u16(iface, "vlan-id");
       if (!parent || !tag) {
         return fail("VLAN interface " + *name +
                     " needs parent-interface and vlan-id");
@@ -464,10 +544,118 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (auto res = handle.setVlan(*parent, *tag); !res) {
         return res;
       }
+    } else if (clone == "bridge") {
+      auto current = handle.bridgeMembers();
+      if (!current) {
+        return fail("interface " + *name + ": " + current.error().message);
+      }
+      for (const auto& member : members) {
+        if (std::find(current->begin(), current->end(), member) == current->end()) {
+          if (auto res = handle.addBridgeMember(member); !res) {
+            return res;
+          }
+        }
+      }
+      // Removing a member from the leaf-list (or the whole list)
+      // removes exactly the members stelleri previously configured.
+      if (auto prev = previousEntries.find(*name); prev != previousEntries.end()) {
+        for (const auto& member : localyang::values(prev->second, "member-interfaces")) {
+          if (std::find(members.begin(), members.end(), member) == members.end()
+              && std::find(current->begin(), current->end(), member) != current->end()) {
+            if (auto res = handle.removeBridgeMember(member); !res) {
+              return res;
+            }
+          }
+        }
+      }
+    } else if (clone == "lagg") {
+      if (auto protocol = localyang::value(iface, "lagg-protocol")) {
+        if (auto res = handle.setLaggProtocol(*protocol); !res) {
+          return res;
+        }
+      }
+      auto current = handle.laggPorts();
+      if (!current) {
+        return fail("interface " + *name + ": " + current.error().message);
+      }
+      for (const auto& member : members) {
+        if (std::find(current->begin(), current->end(), member) == current->end()) {
+          if (auto res = handle.addLaggPort(member); !res) {
+            return res;
+          }
+        }
+      }
+      if (auto prev = previousEntries.find(*name); prev != previousEntries.end()) {
+        for (const auto& member : localyang::values(prev->second, "member-interfaces")) {
+          if (std::find(members.begin(), members.end(), member) == members.end()
+              && std::find(current->begin(), current->end(), member) != current->end()) {
+            if (auto res = handle.removeLaggPort(member); !res) {
+              return res;
+            }
+          }
+        }
+        if (!localyang::value(iface, "lagg-protocol")
+            && localyang::value(prev->second, "lagg-protocol")) {
+          if (auto res = handle.setLaggProtocol("failover"); !res) {
+            return res;
+          }
+        }
+      }
+    } else if (clone == "gif" || clone == "gre" || clone == "vxlan") {
+      const auto source = localyang::value(iface, "tunnel-source");
+      const auto destination = localyang::value(iface, "tunnel-destination");
+      if (source || destination) {
+        if (!source || !destination) {
+          return fail("interface " + *name +
+                      ": tunnel-source and tunnel-destination must be set together");
+        }
+        auto src = parseAddress(*source, 0);
+        auto dst = parseAddress(*destination, 0);
+        if (!src || !dst) {
+          return fail("interface " + *name + ": invalid tunnel endpoint");
+        }
+        if (auto res = handle.setTunnel(*src, *dst); !res) {
+          return res;
+        }
+      }
+    } else if (!members.empty()) {
+      return fail("interface " + *name + ": member-interfaces is only valid "
+                  "for bridge/lagg clone types");
+    }
+    if (localyang::value(iface, "lagg-protocol") && clone != "lagg") {
+      return fail("interface " + *name + ": lagg-protocol is only valid for lagg");
+    }
+    if ((localyang::value(iface, "tunnel-source")
+         || localyang::value(iface, "tunnel-destination"))
+        && clone != "gif" && clone != "gre" && clone != "vxlan") {
+      return fail("interface " + *name +
+                  ": tunnel endpoints are only valid for gif/gre/vxlan");
+    }
+
+    if (auto prev = previousEntries.find(*name); prev != previousEntries.end()) {
+      const std::string prevClone =
+          localyang::value(prev->second, "clone-type").value_or("");
+      if (prevClone == "vlan" && clone != "vlan") {
+        if (auto res = handle.clearVlan(); !res) {
+          return res;
+        }
+      }
+      if ((prevClone == "gif" || prevClone == "gre" || prevClone == "vxlan")
+          && !localyang::value(iface, "tunnel-source")
+          && localyang::value(prev->second, "tunnel-source")) {
+        if (auto res = handle.clearTunnel(); !res) {
+          return res;
+        }
+      }
     }
 
     if (desiredMtu) {
       if (auto res = handle.setMtu(*desiredMtu); !res) {
+        return res;
+      }
+    } else if (baseline.mtu && state->mtu != *baseline.mtu) {
+      // mtu leaf removed: revert to the captured baseline.
+      if (auto res = handle.setMtu(*baseline.mtu); !res) {
         return res;
       }
     }
@@ -476,17 +664,31 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       return res;
     }
 
-    const auto mediaOptions = yang::values(iface, "media-options", "stelleri");
-    const auto media = yang::value(iface, "media", "stelleri");
+    const auto mediaOptions = localyang::values(iface, "media-options");
+    const auto media = localyang::value(iface, "media");
     if (auto currentMedia = handle.getMedia()) {
-      const auto desiredSubtype = media ? media : std::optional<std::string>("autoselect");
-      const auto desiredOptions = (!media && mediaOptions.empty()) ? std::vector<std::string>{} : mediaOptions;
-      auto desired =
-          kernel::composeMedia(currentMedia->current, desiredSubtype, desiredOptions);
-      if (!desired) {
-        return fail("interface " + *name + ": " + desired.error().message);
+      std::optional<std::uint32_t> desired;
+      if (!media && mediaOptions.empty() && baseline.media) {
+        desired = baseline.media; // leaves removed: revert
+      } else {
+        const auto desiredSubtype = media ? media : std::optional<std::string>("autoselect");
+        auto composed = kernel::composeMedia(currentMedia->current,
+            desiredSubtype, mediaOptions);
+        if (!composed) {
+          return fail("interface " + *name + ": " + composed.error().message);
+        }
+        desired = *composed;
+        // The requested media must be one the interface supports.
+        if (media && !currentMedia->supported.empty()
+            && std::find(currentMedia->supported.begin(),
+                   currentMedia->supported.end(), *desired)
+                == currentMedia->supported.end()
+            && *media != "autoselect") {
+          return fail("interface " + *name + ": media '" + *media
+              + "' is not in the supported media list");
+        }
       }
-      if (*desired != currentMedia->current) {
+      if (desired && *desired != currentMedia->current) {
         const bool wasUp = state->enabled();
         // The kernel only accepts a media change on a down interface.
         if (auto res = handle.setEnabled(false); !res) {
@@ -514,24 +716,38 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
     const auto capabilityChanges =
-        yang::values(iface, "capabilities", "stelleri");
-    if (!capabilityChanges.empty()) {
+        localyang::values(iface, "capabilities");
+    {
       auto caps = handle.getCapabilities();
       if (!caps) {
         return fail("interface " + *name + ": " + caps.error().message);
       }
-      auto desired = kernel::applyCapabilityChanges(
-          caps->enabled, caps->supported, capabilityChanges);
-      if (!desired) {
-        return fail("interface " + *name + ": " + desired.error().message);
+      std::optional<int> desiredCaps;
+      if (!capabilityChanges.empty()) {
+        auto applied = kernel::applyCapabilityChanges(
+            caps->enabled, caps->supported, capabilityChanges);
+        if (!applied) {
+          return fail("interface " + *name + ": " + applied.error().message);
+        }
+        desiredCaps = *applied;
+      } else if (baseline.capsEnabled
+          && previousEntries.contains(*name)
+          && !localyang::values(previousEntries.at(*name), "capabilities").empty()) {
+        desiredCaps = baseline.capsEnabled; // leaf-list removed: revert
       }
-      if (auto res = handle.setCapabilities(*desired); !res) {
-        return res;
+      if (desiredCaps) {
+        if (auto res = handle.setCapabilities(*desiredCaps); !res) {
+          return res;
+        }
       }
     }
 
 
-    const auto desired = interfaceAddresses(iface);
+    auto desiredResult = interfaceAddresses(iface);
+    if (!desiredResult) {
+      return fail("interface " + *name + ": " + desiredResult.error().message);
+    }
+    const auto& desired = *desiredResult;
     for (const auto &address : desired) {
       if (!contains(state->addresses, address)) {
         if (auto res = handle.addAddress(address); !res) {
@@ -603,13 +819,32 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       const auto it = fibs.find(*networkInstance);
       if (it == fibs.end()) {
         return fail("interface " + *name +
-                    " references unknown network instance " + *networkInstance);
+                    " references unknown or disabled network instance " + *networkInstance);
       }
       if (auto res = handle.setFib(it->second); !res) {
         return res;
       }
     } else {
       if (auto res = handle.setFib(0); !res) {
+        return res;
+      }
+    }
+
+    if (ipv6Enabled || acceptRtadv || noDad) {
+      auto flags = handle.nd6Flags();
+      if (!flags) {
+        return fail("interface " + *name + ": " + flags.error().message);
+      }
+      if (ipv6Enabled) {
+        flags->ifDisabled = !*ipv6Enabled;
+      }
+      if (acceptRtadv) {
+        flags->acceptRtadv = *acceptRtadv;
+      }
+      if (noDad) {
+        flags->noDad = *noDad;
+      }
+      if (auto res = handle.setNd6Flags(*flags); !res) {
         return res;
       }
     }
@@ -638,6 +873,9 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
           candidate, "/ietf-network-instance:network-instances")) {
     for (auto instance : yang::children(*instances, "network-instance",
                                         "ietf-network-instance")) {
+      if (!localyang::instanceEnabled(instance)) {
+        continue; // disabled instance: mounted config is not applied
+      }
       int fib = 0;
       if (auto name = yang::value(instance, "name", "ietf-network-instance")) {
         const auto it = fibs.find(*name);
@@ -656,7 +894,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         }
         for (auto iface :
              yang::children(*mounted, "interface", "ietf-interfaces")) {
-          auto res = configure(iface, fib);
+          auto res = configure(iface, fib, rootName);
           if (!res) {
             return res;
           }
@@ -672,7 +910,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     if (current.contains(name)) {
       continue;
     }
-    if (auto managed = yang::boolean(entry, "managed", "stelleri");
+    if (auto managed = localyang::boolean(entry, "managed");
         managed && !*managed) {
       continue;
     }
@@ -709,11 +947,11 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     if (current.contains(name)) {
       continue;
     }
-    if (auto managed = yang::boolean(entry, "managed", "stelleri");
+    if (auto managed = localyang::boolean(entry, "managed");
         managed && !*managed) {
       continue;
     }
-    if (!yang::value(entry, "clone-type", "stelleri")) {
+    if (!localyang::value(entry, "clone-type")) {
       continue;
     }
     if (kernel::Interface::exists(name)) {
@@ -733,243 +971,197 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     return {};
   }
 
+  // Dynamic neighbor cache, grouped by interface, for the ietf-ip
+  // neighbor operational entries (origin/state/is-router).
+  std::map<std::string, std::vector<kernel::NeighborEntry>> neighborsByIface;
+  if (auto socket = kernel::NeighborSocket::open()) {
+    if (auto entries = socket->list()) {
+      for (auto& entry : *entries) {
+        neighborsByIface[entry.interface].push_back(std::move(entry));
+      }
+    }
+  }
+
+  auto formatMac = [](const std::array<std::uint8_t, 6>& mac) {
+    char buffer[18] = {};
+    std::snprintf(buffer, sizeof(buffer), "%02x:%02x:%02x:%02x:%02x:%02x",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return std::string(buffer);
+  };
+
+  // One fill function for configured, mounted and unmanaged interfaces
+  // so mounted entries have full parity. Broadcast packet counters are
+  // not exposed by FreeBSD if_data, so in/out-broadcast-pkts are left
+  // absent rather than fabricated.
+  auto fill = [&](libyang::DataNode iface, const kernel::InterfaceState& state) {
+    const std::string& name = state.name;
+    auto add = [&iface](const std::string& path, const std::string& value) {
+      iface.newPath(path, value, libyang::CreationOptions::Update);
+    };
+    add("ietf-interfaces:admin-status", (state.flags & IFF_UP) ? "up" : "down");
+    const char* status = "down";
+    if (state.flags & IFF_UP) {
+      status = (state.flags & IFF_RUNNING) ? "up" : "lower-layer-down";
+    }
+    add("ietf-interfaces:oper-status", status);
+    if (state.lastChange != 0) {
+      add("ietf-interfaces:last-change", formatTime(state.lastChange));
+    }
+    if (state.ifIndex != 0) {
+      add("ietf-interfaces:if-index", std::to_string(state.ifIndex));
+    }
+    if (!state.physAddress.empty()) {
+      add("ietf-interfaces:phys-address", state.physAddress);
+    }
+    if (state.speed != 0) {
+      add("ietf-interfaces:speed", std::to_string(state.speed));
+    }
+    // Lower-layer interfaces for the clone kinds that have them.
+    kernel::Interface handle(name);
+    const std::string driver = kernel::stelleriIfType(name);
+    std::vector<std::string> lower;
+    if (driver == "bridge") {
+      if (auto members = handle.bridgeMembers()) {
+        lower = *members;
+      }
+    } else if (driver == "lagg") {
+      if (auto ports = handle.laggPorts()) {
+        lower = *ports;
+      }
+    }
+    for (const auto& member : lower) {
+      add("ietf-interfaces:lower-layer-if", member);
+    }
+    if (auto media = handle.getMedia()) {
+      localyang::add(iface, "media-state/current", kernel::mediaName(media->current), true);
+      localyang::add(iface, "media-state/active", kernel::mediaName(media->active), true);
+      localyang::add(iface, "media-state/active-now",
+          media->activeNow() ? "true" : "false", true);
+      for (const auto word : media->supported) {
+        localyang::add(iface, "media-state/supported", kernel::mediaName(word));
+      }
+    }
+    if (auto caps = handle.getCapabilities()) {
+      for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
+        localyang::add(iface, "capability-state/enabled", cap);
+      }
+      for (const auto& cap : kernel::capabilityNames(caps->supported)) {
+        localyang::add(iface, "capability-state/supported", cap);
+      }
+    }
+    const auto& counters = state.counters;
+    add("ietf-interfaces:statistics/discontinuity-time",
+        formatTime(counters.discontinuityTime));
+    add("ietf-interfaces:statistics/in-octets", std::to_string(counters.inOctets));
+    add("ietf-interfaces:statistics/in-unicast-pkts", std::to_string(counters.inPackets));
+    add("ietf-interfaces:statistics/in-multicast-pkts", std::to_string(counters.inMulticast));
+    add("ietf-interfaces:statistics/in-discards", std::to_string(counters.inDrops));
+    add("ietf-interfaces:statistics/in-errors", std::to_string(counters.inErrors));
+    add("ietf-interfaces:statistics/in-unknown-protos", std::to_string(counters.unknownProtocols));
+    add("ietf-interfaces:statistics/out-octets", std::to_string(counters.outOctets));
+    add("ietf-interfaces:statistics/out-unicast-pkts", std::to_string(counters.outPackets));
+    add("ietf-interfaces:statistics/out-multicast-pkts", std::to_string(counters.outMulticast));
+    add("ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
+    add("ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
+    // Kernel addresses with origin/status.
+    for (const auto& info : state.addressInfo) {
+      char ip[INET6_ADDRSTRLEN] = {};
+      ::inet_ntop(info.address.family, info.address.bytes.data(), ip, sizeof(ip));
+      const std::string family = info.address.family == AF_INET ? "ipv4" : "ipv6";
+      const std::string base = "ietf-ip:" + family + "/address[ip='" + ip + "']";
+      add(base + "/prefix-length", std::to_string(info.address.prefixLength));
+      add(base + "/origin", info.origin);
+      if (info.address.family == AF_INET6) {
+        add(base + "/status", info.status);
+      }
+    }
+    // Neighbor cache entries for this interface.
+    if (auto it = neighborsByIface.find(name); it != neighborsByIface.end()) {
+      for (const auto& entry : it->second) {
+        char ip[INET6_ADDRSTRLEN] = {};
+        ::inet_ntop(entry.ip.family, entry.ip.bytes.data(), ip, sizeof(ip));
+        const std::string family = entry.ip.family == AF_INET ? "ipv4" : "ipv6";
+        const std::string base = "ietf-ip:" + family + "/neighbor[ip='" + ip + "']";
+        if (entry.hasMac) {
+          add(base + "/link-layer-address", formatMac(entry.mac));
+        }
+        add(base + "/origin", entry.permanent ? "static" : "dynamic");
+        if (entry.ip.family == AF_INET6) {
+          add(base + "/is-router", entry.isRouter ? "true" : "false");
+          if (auto stateName = kernel::neighborStateName(entry.state, entry.hasMac)) {
+            add(base + "/state", *stateName);
+          }
+        }
+      }
+    }
+  };
+
   std::vector<std::string> configured;
-  if (auto interfaces = yang::subtree(root, "/ietf-interfaces:interfaces")) {
-    for (auto iface :
-         yang::children(*interfaces, "interface", "ietf-interfaces")) {
+  auto fillContainer = [&](const libyang::DataNode& container) {
+    for (auto iface : yang::children(container, "interface", "ietf-interfaces")) {
       auto name = yang::value(iface, "name", "ietf-interfaces");
       if (!name) {
         continue;
       }
-      configured.push_back(*name);
-      auto state = kernel::Interface::get(*name);
-      if (!state) {
-        continue;
+      if (std::find(configured.begin(), configured.end(), *name) == configured.end()) {
+        configured.push_back(*name);
       }
-
-      if (!yang::child(iface, "admin-status", "ietf-interfaces")) {
-        iface.newPath("ietf-interfaces:admin-status",
-                      (state->flags & IFF_UP) ? "up" : "down");
-      }
-      if (!yang::child(iface, "oper-status", "ietf-interfaces")) {
-        const char *status = "down";
-        if (state->flags & IFF_UP) {
-          status = (state->flags & IFF_RUNNING) ? "up" : "lower-layer-down";
-        }
-        iface.newPath("ietf-interfaces:oper-status", status);
-      }
-
-      if (!yang::child(iface, "if-index", "ietf-interfaces") &&
-          state->ifIndex != 0) {
-        iface.newPath("ietf-interfaces:if-index",
-                      std::to_string(state->ifIndex));
-      }
-      if (!yang::child(iface, "phys-address", "ietf-interfaces") &&
-          !state->physAddress.empty()) {
-        iface.newPath("ietf-interfaces:phys-address", state->physAddress);
-      }
-      if (!yang::child(iface, "speed", "ietf-interfaces") &&
-          state->speed != 0) {
-        iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
-      }
-
-      if (!yang::child(iface, "media-state", "stelleri")) {
-        if (auto media = kernel::Interface(*name).getMedia(); media) {
-          iface.newPath("stelleri:media-state/current",
-                        kernel::mediaName(media->current));
-          iface.newPath("stelleri:media-state/active",
-                        kernel::mediaName(media->active));
-          iface.newPath("stelleri:media-state/active-now",
-                        media->activeNow() ? "true" : "false");
-          for (const auto word : media->supported) {
-            iface.newPath("stelleri:media-state/supported",
-                          kernel::mediaName(word));
-          }
-        }
-      }
-      if (!yang::child(iface, "capability-state", "stelleri")) {
-        if (auto caps = kernel::Interface(*name).getCapabilities(); caps) {
-          for (const auto &cap : kernel::capabilityNames(caps->enabled)) {
-            iface.newPath("stelleri:capability-state/enabled", cap);
-          }
-          for (const auto &cap : kernel::capabilityNames(caps->supported)) {
-            iface.newPath("stelleri:capability-state/supported", cap);
-          }
-        }
-      }
-      if (!yang::child(iface, "statistics", "ietf-interfaces")) {
-        const auto &counters = state->counters;
-        iface.newPath("ietf-interfaces:statistics/discontinuity-time",
-                      formatTime(counters.discontinuityTime));
-        iface.newPath("ietf-interfaces:statistics/in-octets",
-                      std::to_string(counters.inOctets));
-        iface.newPath("ietf-interfaces:statistics/in-unicast-pkts",
-                      std::to_string(counters.inPackets));
-        iface.newPath("ietf-interfaces:statistics/in-multicast-pkts",
-                      std::to_string(counters.inMulticast));
-        iface.newPath("ietf-interfaces:statistics/in-discards",
-                      std::to_string(counters.inDrops));
-        iface.newPath("ietf-interfaces:statistics/in-errors",
-                      std::to_string(counters.inErrors));
-        iface.newPath("ietf-interfaces:statistics/in-unknown-protos",
-                      std::to_string(counters.unknownProtocols));
-        iface.newPath("ietf-interfaces:statistics/out-octets",
-                      std::to_string(counters.outOctets));
-        iface.newPath("ietf-interfaces:statistics/out-unicast-pkts",
-                      std::to_string(counters.outPackets));
-        iface.newPath("ietf-interfaces:statistics/out-multicast-pkts",
-                      std::to_string(counters.outMulticast));
-        iface.newPath("ietf-interfaces:statistics/out-discards",
-                      std::to_string(counters.outDrops));
-        iface.newPath("ietf-interfaces:statistics/out-errors",
-                      std::to_string(counters.outErrors));
-      }
-
-      // The kernel is the source of truth for the addresses in use: the
-      // configuration may not list them (e.g. an interface managed only for
-      // its description).
-      for (const auto &address : state->addresses) {
-        char ip[INET6_ADDRSTRLEN] = {};
-        ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));
-        const std::string family = address.family == AF_INET ? "ipv4" : "ipv6";
-        iface.newPath(
-            "ietf-ip:" + family + "/address[ip='" + ip + "']/prefix-length",
-            std::to_string(address.prefixLength), libyang::CreationOptions::Update);
+      if (auto state = kernel::Interface::get(*name)) {
+        fill(iface, *state);
       }
     }
-  }
+  };
 
-  // Fill mounted interfaces and include their names so they are not duplicated as unmanaged.
+  if (auto interfaces = yang::subtree(root, "/ietf-interfaces:interfaces")) {
+    fillContainer(*interfaces);
+  }
   if (auto instances = yang::subtree(root, "/ietf-network-instance:network-instances")) {
-    for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
-      for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
-        auto rootNode = yang::child(instance, rootName, "ietf-network-instance");
-        if (!rootNode) continue;
-        auto mounted = yang::child(*rootNode, "interfaces", "ietf-interfaces");
-        if (!mounted) continue;
-        for (auto iface : yang::children(*mounted, "interface", "ietf-interfaces")) {
-          auto name = yang::value(iface, "name", "ietf-interfaces");
-          if (!name) continue;
-          if (std::find(configured.begin(), configured.end(), *name) == configured.end()) {
-            configured.push_back(*name);
-          }
-          auto state = kernel::Interface::get(*name);
-          if (!state) continue;
-          if (!yang::child(iface, "admin-status", "ietf-interfaces")) {
-            iface.newPath("ietf-interfaces:admin-status", (state->flags & IFF_UP) ? "up" : "down");
-          }
-          if (!yang::child(iface, "oper-status", "ietf-interfaces")) {
-            const char *status = "down";
-            if (state->flags & IFF_UP) status = (state->flags & IFF_RUNNING) ? "up" : "lower-layer-down";
-            iface.newPath("ietf-interfaces:oper-status", status);
-          }
-          if (!yang::child(iface, "if-index", "ietf-interfaces") && state->ifIndex != 0) {
-            iface.newPath("ietf-interfaces:if-index", std::to_string(state->ifIndex));
-          }
-          if (!yang::child(iface, "phys-address", "ietf-interfaces") && !state->physAddress.empty()) {
-            iface.newPath("ietf-interfaces:phys-address", state->physAddress);
-          }
-          if (!yang::child(iface, "speed", "ietf-interfaces") && state->speed != 0) {
-            iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
-          }
+    for (auto instance : yang::children(*instances, "network-instance",
+                                        "ietf-network-instance")) {
+      for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
+        if (auto mounted = yang::child(mountedRoot.node, "interfaces",
+                                       "ietf-interfaces")) {
+          fillContainer(*mounted);
         }
       }
     }
   }
 
-  // Interfaces that exist in the kernel but are not configured: report them
-  // as unmanaged so operational data reflects the whole system. The leading
-  // '/' creates the interfaces container as a new top-level sibling when the
-  // configuration does not have one.
+  // Kernel interfaces that are not configured: unmanaged, with the
+  // real type (stelleri-if-type identity for epair/tap/tun/gif, else
+  // the iana-if-type identity for the kernel ifi_type; never guessed).
   auto kernelInterfaces = kernel::Interface::list();
   if (!kernelInterfaces) {
     return {};
   }
-  for (const auto &state : *kernelInterfaces) {
-    if (std::find(configured.begin(), configured.end(), state.name) !=
-        configured.end()) {
+  for (const auto& state : *kernelInterfaces) {
+    if (std::find(configured.begin(), configured.end(), state.name)
+        != configured.end()) {
       continue;
     }
     const std::string base =
         "/ietf-interfaces:interfaces/interface[name='" + state.name + "']";
-    // Update: an operational entry from an earlier boot may already exist and
-    // newPath() never overwrites existing nodes.
-    const auto add = [&root, &base](const std::string& path, const std::string& value) {
-      root->newPath(base + path, value, libyang::CreationOptions::Update);
-    };
-    // type is mandatory, so the list entry is created together with it.
-    const char* ifType = "iana-if-type:other";
-    switch (state.ifType) {
-    case IFT_LOOP: ifType = "iana-if-type:softwareLoopback"; break;
-    case IFT_ETHER: ifType = "iana-if-type:ethernetCsmacd"; break;
-    case IFT_BRIDGE: ifType = "iana-if-type:bridge"; break;
-    case IFT_L2VLAN: ifType = "iana-if-type:l2vlan"; break;
-    case IFT_GIF: ifType = "iana-if-type:tunnel"; break;
-    case IFT_WIREGUARD: ifType = "iana-if-type:tunnel"; break;
-    default:
-        if ((state.flags & IFF_LOOPBACK) != 0) {
-            ifType = "iana-if-type:softwareLoopback";
-        } else if ((state.flags & IFF_POINTOPOINT) != 0) {
-            ifType = "iana-if-type:tunnel";
-        } else {
-            ifType = "iana-if-type:ethernetCsmacd";
-        }
-        break;
+    const std::string driver = kernel::stelleriIfType(state.name);
+    std::string type;
+    if (driver == "epair" || driver == "tap" || driver == "tun"
+        || driver == "gif") {
+      type = "stelleri-if-type:" + driver;
+    } else {
+      type = "iana-if-type:" + kernel::ianaIfType(state.ifType);
     }
-    if (!root->newPath(base + "/type", ifType)) {
+    auto node = root->newPath(base + "/type", type,
+        libyang::CreationOptions::Update);
+    if (!node) {
       continue;
     }
-    add("/admin-status", (state.flags & IFF_UP) != 0 ? "up" : "down");
-    const char *status = "down";
-    if ((state.flags & IFF_UP) != 0) {
-      status = (state.flags & IFF_RUNNING) != 0 ? "up" : "lower-layer-down";
+    // Walk back to the interface list entry.
+    auto iface = *node;
+    while (iface.parent()
+        && iface.schema().name() != "interface") {
+      iface = *iface.parent();
     }
-    add("/oper-status", status);
-    if (state.ifIndex != 0) {
-      add("/if-index", std::to_string(state.ifIndex));
-    }
-    if (!state.physAddress.empty()) {
-      add("/phys-address", state.physAddress);
-    }
-    if (state.speed != 0) {
-      add("/speed", std::to_string(state.speed));
-    }
-    if (auto media = kernel::Interface(state.name).getMedia(); media) {
-      add("/stelleri:media-state/current", kernel::mediaName(media->current));
-      add("/stelleri:media-state/active", kernel::mediaName(media->active));
-      for (const auto word : media->supported) {
-        add("/stelleri:media-state/supported", kernel::mediaName(word));
-      }
-    }
-    if (auto caps = kernel::Interface(state.name).getCapabilities(); caps) {
-      for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
-        add("/stelleri:capability-state/enabled", cap);
-      }
-      for (const auto& cap : kernel::capabilityNames(caps->supported)) {
-        add("/stelleri:capability-state/supported", cap);
-      }
-    }
-    const auto& counters = state.counters;
-    add("/ietf-interfaces:statistics/discontinuity-time", formatTime(counters.discontinuityTime));
-    add("/ietf-interfaces:statistics/in-octets", std::to_string(counters.inOctets));
-    add("/ietf-interfaces:statistics/out-octets", std::to_string(counters.outOctets));
-    add("/ietf-interfaces:statistics/in-unicast-pkts", std::to_string(counters.inPackets));
-    add("/ietf-interfaces:statistics/out-unicast-pkts", std::to_string(counters.outPackets));
-    add("/ietf-interfaces:statistics/in-errors", std::to_string(counters.inErrors));
-    add("/ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
-    add("/ietf-interfaces:statistics/in-discards", std::to_string(counters.inDrops));
-    add("/ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
-    add("/ietf-interfaces:statistics/in-unknown-protos", std::to_string(counters.unknownProtocols));
-    add("/ietf-interfaces:statistics/in-multicast-pkts", std::to_string(counters.inMulticast));
-    add("/ietf-interfaces:statistics/out-multicast-pkts", std::to_string(counters.outMulticast));
-    for (const auto& address : state.addresses) {
-      char ip[INET6_ADDRSTRLEN] = {};
-      ::inet_ntop(address.family, address.bytes.data(), ip, sizeof(ip));
-      const std::string family = address.family == AF_INET ? "ipv4" : "ipv6";
-      add("/ietf-ip:" + family + "/address[ip='" + ip + "']/prefix-length",
-          std::to_string(address.prefixLength));
-    }
-    add("/stelleri:managed", "false");
+    fill(iface, state);
+    localyang::add(iface, "managed", "false", true);
   }
   return {};
 }

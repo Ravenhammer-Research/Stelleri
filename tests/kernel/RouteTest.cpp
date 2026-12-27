@@ -22,3 +22,24 @@ TEST(Route, ListsFibZero)
     }
     EXPECT_TRUE(sawLoopback);
 }
+
+#include "kernel/Neighbor.hpp"
+
+#include <netlink/route/neigh.h>
+
+TEST(NeighborState, Names)
+{
+    EXPECT_EQ(neighborStateName(NUD_INCOMPLETE, false),
+        std::optional<std::string>("incomplete"));
+    EXPECT_EQ(neighborStateName(NUD_REACHABLE, true),
+        std::optional<std::string>("reachable"));
+    EXPECT_EQ(neighborStateName(NUD_STALE, true),
+        std::optional<std::string>("stale"));
+    EXPECT_EQ(neighborStateName(NUD_DELAY, true),
+        std::optional<std::string>("delay"));
+    EXPECT_EQ(neighborStateName(NUD_PROBE, true),
+        std::optional<std::string>("probe"));
+    EXPECT_EQ(neighborStateName(NUD_PERMANENT, true),
+        std::optional<std::string>("reachable"));
+    EXPECT_FALSE(neighborStateName(0xffff, true).has_value());
+}

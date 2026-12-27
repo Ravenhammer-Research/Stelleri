@@ -55,6 +55,10 @@ Result<> applyLldpSettings(const LldpSettings& settings)
             lldpctl_k_config_iface_pattern, settings.ifacePattern);
         configuration.SetValue<int>(lldpctl_k_config_chassis_mgmt_advertise,
             settings.advertiseManagement ? 1 : 0);
+        configuration.SetValue<int>(lldpctl_k_config_chassis_cap_advertise,
+            settings.advertiseCapabilities ? 1 : 0);
+        configuration.SetValue<std::optional<std::string>>(
+            lldpctl_k_config_chassis_id, settings.chassisId);
         return {};
     } catch (const std::exception& exception) {
         return fail(std::string("cannot configure lldpd: ") + exception.what());
@@ -84,6 +88,11 @@ Result<LldpSettings> readLldpSettings()
         const auto advertise
             = configuration.GetValue<int>(lldpctl_k_config_chassis_mgmt_advertise);
         settings.advertiseManagement = !advertise || *advertise != 0;
+        const auto advertiseCap
+            = configuration.GetValue<int>(lldpctl_k_config_chassis_cap_advertise);
+        settings.advertiseCapabilities = !advertiseCap || *advertiseCap != 0;
+        settings.chassisId
+            = configuration.GetValue<std::string>(lldpctl_k_config_chassis_id);
         return settings;
     } catch (const std::exception& exception) {
         return fail(std::string("cannot read the lldpd configuration: ") + exception.what());
@@ -105,16 +114,38 @@ Result<std::vector<LldpNeighbor>> listLldpNeighbors()
                 LldpNeighbor out;
                 out.interface = ifName;
                 out.portId = neighbor.GetValue<std::string>(lldpctl_k_port_id);
+                out.portIdType = neighbor.GetValue<std::string>(lldpctl_k_port_id_subtype);
                 out.portDescription = neighbor.GetValue<std::string>(lldpctl_k_port_descr);
                 if (auto chassis = neighbor.GetAtom(lldpctl_k_port_chassis)) {
                     out.chassisId = chassis->GetValue<std::string>(lldpctl_k_chassis_id);
+                    out.chassisIdType
+                        = chassis->GetValue<std::string>(lldpctl_k_chassis_id_subtype);
+                    const int available = chassis->GetValue<int>(
+                        lldpctl_k_chassis_cap_available).value_or(0);
+                    const int enabled = chassis->GetValue<int>(
+                        lldpctl_k_chassis_cap_enabled).value_or(0);
+                    // LLDP_CAP_* bit order (lldpctl.h) mapped to the
+                    // openconfig-lldp LLDP_SYSTEM_CAPABILITY identities.
+                    static constexpr const char* kCapabilities[] = {
+                        "OTHER", "REPEATER", "MAC_BRIDGE", "WLAN_ACCESS_POINT",
+                        "ROUTER", "TELEPHONE", "DOCSIS_CABLE_DEVICE",
+                        "STATION_ONLY", "C_VLAN", "S_VLAN", "TWO_PORT_MAC_RELAY",
+                    };
+                    for (int bit = 0; bit < 11; ++bit) {
+                        if (available & (1 << bit)) {
+                            out.capabilities.emplace_back(kCapabilities[bit],
+                                (enabled & (1 << bit)) != 0);
+                        }
+                    }
                     out.systemName = chassis->GetValue<std::string>(lldpctl_k_chassis_name);
                     out.systemDescription = chassis->GetValue<std::string>(lldpctl_k_chassis_descr);
                     for (const auto& mgmt : chassis->GetAtomList(lldpctl_k_chassis_mgmt)) {
                         if (auto ip = mgmt.GetValue<std::string>(lldpctl_k_mgmt_ip)) {
-                            out.managementAddress = *ip;
-                            break;
+                            out.managementAddresses.push_back(*ip);
                         }
+                    }
+                    if (!out.managementAddresses.empty()) {
+                        out.managementAddress = out.managementAddresses.front();
                     }
                 }
                 if (auto ttl = neighbor.GetValue<int>(lldpctl_k_port_ttl)) {
