@@ -108,6 +108,7 @@
 - [x] Notification subtree filters for subscriptions
 - [x] XPath filters on create-subscription
 - [x] Notification replay (startTime/stopTime over a bounded log)
+- [ ] Split `yang/stelleri@2026-12-13.yang` into multiple focused YANG modules/files (keep augments/bindings organized by domain)
 - [ ] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema) — core registers all three, but **all plugins hardcode `vrf-root` only**; `vsi-root`/`vv-root` data is silently ignored by plugins. Implement generically or scope the claim to `vrf-root`
 - [x] Schema-mount shared-schema mount points from operational data
 - [x] LLDP plugin: openconfig-lldp global and per-interface config to lldpd (subset of leaves)
