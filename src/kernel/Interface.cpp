@@ -4003,20 +4003,16 @@ Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name)
     return *familyId;
 }
 
-#ifndef CARP_INIT
-#define CARP_INIT 0
-#endif
-#ifndef CARP_BACKUP
-#define CARP_BACKUP 1
-#endif
-#ifndef CARP_MASTER
-#define CARP_MASTER 2
-#endif
-
 std::string carpStateName(std::uint32_t state)
 {
-    return state == CARP_MASTER ? "master"
-        : state == CARP_BACKUP ? "backup" : "init";
+    switch (state) {
+    case 2:
+        return "master";
+    case 1:
+        return "backup";
+    default:
+        return "init";
+    }
 }
 
 Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
@@ -4110,43 +4106,6 @@ Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
     return vhids;
 }
 
-#ifdef SIOCGVH
-// SIOCGVH fallback for kernels without the carp netlink family.
-Result<std::vector<CarpVhid>> carpIoctlGet(const std::string& name)
-{
-    auto fd = controlSocket(AF_INET);
-    if (!fd) {
-        return fail(errnoError("socket").message, errno);
-    }
-    std::vector<carpreq> requests(CARP_MAXVHID);
-    requests[0].carpr_count = CARP_MAXVHID;
-    ifreq ifr{};
-    fillName(ifr, name);
-    ifr.ifr_data = reinterpret_cast<caddr_t>(requests.data());
-    if (::ioctl(fd.get(), SIOCGVH, &ifr) < 0) {
-        // No vhids on the interface is ENOENT (ip_carp.c: if_carp
-        // NULL), the same answer the generic-netlink path maps to an
-        // empty list; ENXIO/EOPNOTSUPP cover no such interface and a
-        // kernel without carp. Anything else is a real failure.
-        if (errno == ENOENT || errno == ENXIO || errno == EOPNOTSUPP) {
-            return std::vector<CarpVhid>{};
-        }
-        return fail(errnoError("SIOCGVH " + name).message, errno);
-    }
-    std::vector<CarpVhid> vhids;
-    const int count = requests[0].carpr_count;
-    for (int i = 0; i < count && i < CARP_MAXVHID; ++i) {
-        CarpVhid vhid;
-        vhid.vhid = requests[i].carpr_vhid;
-        vhid.advBase = requests[i].carpr_advbase;
-        vhid.advSkew = requests[i].carpr_advskew;
-        vhid.state = carpStateName(
-            static_cast<std::uint32_t>(requests[i].carpr_state));
-        vhids.push_back(vhid);
-    }
-    return vhids;
-}
-#endif
 
 Address carpMulticastPeer()
 {
@@ -4201,14 +4160,8 @@ Result<std::vector<CarpVhid>> Interface::carpVhids() const
             return carpGenlGet(fd, *familyId, m_name);
         }
     }
-#ifdef SIOCGVH
-    // No generic netlink / carp family: legacy ioctl state (no
-    // peer/version/VRRP fields).
-    return carpIoctlGet(m_name);
-#else
     return fail("carp " + m_name
-        + ": generic netlink carp family unavailable and legacy ioctl not supported");
-#endif
+        + ": generic netlink carp family unavailable");
 }
 
 Result<> Interface::setCarpVhid(const CarpVhid& vhid)
@@ -4242,41 +4195,9 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
         familyId = carpFamilyId(fd);
     }
     if (!familyId) {
-        if (netlinkOnly) {
-            return fail("carp " + m_name + " vhid "
-                + std::to_string(vhid.vhid)
-                + ": peer/version/VRRP parameters need the carp generic "
-                  "netlink family, which is unavailable");
-        }
-#ifdef SIOCSVH
-        // Legacy SIOCSVH path.
-        auto control = controlSocket(AF_INET);
-        if (!control) {
-            return fail(errnoError("socket").message, errno);
-        }
-        carpreq request{};
-        request.carpr_count = 1;
-        request.carpr_vhid = vhid.vhid;
-        request.carpr_advbase = vhid.advBase;
-        request.carpr_advskew = vhid.advSkew;
-        request.carpr_state = vhid.state == "master" ? CARP_MASTER
-            : vhid.state == "backup" ? CARP_BACKUP : CARP_INIT;
-        if (!vhid.password.empty()) {
-            ::strlcpy(reinterpret_cast<char*>(request.carpr_key),
-                vhid.password.c_str(), CARP_KEY_LEN);
-        }
-        ifreq ifr{};
-        fillName(ifr, m_name);
-        ifr.ifr_data = reinterpret_cast<caddr_t>(&request);
-        if (::ioctl(control.get(), SIOCSVH, &ifr) < 0) {
-            return fail(errnoError("SIOCSVH " + m_name + " vhid "
-                + std::to_string(vhid.vhid)).message, errno);
-        }
-        return {};
-#else
         return fail("carp " + m_name + " vhid " + std::to_string(vhid.vhid)
-            + ": generic netlink carp family unavailable and legacy ioctl not supported");
-#endif
+            + ": generic netlink carp family unavailable");
+
     }
 
     // CARP_NL_CMD_SET takes the whole vhid (libifconfig sends every
@@ -4307,9 +4228,10 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
     NetlinkMessage message;
     message.initGenl(*familyId, CARP_NL_CMD_SET, NLM_F_ACK, 3);
     message.addU32(CARP_NL_VHID, static_cast<std::uint32_t>(vhid.vhid));
-    message.addU32(CARP_NL_STATE,
-        state == "master" ? CARP_MASTER
-            : state == "backup" ? CARP_BACKUP : CARP_INIT);
+    const std::uint32_t stateValue = state == "master" ? 2u
+        : state == "backup"                         ? 1u
+                                                    : 0u;
+    message.addU32(CARP_NL_STATE, stateValue);
     message.addS32(CARP_NL_ADVBASE, vhid.advBase);
     message.addS32(CARP_NL_ADVSKEW, vhid.advSkew);
     message.addString(CARP_NL_IFNAME, m_name);

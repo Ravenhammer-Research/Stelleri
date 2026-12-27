@@ -15,6 +15,10 @@
 #include <net/route.h>
 #include <net80211/ieee80211_ioctl.h>
 #include <net80211/ieee80211_regdomain.h>
+
+#ifndef _IEEE80211_MASKSHIFT
+#define _IEEE80211_MASKSHIFT(_v, _f) (((_v) & _f) >> _f##_S)
+#endif
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -1592,11 +1596,11 @@ Result<ieee80211_regdomain> resolveRegdomain(
     }
     if (desired.country != 0 && desired.country != NO_COUNTRY) {
         const country* effective = lib80211_country_findbycc(data.get(),
-            desired.country);
+            static_cast<ISOCountryCode>(desired.country));
         if (effective != nullptr
             && effective->rd->sku != desired.regdomain) {
             const regdomain* rp = lib80211_regdomain_findbysku(
-                data.get(), desired.regdomain);
+                data.get(), static_cast<RegdomainCode>(desired.regdomain));
             if (rp == nullptr
                 || (rp->cc != nullptr && rp->cc != effective)) {
                 return fail("wireless radio " + radio + ": country "
@@ -1764,7 +1768,7 @@ Result<std::vector<ieee80211_channel>> makeRegdomainChannels(
     const regdomain* domain = nullptr;
     if (desired.regdomain == 0) {
         const country* cc = lib80211_country_findbycc(data.get(),
-            desired.country);
+            static_cast<ISOCountryCode>(desired.country));
         if (cc == nullptr) {
             return fail("wireless radio " + radio
                 + ": country not found in regdomain database");
@@ -1772,7 +1776,7 @@ Result<std::vector<ieee80211_channel>> makeRegdomainChannels(
         domain = cc->rd;
     } else {
         domain = lib80211_regdomain_findbysku(data.get(),
-            desired.regdomain);
+            static_cast<RegdomainCode>(desired.regdomain));
     }
     if (domain == nullptr) {
         return fail("wireless radio " + radio
@@ -3692,7 +3696,7 @@ Result<> validateHostapBssSet(
             const WirelessHostapConfig hostapB
                 = b.hostap.value_or(WirelessHostapConfig{});
             const auto conflict = [&nameA, &nameB, &a](
-                                      const char* what) {
+                                      const std::string& what) {
                 return fail("hostap BSSs " + nameA + " and " + nameB
                         + " share parent radio "
                         + a.parentDevice.value_or("") + " but "

@@ -165,8 +165,12 @@ int main(int argc, char** argv)
         // plugins share the daemon's sparverius socket path with
         // the NETCONF server, so they can never disagree about
         // where the supervisor is.
-        stelleri::ZfsPlugin zfs(options.netconfOptions.sparveriusSocketPath);
-        stelleri::JailPlugin jail(options.netconfOptions.sparveriusSocketPath);
+        const std::optional<std::filesystem::path> sparveriusSocket
+            = options.netconfOptions.sparveriusSocketPath
+                ? std::optional<std::filesystem::path>(*options.netconfOptions.sparveriusSocketPath)
+                : std::nullopt;
+        stelleri::ZfsPlugin zfs(sparveriusSocket);
+        stelleri::JailPlugin jail(sparveriusSocket);
         stelleri::InterfacesPlugin interfaces;
         stelleri::RoutingPlugin routing;
         stelleri::FirewallPlugin firewall;
@@ -189,7 +193,7 @@ int main(int argc, char** argv)
         stelleri::VnetPlugin vnet;
         // VMs last: a guest may attach to a tap/epair interface
         // the interfaces/vnet plugins created in the same commit.
-        stelleri::VmPlugin vm(options.netconfOptions.sparveriusSocketPath);
+        stelleri::VmPlugin vm(sparveriusSocket);
         std::array<stelleri::Plugin*, 12> plugins{&system, &hardware, &zfs, &jail, &interfaces, &routing, &firewall, &lldp, &wireless, &netgraph, &vnet, &vm};
 
         // Loopback is owned by stelleri unconditionally (kernel state only,

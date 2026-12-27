@@ -567,7 +567,7 @@ struct DesiredConnection {
     std::string peerNode;
     std::string peerHook;
 
-    bool operator==(const DesiredConnection&) const = default;
+    auto operator<=>(const DesiredConnection&) const = default;
     DesiredConnection reversed() const
     {
         return { peerNode, peerHook, node, hook };
@@ -3379,7 +3379,7 @@ Result<> NetgraphPlugin::provideOperational(
                 }
             } else if (type == "one2many") {
                 if (auto container2 = yang::child(entry, "one2many", kModule))
-                    unlinkChildren(container2, "link-statistics");
+                    unlinkChildren(*container2, "link-statistics");
                 for (const auto& hook : hooks) {
                     auto link = one2manyLinkNumber(hook.hook);
                     if (!link)
