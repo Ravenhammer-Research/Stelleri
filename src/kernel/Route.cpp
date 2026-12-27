@@ -108,7 +108,8 @@ private:
     std::size_t m_offset = sizeof(rt_msghdr);
 };
 
-void appendSockaddr(Message& message, const Address& address, bool prefixAsMask)
+void appendSockaddr(Message& message, const Address& address, bool prefixAsMask,
+    const std::string& interface = {})
 {
     if (address.family == AF_INET) {
         sockaddr_in sin{};
@@ -126,6 +127,8 @@ void appendSockaddr(Message& message, const Address& address, bool prefixAsMask)
         std::memcpy(&sin6.sin6_addr, address.bytes.data(), 16);
         if (prefixAsMask) {
             sin6.sin6_addr = mask6(address.prefixLength);
+        } else if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr) && !interface.empty()) {
+            sin6.sin6_scope_id = ::if_nametoindex(interface.c_str());
         }
         message.append(reinterpret_cast<const sockaddr*>(&sin6));
     } else {
@@ -278,7 +281,7 @@ Result<> RouteSocket::send(int type, const Route& route)
 
         appendSockaddr(message, route.destination, false);
         if (route.gateway) {
-            appendSockaddr(message, *route.gateway, false);
+            appendSockaddr(message, *route.gateway, false, route.interface);
         }
         appendSockaddr(message, route.destination, true);
         message.finalize();
