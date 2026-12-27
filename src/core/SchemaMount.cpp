@@ -2,6 +2,8 @@
 
 #include "core/YangLibrary.hpp"
 
+#include <libyang-cpp/Context.hpp>
+#include <libyang-cpp/DataNode.hpp>
 #include <libyang/libyang.h>
 
 #include <cstring>
@@ -21,25 +23,30 @@ thread_local bool inCallback = false;
 /// schema built from the current context.
 LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
 {
-    const ly_ctx* ctx = ext->module->ctx;
+    const ly_ctx* rawCtx = ext->module->ctx;
+    auto ctx = libyang::createUnmanagedContext(const_cast<ly_ctx*>(rawCtx), nullptr);
+    auto generated = generateYangLibrary(ctx);
+    if (!generated) {
+        return LY_EINVAL;
+    }
     lyd_node* yangLibrary = nullptr;
-    LY_ERR rc = ly_ctx_get_yanglib_data(ctx, &yangLibrary, "%u", ly_ctx_get_change_count(ctx));
+    LY_ERR rc = lyd_dup_siblings(libyang::getRawNode(*generated), nullptr, LYD_DUP_RECURSIVE, &yangLibrary);
     if (rc != LY_SUCCESS) {
         return rc;
     }
 
     lyd_node* mountData = nullptr;
-    rc = lyd_new_path(nullptr, ctx, "/ietf-yang-schema-mount:schema-mounts", nullptr, 0, &mountData);
+    rc = lyd_new_path(nullptr, rawCtx, "/ietf-yang-schema-mount:schema-mounts", nullptr, 0, &mountData);
     if (rc == LY_SUCCESS) {
         const std::string mountPoint = std::string("mount-point[module='ietf-network-instance'][label='")
             + ext->argument + "']";
-        rc = lyd_new_path(mountData, ctx, mountPoint.c_str(), nullptr, 0, nullptr);
+        rc = lyd_new_path(mountData, rawCtx, mountPoint.c_str(), nullptr, 0, nullptr);
         if (rc == LY_SUCCESS) {
-            rc = lyd_new_path(mountData, ctx, (mountPoint + "/inline").c_str(), nullptr, 0, nullptr);
+            rc = lyd_new_path(mountData, rawCtx, (mountPoint + "/inline").c_str(), nullptr, 0, nullptr);
         }
     }
     if (rc == LY_SUCCESS) {
-        const lys_module* schemaMount = ly_ctx_get_module_implemented(ctx, "ietf-yang-schema-mount");
+        const lys_module* schemaMount = ly_ctx_get_module_implemented(rawCtx, "ietf-yang-schema-mount");
         if (!schemaMount) {
             rc = LY_EINT;
         } else {
