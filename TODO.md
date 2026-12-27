@@ -80,7 +80,7 @@
   - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`; IPv4 `netmask` supported (converted to prefix-length). Still unsupported/rejected (no mapping applied): `link-up-down-trap-enable`, `ipv4/ipv6 enabled/forwarding`, `ipv6 dup-addr-detect-transmits`, `ipv6 autoconf/*` (need deliberate FreeBSD mappings; some are global/per-interface semantic mismatches). MTU now mapped from ietf-ip ipv4/ipv6 mtu (conflicts rejected); removal still not reverted.
   - [ ] Media/capability name tables are finite (shared+ethernet media, 18 hardcoded caps); unsupported caps silently masked — error instead; leaf removal must revert
 - [x] Routing plugin: static routes per FIB via PF_ROUTE
-  - [x] Implement or reject-at-commit `next-hop-list` and `special-next-hop` (currently fall through to a silently gateway-less/interface-less `RTM_ADD`)
+  - [x] Implement or reject-at-commit `next-hop-list` and `special-next-hop` (next-hop-list/reject/receive explicit; blackhole/unreachable/prohibit mapped to route flags)
   - [x] Check control-plane-protocol `type`/`enabled` (currently any type with `static-routes` is applied)
   - [x] Parse failures must fail the commit (currently bad destination-prefix silently skipped, bad gateway silently cleared, unknown `stelleri:network-instance` silently FIB 0 — inconsistent with InterfacesPlugin)
   - [x] IPv6 link-local gateway `sin6_scope_id`

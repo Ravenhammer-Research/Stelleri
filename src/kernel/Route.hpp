@@ -17,6 +17,8 @@ struct Route {
     Address destination; // prefixLength is the route prefix
     std::optional<Address> gateway;
     std::string interface;
+    bool blackhole = false;
+    bool reject = false;
 
     bool operator==(const Route&) const = default;
 };

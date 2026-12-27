@@ -89,22 +89,31 @@ Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& fam
         if (yang::child(route, "next-hop-list", familyModule)) {
             return fail("next-hop-list is not supported");
         }
-        if (yang::child(route, "special-next-hop", familyModule)) {
-            return fail("special-next-hop is not supported");
-        }
-        auto nextHop = yang::child(route, "next-hop", familyModule);
-        if (!nextHop) {
-            return fail("static route is missing next-hop");
-        }
-        if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
-            auto parsed = parseAddress(*gateway, family, false);
-            if (!parsed) {
-                return fail("invalid next-hop-address '" + *gateway + "'");
+        if (auto special = yang::value(route, "special-next-hop", familyModule)) {
+            if (*special == "blackhole") {
+                desired.route.blackhole = true;
+            } else if (*special == "unreachable" || *special == "prohibit") {
+                desired.route.reject = true;
+            } else if (*special == "receive") {
+                return fail("special-next-hop 'receive' is not supported");
+            } else {
+                return fail("unsupported special-next-hop '" + *special + "'");
             }
-            desired.route.gateway = *parsed;
-        }
-        if (auto iface = yang::value(*nextHop, "outgoing-interface", "ietf-routing")) {
-            desired.route.interface = *iface;
+        } else {
+            auto nextHop = yang::child(route, "next-hop", familyModule);
+            if (!nextHop) {
+                return fail("static route is missing next-hop");
+            }
+            if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
+                auto parsed = parseAddress(*gateway, family, false);
+                if (!parsed) {
+                    return fail("invalid next-hop-address '" + *gateway + "'");
+                }
+                desired.route.gateway = *parsed;
+            }
+            if (auto iface = yang::value(*nextHop, "outgoing-interface", "ietf-routing")) {
+                desired.route.interface = *iface;
+            }
         }
         out.push_back(std::move(desired));
     }

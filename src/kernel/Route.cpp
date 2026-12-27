@@ -270,6 +270,12 @@ Result<> RouteSocket::send(int type, const Route& route)
             hdr->rtm_flags |= RTF_GATEWAY;
             hdr->rtm_addrs |= RTA_GATEWAY;
         }
+        if (route.blackhole) {
+            hdr->rtm_flags |= RTF_BLACKHOLE;
+        }
+        if (route.reject) {
+            hdr->rtm_flags |= RTF_REJECT;
+        }
         if (!route.interface.empty()) {
             hdr->rtm_index = ::if_nametoindex(route.interface.c_str());
             if (hdr->rtm_index == 0) {
