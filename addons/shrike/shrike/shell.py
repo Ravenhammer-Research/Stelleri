@@ -129,12 +129,12 @@ class Shell:
         The `set`/`delete` forms are translated into the same candidate
         operations as the hierarchical commands.
         """
-        if tokens[0] in ("set", "delete"):
+        if tokens[0] in ("set", "delete", "no"):
             rest = tokens[1:]
             if not rest:
                 output.print_error(f"usage: {tokens[0]} <path> [value]")
                 return
-            delete = tokens[0] == "delete"
+            delete = tokens[0] in ("delete", "no")
             if tokens[0] == "set" and len(rest) > 1 and rest[-1] == "delete":
                 delete = True
                 rest = rest[:-1]
@@ -144,6 +144,12 @@ class Shell:
         # Hierarchical form: the current context prefixes the path.
         context = []
         if "interface" in self.context:
+            if tokens == ["shutdown"]:
+                self.record_interface("enabled", "false")
+                return
+            if tokens == ["no", "shutdown"]:
+                self.record_interface("enabled", "true")
+                return
             context = ["interfaces", "interface", self.context["interface"]]
         key = tokens[0]
         value = " ".join(tokens[1:]) if len(tokens) > 1 else None
