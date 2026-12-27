@@ -153,7 +153,14 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         appendPorts(*rule.destinationPort, false);
     }
 
-    if (rule.direction == IpfwDirection::Ingress || rule.direction == IpfwDirection::Egress) {
+    if (!rule.interface.empty()) {
+        ipfw_insn_if insn{};
+        insn.o.opcode = rule.direction == IpfwDirection::Ingress ? O_RECV : O_XMIT;
+        insn.o.len = F_INSN_SIZE(ipfw_insn_if);
+        std::strncpy(insn.name, rule.interface.c_str(), sizeof(insn.name) - 1);
+        insn.name[sizeof(insn.name) - 1] = '\0';
+        append(words, insn);
+    } else if (rule.direction == IpfwDirection::Ingress || rule.direction == IpfwDirection::Egress) {
         ipfw_insn insn{};
         insn.opcode = rule.direction == IpfwDirection::Ingress ? O_IN : O_XMIT;
         insn.len = F_INSN_SIZE(ipfw_insn);

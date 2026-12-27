@@ -21,15 +21,21 @@ namespace stelleri {
 
 namespace {
 
-using Directions = std::set<kernel::IpfwDirection>;
+struct Attachment {
+    kernel::IpfwDirection direction = kernel::IpfwDirection::None;
+    std::string interface;
+};
 
-void collectDirections(const libyang::DataNode& acls, std::map<std::string, Directions>& result)
+using Attachments = std::vector<Attachment>;
+
+void collectDirections(const libyang::DataNode& acls, std::map<std::string, Attachments>& result)
 {
     auto attachment = yang::child(acls, "attachment-points");
     if (!attachment) {
         return;
     }
     for (auto iface : yang::children(*attachment, "interface")) {
+        const auto interfaceId = yang::value(iface, "interface-id").value_or("");
         for (const auto& [containerName, direction] :
             {std::pair{"ingress", kernel::IpfwDirection::Ingress},
                 std::pair{"egress", kernel::IpfwDirection::Egress}}) {
@@ -43,7 +49,7 @@ void collectDirections(const libyang::DataNode& acls, std::map<std::string, Dire
             }
             for (auto aclSet : yang::children(*sets, "acl-set")) {
                 if (auto name = yang::value(aclSet, "name")) {
-                    result[*name].insert(direction);
+                    result[*name].push_back(Attachment{direction, interfaceId});
                 }
             }
         }
@@ -200,7 +206,7 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
 }
 
 Result<Plan> planAcl(const libyang::DataNode& acl,
-    const Directions& directions,
+    const Attachments& attachments,
     std::optional<std::uint16_t> forcedSet = std::nullopt)
 {
     const auto setName = forcedSet ? forcedSet : yang::u16(acl, "ipfw-set", "stelleri");
@@ -228,8 +234,8 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
     Plan plan;
     plan.set = static_cast<std::uint8_t>(*setName);
     plan.fingerprint = yang::canonical(acl);
-    for (const auto direction : directions) {
-        plan.fingerprint += "/" + std::to_string(static_cast<int>(direction));
+    for (const auto& attachment : attachments) {
+        plan.fingerprint += "/" + std::to_string(static_cast<int>(attachment.direction)) + ":" + attachment.interface;
     }
 
     auto aces = yang::child(acl, "aces");
@@ -242,12 +248,13 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
             auto aceName = yang::value(ace, "name").value_or("<unnamed>");
             return fail("ACE " + aceName + ": " + rule.error().message);
         }
-        if (directions.empty()) {
+        if (attachments.empty()) {
             plan.rules.push_back(std::move(*rule));
         } else {
-            for (const auto direction : directions) {
+            for (const auto& attachment : attachments) {
                 auto copy = *rule;
-                copy.direction = direction;
+                copy.direction = attachment.direction;
+                copy.interface = attachment.interface;
                 plan.rules.push_back(std::move(copy));
             }
         }
@@ -259,14 +266,14 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
 {
     std::map<std::uint8_t, Plan> result;
 
-    std::map<std::string, Directions> directions;
-    auto addAcl = [&result, &directions](const libyang::DataNode& acl,
+    std::map<std::string, Attachments> attachments;
+    auto addAcl = [&result, &attachments](const libyang::DataNode& acl,
                        std::optional<std::uint16_t> forcedSet) -> Result<> {
         const auto aclName = yang::value(acl, "name").value_or("");
-        const auto directionIt = directions.find(aclName);
-        static const Directions none;
+        const auto attachmentIt = attachments.find(aclName);
+        static const Attachments none;
         auto plan = planAcl(acl,
-            directionIt != directions.end() ? directionIt->second : none,
+            attachmentIt != attachments.end() ? attachmentIt->second : none,
             forcedSet);
         if (!plan) {
             auto name = yang::value(acl, "name").value_or("<unnamed>");
@@ -280,7 +287,7 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
     };
 
     if (auto acls = yang::subtree(tree, "/ietf-access-control-list:acls")) {
-        collectDirections(*acls, directions);
+        collectDirections(*acls, attachments);
         for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
             auto res = addAcl(acl, std::nullopt);
             if (!res) {
@@ -303,7 +310,7 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             if (!acls) {
                 continue;
             }
-            collectDirections(*acls, directions);
+            collectDirections(*acls, attachments);
             const auto firewallSet = yang::u16(instance, "firewall-set", "stelleri");
             for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
                 auto res = addAcl(acl, firewallSet);

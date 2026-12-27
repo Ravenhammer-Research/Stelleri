@@ -86,7 +86,7 @@
   - [x] IPv6 link-local gateway `sin6_scope_id`
   - [x] Per-FIB `RouteMonitor` (daemon currently opens FIB 0 only, so other-FIB route events never notify)
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules (subset encoder)
-  - [ ] Attachment points must carry `interface-id` into rules (currently discarded; ingress/egress ACL matches traffic on every interface — README "interface direction" claim overstates)
+  - [x] Attachment points must carry `interface-id` into rules (currently discarded; ingress/egress ACL matches traffic on every interface — README "interface direction" claim overstates)
   - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); populate mounted-ACL statistics; populate `interface-stats`
   - [ ] Include `/ietf-network-instance:network-instances` in `roots()` trigger (changing only `stelleri:firewall-set` never re-applies today; two mounted ACLs in one instance also collide on the shared set)
   - [ ] Per-instance direction maps (currently global-by-name; mounted attachments arrive too late / cross-contaminate same-named ACLs across instances)
