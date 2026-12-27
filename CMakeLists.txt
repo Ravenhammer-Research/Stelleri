@@ -7,7 +7,7 @@ project(stelleri
 )
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-    message(WARNING "stelleri targets FreeBSD; kernel plugins will be disabled on ${CMAKE_SYSTEM_NAME}")
+    message(WARNING "stelleri targets FreeBSD; kernel and plugin functionality depends on FreeBSD APIs")
 endif()
 
 set(CMAKE_CXX_STANDARD 26)
