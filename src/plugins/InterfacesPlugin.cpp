@@ -423,6 +423,20 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
     }
 
+    if (auto ifType = yang::value(iface, "type", "ietf-interfaces")) {
+      const auto t = yang::identitySuffix(*ifType);
+      const auto cloneType = yang::value(iface, "clone-type", "stelleri");
+      if (cloneType && *cloneType == "vlan" && t != "l2vlan") {
+        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with vlan clone-type");
+      }
+      if (cloneType && (*cloneType == "bridge") && t != "bridge" && t != "ieee8021dBridge") {
+        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with bridge clone-type");
+      }
+      if (cloneType && *cloneType == "lagg" && t != "ieee8023adLag") {
+        return fail("interface " + *name + ": ietf-interfaces type '" + t + "' conflicts with lagg clone-type");
+      }
+    }
+
     if (yang::value(iface, "clone-type", "stelleri").value_or("") == "vlan") {
       const auto parent = yang::value(iface, "parent-interface", "stelleri");
       const auto tag = yang::u16(iface, "vlan-id", "stelleri");
