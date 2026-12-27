@@ -53,3 +53,13 @@ target_compile_definitions(stelleri-privileged-tests PRIVATE
     STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
 gtest_discover_tests(stelleri-privileged-tests)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME shrike-tests
+        COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/addons/shrike/tests -p "test_*.py"
+    )
+    set_tests_properties(shrike-tests PROPERTIES
+        ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/addons/shrike"
+    )
+endif()
