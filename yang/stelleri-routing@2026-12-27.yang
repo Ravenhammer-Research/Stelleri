@@ -1,0 +1,63 @@
+module stelleri-routing {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-routing";
+  prefix st-rt;
+
+  import ietf-routing {
+    prefix rt;
+  }
+  import ietf-network-instance {
+    prefix ni;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD routing parameters with no standard equivalent, augmenting
+     ietf-routing (RFC 8349). Kernel routes are operational data under
+     /rt:routing/rt:ribs/rt:rib/rt:routes (destination-prefix and
+     next-hop-address from ietf-ipv4-unicast-routing /
+     ietf-ipv6-unicast-routing, outgoing-interface, source-protocol and
+     active from ietf-routing), one RIB per FreeBSD FIB and address
+     family; route changes are observed by subscribing to that
+     operational data (yang-push, RFC 8641), not by a local
+     notification. What remains here is which network instance a
+     control-plane protocol's routes belong to, which FIB a RIB is, and
+     the FreeBSD route flags word, none of which a bundled standard
+     module models.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision, split out of the former stelleri module. The
+       former kernel-routes container and route-change notification are
+       deleted; see the module description.";
+  }
+
+  augment "/rt:routing/rt:control-plane-protocols/rt:control-plane-protocol" {
+    leaf network-instance {
+      type leafref {
+        path "/ni:network-instances/ni:network-instance/ni:name";
+      }
+      description
+        "Network instance whose FIB receives the routes of this protocol.";
+    }
+  }
+
+  augment "/rt:routing/rt:ribs/rt:rib" {
+    leaf fib {
+      config false;
+      type uint32;
+      description
+        "FreeBSD forwarding information base (routing table) whose
+         contents this RIB reports.";
+    }
+  }
+
+  augment "/rt:routing/rt:ribs/rt:rib/rt:routes/rt:route" {
+    leaf flags {
+      type uint32;
+      description
+        "FreeBSD route flags word (RTF_* bits from net/route.h) as
+         reported by the kernel for this route.";
+    }
+  }
+}

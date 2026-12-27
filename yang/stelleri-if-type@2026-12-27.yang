@@ -1,0 +1,50 @@
+module stelleri-if-type {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-if-type";
+  prefix st-ift;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+
+  organization "stelleri";
+  description
+    "Interface type identities for FreeBSD clone drivers that have no
+     iana-if-type identity. These identities are values of the standard
+     ietf-interfaces:type leaf; interface kinds covered by iana-if-type
+     (ethernetCsmacd, softwareLoopback, l2vlan, bridge, ieee8023adLag,
+     tunnel, ...) use the iana-if-type identity instead.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision, split out of the former stelleri module.";
+  }
+
+  identity epair {
+    base if:interface-type;
+    description
+      "FreeBSD epair(4) interface: one end of a pair of connected
+       virtual Ethernet interfaces, named epair<N>a and epair<N>b.";
+  }
+
+  identity tap {
+    base if:interface-type;
+    description
+      "FreeBSD tap(4) interface: virtual Ethernet interface backed by
+       a character device.";
+  }
+
+  identity tun {
+    base if:interface-type;
+    description
+      "FreeBSD tun(4) interface: virtual point-to-point IP interface
+       backed by a character device.";
+  }
+
+  identity gif {
+    base if:interface-type;
+    description
+      "FreeBSD gif(4) interface: generic tunnel interface encapsulating
+       IPv4 or IPv6 in IPv4 or IPv6.";
+  }
+}

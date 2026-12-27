@@ -1,0 +1,189 @@
+module stelleri-sctp-server {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-sctp-server";
+  prefix st-sctp;
+
+  import ietf-inet-types {
+    prefix inet;
+    reference
+      "RFC 6991: Common YANG Data Types";
+  }
+  import ietf-netconf-server {
+    prefix ncs;
+    reference
+      "draft-ietf-netconf-netconf-client-server: A YANG Data Model
+       for NETCONF Clients and Servers";
+  }
+  import ietf-tls-server {
+    prefix tlss;
+    reference
+      "RFC 9645: YANG Groupings for TLS Clients and TLS Servers";
+  }
+
+  organization "stelleri";
+  description
+    "NETCONF over DTLS-over-SCTP server transport, modeled after
+     ietf-tcp-server (RFC 9643) and augmenting the transport choice
+     of ietf-netconf-server the same way libnetconf2-netconf-server
+     adds its UNIX socket case.
+
+     There is deliberately no plain (unencrypted) SCTP case: an SCTP
+     endpoint always carries DTLS with mutual X.509 authentication,
+     configured with the standard ietf-tls-server groupings.  A
+     server implementing this module MUST NOT offer NETCONF over
+     SCTP without DTLS.";
+
+  revision 2026-12-27 {
+    description "Initial revision.";
+  }
+
+  feature sctp-listen {
+    description
+      "The 'sctp-listen' feature indicates that the NETCONF server
+       supports listening for NETCONF connections over
+       DTLS-over-SCTP.";
+  }
+
+  grouping sctp-server-grouping {
+    description
+      "A reusable grouping for configuring an SCTP server, mirroring
+       tcps:tcp-server-grouping (RFC 9643).  SCTP-specific leaves
+       cover only what SCTP actually has and TCP does not:
+       multihoming (additional local addresses of one association)
+       and the INIT stream counts.";
+
+    list local-bind {
+      key "local-address";
+      min-elements 1;
+      description
+        "A list of bind (listen) points for this server instance.
+         A server instance may have multiple bind points to
+         support, e.g., the same port in different address
+         families or different ports in the same address family.";
+      leaf local-address {
+        type inet:ip-address;
+        description
+          "The primary local IP address to listen on for incoming
+           SCTP associations.  To configure listening on all IPv4
+           addresses, the value must be '0.0.0.0' (INADDR_ANY).
+           To configure listening on all IPv6 addresses, the value
+           must be '::' (INADDR6_ANY).";
+      }
+      leaf local-port {
+        type inet:port-number;
+        description
+          "The local SCTP port number to listen on for incoming
+           associations.";
+      }
+      leaf-list additional-local-address {
+        type inet:ip-address;
+        description
+          "Additional local IP addresses of the same SCTP
+           endpoint, for multihoming (RFC 9260, Section 5.1): the
+           association may use any of the primary and additional
+           addresses.  All addresses share 'local-port'.";
+        reference
+          "RFC 9260: Stream Control Transmission Protocol";
+      }
+    }
+
+    leaf outbound-streams {
+      type uint16 {
+        range "1..65535";
+      }
+      default "10";
+      description
+        "Number of outbound streams requested in the SCTP INIT
+         chunk (sinit_num_ostreams).  NETCONF itself uses a single
+         ordered stream; the negotiated count is the minimum of
+         this value and the peer's inbound limit.";
+      reference
+        "RFC 9260: Stream Control Transmission Protocol,
+                   Section 3.3.2";
+    }
+    leaf inbound-streams {
+      type uint16 {
+        range "1..65535";
+      }
+      default "10";
+      description
+        "Maximum number of inbound streams accepted in the SCTP
+         INIT chunk (sinit_max_instreams).";
+      reference
+        "RFC 9260: Stream Control Transmission Protocol,
+                   Section 3.3.2";
+    }
+  }
+
+  augment "/ncs:netconf-server/ncs:listen/ncs:endpoints"
+        + "/ncs:endpoint/ncs:transport" {
+    description
+      "Adds DTLS-over-SCTP as a NETCONF server transport.";
+    case sctp-dtls {
+      if-feature "sctp-listen";
+      container sctp {
+        description
+          "SCTP, DTLS, and NETCONF configuration to listen for
+           NETCONF over DTLS-over-SCTP connections.  DTLS is not
+           optional: there is no case for plain SCTP.";
+        container sctp-server-parameters {
+          description
+            "SCTP-level server parameters to listen for NETCONF
+             over DTLS-over-SCTP connections.";
+          uses sctp-server-grouping {
+            refine "local-bind/local-port" {
+              default "6513";
+              description
+                "The NETCONF server will listen on port 6513, the
+                 IANA-assigned well-known port for NETCONF over
+                 TLS, if no value is specified.";
+            }
+          }
+        }
+        container tls-server-parameters {
+          description
+            "DTLS-level server parameters (server identity and
+             client authentication) to listen for NETCONF over
+             DTLS-over-SCTP connections, using the standard
+             ietf-tls-server groupings.  Client certificates are
+             mandatory.";
+          uses tlss:tls-server-grouping {
+            refine "client-authentication" {
+              must 'ca-certs or ee-certs';
+              description
+                "NETCONF over DTLS servers MUST validate client
+                 certificates, as NETCONF over TLS servers must
+                 (RFC 7589).";
+              reference
+                "RFC 7589: Using the NETCONF Protocol over
+                           Transport Layer Security (TLS) with
+                           Mutual X.509 Authentication";
+            }
+          }
+        }
+        container netconf-server-parameters {
+          description
+            "NETCONF-level server parameters to listen for NETCONF
+             over DTLS-over-SCTP connections.";
+          uses ncs:netconf-server-grouping;
+          // A cert-to-name mapping, when present, derives the
+          // NETCONF username from the client certificate.  Without
+          // one (and without 'pam-service'), the username asserted
+          // by the client inside the DTLS tunnel is not
+          // authentication: the server must not grant it the
+          // system groups of a same-named local account.
+        }
+        leaf pam-service {
+          type string;
+          description
+            "PAM service name.  When present, a DTLS client must
+             additionally send a password inside the DTLS tunnel,
+             verified with PAM against the NETCONF username before
+             the NETCONF hello is accepted.  When absent,
+             certificate authentication alone is used and the
+             username comes from the cert-to-name mapping.";
+        }
+      }
+    }
+  }
+}

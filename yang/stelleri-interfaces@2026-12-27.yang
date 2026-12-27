@@ -1,0 +1,171 @@
+module stelleri-interfaces {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-interfaces";
+  prefix st-if;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+  import ietf-inet-types {
+    prefix inet;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD interface parameters with no standard equivalent, augmenting
+     ietf-interfaces (RFC 8343). Name, description, type, enabled and
+     link-up-down-trap-enable come from ietf-interfaces; IPv4/IPv6
+     configuration from ietf-ip (RFC 8344); interface type identities
+     from iana-if-type and stelleri-if-type; binding an interface to a
+     network instance uses the ietf-network-instance bind-ni-name leaf
+     (RFC 8529). What remains here is the FreeBSD clone-driver, media
+     (SIOCSIFMEDIA) and capability (SIOCSIFCAP) mechanism, which no
+     bundled standard module models.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision, split out of the former stelleri module.";
+  }
+
+  augment "/if:interfaces/if:interface" {
+    leaf managed {
+      type boolean;
+      default true;
+      description
+        "Whether stelleri owns this interface's configuration. Unmanaged
+         interfaces are never modified by the interfaces plugin.";
+    }
+
+    leaf clone-type {
+      type string;
+      description
+        "FreeBSD clone driver used to create the interface when it does not
+         exist (vlan, epair, bridge, tap, tun, lagg, gif, ...). epair names
+         are of the form epair<N>[ab] and are created as epair<N>.";
+    }
+
+    leaf parent-interface {
+      when "../clone-type = 'vlan'";
+      type leafref {
+        path "/if:interfaces/if:interface/if:name";
+        require-instance false;
+      }
+      description
+        "Parent interface for a VLAN clone.";
+    }
+
+    leaf vlan-id {
+      when "../clone-type = 'vlan'";
+      type uint16 {
+        range "1..4094";
+      }
+      description
+        "802.1Q VLAN tag.";
+    }
+
+    leaf-list member-interfaces {
+      type leafref {
+        path "/if:interfaces/if:interface/if:name";
+        require-instance false;
+      }
+      description
+        "Member interfaces of a bridge or lagg clone. The plugin adds
+         members present here and removes members it previously added
+         that are no longer listed; members added by others are left
+         alone. Only valid for bridge/lagg clone types (or an existing
+         bridge/lagg interface).";
+    }
+
+    leaf lagg-protocol {
+      type enumeration {
+        enum failover;
+        enum fec;
+        enum lacp;
+        enum loadbalance;
+        enum roundrobin;
+        enum broadcast;
+        enum none;
+      }
+      description
+        "lagg protocol (SIOCSLAGG, the LAGG_PROTOS names from
+         net/if_lagg.h). Only valid for lagg clone types; removing
+         the leaf restores 'failover'.";
+    }
+
+    leaf tunnel-source {
+      type inet:ip-address;
+      description
+        "Local tunnel endpoint for gif/gre/vxlan clones. Must be set
+         together with tunnel-destination; removing both clears the
+         tunnel endpoints.";
+    }
+
+    leaf tunnel-destination {
+      type inet:ip-address;
+      description
+        "Remote tunnel endpoint for gif/gre/vxlan clones. Must be set
+         together with tunnel-source.";
+    }
+
+    leaf media {
+      type string;
+      description
+        "Requested media in ifconfig(8) notation, e.g. 'autoselect' or
+         '1000baseT'. Applied with SIOCSIFMEDIA; the interface is briefly
+         disabled when the media changes because the kernel only accepts
+         the change on a down interface.";
+    }
+
+    leaf-list media-options {
+      type string;
+      description
+        "Media options in ifconfig(8) notation, e.g. 'full-duplex' or
+         'flowcontrol'. A leading '-' clears the option instead.";
+    }
+
+    leaf-list capabilities {
+      type string;
+      description
+        "Interface capabilities to change, e.g. 'rxcsum' or 'tso4'.
+         A leading '-' disables the capability instead.";
+    }
+
+    container media-state {
+      config false;
+      description
+        "Media as reported by the kernel.";
+      leaf current {
+        type string;
+        description
+          "Configured media.";
+      }
+      leaf active {
+        type string;
+        description
+          "Media currently in use.";
+      }
+      leaf active-now {
+        type boolean;
+        description
+          "Whether the interface has carrier on the active media.";
+      }
+      leaf-list supported {
+        type string;
+        description
+          "Media the interface supports.";
+      }
+    }
+
+    container capability-state {
+      config false;
+      description
+        "Interface capabilities as reported by the kernel.";
+      leaf-list enabled {
+        type string;
+      }
+      leaf-list supported {
+        type string;
+      }
+    }
+  }
+}

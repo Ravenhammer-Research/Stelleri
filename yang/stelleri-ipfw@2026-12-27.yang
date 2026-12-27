@@ -1,0 +1,263 @@
+module stelleri-ipfw {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-ipfw";
+  prefix st-ipfw;
+
+  import ietf-access-control-list {
+    prefix acl;
+  }
+  import ietf-network-instance {
+    prefix ni;
+  }
+  import ietf-inet-types {
+    prefix inet;
+  }
+  import ietf-interfaces {
+    prefix if;
+  }
+
+  organization "stelleri";
+  description
+    "ipfw parameters augmenting ietf-access-control-list (RFC 8519) and
+     ietf-network-instance (RFC 8529). Match criteria, accept/drop/reject
+     and logging actions, attachment points and statistics come from
+     ietf-access-control-list; what remains here is which ipfw rule set
+     an ACL (or the ACLs mounted below a network instance) is compiled
+     into, the ipfw NAT and dummynet rule actions, and the NAT44
+     instance and dummynet pipe/queue configuration those actions
+     refer to, none of which ietf-access-control-list models.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision, split out of the former stelleri module.";
+  }
+
+  feature ipfw-nat {
+    description
+      "The server compiles the nat-instance action leaf into an ipfw
+       'nat' rule action and configures NAT44 instances from the
+       ipfw/nat44 list (IP_FW_NAT44_XCONFIG).";
+  }
+
+  feature ipfw-dummynet {
+    description
+      "The server compiles the dummynet action leaves into ipfw 'pipe'
+       or 'queue' rule actions and configures dummynet pipes and
+       queues from the ipfw/dummynet lists (IP_DUMMYNET3).";
+  }
+
+  augment "/acl:acls/acl:acl" {
+    leaf ipfw-set {
+      type uint16;
+      description
+        "ipfw rule set that backs this ACL.";
+    }
+  }
+
+  augment "/ni:network-instances/ni:network-instance" {
+    leaf firewall-set {
+      type uint16;
+      description
+        "ipfw rule set used for ACLs mounted below this network instance's
+         vrf-root. stelleri owns and rebuilds this set.";
+    }
+  }
+
+  augment "/acl:acls/acl:acl/acl:aces/acl:ace/acl:actions" {
+    leaf nat-instance {
+      if-feature "ipfw-nat";
+      type uint16;
+      description
+        "ipfw NAT instance number. A matching packet is translated by
+         that NAT instance (the ipfw 'nat <instance>' rule action) in
+         addition to the forwarding action.";
+    }
+
+    choice dummynet {
+      if-feature "ipfw-dummynet";
+      description
+        "Dummynet traffic shaping applied to a matching packet (the
+         ipfw 'pipe' or 'queue' rule action) in addition to the
+         forwarding action.";
+      leaf pipe {
+        type uint16;
+        description
+          "dummynet pipe number.";
+      }
+      leaf queue {
+        type uint16;
+        description
+          "dummynet queue number.";
+      }
+    }
+  }
+
+  container ipfw {
+    description
+      "ipfw objects the ACL actions refer to. Instances, pipes and
+       queues listed here are owned by stelleri: they are configured
+       on commit and destroyed when removed from the configuration.";
+
+    container nat44 {
+      if-feature "ipfw-nat";
+      description
+        "NAT44 instances (ipfw nat <instance> config ...).";
+      list instance {
+        key "instance";
+        description
+          "One NAT44 instance, named by its number for the
+           nat-instance action leaf.";
+        leaf instance {
+          type uint16 {
+            range "1..65534";
+          }
+          description
+            "NAT instance number.";
+        }
+        choice alias {
+          mandatory true;
+          description
+            "Source of the alias address: a fixed IPv4 address or an
+             interface whose address is used.";
+          leaf address {
+            type inet:ipv4-address;
+            description
+              "Fixed alias IPv4 address.";
+          }
+          leaf interface {
+            type leafref {
+              path "/if:interfaces/if:interface/if:name";
+              require-instance false;
+            }
+            description
+              "Interface whose IPv4 address is the alias address.";
+          }
+        }
+      }
+    }
+
+    container dummynet {
+      if-feature "ipfw-dummynet";
+      description
+        "Dummynet pipes and queues (ipfw pipe/queue <n> config ...).";
+      list pipe {
+        key "pipe";
+        description
+          "One dummynet pipe: a link with bandwidth, delay, burst
+           and queue parameters, fed by the pipe action leaf.";
+        leaf pipe {
+          type uint16 {
+            range "1..65534";
+          }
+          description
+            "Pipe number.";
+        }
+        leaf bandwidth {
+          type uint32;
+          units "bit/s";
+          default 0;
+          description
+            "Link bandwidth; 0 is unlimited.";
+        }
+        leaf delay {
+          type uint16 {
+            range "0..10000";
+          }
+          units "ms";
+          default 0;
+          description
+            "Propagation delay.";
+        }
+        leaf burst {
+          type uint64;
+          units "byte";
+          default 0;
+          description
+            "Burst size.";
+        }
+        choice queue-size {
+          description
+            "Queue limit, in packets or bytes. Unset uses the
+             kernel default.";
+          leaf queue-slots {
+            type uint32;
+            description
+              "Queue limit in packets.";
+          }
+          leaf queue-bytes {
+            type uint32;
+            units "byte";
+            description
+              "Queue limit in bytes.";
+          }
+        }
+        leaf packet-loss-rate {
+          type decimal64 {
+            fraction-digits 6;
+            range "0..1";
+          }
+          default 0;
+          description
+            "Random packet loss rate (plr).";
+        }
+        leaf noerror {
+          type boolean;
+          default false;
+          description
+            "Do not report an error to the sender when the pipe
+             queue overflows.";
+        }
+      }
+      list queue {
+        key "queue";
+        description
+          "One dummynet queue (flowset): weighted queueing into a
+           pipe, fed by the queue action leaf.";
+        leaf queue {
+          type uint16 {
+            range "1..65534";
+          }
+          description
+            "Queue number.";
+        }
+        leaf pipe {
+          type leafref {
+            path "../../pipe/pipe";
+            require-instance false;
+          }
+          mandatory true;
+          description
+            "Pipe (scheduler) this queue feeds.";
+        }
+        leaf weight {
+          type uint16 {
+            range "1..65534";
+          }
+          description
+            "WF2Q+ weight; unset uses the kernel default.";
+        }
+        choice queue-size {
+          description
+            "Queue limit, in packets or bytes. Unset uses the
+             kernel default.";
+          leaf queue-slots {
+            type uint32;
+            description
+              "Queue limit in packets.";
+          }
+          leaf queue-bytes {
+            type uint32;
+            units "byte";
+            description
+              "Queue limit in bytes.";
+          }
+        }
+        leaf buckets {
+          type uint32;
+          description
+            "Flow hash table buckets; unset uses the kernel default.";
+        }
+      }
+    }
+  }
+}

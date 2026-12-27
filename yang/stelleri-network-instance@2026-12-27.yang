@@ -1,0 +1,43 @@
+module stelleri-network-instance {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-network-instance";
+  prefix st-ni;
+
+  import ietf-network-instance {
+    prefix ni;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD network-instance parameters augmenting
+     ietf-network-instance (RFC 8529). The standard root-type cases
+     (vrf-root, vsi-root, vv-root) are schema-mount points; fib-root is
+     the local case for an instance backed directly by a FreeBSD FIB
+     with no schema mounted below it.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision, split out of the former stelleri module.";
+  }
+
+  augment "/ni:network-instances/ni:network-instance/ni:root-type" {
+    case fib-root {
+      container fib-root {
+        presence "A FreeBSD FIB-backed network instance root.";
+        description
+          "A network instance backed directly by a FreeBSD FIB. No schema
+           is mounted below this root.";
+      }
+    }
+  }
+
+  augment "/ni:network-instances/ni:network-instance" {
+    leaf fib {
+      type uint32;
+      default 0;
+      description
+        "FreeBSD forwarding information base (routing table) used for this
+         network instance.";
+    }
+  }
+}
