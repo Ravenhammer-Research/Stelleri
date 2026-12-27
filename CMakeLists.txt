@@ -39,5 +39,12 @@ endif()
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)
 
 # Sparverius service units for running the daemon.
-install(DIRECTORY etc/ DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+install(FILES
+    etc/stellerid.service
+    etc/stellerid-wait-online.service
+    etc/lldpd.service
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+
+# PAM service for DTLS-over-SCTP NETCONF password authentication.
+install(FILES etc/pam.d/stelleri-netconf DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/pam.d)
 
