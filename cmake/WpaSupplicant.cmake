@@ -25,71 +25,35 @@
 # ever connects. Multi-BSS is several hostap VAPs cloned from
 # one parent radio, one hostapd process each.
 #
-# Vendoring status (assessed 2026-12-27): hostap is NOT vendored
-# into 3rdparty/hostap, and it was not staged by this change:
-# the working snapshot this was assessed in is not a git
-# checkout and 3rdparty/ was outside the change scope, so there
-# was nowhere a subtree import could honestly be made. The
-# pinned 2.11 release tarballs were fetched and verified
-# (wpa_supplicant-2.11.tar.gz 3841433 bytes, 933 files, sha256
-# 912ea06f...; hostapd-2.11.tar.gz 2708343 bytes, 691 files,
-# sha256 2b3facb6...), but they are split per-daemon subsets
-# (19 MB / 14 MB extracted, overlapping src/), not the unified
-# hostap tree; the needed parts of the unified tree are
-# wpa_supplicant/ + hostapd/ + src/, which those two subsets
-# bound at 1624 files / 6548776 compressed bytes / ~33 MB
-# extracted with the src/ overlap counted twice. An exact
-# unified-tree count could not be obtained from here: the w1.fi
-# cgit tree was access-blocked and the GitHub mirror carries no
-# tags to pin hostap_2_11 against, so no exact number is
-# claimed. AGENTS.md requires 3rdparty/ dependencies to be git
-# subtree imports of pinned tags so they can be updated with
-# `git subtree pull`; extracting tarballs into 3rdparty/hostap
-# would be a hand-vendored non-subtree no subtree pull can
-# update.
+# Vendored as a git subtree in 3rdparty/hostap at the pinned
+# tag hostap_2_11 (STELLERI_HOSTAP_VERSION below; keep the two
+# in sync on update):
 #
-# GitLab API push practicality (checked 2026-12-27): the
-# Commits API can create one commit with many file actions,
-# but ~1600 actions / ~33 MB of content (~44 MB base64 in JSON)
-# is one giant request against documented limits (requests over
-# 20 MB rate-limited, default request cap 300 MB, instance push
-# limits vary), risks timeouts, and -- decisively -- produces a
-# plain commit with no subtree merge metadata, so
-# `git subtree pull` still cannot update it. It is not a
-# subtree import mechanism. The import remains a local git
-# operation in a real checkout, then a normal push:
-#
-#   git subtree add --prefix=3rdparty/hostap \
+#   git subtree pull --prefix=3rdparty/hostap \
 #       https://git.w1.fi/hostap.git hostap_2_11 --squash
 #
-# Until that lands, -DSTELLERI_BUILD_WPA_SUPPLICANT=ON /
-# -DSTELLERI_BUILD_HOSTAPD=ON build the pinned release tarballs
-# via ExternalProject (hash-verified download into the build
-# tree, nothing vendored), and switch to the subtree
-# automatically when a complete 3rdparty/hostap exists (both
-# daemon Makefiles plus src/; an incomplete tree is a configure
-# error naming what is missing, not a silent tarball fallback
-# that would mask a broken import). Neither option is required
-# to build stellerid; the control-socket client works with a
-# system wpa_supplicant/hostapd meanwhile.
+# -DSTELLERI_BUILD_WPA_SUPPLICANT=ON /
+# -DSTELLERI_BUILD_HOSTAPD=ON build from that subtree only
+# (ExternalProject copies it into the build tree first; the
+# vendored tree is never edited). A missing or incomplete
+# subtree (wpa_supplicant/Makefile, hostapd/Makefile and src/
+# are the upstream layout markers) is a configure error naming
+# what is missing; there is no download fallback. Neither
+# option is required to build stellerid; the control-socket
+# client works with a system wpa_supplicant/hostapd meanwhile.
 #
 # lib80211 (regdomain database for regdomain/country SET in
 # src/kernel/Wireless.cpp) is linked in src/CMakeLists.txt.
 
 set(STELLERI_HOSTAP_VERSION "2.11" CACHE STRING
-    "Pinned hostap release for the ExternalProject build")
-set(STELLERI_WPA_SUPPLICANT_SHA256
-    "912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a")
-set(STELLERI_HOSTAPD_SHA256
-    "2b3facb632fd4f65e32f4bf82a76b4b72c501f995a4f62e330219fe7aed1747a")
-
+    "Pinned hostap subtree version (tag hostap_2_11; keep in sync)")
 set(STELLERI_WPA_SUPPLICANT_PATH "" CACHE FILEPATH
     "Prebuilt wpa_supplicant binary to install alongside stellerid (empty: none)")
 option(STELLERI_BUILD_WPA_SUPPLICANT
-    "Build wpa_supplicant (3rdparty/hostap subtree if present, else pinned release tarball)"
+    "Build wpa_supplicant from the 3rdparty/hostap subtree"
     OFF)
 option(STELLERI_BUILD_HOSTAPD
-    "Build hostapd the same way (hostap VAPs are cloned by stelleri and configured over the control socket)"
+    "Build hostapd from the 3rdparty/hostap subtree (hostap VAPs are cloned by stelleri and configured over the control socket)"
     OFF)
 
 # lib80211 linked in src/CMakeLists.txt (stelleri-kernel).
@@ -165,69 +129,52 @@ set(_hostap_hostapd_config
     "LIBS += -L/usr/local/lib\n")
 
 # Build one hostap daemon (<name> = wpa_supplicant|hostapd) from
-# the subtree when present, else the pinned release tarball.
-# Upstream is Makefile + .config driven and builds in-tree, so
-# the source is copied into the build tree first; the vendored
-# tree is never edited.
-function(stelleri_build_hostap_daemon name config_text sha256)
+# the 3rdparty/hostap subtree. Upstream is Makefile + .config
+# driven and builds in-tree, so the subtree is copied into the
+# build tree first (fresh copy: a subtree pull must not leave
+# stale files behind); the vendored tree is never edited. Each
+# daemon gets its own copy, so wpa_supplicant and hostapd never
+# share src/ build state.
+function(stelleri_build_hostap_daemon name config_text)
     set(_subtree ${CMAKE_SOURCE_DIR}/3rdparty/hostap)
     set(_build ${CMAKE_BINARY_DIR}/${name}-build)
     file(WRITE ${CMAKE_BINARY_DIR}/${name}.config ${config_text})
     include(ExternalProject)
-    if(EXISTS ${_subtree})
-        foreach(_required wpa_supplicant/Makefile hostapd/Makefile src)
-            if(NOT EXISTS ${_subtree}/${_required})
-                message(FATAL_ERROR
-                    "3rdparty/hostap exists but ${_required} is "
-                    "missing: incomplete hostap subtree import "
-                    "(expected git subtree add --prefix="
-                    "3rdparty/hostap https://git.w1.fi/hostap.git "
-                    "hostap_2_11 --squash); refusing to fall back "
-                    "to the tarball and mask it")
-            endif()
-        endforeach()
-    endif()
-    if(EXISTS ${_subtree}/${name}/Makefile)
-        ExternalProject_Add(${name}-external
-            SOURCE_DIR ${_subtree}
-            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
-                ${_subtree} ${_build}
-            COMMAND ${CMAKE_COMMAND} -E copy
-                ${CMAKE_BINARY_DIR}/${name}.config
-                ${_build}/${name}/.config
-            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_build}/${name} ${name}
-            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
-                ${_build}/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
-            BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
-        message(STATUS "${name}: building from 3rdparty/hostap subtree")
-    else()
-        ExternalProject_Add(${name}-external
-            URL https://w1.fi/releases/${name}-${STELLERI_HOSTAP_VERSION}.tar.gz
-            URL_HASH SHA256=${sha256}
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy
-                ${CMAKE_BINARY_DIR}/${name}.config
-                <SOURCE_DIR>/${name}/.config
-            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C <SOURCE_DIR>/${name}
-                ${name}
-            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
-                <SOURCE_DIR>/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
-            BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
-        message(STATUS
-            "${name}: building pinned ${STELLERI_HOSTAP_VERSION} "
-            "release tarball (hostap not vendored as subtree yet)")
-    endif()
+    foreach(_required wpa_supplicant/Makefile hostapd/Makefile src)
+        if(NOT EXISTS ${_subtree}/${_required})
+            message(FATAL_ERROR
+                "3rdparty/hostap/${_required} is missing: "
+                "missing or incomplete hostap subtree "
+                "(expected git subtree pull --prefix="
+                "3rdparty/hostap https://git.w1.fi/hostap.git "
+                "hostap_2_11 --squash); refusing to build "
+                "${name} from anything else")
+        endif()
+    endforeach()
+    ExternalProject_Add(${name}-external
+        SOURCE_DIR ${_subtree}
+        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E rm -rf ${_build}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${_subtree} ${_build}
+        COMMAND ${CMAKE_COMMAND} -E copy
+            ${CMAKE_BINARY_DIR}/${name}.config
+            ${_build}/${name}/.config
+        BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_build}/${name} ${name}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
+            ${_build}/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
+        BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
+    message(STATUS
+        "${name}: building from 3rdparty/hostap subtree "
+        "(${STELLERI_HOSTAP_VERSION})")
     install(PROGRAMS ${CMAKE_BINARY_DIR}/${name}
         DESTINATION ${CMAKE_INSTALL_SBINDIR})
 endfunction()
 
 if(STELLERI_BUILD_WPA_SUPPLICANT)
-    stelleri_build_hostap_daemon(wpa_supplicant "${_hostap_wpa_config}"
-        ${STELLERI_WPA_SUPPLICANT_SHA256})
+    stelleri_build_hostap_daemon(wpa_supplicant "${_hostap_wpa_config}")
 endif()
 if(STELLERI_BUILD_HOSTAPD)
-    stelleri_build_hostap_daemon(hostapd "${_hostap_hostapd_config}"
-        ${STELLERI_HOSTAPD_SHA256})
+    stelleri_build_hostap_daemon(hostapd "${_hostap_hostapd_config}")
 endif()
 
 # Static bootstrap configs (ctrl_interface only; hostapd

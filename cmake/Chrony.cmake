@@ -12,79 +12,59 @@
 # source is added/removed by stellerid over the socket and
 # reconciled on commit/boot.
 #
-# Vendoring status (assessed 2026-12-27): chrony is NOT vendored
-# into 3rdparty/chrony and was not staged by this change: the
-# working snapshot is not a git checkout and 3rdparty/ was
-# outside the change scope, so no subtree import could honestly
-# be made. Pinned release measured exactly: chrony-4.9.tar.gz
-# 663809 bytes, 320 files (331 tar entries), 2791098 bytes
-# extracted, sha256
-# 4924c6f530105bcd5b9e9e33c48a2ae1bfd889222c8480bc41601110efc864d0.
-# That is small enough that a GitLab Commits-API push of the
-# tree would fit documented request limits, but it would still
-# produce a plain commit with no subtree merge metadata, so
-# `git subtree pull` could not update it; size is not the
-# blocker, subtree metadata is. The import remains a local git
-# operation in a real checkout, then a normal push:
+# Vendored as a git subtree in 3rdparty/chrony at the pinned
+# tag 4.9 (STELLERI_CHRONY_VERSION below; keep the two in sync
+# on update):
 #
-#   git subtree add --prefix=3rdparty/chrony \
+#   git subtree pull --prefix=3rdparty/chrony \
 #       https://gitlab.com/chrony/chrony.git 4.9 --squash
 #
-# Until that lands, -DSTELLERI_BUILD_CHRONY=ON builds the pinned
-# release tarball via ExternalProject (hash-verified download
-# into the build tree, nothing vendored) and switches to the
-# subtree automatically when a complete 3rdparty/chrony exists
-# (configure + candm.h; an incomplete tree is a configure error,
-# not a silent tarball fallback). Not required to build
-# stellerid; the command-socket client works with a system
-# chronyd meanwhile, but the protocol is versioned (v6) -- keep
-# the pinned chrony and src/kernel/System.cpp in sync.
-# Building from the subtree (unlike the tarball, which ships
-# the generated parser) needs bison at build time.
+# -DSTELLERI_BUILD_CHRONY=ON builds from that subtree only
+# (ExternalProject copies it into the build tree first; the
+# vendored tree is never edited). A missing or incomplete
+# subtree (configure, Makefile.in and candm.h at the upstream
+# root are the layout markers) is a configure error naming
+# what is missing; there is no download fallback. Not required
+# to build stellerid; the command-socket client works with a
+# system chronyd meanwhile, but the protocol is versioned
+# (v6) -- keep the pinned chrony and src/kernel/System.cpp in
+# sync. Building from the git subtree needs bison at build
+# time (the generated parser is not in the git tree).
 #
 # Wired in: src/CMakeLists.txt includes this file.
 
 set(STELLERI_CHRONY_VERSION "4.9" CACHE STRING
-    "Pinned chrony release for the ExternalProject build")
-set(STELLERI_CHRONY_SHA256
-    "4924c6f530105bcd5b9e9e33c48a2ae1bfd889222c8480bc41601110efc864d0")
+    "Pinned chrony subtree version (tag 4.9; keep in sync)")
 option(STELLERI_BUILD_CHRONY
-    "Build chronyd/chronyc (3rdparty/chrony subtree if present, else pinned release tarball)"
+    "Build chronyd/chronyc from the 3rdparty/chrony subtree"
     OFF)
 
 if(STELLERI_BUILD_CHRONY)
     set(_chrony_subtree ${CMAKE_SOURCE_DIR}/3rdparty/chrony)
     set(_chrony_build ${CMAKE_BINARY_DIR}/chrony-build)
     include(ExternalProject)
-    if(EXISTS ${_chrony_subtree})
-        foreach(_required configure candm.h)
-            if(NOT EXISTS ${_chrony_subtree}/${_required})
-                message(FATAL_ERROR
-                    "3rdparty/chrony exists but ${_required} is "
-                    "missing: incomplete chrony subtree import "
-                    "(expected git subtree add --prefix="
-                    "3rdparty/chrony "
-                    "https://gitlab.com/chrony/chrony.git "
-                    "4.9 --squash); refusing to fall back to the "
-                    "tarball and mask it")
-            endif()
-        endforeach()
-        set(_chrony_source SOURCE_DIR ${_chrony_subtree})
-        message(STATUS "chrony: building from 3rdparty/chrony subtree")
-    else()
-        set(_chrony_source
-            URL https://chrony-project.org/releases/chrony-${STELLERI_CHRONY_VERSION}.tar.gz
-            URL_HASH SHA256=${STELLERI_CHRONY_SHA256}
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-        message(STATUS
-            "chrony: building pinned ${STELLERI_CHRONY_VERSION} "
-            "release tarball (chrony not vendored as subtree yet)")
-    endif()
-    # chrony's configure builds in-tree; copy the source first so
-    # a vendored tree is never edited.
+    foreach(_required configure Makefile.in candm.h)
+        if(NOT EXISTS ${_chrony_subtree}/${_required})
+            message(FATAL_ERROR
+                "3rdparty/chrony/${_required} is missing: "
+                "missing or incomplete chrony subtree "
+                "(expected git subtree pull --prefix="
+                "3rdparty/chrony "
+                "https://gitlab.com/chrony/chrony.git "
+                "4.9 --squash); refusing to build chrony "
+                "from anything else")
+        endif()
+    endforeach()
+    message(STATUS
+        "chrony: building from 3rdparty/chrony subtree "
+        "(${STELLERI_CHRONY_VERSION})")
+    # chrony's configure builds in-tree; copy the subtree first
+    # (fresh copy, so a subtree pull leaves no stale files) so
+    # the vendored tree is never edited.
     ExternalProject_Add(chrony-external
-        ${_chrony_source}
-        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
+        SOURCE_DIR ${_chrony_subtree}
+        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E rm -rf ${_chrony_build}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
             <SOURCE_DIR> ${_chrony_build}
         # chrony's configure opens Makefile.in files relative to
         # the cwd, so it must run inside the copied tree, not in

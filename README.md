@@ -111,6 +111,16 @@ passing, `build-asan/`). Each has matching build/test presets, e.g.
 Every vendored dependency is a git subtree built as part of the same
 CMake tree; nothing is installed system-wide by the build itself.
 
+The daemons stellerid configures over control sockets can also be
+built from their subtrees, off by default (a system daemon works
+meanwhile): `STELLERI_BUILD_WPA_SUPPLICANT` and `STELLERI_BUILD_HOSTAPD`
+(`3rdparty/hostap`), `STELLERI_BUILD_CHRONY` (`3rdparty/chrony`),
+`STELLERI_BUILD_UNBOUND` (`3rdparty/unbound`) and `STELLERI_BUILD_GPSD`
+(`3rdparty/gpsd`). Each builds from its subtree only -- a missing or
+incomplete subtree is a configure error, nothing is downloaded.
+Build prerequisites beyond the above: bison for chrony, flex and
+bison for unbound, scons and Python 3 for gpsd.
+
 ## Running
 
 As root (kernel configuration needs it):
