@@ -87,7 +87,7 @@
   - [x] Per-FIB `RouteMonitor` (daemon currently opens FIB 0 only, so other-FIB route events never notify)
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules (subset encoder)
   - [x] Attachment points must carry `interface-id` into rules (currently discarded; ingress/egress ACL matches traffic on every interface — README "interface direction" claim overstates)
-  - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); mounted/global ACE counters now aggregated across per-attachment rule copies; populate `interface-stats`
+  - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); mounted/global ACE counters now aggregated across per-attachment rule copies; basic interface-stats populated from ACE counters (not true per-interface counters)
   - [ ] Firewall ACL set-collision/ownership: two mounted ACLs in one instance collide on the shared in/out set names (currently rejected explicitly); changing `stelleri:firewall-set` now triggers via network-instances root
   - [x] Per-instance direction maps (currently global-by-name; mounted attachments arrive too late / cross-contaminate same-named ACLs across instances)
   - [x] `plans(running)` must not wedge all future commits on a legacy ACL missing `ipfw-set`

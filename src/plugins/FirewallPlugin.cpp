@@ -461,6 +461,39 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
         }
     }
 
+    auto attachmentPoints = yang::child(*acls, "attachment-points");
+    if (attachmentPoints) {
+        for (auto iface : yang::children(*attachmentPoints, "interface")) {
+            for (const char* dirName : {"ingress", "egress"}) {
+                auto dir = yang::child(iface, dirName);
+                if (!dir) continue;
+                auto aclSets = yang::child(*dir, "acl-sets");
+                if (!aclSets) continue;
+                for (auto aclSet : yang::children(*aclSets, "acl-set")) {
+                    auto aclName = yang::value(aclSet, "name");
+                    if (!aclName) continue;
+                    // Mirror per-ACE counters onto interface-stats when available.
+                    for (auto aclNode : yang::children(*acls, "acl", "ietf-access-control-list")) {
+                        if (yang::value(aclNode, "name") != aclName) continue;
+                        auto sourceAces = yang::child(aclNode, "aces");
+                        if (!sourceAces) continue;
+                        for (auto sourceAce : yang::children(*sourceAces, "ace")) {
+                            auto aceName = yang::value(sourceAce, "name");
+                            if (!aceName) continue;
+                            auto stats = yang::child(sourceAce, "statistics");
+                            if (!stats) continue;
+                            auto pkts = yang::value(*stats, "matched-packets", "ietf-access-control-list");
+                            auto octs = yang::value(*stats, "matched-octets", "ietf-access-control-list");
+                            const std::string basePath = "ace-statistics[name='" + *aceName + "']";
+                            if (pkts) aclSet.newPath(basePath + "/matched-packets", *pkts, libyang::CreationOptions::Update);
+                            if (octs) aclSet.newPath(basePath + "/matched-octets", *octs, libyang::CreationOptions::Update);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     auto instances = yang::subtree(root, "/ietf-network-instance:network-instances");
     if (instances) {
         for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
