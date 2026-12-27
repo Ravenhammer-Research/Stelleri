@@ -1209,6 +1209,33 @@ Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits)
     return forest.empty() ? Result<>{} : applyEditForest(forest);
 }
 
+Result<> NetconfSession::copyConfig(const std::string& source, const std::string& target)
+{
+    const auto map = [](const std::string& name) -> std::optional<libnetconf::Datastore> {
+        if (name == "running") {
+            return libnetconf::Datastore::Running;
+        }
+        if (name == "candidate") {
+            return libnetconf::Datastore::Candidate;
+        }
+        if (name == "startup") {
+            return libnetconf::Datastore::Startup;
+        }
+        return std::nullopt;
+    };
+    const auto src = map(source);
+    const auto dst = map(target);
+    if (!src || !dst) {
+        return fail("unknown datastore name");
+    }
+    try {
+        session_->copyConfig(*src, *dst);
+        return {};
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot copy config", exception));
+    }
+}
+
 Result<> NetconfSession::discard()
 {
     try {

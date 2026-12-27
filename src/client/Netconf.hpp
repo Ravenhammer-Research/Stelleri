@@ -271,6 +271,8 @@ public:
     Result<> applyNetworkInstanceEdits(const std::vector<NetworkInstanceEdit>& edits);
     /// Applies ACL changes through the candidate datastore and commits them.
     Result<> applyAclEdits(const std::vector<AclEdit>& edits);
+    /// Copies one datastore to another (running/candidate/startup).
+    Result<> copyConfig(const std::string& source, const std::string& target);
     /// Discards uncommitted candidate changes.
     Result<> discard();
 

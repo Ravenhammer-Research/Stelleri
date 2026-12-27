@@ -513,6 +513,22 @@ TEST_F(NetconfE2ETest, DiscardChanges)
     EXPECT_EQ(print(candidate).find("em0"), std::string::npos);
 }
 
+TEST_F(NetconfE2ETest, CopyConfigCandidateToStartupViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::NetworkInstanceEdit instance;
+    instance.name = "copytest";
+    instance.fib = 7;
+    auto applied = client->applyNetworkInstanceEdits({instance});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto copied = client->copyConfig("candidate", "startup");
+    ASSERT_TRUE(copied.has_value()) << copied.error().message;
+}
+
 TEST_F(NetconfE2ETest, MountedNetworkInstanceRoundTrip)
 {
     auto session = connect();
