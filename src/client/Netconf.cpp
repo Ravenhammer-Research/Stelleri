@@ -661,7 +661,10 @@ Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& t
         // the bytes from the trees built by the callers.
         std::string serialized;
         for (const auto& tree : trees) {
-            auto one = tree.printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
+            // EmptyContainers: explicitly created empty containers (e.g. a
+            // vrf-root mount point) must survive serialization to the edit.
+            auto one = tree.printStr(libyang::DataFormat::XML,
+                libyang::PrintFlags::Siblings | libyang::PrintFlags::EmptyContainers);
             if (!one) {
                 return fail("cannot serialize the edit");
             }
@@ -858,6 +861,71 @@ Result<> NetconfSession::applyStaticRouteEdits(const std::vector<StaticRouteEdit
             if (auto res = setLeaf(ctx, forest,
                     routeBase + "/next-hop/ietf-routing:outgoing-interface",
                     *edit.outgoingInterface); !res) {
+                return res;
+            }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
+Result<> NetconfSession::applyNetworkInstanceEdits(const std::vector<NetworkInstanceEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    for (const auto& edit : edits) {
+        if (edit.name.empty()) {
+            return fail("network-instance edit requires a name");
+        }
+        const std::string base = "/ietf-network-instance:network-instances/network-instance[name='"
+            + edit.name + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, base + "/name", edit.name, true); !res) {
+                return res;
+            }
+            continue;
+        }
+        std::string container;
+        if (edit.rootType == "fib-root") {
+            container = base + "/stelleri:fib-root";
+        } else if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
+            || edit.rootType == "vv-root") {
+            container = base + "/ietf-network-instance:" + edit.rootType;
+        } else {
+            return fail("unsupported network-instance root-type '" + edit.rootType + "'");
+        }
+        if (auto res = setLeaf(ctx, forest, base + "/name", edit.name); !res) {
+            return res;
+        }
+        // The name leaf created the entry/tree; now create the (empty)
+        // root-case presence container below it.
+        bool created = false;
+        for (auto& tree : forest) {
+            if (topLevelOf(tree.path()) == topLevelOf(base + "/name")) {
+                created = tree.newPath(container).has_value();
+                break;
+            }
+        }
+        if (!created) {
+            return fail("cannot create root-type container for network instance " + edit.name);
+        }
+        if (edit.fib) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:fib",
+                    std::to_string(*edit.fib)); !res) {
+                return res;
+            }
+        }
+        if (edit.firewallSet) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:firewall-set",
+                    std::to_string(*edit.firewallSet)); !res) {
+                return res;
+            }
+        }
+        if (edit.enabled) {
+            if (auto res = setLeaf(ctx, forest, base + "/enabled",
+                    *edit.enabled ? "true" : "false"); !res) {
                 return res;
             }
         }

@@ -368,6 +368,21 @@ class StelleriClient:
                 pass
             raise ClientError(str(error)) from error
 
+    def apply_network_instance_edit(self, name: str, fib=None, firewall_set=None,
+                                    enabled=None, root_type: str = "fib-root",
+                                    remove: bool = False) -> None:
+        """Apply and commit one network-instance change on the instance."""
+        session = self._session()
+        try:
+            session.apply_network_instance_edit(
+                name, fib, firewall_set, enabled, root_type, remove)
+        except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
+            raise ClientError(str(error)) from error
+
     def apply_acl_edit(self, name: str, acl_type=None, ipfw_set=None,
                        aces=None, remove: bool = False) -> None:
         """Apply and commit one ACL change on the instance.

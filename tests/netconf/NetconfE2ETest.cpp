@@ -10,6 +10,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -386,6 +387,72 @@ TEST_F(NetconfE2ETest, StaticRouteEditsViaClient)
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     EXPECT_FALSE(hasLeaf("destination-prefix", "203.0.113.0/24"));
     EXPECT_TRUE(hasLeaf("destination-prefix", "198.51.100.0/24"));
+}
+
+TEST_F(NetconfE2ETest, NetworkInstanceEditsViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::NetworkInstanceEdit blue;
+    blue.name = "blue";
+    blue.fib = 20;
+    blue.firewallSet = 27;
+    blue.enabled = true;
+    auto applied = client->applyNetworkInstanceEdits({blue});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto instances = client->networkInstances();
+    ASSERT_TRUE(instances.has_value()) << instances.error().message;
+    bool found = false;
+    for (const auto& instance : *instances) {
+        if (instance.name == "blue") {
+            found = true;
+            EXPECT_EQ(instance.fib, 20u);
+        }
+    }
+    EXPECT_TRUE(found);
+
+    auto entries = client->runningConfig();
+    ASSERT_TRUE(entries.has_value());
+    bool hasFirewallSet = false;
+    for (const auto& entry : *entries) {
+        if (entry.path.find("firewall-set") != std::string::npos && entry.value == "27") {
+            hasFirewallSet = true;
+        }
+    }
+    EXPECT_TRUE(hasFirewallSet);
+
+    // A second fib-root instance, removed below, proves entry-scoped delete.
+    // (Creating an empty vrf-root mount point is currently rejected
+    // server-side — see TODO schema-mount provisioning gap.)
+    stelleri::client::NetworkInstanceEdit green;
+    green.name = "green";
+    green.fib = 22;
+    applied = client->applyNetworkInstanceEdits({green});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    instances = client->networkInstances();
+    ASSERT_TRUE(instances.has_value());
+    EXPECT_TRUE(std::any_of(instances->begin(), instances->end(),
+        [](const stelleri::client::NetworkInstance& i) {
+            return i.name == "green" && i.fib == 22;
+        }));
+
+    // Unsupported root-type is rejected client-side.
+    green.rootType = "bogus";
+    green.name = "bogus1";
+    EXPECT_FALSE(client->applyNetworkInstanceEdits({green}).has_value());
+
+    blue.remove = true;
+    applied = client->applyNetworkInstanceEdits({blue});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    instances = client->networkInstances();
+    ASSERT_TRUE(instances.has_value());
+    EXPECT_FALSE(std::any_of(instances->begin(), instances->end(),
+        [](const stelleri::client::NetworkInstance& i) { return i.name == "blue"; }));
+    EXPECT_TRUE(std::any_of(instances->begin(), instances->end(),
+        [](const stelleri::client::NetworkInstance& i) { return i.name == "green"; }));
 }
 
 TEST_F(NetconfE2ETest, DiscardChanges)

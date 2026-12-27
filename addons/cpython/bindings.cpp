@@ -354,6 +354,27 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("outgoing_interface") = std::nullopt,
             py::arg("special_next_hop") = std::nullopt, py::arg("remove") = false,
             "Apply and commit a static route change.")
+        .def("apply_network_instance_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& name,
+                std::optional<std::uint32_t> fib,
+                std::optional<std::uint16_t> firewall_set,
+                std::optional<bool> enabled, const std::string& root_type, bool remove) {
+                stelleri::client::NetworkInstanceEdit edit;
+                edit.name = name;
+                edit.fib = fib;
+                edit.firewallSet = firewall_set;
+                edit.enabled = enabled;
+                edit.rootType = root_type;
+                edit.remove = remove;
+                auto result = session.applyNetworkInstanceEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("name"), py::arg("fib") = std::nullopt,
+            py::arg("firewall_set") = std::nullopt, py::arg("enabled") = std::nullopt,
+            py::arg("root_type") = "fib-root", py::arg("remove") = false,
+            "Apply and commit a network-instance change.")
         .def("apply_acl_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> type, std::optional<std::uint16_t> ipfw_set,

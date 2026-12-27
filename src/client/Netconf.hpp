@@ -125,6 +125,19 @@ struct StaticRouteEdit {
     bool remove{false};
 };
 
+/// A change to one network instance. `rootType` is one of
+/// "fib-root", "vrf-root", "vsi-root", or "vv-root" (only consulted when
+/// creating a new entry; creating an empty vrf/vsi/vv mount point is
+/// currently rejected by server validation).
+struct NetworkInstanceEdit {
+    std::string name;
+    std::optional<std::uint32_t> fib;
+    std::optional<std::uint16_t> firewallSet;
+    std::optional<bool> enabled;
+    std::string rootType{"fib-root"};
+    bool remove{false};
+};
+
 /// A change to one neighbor entry.
 struct NeighborEdit {
     std::string interface;
@@ -245,6 +258,8 @@ public:
     Result<> applyAddressEdits(const std::vector<AddressEdit>& edits);
     /// Applies static-route changes through the candidate datastore and commits them.
     Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits);
+    /// Applies network-instance changes through the candidate datastore and commits them.
+    Result<> applyNetworkInstanceEdits(const std::vector<NetworkInstanceEdit>& edits);
     /// Applies ACL changes through the candidate datastore and commits them.
     Result<> applyAclEdits(const std::vector<AclEdit>& edits);
     /// Discards uncommitted candidate changes.
