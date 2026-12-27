@@ -839,6 +839,44 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     }
   }
 
+  // Fill mounted interfaces and include their names so they are not duplicated as unmanaged.
+  if (auto instances = yang::subtree(root, "/ietf-network-instance:network-instances")) {
+    for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+      for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
+        auto rootNode = yang::child(instance, rootName, "ietf-network-instance");
+        if (!rootNode) continue;
+        auto mounted = yang::child(*rootNode, "interfaces", "ietf-interfaces");
+        if (!mounted) continue;
+        for (auto iface : yang::children(*mounted, "interface", "ietf-interfaces")) {
+          auto name = yang::value(iface, "name", "ietf-interfaces");
+          if (!name) continue;
+          if (std::find(configured.begin(), configured.end(), *name) == configured.end()) {
+            configured.push_back(*name);
+          }
+          auto state = kernel::Interface::get(*name);
+          if (!state) continue;
+          if (!yang::child(iface, "admin-status", "ietf-interfaces")) {
+            iface.newPath("ietf-interfaces:admin-status", (state->flags & IFF_UP) ? "up" : "down");
+          }
+          if (!yang::child(iface, "oper-status", "ietf-interfaces")) {
+            const char *status = "down";
+            if (state->flags & IFF_UP) status = (state->flags & IFF_RUNNING) ? "up" : "lower-layer-down";
+            iface.newPath("ietf-interfaces:oper-status", status);
+          }
+          if (!yang::child(iface, "if-index", "ietf-interfaces") && state->ifIndex != 0) {
+            iface.newPath("ietf-interfaces:if-index", std::to_string(state->ifIndex));
+          }
+          if (!yang::child(iface, "phys-address", "ietf-interfaces") && !state->physAddress.empty()) {
+            iface.newPath("ietf-interfaces:phys-address", state->physAddress);
+          }
+          if (!yang::child(iface, "speed", "ietf-interfaces") && state->speed != 0) {
+            iface.newPath("ietf-interfaces:speed", std::to_string(state->speed));
+          }
+        }
+      }
+    }
+  }
+
   // Interfaces that exist in the kernel but are not configured: report them
   // as unmanaged so operational data reflects the whole system. The leading
   // '/' creates the interfaces container as a new top-level sibling when the

@@ -95,7 +95,7 @@
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
   - [ ] Missing state: `admin-status`, `last-change`, broadcast counters, address `origin`/`status`
   - [ ] Unmanaged entries: consistent statistics set (no `discontinuity-time` today) and real `type` (currently guessed ethernet/loopback only)
-  - [ ] Mounted interfaces: operational fill under the mount point (currently no fill and re-reported globally as `managed=false`)
+  - [ ] Mounted interfaces: basic operational fill under mount points added and mounted names excluded from unmanaged global duplicates (full stats/media/capabilities/state parity still missing)
 - [ ] Operational data: ipfw counters mapped to ACL statistics — global and mounted ACL ACE counters populated (aggregated per-attachment), but interface-stats still missing and attribution still positional (see Firewall above)
 - [x] Operational data: kernel routes (stelleri:kernel-routes)
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery; FIB 0 only — see Routing above)
