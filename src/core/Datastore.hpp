@@ -87,14 +87,6 @@ public:
     /// Persist the operational datastore to disk.
     Result<> saveOperational();
 
-    /// Operational data owned by one module.
-    std::optional<libyang::DataNode> getModuleData(const std::string& module) const;
-
-    /// Replace the operational data of one module.
-    Result<> setModuleData(const std::string& module, const std::optional<libyang::DataNode>& data);
-
-    std::vector<std::string> operationalModules() const;
-
     Result<> lock(SessionId session, DatastoreType type);
     Result<> unlock(SessionId session, DatastoreType type);
     std::optional<SessionId> lockOwner(DatastoreType type) const;

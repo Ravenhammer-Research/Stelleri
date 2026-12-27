@@ -216,19 +216,24 @@ Result<> Datastore::loadStartup()
                 }
             }
         }
-        m_running = m_startup ? std::optional(m_startup->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-                              : std::nullopt;
-        m_candidate = m_running ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-                                : std::nullopt;
+        auto running = m_startup
+            ? std::optional(m_startup->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+        auto candidate = running
+            ? std::optional(running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
         // Apply the loaded configuration to the kernel now: at boot nothing
         // else commits, so without this the startup datastore would be
         // reported running/operational but never actually configured.
         // Plugins whose roots are absent from the tree are not applied.
-        if (m_running) {
-            if (auto applied = reconcileLocked(m_running, std::nullopt); !applied) {
+        if (running) {
+            if (auto applied = reconcileLocked(running, std::nullopt); !applied) {
+                m_startup.reset();
                 return fail("cannot apply the startup configuration: " + applied.error().message);
             }
         }
+        m_running = std::move(running);
+        m_candidate = std::move(candidate);
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("cannot load startup datastore: ") + e.what());
@@ -296,20 +301,14 @@ Result<> Datastore::loadOperational()
 
         m_operationalModules.clear();
         if (std::filesystem::is_directory(m_operationalPath)) {
-            std::map<std::string, std::filesystem::path> files;
+            std::vector<std::filesystem::path> files;
             for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
                 if (entry.is_regular_file() && entry.path().extension() == ".json") {
-                    files.insert_or_assign(entry.path().stem().string(), entry.path());
+                    files.push_back(entry.path());
                 }
             }
-            std::vector<std::string> names;
-            names.reserve(files.size());
-            for (const auto& [module, path] : files) {
-                (void)path;
-                names.push_back(module);
-            }
-            for (const auto& module : dependencyOrder(m_schema.context(), names)) {
-                const auto& path = files.at(module);
+            std::sort(files.begin(), files.end());
+            for (const auto& path : files) {
                 std::ifstream in(path);
                 std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 if (data.empty() || data.find_first_not_of(" \t\r\n") == std::string::npos) {
@@ -320,8 +319,17 @@ Result<> Datastore::loadOperational()
                     libyang::DataFormat::JSON,
                     libyang::ParseOptions::ParseOnly,
                     libyang::ValidationOptions::NoState);
-                if (parsed) {
-                    m_operationalModules.insert_or_assign(module, *parsed);
+                if (!parsed) {
+                    continue;
+                }
+                for (auto sibling : parsed->siblings()) {
+                    const auto module = sibling.schema().module().name();
+                    auto duplicate = sibling.duplicate(libyang::DuplicationOptions::Recursive);
+                    if (auto it = m_operationalModules.find(module); it != m_operationalModules.end()) {
+                        it->second.mergeWithSiblings(std::move(duplicate));
+                    } else {
+                        m_operationalModules.emplace(module, duplicate);
+                    }
                 }
             }
         } else {
@@ -370,40 +378,6 @@ Result<> Datastore::saveOperational()
 {
     std::lock_guard lock(m_mutex);
     return saveOperationalLocked();
-}
-
-std::optional<libyang::DataNode> Datastore::getModuleData(const std::string& module) const
-{
-    std::lock_guard lock(m_mutex);
-    const auto it = m_operationalModules.find(module);
-    if (it == m_operationalModules.end()) {
-        return std::nullopt;
-    }
-    return it->second;
-}
-
-Result<> Datastore::setModuleData(const std::string& module, const std::optional<libyang::DataNode>& data)
-{
-    std::lock_guard lock(m_mutex);
-    if (data) {
-        m_operationalModules.insert_or_assign(module, *data);
-    } else {
-        m_operationalModules.erase(module);
-    }
-    m_operational = consolidateOperational();
-    return saveOperationalLocked();
-}
-
-std::vector<std::string> Datastore::operationalModules() const
-{
-    std::lock_guard lock(m_mutex);
-    std::vector<std::string> result;
-    result.reserve(m_operationalModules.size());
-    for (const auto& [module, tree] : m_operationalModules) {
-        (void)tree;
-        result.push_back(module);
-    }
-    return result;
 }
 
 Result<> Datastore::lock(SessionId session, DatastoreType type)
@@ -812,15 +786,15 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
         ++m_generation;
 
         // A change of schema-mount operational data invalidates mounted schema
-        // contexts. Rebuild them when nothing was parsed with the old ones;
-        // otherwise a restart is required (context upgrade is not ported yet).
+        // contexts. Defer migration to tick() when mounted data exists so
+        // in-flight RPC trees are not invalidated; otherwise rebuild now.
         const bool mountDataChanged
             = printTree(subtree(before, "/ietf-yang-schema-mount:schema-mounts"))
                   != printTree(subtree(m_operational, "/ietf-yang-schema-mount:schema-mounts"))
             || printTree(subtree(before, "/ietf-yang-library:yang-library"))
                 != printTree(subtree(m_operational, "/ietf-yang-library:yang-library"));
         if (mountDataChanged) {
-            if (hasMountedData(m_running) || hasMountedData(m_candidate)) {
+            if (hasMountedData(m_running) || hasMountedData(m_candidate) || hasMountedData(m_startup)) {
                 // The RPC tree may still reference the old mounted contexts,
                 // so migrate between RPCs (Datastore::tick).
                 m_pendingMigration = PendingMigration{
