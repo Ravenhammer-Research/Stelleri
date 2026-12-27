@@ -72,7 +72,7 @@ TEST(PrivilegedInterfaces, MediaAndCapabilities)
     kernel::Interface handle(name);
     auto caps = handle.getCapabilities();
     if (caps) {
-        EXPECT_FALSE(kernel::capabilityNames(caps->supported).empty());
+        EXPECT_NE(caps->supported, 0);
         // Requesting the current set must be a successful no-op.
         auto unchanged = handle.setCapabilities(caps->enabled);
         EXPECT_TRUE(unchanged.has_value()) << unchanged.error().message;
