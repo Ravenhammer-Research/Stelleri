@@ -62,7 +62,9 @@ Guidance for anyone (human or agent) working on stelleri.
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
   (and the lldpd control socket)
 - `src/plugins/` - YANG-to-kernel providers (system, hardware, interfaces,
-  routing, firewall, LLDP, wireless, netgraph, vnet)
+  routing, firewall, LLDP, wireless, netgraph, vnet, jail, vm, zfs;
+  jail/vm/zfs lifecycle goes through the sparverius IPC, see
+  `docs/sparverius-ipc.md` for the ownership split)
 - `src/client/` - NETCONF client session and LLDP instance discovery
   used by shrike and the Python bindings; NETCONF only except LLDP
   discovery of peer stelleri instances against the local lldpd
@@ -78,7 +80,8 @@ Guidance for anyone (human or agent) working on stelleri.
   the local modules are split by domain: `stelleri-if-type`,
   `stelleri-interfaces`, `stelleri-routing`, `stelleri-network-instance`,
   `stelleri-ipfw`, `stelleri-sctp-server`, `stelleri-wireless`,
-  `stelleri-netgraph`, `stelleri-vnet` and `stelleri-system` (no single `stelleri`
+  `stelleri-netgraph`, `stelleri-vnet`, `stelleri-jail`, `stelleri-vm`,
+  `stelleri-zfs` and `stelleri-system` (no single `stelleri`
   module, no local notifications module)
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 

@@ -25,11 +25,12 @@ implemented, and plain (unencrypted) SCTP does not exist.
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | LLDP plugin (`openconfig-lldp`) via the vendored lldpd daemon | working |
-| System plugin (`ietf-system`: hostname, timezone, DNS resolver, NTP servers) via sethostname(3) and atomic file replacement | working subset (see below) |
+| System plugin (`ietf-system`: hostname, timezone, DNS resolver, NTP, GPS) via sethostname(3), tzsetup files, and the unbound/chronyd/gpsd control sockets; no daemon config files managed | implemented 2026-12-27, tests not run (see below) |
 | Hardware plugin (`ietf-hardware`/`iana-hardware` inventory) via libdevinfo and hw.* sysctls | implemented 2026-12-27, tests not run |
-| Wireless plugin (`stelleri-wireless`: parent radios, wlan VAPs, station networks) via net80211 ioctls and the wpa_supplicant control socket | implemented 2026-12-27, tests not run; hostap not vendored as a subtree yet |
-| Netgraph plugin (`stelleri-netgraph`: nodes, hook connections, typed per-type parameters) via the netgraph control socket | implemented 2026-12-27, tests not run |
-| VNET plugin (`stelleri-vnet`: bindings to existing vnet jails, interface loans, epair pairs; no jail lifecycle) via jail(2) parameters and interface moves | implemented 2026-12-27, tests not run |
+| Wireless plugin (`stelleri-wireless`: parent radios, wlan VAPs incl. ahdemo/tdma, station/hostap networks, wlan long tail) via net80211 ioctls and the wpa_supplicant/hostapd control sockets (runtime SET, static bootstrap configs) | implemented 2026-12-27, tests not run; hostap not vendored as a subtree yet (see `docs/subtree-import.md`) |
+| Netgraph plugin (`stelleri-netgraph`: nodes, hook connections, typed per-type parameters, PPP bypass-daemon session) via the netgraph control socket | implemented 2026-12-27, tests not run; the PPP bypass daemon itself is not in this repo |
+| VNET plugin (`stelleri-vnet`: vnet jail bindings, interface loans, epair pairs, per-jail mounted vnet-root tree) via jail parameters, interface moves and a jail_attach worker | implemented 2026-12-27, tests not run |
+| Jail/VM/ZFS plugins (`stelleri-jail`/`stelleri-vm`/`stelleri-zfs`) via the sparverius IPC (`docs/sparverius-ipc.md`) | stelleri side implemented 2026-12-27, tests not run; the sparverius (SPARVERIUS/2) side is specified, not implemented, so lifecycle commits fail plainly until it exists |
 | Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, `ietf-system` platform/clock/hostname/timezone/DNS/NTP state, yang-library |
 | NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
 | shrike CLI (modes, completion, one unified grammar with `set`/`delete` path forms, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
@@ -45,12 +46,14 @@ addons/shrike/   shrike, the CLI shell (Python, own vendored dependencies)
 addons/cpython/  CPython bindings for the stelleri client
 yang/            IETF/IANA/OpenConfig/libyang/libnetconf2 models + the split
                  stelleri-* modules (if-type/interfaces/routing/
-                 network-instance/ipfw, sctp-server)
+                 network-instance/ipfw, sctp-server, wireless,
+                 netgraph, vnet, jail, vm, zfs, system)
 src/core/        schema context, datastore, NACM, schema mount, yang-library
 src/netconf/     NETCONF server built on libnetconf2; sessions and subscriptions
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket,
-                 neighbor socket, lldpd control socket)
-src/plugins/     system, interfaces, routing, firewall and LLDP providers
+                 neighbor socket, daemon control sockets, sparverius IPC)
+src/plugins/     system, hardware, interfaces, routing, firewall, LLDP,
+                 wireless, netgraph, vnet, jail, vm and zfs providers
 src/client/      client-side NETCONF session and LLDP instance discovery
 src/daemon/      stellerid entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
@@ -74,11 +77,12 @@ The plugin mapping:
 | `ietf-access-control-list` + `stelleri-ipfw:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
 | `ietf-interfaces` neighbors (`ietf-ip` neighbor entries) | ARP/NDP via the routing socket |
 | `openconfig-lldp` | vendored lldpd daemon via its control socket |
-| `ietf-system` hostname / timezone / DNS / NTP | `sethostname(3)`; tzsetup files (`/etc/localtime`, `/var/db/zoneinfo`); atomic `resolv.conf`/`ntp.conf` rewrites |
+| `ietf-system` hostname / timezone / DNS / NTP / GPS | `sethostname(3)`; tzsetup files (`/etc/localtime`, `/var/db/zoneinfo`); unbound root forwarders, chronyd sources and the gpsd device pool over their control sockets (no `resolv.conf`/`ntp.conf`/daemon config files managed) |
 | `ietf-hardware` components | libdevinfo device tree + hw.* sysctls (operational; alias/asset-id/uri stored config) |
-| `stelleri-wireless` radios/VAPs/networks | net80211 ioctls (clone params, radio config) + wpa_supplicant control socket |
-| `stelleri-netgraph` nodes/connections | netgraph control socket (`NGM_MKPEER`/`NGM_NAME`/`NGM_CONNECT`/`NGM_RMHOOK`/`NGM_SHUTDOWN`, per-type control messages) |
-| `stelleri-vnet` jail bindings/epair pairs | jail parameter reads (`jail_get`); interface loan/reclaim into an existing vnet jail; epair clone/destroy |
+| `stelleri-wireless` radios/VAPs/networks/long-tail | net80211 ioctls (clone params, radio config, long-tail parameters) + wpa_supplicant/hostapd control sockets (runtime `SET` from static bootstrap configs) |
+| `stelleri-netgraph` nodes/connections/PPP session | netgraph control socket (`NGM_MKPEER`/`NGM_NAME`/`NGM_CONNECT`/`NGM_RMHOOK`/`NGM_SHUTDOWN`, per-type control messages); PPP session pushed to a bypass daemon over its UNIX socket (`STELLERI-PPP/1`) |
+| `stelleri-vnet` jail bindings/epair pairs/vnet-root | jail parameter reads; interface loan/reclaim into a vnet jail; epair clone/destroy; mounted per-jail tree applied in a `jail_attach` worker |
+| `stelleri-jail` / `stelleri-vm` / `stelleri-zfs` | sparverius IPC (`SPARVERIUS/2` ensure/remove/status); stellerid never calls `jail_set`, execs bhyve, or links libzfs |
 
 ## Building
 
@@ -171,6 +175,41 @@ temporary datastore:
 stellerid --no-netconf --startup /tmp/stelleri.json
 ```
 
+### Service units and daemon bootstraps
+
+stellerid never execs the daemons it configures and never
+generates their configuration files. The service manager
+(sparverius) launches them from the units in `cmake/units/`
+(installed to `STELLERI_UNITDIR`, default
+`<sysconfdir>/sparverius/units`) and the static bootstrap
+configs in `cmake/bootstrap/` (installed to
+`<sysconfdir>/stelleri/`); stellerid then applies all desired
+state over each daemon's control socket and reconciles on
+commit and on its own startup. A restarted daemon therefore
+comes up with no stelleri state until stellerid next applies.
+
+| Daemon | Unit | Bootstrap | Runtime configuration |
+| --- | --- | --- | --- |
+| lldpd | `lldpd.service` | `lldpd-bootstrap.conf` (empty; `-O` so no unmanaged `lldpd.conf` is read) | lldpctl atoms over `/var/run/lldpd.socket` |
+| chronyd | `chronyd.service` | `chrony-bootstrap.conf` (command socket, `cmdport 0`, no sources) | candm over `/var/run/chrony/chronyd.sock` |
+| unbound | `unbound.service` | `unbound-bootstrap.conf` (listen + control socket on; unbound cannot bootstrap socket-only) | UBCT1 over `/var/run/unbound/unbound.ctl` |
+| gpsd | `gpsd.service` | none (gpsd has no config file; unit arguments are the bootstrap) | `+device`/`-device`/`?devices` over `/var/run/gpsd.sock`, fixes from `127.0.0.1:2947` |
+| wpa_supplicant | `wpa-supplicant.service` (per VAP, `wlan0` template) | `wpa-supplicant-bootstrap.conf` (`ctrl_interface` only, no networks) | `SET blob` + `ADD_NETWORK`/`SET_NETWORK`/`ENABLE_NETWORK`, `SET country` over `/var/run/wpa_supplicant/<vap>` |
+| hostapd | `hostapd.service` (per hostap VAP, `wlan0` template) | `hostapd-bootstrap.conf` (`start_disabled=1`, bootstrap SSID never beacons) | `DISABLE` + `SET` each field + `ENABLE` over `/var/run/hostapd/<vap>`; `RELOAD` is never used (it would revert the runtime SETs) |
+
+The wpa_supplicant/hostapd units are per-VAP templates: one
+instance per wlan interface, interface name substituted by the
+service manager/operator (multi-BSS is several hostap VAPs on
+one parent radio, one hostapd each). Per-VAP unit generation by
+stellerid/sparverius does not exist yet. EAP credentials reach
+wpa_supplicant as named configuration blobs (`SET blob <name>
+<hexdump>`, referenced as `blob://<name>`; there is no
+`SET_BLOB` command). hostapd has no blobs, so resolved
+EAP-server PEM from keystore/truststore is materialized as
+0600 files under `/var/run/stelleri/` and named by the `SET`
+fields — the one place wireless writes credential material; no
+hostapd configuration file is written.
+
 ## Using shrike
 
 shrike is the configuration CLI. It speaks NETCONF to stellerid; the
@@ -243,13 +282,22 @@ is executed at startup.
 > show neighbors
 > show access-lists
 > show lldp neighbors
+> show wireless
 > show wireless radios
 > show wireless radio iwlwifi0
+> show wireless scan
+> show wifi ap-scan
+> show netgraph
 > show netgraph nodes
 > show netgraph hooks
 > show netgraph types
 > show vnet
+> show epair
+> show jails
+> show vms
+> show zfs
 > show system
+> show system-state
 > show keystore
 > show truststore
 > show netconf-server
@@ -262,8 +310,10 @@ is executed at startup.
 `show interfaces <type>` prints a table with columns for that type:
 ethernet (media, speed/duplex), wireless (parent radio, mode, SSID,
 channel, signal), vlan (parent, tag), bridge and lagg (members),
-tunnel (endpoints). `show keystore` and `show truststore` mask secret
-material; cleartext keys are never printed.
+tunnel (endpoints). `show wireless` also prints the wlan long-tail
+state leaves the driver reported. `show keystore` and
+`show truststore` mask secret material; cleartext keys are never
+printed.
 
 ### Configuration workflow
 
@@ -350,18 +400,46 @@ a VAP:
 (config)# wireless radio iwlwifi0 country US
 (config)# commit
 > show interfaces wireless
-# wireless scan wlan0
+> show wifi ap-scan wlan0
 > show wireless scan
 ```
 
 Modes: `station`, `adhoc`, `ibss`, `mesh`, `monitor`, `hostap`,
-`wds`. Network security values include `OPEN`, `WPA2_PERSONAL`,
-`WPA3_SAE`, `WPA3_2_SAE_TRANSITION`, `WPA2_ENTERPRISE`; enterprise
-networks take `eap-method`, `identity` and `password` leaves.
-WPS and DPP enrolment: `wireless wps-push-button wlan0`,
-`wireless wps-pin wlan0`, `wireless dpp-bootstrap wlan0 <uri>`.
-Passphrases can reference ietf-keystore symmetric keys instead of
-cleartext (see Keystore).
+`wds`, `ahdemo`, `tdma` (tdma is an adhoc-demo VAP cloned with
+`IEEE80211_CLONE_TDMA`). Network security values include `OPEN`,
+`WPA2_PERSONAL`, `WPA3_SAE`, `WPA3_2_SAE_TRANSITION`,
+`WPA2_ENTERPRISE`; enterprise networks take `eap-method`,
+`identity` and `password` leaves. Hostap VAPs take one network
+plus the hostap leaves, applied to a running hostapd with
+`DISABLE` + `SET` + `ENABLE` from the static bootstrap config
+(see Service units); multi-BSS is several hostap VAPs on one
+parent radio. WPS and DPP enrolment:
+`wireless wps-push-button wlan0`, `wireless wps-pin wlan0`,
+`wireless dpp-bootstrap wlan0 <uri>`. Passphrases can reference
+ietf-keystore symmetric keys instead of cleartext (see Keystore).
+
+The wlan long tail — the ifconfig(8) cloned-wireless parameters
+beyond the station/hostap model (ampdu/amsdu, HT/VHT, WME,
+mesh/HWMP, TDMA slots, WEP, MAC ACL, desired channel, tx/roam
+parameters, app-IEs) — is the `long-tail` container, applied
+through net80211 ioctls after VAP creation and read back as
+state:
+
+```
+(config)# wireless interface wlan0 long-tail ampdu-tx true
+(config)# set interfaces interface wlan0 wireless long-tail desired-channel channel 36
+(config)# set interfaces interface wlan0 wireless long-tail tx-params ieee11a unicast-rate 54.0
+(config)# set interfaces interface wlan0 wireless long-tail chan-list 36
+(config)# commit
+> show wireless
+```
+
+Absent leaves leave the kernel setting alone, and removing a
+leaf does not revert the kernel (most of these ioctls have no
+unset), so a removed leaf leaves a stale kernel value until the
+VAP is re-cloned or the value is set explicitly. WEP key
+material and app-IE data are config-only and never reported in
+state.
 
 ### Network instances and routes
 
@@ -428,14 +506,65 @@ only speaks NETCONF.
 ```
 
 Typed per-node parameters exist for common node types (ether, iface,
-bridge, vlan, pppoe, socket, ksocket, one2many, bpf); deleting a
-managed node shuts it down.
+bridge, vlan, pppoe, ppp, pptpgre, l2tp, cisco, etf, hub, echo,
+frame_relay, hole, atm state, socket, ksocket, one2many, bpf);
+deleting a managed node shuts it down.
 
-### VNET and epair
+PPP negotiation is not stelleri's: ng_ppp forwards LCP/auth/IPCP/
+IPV6CP/CCP control frames to a controlling daemon over its bypass
+hook. The `ppp/session` leaves model that session (role, auth,
+LCP/IPCP/IPV6CP/CCP and multilink bounds); on commit stelleri
+pushes the full desired session to the daemon over its UNIX
+control socket (`STELLERI-PPP/1` UPSERT/DELETE/STATUS, socket
+path from `daemon-socket`), and the daemon owns the bypass hook,
+the negotiation state machines and applying the negotiated
+data-plane config. The bypass daemon itself is not in this
+repository — a session commit with no daemon answering fails
+plainly, never with a config-file fallback:
 
-VNET support binds interfaces to existing vnet jails; jail lifecycle
-is not stelleri's (that is sparverius territory, undecided). epair
-pairs are created as `epair<N>a`/`epair<N>b` peers:
+```
+(config)# netgraph node ppp0 type ppp
+(config)# netgraph node ppp0 ppp session daemon-socket /var/run/ppp.sock
+(config)# netgraph node ppp0 ppp session role client
+(config)# netgraph connection ppp0 bypass <daemon-node> bypass
+(config)# commit
+```
+
+### Jails, VMs, ZFS and VNET
+
+Jail, bhyve VM and ZFS pool/dataset/snapshot definitions are
+YANG configuration (`stelleri-jail`, `stelleri-vm`,
+`stelleri-zfs`); lifecycle is sparverius's, over the IPC in
+`docs/sparverius-ipc.md` (`SPARVERIUS/2` ensure/remove/status).
+stellerid never calls `jail_set`, execs bhyve, links libzfs or
+runs `jail`/`bhyve`/`zpool`/`zfs` commands. The sparverius side
+of SPARVERIUS/2 is specified but not implemented yet, so a
+commit that needs lifecycle work fails plainly with its
+`ERR unsupported` reply (or the absent-socket refusal) and
+state reports `supervisor=unavailable`; nothing is emulated
+locally. Removal only forgets unless the committed entry had
+its destroy flag (`destroy-on-remove`) already true; jail roots
+and VM disks are never deleted.
+
+```
+(config)# jail web path /jails/web vnet new
+(config)# vm guest1 cpus 2 memory-mib 2048
+(config)# zfs pool tank
+(config)# commit
+> show jails
+> show vms
+> show zfs
+```
+
+VNET binds interfaces to vnet jails (defined above or already
+existing) and loans them in; epair pairs are created as
+`epair<N>a`/`epair<N>b` peers. A jail's mounted `vnet-root`
+tree is its own network configuration (interfaces, addresses,
+static routes), applied inside the prison by a forked
+`jail_attach` worker after the loan. Anything else in the
+mounted tree — ACLs included — is rejected at commit naming
+the node, rather than accepted and silently not applied to the
+host stack.
 
 ```
 (config)# vnet epair epair0
@@ -445,8 +574,8 @@ pairs are created as `epair<N>a`/`epair<N>b` peers:
 > show epair
 ```
 
-Deleting the binding reclaims the interface to the host; the jail
-itself is not touched.
+Deleting the binding reclaims the interface to the host; the
+jail itself is not touched by the binding.
 
 ### Keystore and truststore
 
@@ -467,88 +596,53 @@ echoed.
 
 ### System
 
-```
-(config)# hostname threadripper
-(config)# ntp server 192.0.2.123
-(config)# ip name-server 192.0.2.53
-(config)# commit
-> show system
-```
+`ietf-system` (RFC 7317) is implemented by `SystemPlugin` without
+managing any daemon configuration file: hostname through
+`sethostname(3)`, `clock/timezone-name` through the tzsetup(8)
+files (`/etc/localtime` copied from `/usr/share/zoneinfo`, name
+recorded in `/var/db/zoneinfo` — FreeBSD has no timezone daemon,
+those files are the mechanism), `dns-resolver` server addresses
+as unbound's root forward zone over its control socket, `ntp`
+servers/peers/pools on chronyd over its Unix command socket, and
+GPS devices (`stelleri-system:gps`) in gpsd's pool over its
+control socket, reconciled desired-vs-pool (`?devices` list,
+`+device`/`-device`, ACK/ERROR replies; a restarted gpsd gets
+the configured pool re-added). The daemons start from the static
+bootstrap configs and units above; removing a domain reconciles
+its daemon back to empty. Operational data reports the actual
+hostname, installed timezone, the forwarders/sources read back
+from unbound/chronyd, the current GPS fix, and `system-state`
+platform (uname) and clock (`current-datetime`, `boot-datetime`
+from `kern.boottime`). `contact`/`location` have no FreeBSD
+mechanism and are stored configuration only.
 
-### Subscriptions
+Not implemented, plainly: the `authentication`, `local-users`,
+`radius` and `radius-authentication` features are not
+advertised, so those leaves do not exist in the schema —
+stellerid does not manage the password database or
+`authorized_keys` (PAM, the DTLS client certificate and NACM
+remain the authentication story). `ntp-udp-port`/
+`dns-udp-tcp-port` are not advertised. `clock/timezone-utc-offset`
+is rejected at commit (FreeBSD timezones are TZif zone files);
+`ntp/enabled=false` reconciles chronyd to no sources.
+dns-resolver `search`/`timeout`/`attempts` are stub-resolver
+(`resolv.conf`) options with no unbound equivalent and are
+rejected at commit rather than written to `resolv.conf` or
+dropped; a static base-system `resolv.conf` naming `127.0.0.1`
+is assumed. The `set-current-datetime` RPC sets the clock
+(`clock_settime(2)`, refused with `ntp-active` while NTP is
+configured, per RFC 7317). `system-restart`/`system-shutdown`
+are requested from sparverius over its IPC socket
+(`docs/sparverius-ipc.md`, `--sparverius-socket` /
+`--no-sparverius-socket`) and refused plainly when no socket is
+configured or present — stellerid is not PID 1 and never calls
+`reboot(2)` itself. The sparverius side of that protocol is
+specified, not implemented yet.
 
-RFC 8639 subscriptions and RFC 8641 yang-push, from the shell:
-
-```
-# subscription establish datastore operational on-change subtree /ietf-interfaces:interfaces
-# subscription establish stream NETCONF
-> show subscriptions
-> show notifications 5000
-# subscription delete <id>
-```
-
-Kernel routes are operational data under
-`/ietf-routing:routing/ribs/rib/routes`; subscribe to that subtree
-with yang-push to observe route changes. There is no RFC 5277
-`create-subscription`.
-
-## YANG modules
-
-Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
-`ietf-ipv4-unicast-routing`, `ietf-ipv6-unicast-routing`,
-`ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
-`ietf-system` (RFC 7317), NETCONF/NMDA/datastore/yang-library modules,
-`iana-if-type`, `iana-routing-types`, `iana-crypt-hash` (imported by
-`ietf-system`), the OpenConfig LLDP model and its imports under
-`openconfig/`, the modules required by libyang and libnetconf2,
-the RFC 8639/8641 subscription modules
-(`ietf-subscribed-notifications`, `ietf-yang-push`), and the local
-modules, split by domain so each holds only the FreeBSD mechanism no
-standard module models: `stelleri-if-type` (clone-driver interface type
-identities), `stelleri-interfaces` (clone/media/capabilities),
-`stelleri-routing` (network-instance binding, RIB FIB, route flags),
-`stelleri-network-instance` (`fib-root`, `fib`), `stelleri-ipfw`
-(`ipfw-set`/`firewall-set`, feature-gated NAT/dummynet actions),
-`stelleri-sctp-server` (the DTLS-over-SCTP endpoint transport),
-`stelleri-wireless` (parent radios, wlan VAPs, station networks),
-`stelleri-netgraph` (nodes, hooks, connections) and `stelleri-vnet`
-(vnet jail bindings, epair pairs), plus `ietf-keystore`/
-`ietf-truststore`/`ietf-crypto-types` for keys and certificates. There is
-no single `stelleri` module and no local notifications module. The daemon never reads
-modules from the host: it disables libyang's default search paths and searches
-only the bundled directories.
-
-## System
-
-`ietf-system` (RFC 7317) is implemented by `SystemPlugin` for hostname
-(`sethostname(3)`), `clock/timezone-name` (the tzsetup(8) files:
-`/etc/localtime` copied from `/usr/share/zoneinfo`, name recorded in
-`/var/db/zoneinfo`), `dns-resolver` (atomic `resolv.conf` rewrite,
-comments and unmodelled options preserved) and `ntp` server/peer/pool
-lines (atomic `ntp.conf` rewrite, every other line preserved; a running
-ntpd picks that up on its next restart, which is the service manager's
-call). Operational data reports the actual hostname, installed timezone,
-the resolver/NTP contents of those files, and `system-state`
-platform (uname) and clock (`current-datetime`, `boot-datetime` from
-`kern.boottime`). Removing a configured domain restores the baseline
-captured before stelleri first managed it. `contact`/`location` have no
-FreeBSD mechanism and are stored configuration only.
-
-Not implemented, plainly: the `authentication`, `local-users`, `radius`
-and `radius-authentication` features are not advertised, so those leaves
-do not exist in the schema — stellerid does not manage the password
-database or `authorized_keys` (PAM, the DTLS client certificate and NACM
-remain the authentication story). `ntp-udp-port`/`dns-udp-tcp-port` are
-not advertised (neither file has a per-server port).
-`clock/timezone-utc-offset` and `ntp/enabled=false` are rejected at
-commit: FreeBSD timezones are TZif zone files, and stelleri does not
-manage the ntpd service. A symlinked `resolv.conf`/`ntp.conf`, or one
-containing directives the model cannot represent without losing meaning,
-is refused rather than rewritten. The `set-current-datetime` RPC sets
-the clock (`clock_settime(2)`, refused with `ntp-active` while NTP is
-configured, per RFC 7317); `system-restart`/`system-shutdown` are
-refused because stellerid is not PID 1 and must not bypass shutdown
-sequencing.
+There is no DHCP client or server, no router-advertisement
+daemon, and no Kea/rtadvd/BIND integration in stelleri; that is
+removed from scope, not a gap awaiting a daemon. DNS is unbound
+forwarding only, as above.
 
 ## LLDP
 
@@ -602,6 +696,18 @@ Update one with:
 ```sh
 git subtree pull --prefix=3rdparty/libyang https://github.com/CESNET/libyang.git vNEW --squash
 ```
+
+Four configured daemons are **not** vendored yet — hostap 2.11,
+chrony 4.9, unbound 1.26.3, gpsd 3.28. The blocker is exact:
+the work was done without git transport (the snapshot was not a
+git checkout), and a GitLab Commits-API import would produce no
+subtree merge metadata, so `git subtree pull` could not update
+it. `docs/subtree-import.sh` performs the four squashed subtree
+imports in a real checkout; see `docs/subtree-import.md`.
+Until then their `cmake/*.cmake` files build the pinned,
+hash-verified release tarballs when the `STELLERI_BUILD_*`
+option is on, and switch to the subtree automatically once a
+complete `3rdparty/<daemon>` exists.
 
 Note: libnetconf2-cpp upstream binds only the NETCONF client. The server in
 `src/netconf/` is our own RAII wrapper over libnetconf2's C server API.

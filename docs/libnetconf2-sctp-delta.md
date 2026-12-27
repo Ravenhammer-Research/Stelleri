@@ -74,20 +74,73 @@ same at the point of decision.
    `nc_server_add_sctp_listener()` (bind-registry entry; bypasses the
    YANG endpoint choice — see below),
    `nc_server_remove_sctp_listener()` (unlinks one bind-registry
-   entry and closes its socket under `binds_lock`, so removing one
-   configured endpoint unbinds it while other listeners and
-   established sessions keep serving; declared in `session_p.h`,
-   and locally in stelleri's `src/netconf/Server.cpp` until the
-   public-header declaration lands with the other delta entry
-   points on the next subtree sync),
+   entry, frees its per-listener parameters and closes its socket
+   under `binds_lock`, so removing one configured endpoint unbinds
+   it while other listeners and established sessions keep serving),
    `nc_accept_dtls_session()` (handshake, cert-to-username,
    preamble, optional PAM).
+   2026-12-27 per-endpoint round: `nc_bind_entry.sctp_params`
+   carries each listener's own certificate material, PAM service
+   and ietf-x509-cert-to-name mapping (RFC 7407; fingerprint in
+   tls-fingerprint hex form, map-types specified / san-rfc822-name
+   / san-dns-name / san-ip-address / san-any / common-name, first
+   matching entry wins, mapped name must equal the in-tunnel
+   username); `nc_server_add_sctp_listener_ex()` registers it with
+   `sctp_bindx()` multihoming (one socket, same-family addresses)
+   and INIT stream counts; `nc_accept_dtls_session_ex(session,
+   sock, entry)` selects it. **The accept dispatch (outside the
+   SCTP files) must pass the bind-registry entry it accepted from
+   to `nc_accept_dtls_session_ex()`**; until it does, the legacy
+   `nc_accept_dtls_session()` uses the global parameter set, which
+   stellerid only sets when every serving endpoint shares one
+   material/PAM/mapping set — differing endpoints fail closed at
+   accept instead of serving another endpoint's identity. Registry
+   teardown must free `sctp_params` for entries it destroys
+   without `nc_server_remove_sctp_listener()`.
 4. **Client transport** — `session_client_sctp.c`:
    `nc_connect_sctp_dtls()` (resolve/connect, hostname verification,
-   handshake, preamble, hello).
-5. **Public API and build wiring** — declarations for the three entry
-   points above, CMake source list entries for the two SCTP files
-   under the SSH/TLS guard, PAM linkage.
+   handshake, preamble, hello) and
+   `nc_connect_sctp_dtls_ex(..., outbound_streams, inbound_streams)`.
+5. **Public API and build wiring** — declarations below in
+   `nc_server.h` / `nc_client.h`, CMake source list entries for the
+   two SCTP files under the SSH/TLS guard, PAM linkage. The
+   subtree snapshot in this tree does not carry `nc_server.h` /
+   `nc_client.h`, so stelleri repeats the declarations locally
+   (`src/netconf/Server.cpp`, `src/client/Netconf.cpp`); delete
+   those copies when the header declarations land.
+
+   ```c
+   /* nc_server.h */
+   struct nc_sctp_cert_to_name {
+       const char *fingerprint; /* tls-fingerprint hex, or NULL = any cert */
+       const char *map_type;    /* RFC 7407 identity name */
+       const char *name;        /* specified only */
+   };
+   int nc_server_sctp_set_dtls_params(const char *cert_path,
+           const char *key_path, const char *ca_path,
+           const char *pam_service);
+   int nc_server_add_sctp_listener(const char *address, uint16_t port,
+           NC_TRANSPORT_IMPL ti, const char *endpt_name);
+   int nc_server_add_sctp_listener_ex(const char *const *addresses,
+           size_t address_count, uint16_t port, NC_TRANSPORT_IMPL ti,
+           const char *endpt_name, const char *cert_path,
+           const char *key_path, const char *ca_path,
+           const char *pam_service,
+           const struct nc_sctp_cert_to_name *maps, size_t map_count,
+           uint16_t outbound_streams, uint16_t inbound_streams);
+   int nc_server_remove_sctp_listener(const char *address,
+           uint16_t port, NC_TRANSPORT_IMPL ti);
+   /* nc_client.h */
+   struct nc_session *nc_connect_sctp_dtls(const char *host,
+           uint16_t port, const char *cert_path, const char *key_path,
+           const char *ca_path, const char *username,
+           const char *password, struct ly_ctx *ctx);
+   struct nc_session *nc_connect_sctp_dtls_ex(const char *host,
+           uint16_t port, const char *cert_path, const char *key_path,
+           const char *ca_path, const char *username,
+           const char *password, struct ly_ctx *ctx,
+           uint16_t outbound_streams, uint16_t inbound_streams);
+   ```
 6. **Endpoint transport (not done)** — a proper
    `ietf-netconf-server` endpoint transport (the stelleri
    `stelleri-sctp-server` module) so listeners come from YANG data
@@ -100,10 +153,14 @@ same at the point of decision.
 - Accept is synchronous: handshake + preamble + PAM run in the accept
   path, so one slow peer stalls other accepts until the transport
   timeout. A threaded/non-blocking accept is follow-up work.
-- Multihoming: an association can use every address the peer
-  advertises, and a `::` listener accepts IPv4-mapped associations,
-  but the local side binds a single address — no `sctp_bindx()` of all
-  local addresses, client or server.
+- Multihoming: server listeners `sctp_bindx()` all configured
+  same-family local addresses onto one socket (mixed v4+v6 sets are
+  rejected; `::` accepts IPv4-mapped associations). The client still
+  binds one local address; its association can use every address
+  the peer advertises.
+- Stream counts are negotiated as configured (INIT), but NETCONF
+  traffic runs on stream 0 only; there is no multi-stream NETCONF
+  mapping yet.
 - No DTLS cookie exchange (HelloVerifyRequest): SCTP's own INIT/COOKIE
   handshake already proves return routability before `accept()`.
 - Byte-at-a-time preamble reads leave any pipelined `<hello>` bytes in
