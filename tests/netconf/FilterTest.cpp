@@ -112,7 +112,8 @@ TEST_F(FilterTest, SelectsOneInterfaceAndOneLeaf)
 
     auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
     ASSERT_TRUE(result.has_value());
-    const auto json = print(result);
+    ASSERT_TRUE(result->has_value());
+    const auto json = print(*result);
     EXPECT_NE(json.find("em0"), std::string::npos) << json;
     EXPECT_NE(json.find("uplink"), std::string::npos) << json;
     EXPECT_EQ(json.find("em1"), std::string::npos);
@@ -134,7 +135,8 @@ TEST_F(FilterTest, SelectsInterfaceByKey)
 
     auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
     ASSERT_TRUE(result.has_value());
-    const auto json = print(result);
+    ASSERT_TRUE(result->has_value());
+    const auto json = print(*result);
     EXPECT_NE(json.find("em1"), std::string::npos);
     EXPECT_EQ(json.find("em0"), std::string::npos);
     // Only the requested nodes are returned; other leaves are pruned.
@@ -152,7 +154,8 @@ TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
 
     auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
     ASSERT_TRUE(result.has_value());
-    const auto json = print(result);
+    ASSERT_TRUE(result->has_value());
+    const auto json = print(*result);
     EXPECT_NE(json.find("em0"), std::string::npos);
     EXPECT_NE(json.find("em1"), std::string::npos);
     EXPECT_NE(json.find("enabled"), std::string::npos);
@@ -195,7 +198,9 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
           </route-change>
         </filter>)");
     ASSERT_TRUE(subscribed.has_value());
-    EXPECT_TRUE(netconf::matchesFilter(*notification, *subscribed, schema.context()));
+    auto subMatch = netconf::matchesFilter(*notification, *subscribed, schema.context());
+    ASSERT_TRUE(subMatch.has_value());
+    EXPECT_TRUE(*subMatch);
 
     auto other = parseSubscription(R"(
         <filter type="subtree">
@@ -204,7 +209,9 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
           </route-change>
         </filter>)");
     ASSERT_TRUE(other.has_value());
-    EXPECT_FALSE(netconf::matchesFilter(*notification, *other, schema.context()));
+    auto otherMatch = netconf::matchesFilter(*notification, *other, schema.context());
+    ASSERT_TRUE(otherMatch.has_value());
+    EXPECT_FALSE(*otherMatch);
 
     auto ifaceMismatch = parseSubscription(R"(
         <filter type="subtree">
@@ -213,7 +220,9 @@ TEST_F(FilterTest, NotificationSubtreeFilter)
           </route-change>
         </filter>)");
     ASSERT_TRUE(ifaceMismatch.has_value());
-    EXPECT_FALSE(netconf::matchesFilter(*notification, *ifaceMismatch, schema.context()));
+    auto ifaceMatch = netconf::matchesFilter(*notification, *ifaceMismatch, schema.context());
+    ASSERT_TRUE(ifaceMatch.has_value());
+    EXPECT_FALSE(*ifaceMatch);
 }
 
 TEST_F(FilterTest, NotificationXPathFilter)
@@ -226,11 +235,15 @@ TEST_F(FilterTest, NotificationXPathFilter)
 
     netconf::FilterSpec subscribed;
     subscribed.xpath = "/stelleri:route-change[stelleri:event='added']";
-    EXPECT_TRUE(netconf::matchesFilter(*notification, subscribed, schema.context()));
+    auto subscribedMatch = netconf::matchesFilter(*notification, subscribed, schema.context());
+    ASSERT_TRUE(subscribedMatch.has_value());
+    EXPECT_TRUE(*subscribedMatch);
 
     netconf::FilterSpec other;
     other.xpath = "/stelleri:route-change[stelleri:event='deleted']";
-    EXPECT_FALSE(netconf::matchesFilter(*notification, other, schema.context()));
+    auto otherMatch = netconf::matchesFilter(*notification, other, schema.context());
+    ASSERT_TRUE(otherMatch.has_value());
+    EXPECT_FALSE(*otherMatch);
 }
 
 TEST_F(FilterTest, XPathWildcardSelectsChildren)
@@ -238,7 +251,8 @@ TEST_F(FilterTest, XPathWildcardSelectsChildren)
     ASSERT_TRUE(data.has_value());
     auto result = netconf::applyXPathFilter(data, "/ietf-interfaces:*", schema.context());
     ASSERT_TRUE(result.has_value());
-    const auto json = print(result);
+    ASSERT_TRUE(result->has_value());
+    const auto json = print(*result);
     EXPECT_NE(json.find("em0"), std::string::npos);
     EXPECT_NE(json.find("em1"), std::string::npos);
     EXPECT_EQ(json.find("nacm"), std::string::npos);
@@ -257,7 +271,9 @@ TEST_F(FilterTest, NoMatchingContentReturnsNothing)
         </filter>)");
     ASSERT_TRUE(filter.has_value());
 
-    EXPECT_FALSE(netconf::applySubtreeFilter(data, *filter, schema.context()).has_value());
+    auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->has_value());
 }
 
 } // namespace

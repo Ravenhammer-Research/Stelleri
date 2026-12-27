@@ -168,7 +168,7 @@ FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
     return {"", *filter};
 }
 
-std::optional<libyang::DataNode> applyXPathFilter(
+Result<std::optional<libyang::DataNode>> applyXPathFilter(
     const std::optional<libyang::DataNode>& data,
     const std::string& xpath,
     libyang::Context& ctx)
@@ -199,12 +199,12 @@ std::optional<libyang::DataNode> applyXPathFilter(
             }
         }
         return result;
-    } catch (const std::exception&) {
-        return std::nullopt;
+    } catch (const std::exception& e) {
+        return fail(std::string("XPath filter evaluation failed: ") + e.what());
     }
 }
 
-std::optional<libyang::DataNode> applyFilter(
+Result<std::optional<libyang::DataNode>> applyFilter(
     const std::optional<libyang::DataNode>& data,
     const FilterSpec& filter,
     libyang::Context& ctx)
@@ -243,28 +243,32 @@ Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpa
     return {};
 }
 
-bool matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
+Result<bool> matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
 {
     if (filter.subtree) {
-        return applySubtreeFilter(notification, *filter.subtree, ctx).has_value();
+        auto res = applySubtreeFilter(notification, *filter.subtree, ctx);
+        if (!res) {
+            return std::unexpected(res.error());
+        }
+        return res->has_value();
     }
     if (!filter.xpath.empty()) {
         try {
             return !notification.findXPath(filter.xpath).empty();
-        } catch (const std::exception&) {
-            return false;
+        } catch (const std::exception& e) {
+            return fail(std::string("XPath filter evaluation failed: ") + e.what());
         }
     }
     return true;
 }
 
-std::optional<libyang::DataNode> applySubtreeFilter(
+Result<std::optional<libyang::DataNode>> applySubtreeFilter(
     const std::optional<libyang::DataNode>& data,
     const libyang::DataNode& filter,
     libyang::Context& ctx)
 {
     if (!data) {
-        return std::nullopt;
+        return std::optional<libyang::DataNode>{};
     }
 
     auto filterNodes = children(filter);

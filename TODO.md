@@ -55,7 +55,7 @@
   - [x] kill-session/idle-timeout must clean up Datastore state synchronously (currently deferred to poll-term, and `sessionClosed()` does not release locks anyway)
 - [x] edit-data (NMDA)
 - [x] Subtree filtering
-  - [ ] Namespace-aware subtree matching or documented limitation (currently local node name only); XPath evaluation failure must not silently yield empty results
+  - [x] Namespace-aware subtree matching or documented limitation (currently local node name only); XPath evaluation failure must not silently yield empty results
   - [x] create-subscription dispatched on RPC name alone — check module
 - [x] with-defaults handling (all four modes; `report-all-tagged` untested over the wire)
 - [x] kill-session

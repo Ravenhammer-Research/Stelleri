@@ -516,7 +516,8 @@ bool NetconfServer::maySend(const Subscription& subscription,
     if (subscription.stopTime && timestamp > *subscription.stopTime) {
         return false;
     }
-    if (!netconf::matchesFilter(notification, subscription.filter, m_schema.context())) {
+    auto matches = netconf::matchesFilter(notification, subscription.filter, m_schema.context());
+    if (!matches || !*matches) {
         return false;
     }
     if (nacm && Nacm::isConfigured(*nacm)) {
@@ -661,21 +662,28 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
             if (!data) {
                 return errorReply(ctx, data.error().message);
             }
-            return dataReply(ctx, rpcRaw,
-                filterRead(netconf::applyFilter(*data, filter, m_schema.context()), session),
-                withDefaults(rpc));
+            auto filtered = netconf::applyFilter(*data, filter, m_schema.context());
+            if (!filtered) {
+                return errorReply(ctx, filtered.error().message);
+            }
+            return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
         }
-        return dataReply(ctx, rpcRaw,
-            filterRead(netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context()), session),
-            withDefaults(rpc));
+        auto filtered = netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context());
+        if (!filtered) {
+            return errorReply(ctx, filtered.error().message);
+        }
+        return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
     }
 
     auto data = m_datastore.getData();
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    return dataReply(ctx, rpcRaw, filterRead(netconf::applyFilter(*data, filter, m_schema.context()), session),
-        withDefaults(rpc));
+    auto filtered = netconf::applyFilter(*data, filter, m_schema.context());
+    if (!filtered) {
+        return errorReply(ctx, filtered.error().message);
+    }
+    return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
 }
 
 nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
@@ -692,8 +700,12 @@ nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang:
     }
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
     auto data = m_datastore.getConfig(*datastore);
+    auto filtered = netconf::applyFilter(data, filter, m_schema.context());
+    if (!filtered) {
+        return errorReply(retrieveContext(m_schema.context()), filtered.error().message);
+    }
     return dataReply(retrieveContext(m_schema.context()), rpcRaw,
-        filterRead(netconf::applyFilter(data, filter, m_schema.context()), session),
+        filterRead(*filtered, session),
         withDefaults(rpc));
 }
 
