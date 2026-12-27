@@ -366,6 +366,54 @@ std::string cloneCreateName(const std::string &cloneType,
   return name;
 }
 
+/// "addr/prefix" as used by wg allowed-ips (inet:ip-prefix).
+std::optional<kernel::Address> parsePrefix(const std::string &text) {
+  const auto slash = text.rfind('/');
+  if (slash == std::string::npos) {
+    return std::nullopt;
+  }
+  int prefix = -1;
+  try {
+    std::size_t used = 0;
+    prefix = std::stoi(text.substr(slash + 1), &used);
+    if (used != text.size() - slash - 1) {
+      return std::nullopt;
+    }
+  } catch (...) {
+    return std::nullopt;
+  }
+  auto address = parseAddress(text.substr(0, slash), 0);
+  if (!address) {
+    return std::nullopt;
+  }
+  const int maxPrefix = address->family == AF_INET ? 32 : 128;
+  if (prefix < 0 || prefix > maxPrefix) {
+    return std::nullopt;
+  }
+  address->prefixLength = static_cast<std::uint8_t>(prefix);
+  return address;
+}
+
+/// wg key leaf (YANG binary, base64) as 32 raw bytes.
+Result<std::array<std::uint8_t, 32>> decodeKey(const std::string &text,
+                                               const std::string &what) {
+  auto decoded = kernel::base64Decode(text);
+  if (!decoded) {
+    return fail(what + ": " + decoded.error().message);
+  }
+  if (decoded->size() != 32) {
+    return fail(what + ": key must be 32 bytes, got " +
+                std::to_string(decoded->size()));
+  }
+  std::array<std::uint8_t, 32> key{};
+  std::memcpy(key.data(), decoded->data(), key.size());
+  return key;
+}
+
+std::string encodeKey(const std::array<std::uint8_t, 32> &key) {
+  return kernel::base64Encode(key.data(), key.size());
+}
+
 bool contains(const std::vector<kernel::Address> &addresses,
               const kernel::Address &address) {
   return std::find(addresses.begin(), addresses.end(), address) !=
@@ -439,11 +487,41 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         managed && !*managed) {
       return {};
     }
-    // link-up-down-trap-enable has no FreeBSD mechanism (no SNMP trap
-    // generation in stelleri); explicit presence is rejected rather
-    // than silently ignored.
-    if (yang::value(iface, "link-up-down-trap-enable", "ietf-interfaces")) {
-      return fail("interface " + *name + ": link-up-down-trap-enable is not supported (no SNMP trap mechanism)");
+    // link-up-down-trap-enable=true has no FreeBSD mechanism (no
+    // SNMP trap generation in stelleri) and is rejected rather than
+    // silently ignored. false is genuinely satisfied: no traps are
+    // ever sent. Likewise ipv4 enabled=true, forwarding=false and
+    // create-temporary-addresses=false below are accepted as the
+    // state stelleri maintains (it never enables forwarding or
+    // temporary addresses per-interface); the true/enabled=false
+    // forms are rejected because FreeBSD has only the global
+    // sysctls for them.
+    if (auto trap = yang::boolean(iface, "link-up-down-trap-enable",
+            "ietf-interfaces");
+        trap && *trap) {
+      return fail("interface " + *name + ": link-up-down-trap-enable=true is not supported (no SNMP trap mechanism)");
+    }
+    // Validate carp leaf combinations before touching the kernel.
+    for (auto carp : localyang::children(iface, "carp")) {
+      const bool vrrpLeaves = localyang::value(carp, "vrrp-priority")
+          || localyang::value(carp, "vrrp-interval");
+      if (vrrpLeaves
+          && localyang::value(carp, "version").value_or("carp") != "vrrpv3") {
+        return fail("interface " + *name
+            + ": carp vrrp-priority/vrrp-interval need version 'vrrpv3'");
+      }
+      if (auto peer = localyang::value(carp, "peer")) {
+        auto parsed = parseAddress(*peer, 32);
+        if (!parsed || parsed->family != AF_INET) {
+          return fail("interface " + *name + ": invalid carp peer '" + *peer + "'");
+        }
+      }
+      if (auto peer6 = localyang::value(carp, "peer6")) {
+        auto parsed = parseAddress(*peer6, 128);
+        if (!parsed || parsed->family != AF_INET6) {
+          return fail("interface " + *name + ": invalid carp peer6 '" + *peer6 + "'");
+        }
+      }
     }
     const bool hasIpv4 = yang::child(iface, "ipv4", "ietf-ip").has_value();
     const bool hasIpv6 = yang::child(iface, "ipv6", "ietf-ip").has_value();
@@ -521,6 +599,11 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
     const std::optional<std::string> effectiveClone =
         cloneType ? cloneType : driverFromType;
+    const auto renameFrom = localyang::value(iface, "rename-from");
+    if (renameFrom && *renameFrom == *name) {
+      return fail("interface " + *name
+          + ": rename-from is the interface's own name");
+    }
     if (effectiveClone) {
       if (*effectiveClone == "carp") {
         return fail("interface " + *name +
@@ -532,6 +615,14 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
                     ": wlan VAPs are cloned from a parent radio by the "
                     "wireless plugin (stelleri-wireless), not here");
       }
+      if (*effectiveClone == "ppp" || *effectiveClone == "sppp"
+          || *effectiveClone == "pppoe") {
+        return fail("interface " + *name + ": " + *effectiveClone +
+                    " has no if_clone cloner on FreeBSD; it is a "
+                    "netgraph interface (ng_iface/ng_pppoe, "
+                    "stelleri-netgraph) with LCP/IPCP/authentication "
+                    "owned by an mpd/ppp daemon");
+      }
       if (*effectiveClone == "bridge" && rootName == "vrf-root") {
         return fail("interface " + *name +
                     ": bridge clone below a vrf-root (L3) network instance");
@@ -540,7 +631,10 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return fail("interface " + *name + ": '" + *effectiveClone +
                     "' is not a FreeBSD clone type (SIOCGIFCLONERS)");
       }
-      const std::string driver = kernel::stelleriIfType(*name);
+      // With rename-from, the clone is created under that name and
+      // renamed; the final name need not carry the driver prefix.
+      const std::string driver =
+          kernel::stelleriIfType(renameFrom.value_or(*name));
       if (driver != *effectiveClone && *effectiveClone != "lo") {
         return fail("interface " + *name + ": name does not match clone-type '" +
                     *effectiveClone + "'");
@@ -548,13 +642,34 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
     auto state = kernel::Interface::get(*name);
+    if (renameFrom) {
+      const bool sourceExists = kernel::Interface::exists(*renameFrom);
+      if (state && sourceExists) {
+        return fail("interface " + *name + ": rename-from '" + *renameFrom
+            + "' and the target name both exist");
+      }
+      if (!state && sourceExists) {
+        if (auto res = kernel::Interface(*renameFrom).renameTo(*name);
+            !res) {
+          return res;
+        }
+        state = kernel::Interface::get(*name);
+        if (!state) {
+          return fail("renamed " + *renameFrom + " to " + *name
+              + " but it did not appear");
+        }
+      }
+      // Target exists, source gone: rename already done. Neither
+      // exists: fall through to clone creation under rename-from.
+    }
     if (!state) {
       if (!effectiveClone) {
         return fail("interface " + *name +
                     " does not exist and has no clone-type or mappable type "
                     "(physical and tunnel/other/propVirtual types need clone-type)");
       }
-      const auto createName = cloneCreateName(*effectiveClone, *name);
+      const auto createName =
+          cloneCreateName(*effectiveClone, renameFrom.value_or(*name));
       kernel::CreateParams createParams;
       if (*effectiveClone == "lagg") {
         if (auto lagg = localyang::child(iface, "lagg")) {
@@ -573,6 +688,12 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (createParams.laggType) {
         m_baselines[*name].laggType = createParams.laggType;
       }
+      if (renameFrom) {
+        if (auto res = kernel::Interface(*renameFrom).renameTo(*name);
+            !res) {
+          return res;
+        }
+      }
       state = kernel::Interface::get(*name);
       if (!state) {
         return fail("created clone interface " + createName + " but " + *name +
@@ -580,7 +701,10 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
     } else if (typeIdentity) {
       // Existing interface: the configured type must match the kernel.
-      const std::string driver = kernel::stelleriIfType(*name);
+      // Under rename-from the final name carries no driver prefix;
+      // the source name does.
+      const std::string driver =
+          kernel::stelleriIfType(renameFrom.value_or(*name));
       const bool stelleriIdentity = kernel::isStelleriIfType(*typeIdentity);
       if (stelleriIdentity && driver != *typeIdentity) {
         return fail("interface " + *name + ": type '" + *typeIdentity +
@@ -602,6 +726,9 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     if (!baseline.capsEnabled) {
       if (auto caps = handle.getCapabilities()) {
         baseline.capsEnabled = caps->enabled;
+        if (caps->cap2Known) {
+          baseline.cap2Enabled = caps->cap2Enabled;
+        }
       }
     }
     if (!baseline.media) {
@@ -621,8 +748,8 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     // rejected, never silently ignored.
     const auto members = localyang::values(iface, "member-interfaces");
     const std::string clone = effectiveClone.value_or("");
-    const std::string driver =
-        clone.empty() ? kernel::stelleriIfType(*name) : clone;
+    const std::string driver = clone.empty()
+        ? kernel::stelleriIfType(renameFrom.value_or(*name)) : clone;
     const auto prevEntry = previousEntries.find(*name);
     const bool hasPrev = prevEntry != previousEntries.end();
     auto prevValues = [&](const std::string& leaf) {
@@ -660,6 +787,10 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
             "geneve container", "geneve"); !res) return res;
     if (auto res = requireDriver(localyang::child(iface, "pfsync").has_value(),
             "pfsync container", "pfsync"); !res) return res;
+    if (auto res = requireDriver(localyang::child(iface, "wg").has_value(),
+            "wg container", "wg"); !res) return res;
+    if (auto res = requireDriver(localyang::child(iface, "ovpn").has_value(),
+            "ovpn container", "ovpn"); !res) return res;
     if (localyang::value(iface, "lagg-protocol") && driver != "lagg") {
       return fail("interface " + *name + ": lagg-protocol is only valid for lagg");
     }
@@ -1201,10 +1332,11 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
           config.syncDevice = *dev;
         }
         if (auto peer = localyang::value(*pfsync, "sync-peer")) {
-          auto parsed = parseAddress(*peer, 32);
-          if (!parsed || parsed->family != AF_INET) {
+          auto parsed = parseAddress(*peer, 0);
+          if (!parsed) {
             return fail("interface " + *name + ": invalid pfsync sync-peer");
           }
+          parsed->prefixLength = parsed->family == AF_INET ? 32 : 128;
           config.syncPeer = *parsed;
         } else if (auto prevPfsync = prevChild("pfsync");
                    prevPfsync && localyang::value(*prevPfsync, "sync-peer")) {
@@ -1216,8 +1348,173 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         if (auto defer = localyang::boolean(*pfsync, "defer")) {
           config.defer = *defer;
         }
+        if (auto v = localyang::u32(*pfsync, "version")) {
+          config.version = *v;
+        } else if (auto prevPfsync = prevChild("pfsync");
+                   prevPfsync && localyang::value(*prevPfsync, "version")) {
+          // Leaf removed: kernel default (setPfsyncConfig sends
+          // PFSYNC_MSG_VERSION_DEFAULT for an absent version).
+          config.version = std::nullopt;
+        }
         if (auto res = handle.setPfsyncConfig(config); !res) {
           return res;
+        }
+      }
+    }
+
+    if (driver == "wg") {
+      const auto wg = localyang::child(iface, "wg");
+      const auto prevWg = prevChild("wg");
+      if (wg || prevWg) {
+        kernel::WgConfig config;
+        if (!wg) {
+          // Container removed: clear peers, private key, listen
+          // port and fwmark.
+          config.replacePeers = true;
+          config.listenPort = 0;
+          config.fwmark = 0;
+        } else {
+          if (auto key = localyang::value(*wg, "private-key")) {
+            auto decoded = decodeKey(*key,
+                "interface " + *name + " wg private-key");
+            if (!decoded) {
+              return std::unexpected(decoded.error());
+            }
+            config.privateKey = *decoded;
+          }
+          // Absent private-key/listener/fwmark leaves clear to
+          // zero (desired state), like the container removal above.
+          config.listenPort = static_cast<std::uint16_t>(
+              localyang::u32(*wg, "listen-port").value_or(0));
+          config.fwmark = localyang::u32(*wg, "fwmark").value_or(0);
+          std::vector<std::string> desiredPeerKeys;
+          for (auto peerNode : localyang::children(*wg, "peer")) {
+            kernel::WgPeer peer;
+            auto publicKey = localyang::value(peerNode, "public-key");
+            if (!publicKey) {
+              return fail("interface " + *name + ": wg peer missing public-key");
+            }
+            auto decoded = decodeKey(*publicKey,
+                "interface " + *name + " wg peer public-key");
+            if (!decoded) {
+              return std::unexpected(decoded.error());
+            }
+            peer.publicKey = *decoded;
+            desiredPeerKeys.push_back(*publicKey);
+            if (auto psk = localyang::value(peerNode, "preshared-key")) {
+              auto decodedPsk = decodeKey(*psk,
+                  "interface " + *name + " wg peer preshared-key");
+              if (!decodedPsk) {
+                return std::unexpected(decodedPsk.error());
+              }
+              peer.presharedKey = *decodedPsk;
+            }
+            const auto endpointAddress =
+                localyang::value(peerNode, "endpoint-address");
+            const auto endpointPort =
+                localyang::u32(peerNode, "endpoint-port");
+            if (endpointAddress.has_value() != endpointPort.has_value()) {
+              return fail("interface " + *name
+                  + ": wg peer endpoint-address and endpoint-port "
+                    "must be set together");
+            }
+            if (endpointAddress) {
+              auto parsed = parseAddress(*endpointAddress, 0);
+              if (!parsed) {
+                return fail("interface " + *name
+                    + ": invalid wg peer endpoint-address '"
+                    + *endpointAddress + "' (literal IP required)");
+              }
+              parsed->prefixLength = parsed->family == AF_INET ? 32 : 128;
+              peer.endpointAddress = *parsed;
+              peer.endpointPort = static_cast<std::uint16_t>(*endpointPort);
+            }
+            if (auto keepalive =
+                    localyang::u32(peerNode, "persistent-keepalive")) {
+              peer.persistentKeepalive =
+                  static_cast<std::uint16_t>(*keepalive);
+            }
+            for (const auto& prefix :
+                 localyang::values(peerNode, "allowed-ips")) {
+              auto parsed = parsePrefix(prefix);
+              if (!parsed) {
+                return fail("interface " + *name
+                    + ": invalid wg peer allowed-ips '" + prefix + "'");
+              }
+              peer.allowedIps.push_back(*parsed);
+            }
+            config.peers.push_back(peer);
+          }
+          // Peers stelleri configured before and no longer lists
+          // are removed; an endpoint dropped from a kept peer
+          // cannot be cleared in the wg protocol.
+          if (prevWg) {
+            for (auto prevPeer : localyang::children(*prevWg, "peer")) {
+              auto prevKey = localyang::value(prevPeer, "public-key");
+              if (!prevKey) {
+                continue;
+              }
+              const bool kept = std::find(desiredPeerKeys.begin(),
+                  desiredPeerKeys.end(), *prevKey) != desiredPeerKeys.end();
+              if (!kept) {
+                auto decoded = decodeKey(*prevKey,
+                    "interface " + *name + " wg peer public-key");
+                if (!decoded) {
+                  return std::unexpected(decoded.error());
+                }
+                kernel::WgPeer removal;
+                removal.publicKey = *decoded;
+                removal.remove = true;
+                config.peers.push_back(removal);
+              } else if (localyang::value(prevPeer, "endpoint-address")) {
+                for (auto peerNode : localyang::children(*wg, "peer")) {
+                  if (localyang::value(peerNode, "public-key") == prevKey
+                      && !localyang::value(peerNode, "endpoint-address")) {
+                    return fail("interface " + *name
+                        + ": wg peer endpoint cannot be cleared; "
+                          "remove the peer instead");
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (auto res = handle.setWgConfig(config); !res) {
+          return res;
+        }
+      }
+    }
+
+    if (driver == "ovpn") {
+      if (auto ovpn = localyang::child(iface, "ovpn")) {
+        if (auto ifmode = localyang::value(*ovpn, "ifmode")) {
+          const unsigned want = (*ifmode == "pointopoint"
+                  ? IFF_POINTOPOINT : IFF_BROADCAST) | IFF_MULTICAST;
+          const unsigned modeBits =
+              IFF_POINTOPOINT | IFF_BROADCAST | IFF_MULTICAST;
+          // Skip the ioctl when already in the mode: the kernel
+          // refuses it while the interface is up (EBUSY), and a
+          // daemon-owned interface is normally up. If this config
+          // also disables the interface, down it first (enabled is
+          // applied at the end of configure()).
+          if ((state->flags & modeBits) != want) {
+            if (state->enabled()
+                && !yang::boolean(iface, "enabled", "ietf-interfaces")
+                        .value_or(true)) {
+              if (auto res = handle.setEnabled(false); !res) {
+                return res;
+              }
+            }
+            if (auto res = handle.setOvpnIfmode(*ifmode); !res) {
+              return fail("interface " + *name + ": " + res.error().message
+                  + " (ovpn ifmode can only change while down)");
+            }
+            state = kernel::Interface::get(*name);
+            if (!state) {
+              return fail("interface " + *name
+                  + " disappeared after ovpn ifmode change");
+            }
+          }
         }
       }
     }
@@ -1322,20 +1619,54 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return fail("interface " + *name + ": " + caps.error().message);
       }
       std::optional<int> desiredCaps;
+      std::vector<std::pair<std::string, bool>> cap2Changes;
       if (!capabilityChanges.empty()) {
+        auto split = kernel::splitCapabilityChanges(capabilityChanges);
+        if (!split) {
+          return fail("interface " + *name + ": " + split.error().message);
+        }
         auto applied = kernel::applyCapabilityChanges(
-            caps->enabled, caps->supported, capabilityChanges);
+            caps->enabled, caps->supported, split->first);
         if (!applied) {
           return fail("interface " + *name + ": " + applied.error().message);
         }
         desiredCaps = *applied;
+        cap2Changes = split->second;
+        if (!cap2Changes.empty() && !caps->cap2Known) {
+          return fail("interface " + *name
+              + ": IFCAP2 capabilities need IFCAP_NV "
+                "(SIOCGIFCAPNV/SIOCSIFCAPNV), which this interface "
+                "does not report");
+        }
+        for (const auto& change : cap2Changes) {
+          const auto& capName = change.first;
+          if (std::find(caps->cap2Supported.begin(),
+                  caps->cap2Supported.end(), capName)
+              == caps->cap2Supported.end()) {
+            return fail("interface " + *name + ": capability '" + capName
+                + "' is not supported by this interface");
+          }
+        }
       } else if (baseline.capsEnabled
           && previousEntries.contains(*name)
           && !localyang::values(previousEntries.at(*name), "capabilities").empty()) {
         desiredCaps = baseline.capsEnabled; // leaf-list removed: revert
+        if (baseline.cap2Enabled && caps->cap2Known) {
+          for (const auto& capName : caps->cap2Supported) {
+            const bool wasOn = std::find(baseline.cap2Enabled->begin(),
+                baseline.cap2Enabled->end(), capName)
+                != baseline.cap2Enabled->end();
+            cap2Changes.emplace_back(capName, wasOn);
+          }
+        }
       }
       if (desiredCaps) {
         if (auto res = handle.setCapabilities(*desiredCaps); !res) {
+          return res;
+        }
+      }
+      if (!cap2Changes.empty()) {
+        if (auto res = handle.setCap2Capabilities(cap2Changes); !res) {
           return res;
         }
       }
@@ -1423,6 +1754,19 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
           localyang::u32(carp, "advskew").value_or(0));
       vhid.password = localyang::value(carp, "password").value_or("");
       vhid.state = localyang::value(carp, "state").value_or("");
+      if (auto peer = localyang::value(carp, "peer")) {
+        vhid.peer = parseAddress(*peer, 32); // validated earlier
+      }
+      if (auto peer6 = localyang::value(carp, "peer6")) {
+        vhid.peer6 = parseAddress(*peer6, 128);
+      }
+      vhid.version = localyang::value(carp, "version");
+      if (auto prio = localyang::u32(carp, "vrrp-priority")) {
+        vhid.vrrpPriority = static_cast<std::uint8_t>(*prio);
+      }
+      if (auto interval = localyang::u32(carp, "vrrp-interval")) {
+        vhid.vrrpInterval = static_cast<std::uint16_t>(*interval);
+      }
       if (auto res = handle.setCarpVhid(vhid); !res) {
         return res;
       }
@@ -1535,6 +1879,17 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       // apply would churn the address (and break eui64/neighbors).
       if (auto res = handle.setRandomEtherAddress(); !res) {
         return fail("interface " + *name + ": " + res.error().message);
+      }
+    }
+    if (auto maclabel = localyang::value(iface, "maclabel")) {
+      if (auto res = handle.setMacLabel(*maclabel); !res) {
+        return res;
+      }
+    } else if (prevValue("maclabel")) {
+      // Leaf removed: clear with the empty label; refusal by the
+      // kernel/MAC policy surfaces as an error.
+      if (auto res = handle.setMacLabel(""); !res) {
+        return res;
       }
     }
     {
@@ -1703,6 +2058,23 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return res;
       }
     }
+    // A removed entry that configured wg keys/peers on a
+    // pre-existing interface clears them (a clone destroyed below
+    // takes them with it).
+    if (localyang::child(entry, "wg")) {
+      kernel::WgConfig clear;
+      clear.replacePeers = true;
+      clear.listenPort = 0;
+      clear.fwmark = 0;
+      if (auto res = handle.setWgConfig(clear); !res) {
+        return res;
+      }
+    }
+    if (localyang::value(entry, "maclabel")) {
+      if (auto res = handle.setMacLabel(""); !res) {
+        return res;
+      }
+    }
     if (auto it = previousAddresses.find(name); it != previousAddresses.end()) {
       for (const auto &configured : it->second) {
         if (auto res = handle.removeAddress(configured.address);
@@ -1855,7 +2227,13 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
       for (const auto& cap : kernel::capabilityNames(caps->enabled)) {
         localyang::add(iface, "capability-state/enabled", cap);
       }
+      for (const auto& cap : caps->cap2Enabled) {
+        localyang::add(iface, "capability-state/enabled", cap);
+      }
       for (const auto& cap : kernel::capabilityNames(caps->supported)) {
+        localyang::add(iface, "capability-state/supported", cap);
+      }
+      for (const auto& cap : caps->cap2Supported) {
         localyang::add(iface, "capability-state/supported", cap);
       }
     }
@@ -1888,6 +2266,9 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (auto peer = kernel::epairPeer(name)) {
       localyang::add(iface, "kernel-state/epair-peer", *peer, true);
       add("ietf-interfaces:lower-layer-if", *peer);
+    }
+    if (auto label = handle.macLabel(); label && *label) {
+      localyang::add(iface, "kernel-state/maclabel", **label, true);
     }
     if (driver == "vlan") {
       if (auto vlan = handle.vlan()) {
@@ -2158,6 +2539,29 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         localyang::add(iface, base + "/advskew",
             std::to_string(vhid.advSkew), true);
         localyang::add(iface, base + "/state", vhid.state, true);
+        auto addCarpAddress = [&](const char* leaf,
+                                  const std::optional<kernel::Address>& addr) {
+          if (addr) {
+            char text[INET6_ADDRSTRLEN] = {};
+            ::inet_ntop(addr->family, addr->bytes.data(), text,
+                sizeof(text));
+            localyang::add(iface, base + "/" + leaf, text, true);
+          }
+        };
+        addCarpAddress("peer", vhid.peer);
+        addCarpAddress("peer6", vhid.peer6);
+        if (vhid.version) {
+          localyang::add(iface, base + "/version", *vhid.version, true);
+        }
+        if (vhid.vrrpPriority) {
+          localyang::add(iface, base + "/vrrp-priority",
+              std::to_string(*vhid.vrrpPriority), true);
+        }
+        if (vhid.vrrpInterval) {
+          localyang::add(iface, base + "/vrrp-interval",
+              std::to_string(*vhid.vrrpInterval), true);
+        }
+        // vhid.password is never reported.
       }
     }
     if (driver == "pfsync") {
@@ -2167,17 +2571,105 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
               config->syncDevice, true);
         }
         if (config->syncPeer) {
-          char text[INET_ADDRSTRLEN] = {};
-          ::inet_ntop(AF_INET, config->syncPeer->bytes.data(), text,
-              sizeof(text));
+          char text[INET6_ADDRSTRLEN] = {};
+          ::inet_ntop(config->syncPeer->family,
+              config->syncPeer->bytes.data(), text, sizeof(text));
           localyang::add(iface, "pfsync-state/sync-peer", text, true);
         }
         localyang::add(iface, "pfsync-state/max-updates",
             std::to_string(config->maxUpdates), true);
         localyang::add(iface, "pfsync-state/defer",
             config->defer ? "true" : "false", true);
+        if (config->version) {
+          localyang::add(iface, "pfsync-state/version",
+              std::to_string(*config->version), true);
+        }
         localyang::add(iface, "pfsync-state/sync-ok",
             config->syncOk ? "true" : "false", true);
+      }
+    }
+    // wg/ovpn state is attempted on every interface (like
+    // carp-state), not gated on the name prefix, so a renamed
+    // wg/ovpn interface still reports; the ioctls fail on other
+    // drivers and the containers stay absent.
+    if (auto config = handle.wgConfig()) {
+      if (config->publicKey) {
+        localyang::add(iface, "wg-state/public-key",
+            encodeKey(*config->publicKey), true);
+      }
+      if (config->listenPort) {
+        localyang::add(iface, "wg-state/listen-port",
+            std::to_string(*config->listenPort), true);
+      }
+      if (config->fwmark) {
+        localyang::add(iface, "wg-state/fwmark",
+            std::to_string(*config->fwmark), true);
+      }
+      for (const auto& peer : config->peers) {
+        const std::string base = "wg-state/peer[public-key='"
+            + encodeKey(peer.publicKey) + "']";
+        if (peer.endpointAddress) {
+          char text[INET6_ADDRSTRLEN] = {};
+          ::inet_ntop(peer.endpointAddress->family,
+              peer.endpointAddress->bytes.data(), text, sizeof(text));
+          localyang::add(iface, base + "/endpoint-address", text, true);
+          localyang::add(iface, base + "/endpoint-port",
+              std::to_string(peer.endpointPort), true);
+        }
+        if (peer.persistentKeepalive) {
+          localyang::add(iface, base + "/persistent-keepalive",
+              std::to_string(*peer.persistentKeepalive), true);
+        }
+        for (const auto& allowed : peer.allowedIps) {
+          localyang::add(iface, base + "/allowed-ips",
+              kernel::formatAddress(allowed));
+        }
+        localyang::add(iface, base + "/rx-bytes",
+            std::to_string(peer.rxBytes), true);
+        localyang::add(iface, base + "/tx-bytes",
+            std::to_string(peer.txBytes), true);
+        if (peer.lastHandshake > 0) {
+          localyang::add(iface, base + "/last-handshake-time",
+              formatTime(static_cast<std::uint64_t>(peer.lastHandshake)),
+              true);
+        }
+      }
+    }
+    if (auto counters = handle.ovpnCounters()) {
+      localyang::add(iface, "ovpn-state/ifmode",
+          (state.flags & IFF_POINTOPOINT) ? "pointopoint" : "broadcast",
+          true);
+      auto addCounter = [&](const char* leaf, std::uint64_t value) {
+        localyang::add(iface, std::string("ovpn-state/counters/") + leaf,
+            std::to_string(value), true);
+      };
+      addCounter("lost-ctrl-in", counters->lostCtrlIn);
+      addCounter("lost-ctrl-out", counters->lostCtrlOut);
+      addCounter("lost-data-in", counters->lostDataIn);
+      addCounter("lost-data-out", counters->lostDataOut);
+      addCounter("nomem-data-in", counters->nomemDataIn);
+      addCounter("nomem-data-out", counters->nomemDataOut);
+      addCounter("data-in", counters->dataIn);
+      addCounter("data-out", counters->dataOut);
+      addCounter("ctrl-in", counters->ctrlIn);
+      addCounter("ctrl-out", counters->ctrlOut);
+      addCounter("tunnel-in", counters->tunnelIn);
+      addCounter("tunnel-out", counters->tunnelOut);
+      addCounter("transport-in", counters->transportIn);
+      addCounter("transport-out", counters->transportOut);
+      if (auto peers = handle.ovpnPeerStats()) {
+        for (const auto& peer : *peers) {
+          const std::string base = "ovpn-state/peer[peer-id='"
+              + std::to_string(peer.peerId) + "']";
+          localyang::add(iface, base + "/packets-in",
+              std::to_string(peer.packetsIn), true);
+          localyang::add(iface, base + "/packets-out",
+              std::to_string(peer.packetsOut), true);
+          localyang::add(iface, base + "/bytes-in",
+              std::to_string(peer.bytesIn), true);
+          localyang::add(iface, base + "/bytes-out",
+              std::to_string(peer.bytesOut), true);
+        }
       }
     }
     const auto& counters = state.counters;

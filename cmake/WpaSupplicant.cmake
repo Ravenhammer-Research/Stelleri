@@ -1,35 +1,69 @@
 # ---------------------------------------------------------------------------
 # wpa_supplicant / hostapd (hostap) - wireless daemons
 # ---------------------------------------------------------------------------
-# stelleri talks to wpa_supplicant over its control socket
-# (src/kernel/Wireless.cpp); it never shells out to wpa_cli and
-# never execs the daemon (AGENTS.md bans exec*/posix_spawn).
-# Launch/restart owner is the service manager (sparverius), exactly
-# as for lldpd (etc/lldpd.service): stelleri generates
-# /var/run/stelleri/wpa_supplicant-<iface>.conf on commit and
-# configures the running daemon over ctrl_interface.
+# stelleri talks to wpa_supplicant and hostapd over their
+# control sockets (src/kernel/Wireless.cpp); it never shells out
+# to wpa_cli/hostapd_cli and never execs either daemon
+# (AGENTS.md bans exec*/posix_spawn). Launch/restart owner is
+# the service manager (sparverius), exactly as for lldpd
+# (etc/lldpd.service): stelleri generates
+# /var/run/stelleri/wpa_supplicant-<iface>.conf and
+# /var/run/stelleri/hostapd-<iface>.conf on commit, configures
+# the running supplicant over ctrl_interface, and RELOADs a
+# running hostapd. The association path is therefore: commit ->
+# generated config + control socket -> sparverius unit template
+# (below) owns the process; stellerid only ever connects.
 #
-# Vendoring status (checked 2026-12-27): hostap is NOT vendored
-# into 3rdparty/hostap. The pinned 2.11 release tarballs were
-# fetched and verified (wpa_supplicant-2.11.tar.gz 3841433 bytes,
-# 933 files, sha256 912ea06f...; hostapd-2.11.tar.gz 2708343
-# bytes, 691 files, sha256 2b3facb6...), but they are split
-# per-daemon subsets (19 MB / 14 MB extracted, overlapping src/),
-# not the unified hostap tree, and AGENTS.md requires 3rdparty/
-# dependencies to be git subtree imports of pinned tags so they
-# can be updated with `git subtree pull`. Extracting tarballs
-# into 3rdparty/hostap would be a hand-vendored non-subtree that
-# no subtree pull can update. The subtree import remains:
+# Vendoring status (assessed 2026-12-27): hostap is NOT vendored
+# into 3rdparty/hostap, and it was not staged by this change:
+# the working snapshot this was assessed in is not a git
+# checkout and 3rdparty/ was outside the change scope, so there
+# was nowhere a subtree import could honestly be made. The
+# pinned 2.11 release tarballs were fetched and verified
+# (wpa_supplicant-2.11.tar.gz 3841433 bytes, 933 files, sha256
+# 912ea06f...; hostapd-2.11.tar.gz 2708343 bytes, 691 files,
+# sha256 2b3facb6...), but they are split per-daemon subsets
+# (19 MB / 14 MB extracted, overlapping src/), not the unified
+# hostap tree; the needed parts of the unified tree are
+# wpa_supplicant/ + hostapd/ + src/, which those two subsets
+# bound at 1624 files / 6548776 compressed bytes / ~33 MB
+# extracted with the src/ overlap counted twice. An exact
+# unified-tree count could not be obtained from here: the w1.fi
+# cgit tree was access-blocked and the GitHub mirror carries no
+# tags to pin hostap_2_11 against, so no exact number is
+# claimed. AGENTS.md requires 3rdparty/ dependencies to be git
+# subtree imports of pinned tags so they can be updated with
+# `git subtree pull`; extracting tarballs into 3rdparty/hostap
+# would be a hand-vendored non-subtree no subtree pull can
+# update.
+#
+# GitLab API push practicality (checked 2026-12-27): the
+# Commits API can create one commit with many file actions,
+# but ~1600 actions / ~33 MB of content (~44 MB base64 in JSON)
+# is one giant request against documented limits (requests over
+# 20 MB rate-limited, default request cap 300 MB, instance push
+# limits vary), risks timeouts, and -- decisively -- produces a
+# plain commit with no subtree merge metadata, so
+# `git subtree pull` still cannot update it. It is not a
+# subtree import mechanism. The import remains a local git
+# operation in a real checkout, then a normal push:
 #
 #   git subtree add --prefix=3rdparty/hostap \
 #       https://git.w1.fi/hostap.git hostap_2_11 --squash
 #
-# Until that lands, -DSTELLERI_BUILD_WPA_SUPPLICANT=ON builds the
-# pinned release tarball via ExternalProject (hash-verified
-# download into the build tree, nothing vendored), and switches
-# to the subtree automatically when 3rdparty/hostap exists.
-# Neither option is required to build stellerid; the control
-# socket client works with a system wpa_supplicant meanwhile.
+# Until that lands, -DSTELLERI_BUILD_WPA_SUPPLICANT=ON /
+# -DSTELLERI_BUILD_HOSTAPD=ON build the pinned release tarballs
+# via ExternalProject (hash-verified download into the build
+# tree, nothing vendored), and switch to the subtree
+# automatically when a complete 3rdparty/hostap exists (both
+# daemon Makefiles plus src/; an incomplete tree is a configure
+# error naming what is missing, not a silent tarball fallback
+# that would mask a broken import). Neither option is required
+# to build stellerid; the control-socket client works with a
+# system wpa_supplicant/hostapd meanwhile.
+#
+# lib80211 (regdomain database for regdomain/country SET in
+# src/kernel/Wireless.cpp) is linked in src/CMakeLists.txt.
 
 set(STELLERI_HOSTAP_VERSION "2.11" CACHE STRING
     "Pinned hostap release for the ExternalProject build")
@@ -44,8 +78,10 @@ option(STELLERI_BUILD_WPA_SUPPLICANT
     "Build wpa_supplicant (3rdparty/hostap subtree if present, else pinned release tarball)"
     OFF)
 option(STELLERI_BUILD_HOSTAPD
-    "Build hostapd the same way (hostap VAPs are cloned by stelleri; AP config is hostapd's)"
+    "Build hostapd the same way (hostap VAPs are cloned by stelleri, which also generates hostapd.conf)"
     OFF)
+
+# lib80211 linked in src/CMakeLists.txt (stelleri-kernel).
 
 if(STELLERI_WPA_SUPPLICANT_PATH)
     if(NOT EXISTS "${STELLERI_WPA_SUPPLICANT_PATH}")
@@ -114,6 +150,19 @@ function(stelleri_build_hostap_daemon name config_text sha256)
     set(_build ${CMAKE_BINARY_DIR}/${name}-build)
     file(WRITE ${CMAKE_BINARY_DIR}/${name}.config ${config_text})
     include(ExternalProject)
+    if(EXISTS ${_subtree})
+        foreach(_required wpa_supplicant/Makefile hostapd/Makefile src)
+            if(NOT EXISTS ${_subtree}/${_required})
+                message(FATAL_ERROR
+                    "3rdparty/hostap exists but ${_required} is "
+                    "missing: incomplete hostap subtree import "
+                    "(expected git subtree add --prefix="
+                    "3rdparty/hostap https://git.w1.fi/hostap.git "
+                    "hostap_2_11 --squash); refusing to fall back "
+                    "to the tarball and mask it")
+            endif()
+        endforeach()
+    endif()
     if(EXISTS ${_subtree}/${name}/Makefile)
         ExternalProject_Add(${name}-external
             SOURCE_DIR ${_subtree}
@@ -157,8 +206,8 @@ if(STELLERI_BUILD_HOSTAPD)
         ${STELLERI_HOSTAPD_SHA256})
 endif()
 
-# Sparverius service unit template for the per-interface
-# supplicant. The interface name is substituted by the service
+# Sparverius service unit templates for the per-interface
+# supplicant and hostapd. The interface name is substituted by the service
 # manager / operator (wlan0 default); stelleri generates the
 # config file it points at. Installed alongside lldpd.service's
 # destination; STELLERI_UNITDIR is defined after src/ in the top
@@ -166,4 +215,8 @@ endif()
 configure_file(${CMAKE_SOURCE_DIR}/cmake/hostap-wpa-supplicant.service.in
     ${CMAKE_BINARY_DIR}/wpa-supplicant.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant.service
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+configure_file(${CMAKE_SOURCE_DIR}/cmake/hostap-hostapd.service.in
+    ${CMAKE_BINARY_DIR}/hostapd.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/hostapd.service
     DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)

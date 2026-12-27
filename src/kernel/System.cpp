@@ -4,6 +4,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -16,6 +17,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -106,24 +109,6 @@ bool isIpAddress(const std::string& text)
     in6_addr addr6{};
     return ::inet_pton(AF_INET, text.c_str(), &addr4) == 1
         || ::inet_pton(AF_INET6, text.c_str(), &addr6) == 1;
-}
-
-std::optional<int> parsePositiveInt(std::string_view text)
-{
-    if (text.empty() || text.size() > 9) {
-        return std::nullopt;
-    }
-    int value = 0;
-    for (const char c : text) {
-        if (c < '0' || c > '9') {
-            return std::nullopt;
-        }
-        value = value * 10 + (c - '0');
-    }
-    if (value <= 0) {
-        return std::nullopt;
-    }
-    return value;
 }
 
 // Howard Hinnant's civil-date algorithms: exact, no timezone database,
@@ -250,263 +235,864 @@ Result<> setHostname(std::string_view name)
     return {};
 }
 
-Result<ResolvConf> parseResolvConf(std::string_view content)
+namespace {
+
+// ---------------------------------------------------------------------
+// chronyd command socket (candm protocol version 6, pinned chrony
+// 4.9 candm.h/pktlength.c). Unix datagram socket; configuration
+// commands are only accepted over it, which is exactly the local
+// trust boundary stellerid already runs inside. All integers are
+// network byte order. Request header is 20 bytes, reply header 28.
+// Packet lengths are the EOR offsets from pktlength.c, plus the
+// anti-amplification padding that makes a request at least as long
+// as its reply.
+// ---------------------------------------------------------------------
+
+constexpr std::uint16_t kChronyReqNSources = 14;
+constexpr std::uint16_t kChronyReqSourceData = 15;
+constexpr std::uint16_t kChronyReqDelSource = 29;
+constexpr std::uint16_t kChronyReqNtpSourceName = 65;
+constexpr std::uint16_t kChronyReqSelectData = 69;
+constexpr std::uint16_t kChronyReqAddSource2 = 75;
+
+constexpr std::uint16_t kChronyStatusSuccess = 0;
+constexpr std::uint16_t kChronyStatusNoSuchSource = 4;
+constexpr std::uint16_t kChronyStatusSourceAlreadyKnown = 11;
+
+void putU16(std::vector<std::uint8_t>& out, std::size_t offset, std::uint16_t value)
 {
-    ResolvConf parsed;
-    for (const auto& line : splitLines(content)) {
-        const auto stripped = trim(line);
-        if (stripped.empty() || stripped.front() == '#' || stripped.front() == ';') {
-            parsed.preservedComments.push_back(line);
-            continue;
-        }
-        const auto tokens = splitWhitespace(stripped);
-        if (tokens.front() == "nameserver") {
-            if (tokens.size() != 2 || !isIpAddress(tokens[1])) {
-                return fail("malformed resolv.conf nameserver line: " + line);
-            }
-            if (!contains(parsed.resolver.servers, tokens[1])) {
-                parsed.resolver.servers.push_back(tokens[1]);
-            }
-        } else if (tokens.front() == "search") {
-            if (tokens.size() < 2) {
-                return fail("malformed resolv.conf search line: " + line);
-            }
-            for (std::size_t i = 1; i < tokens.size(); ++i) {
-                if (!contains(parsed.resolver.search, tokens[i])) {
-                    parsed.resolver.search.push_back(tokens[i]);
-                }
-            }
-        } else if (tokens.front() == "options") {
-            for (std::size_t i = 1; i < tokens.size(); ++i) {
-                const auto& option = tokens[i];
-                if (option.starts_with("timeout:")) {
-                    auto value = parsePositiveInt(std::string_view(option).substr(8));
-                    if (!value) {
-                        return fail("malformed resolv.conf option: " + option);
-                    }
-                    parsed.resolver.timeoutSeconds = value;
-                } else if (option.starts_with("attempts:")) {
-                    auto value = parsePositiveInt(std::string_view(option).substr(9));
-                    if (!value) {
-                        return fail("malformed resolv.conf option: " + option);
-                    }
-                    parsed.resolver.attempts = value;
-                } else if (!contains(parsed.preservedOptions, option)) {
-                    parsed.preservedOptions.push_back(option);
-                }
-            }
-        } else {
-            // domain, sortlist and anything else: keeping it next to the
-            // modelled directives could change what the resolver does,
-            // so the writer refuses instead of guessing.
-            parsed.unmodeledLines.push_back(line);
-        }
-    }
-    return parsed;
+    const std::uint16_t net = htons(value);
+    std::memcpy(out.data() + offset, &net, sizeof(net));
 }
 
-std::string renderResolvConf(const ResolvConf& preserved, const DnsResolverConfig& resolver)
+void putU32(std::vector<std::uint8_t>& out, std::size_t offset, std::uint32_t value)
 {
-    std::string out;
-    for (const auto& comment : preserved.preservedComments) {
-        out += comment + "\n";
-    }
-    if (!resolver.search.empty()) {
-        out += "search";
-        for (const auto& domain : resolver.search) {
-            out += " " + domain;
-        }
-        out += "\n";
-    }
-    for (const auto& server : resolver.servers) {
-        out += "nameserver " + server + "\n";
-    }
-    std::vector<std::string> options = preserved.preservedOptions;
-    if (resolver.timeoutSeconds) {
-        options.push_back("timeout:" + std::to_string(*resolver.timeoutSeconds));
-    }
-    if (resolver.attempts) {
-        options.push_back("attempts:" + std::to_string(*resolver.attempts));
-    }
-    if (!options.empty()) {
-        out += "options";
-        for (const auto& option : options) {
-            out += " " + option;
-        }
-        out += "\n";
-    }
-    return out;
+    const std::uint32_t net = htonl(value);
+    std::memcpy(out.data() + offset, &net, sizeof(net));
 }
 
-Result<ResolvConf> readResolvConf(const SystemPaths& paths)
+std::uint16_t getU16(const std::vector<std::uint8_t>& in, std::size_t offset)
 {
-    auto content = readFileIfExists(paths.resolvConf);
-    if (!content) {
-        return std::unexpected(content.error());
-    }
-    if (!*content) {
-        return ResolvConf{};
-    }
-    return parseResolvConf(**content);
+    std::uint16_t net = 0;
+    std::memcpy(&net, in.data() + offset, sizeof(net));
+    return ntohs(net);
 }
 
-Result<> checkResolvConfWritable(const SystemPaths& paths)
+std::uint32_t getU32(const std::vector<std::uint8_t>& in, std::size_t offset)
 {
-    std::error_code error;
-    if (std::filesystem::is_symlink(paths.resolvConf, error)) {
-        return fail(paths.resolvConf.string()
-            + " is a symlink; whoever owns its target (resolvconf, DHCP) owns the resolver configuration");
+    std::uint32_t net = 0;
+    std::memcpy(&net, in.data() + offset, sizeof(net));
+    return ntohl(net);
+}
+
+// chrony's Float: 7-bit signed exponent, 25-bit signed coefficient,
+// value = 2^(exp-25) * coef (util.c UTI_FloatHostToNetwork).
+std::uint32_t chronyFloat(double x)
+{
+    if (!(x > 0.0)) {
+        return 0; // zero, negative and NaN: only non-negative defaults are sent
     }
-    auto parsed = readResolvConf(paths);
-    if (!parsed) {
-        return std::unexpected(parsed.error());
+    int exponent = 0;
+    const double fraction = std::frexp(x, &exponent); // x = fraction * 2^exponent, fraction in [0.5,1)
+    auto coef = static_cast<std::int64_t>(std::llround(fraction * 2.0 * (1 << 24)));
+    std::int64_t exp = exponent - 1;
+    while (coef > (1 << 24)) {
+        coef >>= 1;
+        ++exp;
     }
-    if (!parsed->unmodeledLines.empty()) {
-        return fail(paths.resolvConf.string() + " contains a directive ietf-system does not model ('"
-            + trim(parsed->unmodeledLines.front())
-            + "'); refusing to rewrite it");
+    return (static_cast<std::uint32_t>(exp) << 25) | static_cast<std::uint32_t>(coef);
+}
+
+// IPAddr wire form: 16-byte address union, family (1=v4, 2=v6,
+// 0=unspec), pad. IPv4 address is stored as a network-order u32 in
+// the first four bytes.
+bool putChronyIp(std::vector<std::uint8_t>& out, std::size_t offset, std::string_view address)
+{
+    in_addr addr4{};
+    in6_addr addr6{};
+    const std::string text(address);
+    if (::inet_pton(AF_INET, text.c_str(), &addr4) == 1) {
+        std::memcpy(out.data() + offset, &addr4.s_addr, 4);
+        putU16(out, offset + 16, 1);
+        return true;
+    }
+    if (::inet_pton(AF_INET6, text.c_str(), &addr6) == 1) {
+        std::memcpy(out.data() + offset, addr6.s6_addr, 16);
+        putU16(out, offset + 16, 2);
+        return true;
+    }
+    return false;
+}
+
+std::string chronyIpToString(const std::vector<std::uint8_t>& in, std::size_t offset)
+{
+    const std::uint16_t family = getU16(in, offset + 16);
+    std::array<char, INET6_ADDRSTRLEN> buffer{};
+    if (family == 1) {
+        in_addr addr{};
+        std::memcpy(&addr.s_addr, in.data() + offset, 4);
+        if (::inet_ntop(AF_INET, &addr, buffer.data(), buffer.size())) {
+            return buffer.data();
+        }
+    } else if (family == 2) {
+        in6_addr addr{};
+        std::memcpy(addr.s6_addr, in.data() + offset, 16);
+        if (::inet_ntop(AF_INET6, &addr, buffer.data(), buffer.size())) {
+            return buffer.data();
+        }
     }
     return {};
 }
 
-Result<> writeResolvConf(const SystemPaths& paths, const DnsResolverConfig& resolver)
+std::size_t chronyRequestLength(std::uint16_t command)
 {
-    if (auto writable = checkResolvConfWritable(paths); !writable) {
-        return writable;
+    switch (command) {
+    case kChronyReqNSources:
+        return 36; // 24 + 12 padding (reply is longer)
+    case kChronyReqSourceData:
+    case kChronyReqSelectData:
+        return 76; // 28 + 48 padding
+    case kChronyReqNtpSourceName:
+        return 284; // 44 + 240 padding
+    case kChronyReqDelSource:
+        return 40;
+    case kChronyReqAddSource2:
+        return 408; // 20 header + 388 REQ_NTP_Source (EOR offset)
+    default:
+        return 0;
     }
-    auto content = readFileIfExists(paths.resolvConf);
-    if (!content) {
-        return std::unexpected(content.error());
+}
+
+const char* chronyStatusText(std::uint16_t status)
+{
+    switch (status) {
+    case 0: return "success";
+    case 1: return "failed";
+    case 2: return "unauthorised";
+    case 3: return "invalid";
+    case 4: return "no such source";
+    case 6: return "not enabled";
+    case 11: return "source already known";
+    case 12: return "too many sources";
+    case 17: return "invalid address family";
+    case 18: return "bad packet version";
+    case 19: return "bad packet length";
+    case 21: return "invalid name";
+    default: return "unknown status";
     }
-    ResolvConf preserved;
-    if (*content) {
-        auto parsed = parseResolvConf(**content);
-        if (!parsed) {
-            return std::unexpected(parsed.error());
-        }
-        preserved = *parsed;
+}
+
+/// One chrony request/reply exchange. The client socket is bound
+/// to a unique path next to chronyd's socket so chronyd can reply
+/// to it; it is unlinked on the way out.
+Result<ChronyReply> chronyExchange(const SystemPaths& paths,
+    const std::vector<std::uint8_t>& request)
+{
+    if (!chronyAvailable(paths)) {
+        return fail("chronyd command socket " + paths.chronySocket.string()
+            + " does not exist (chronyd is not running; the service manager owns it)");
     }
-    const auto rendered = renderResolvConf(preserved, resolver);
-    if (*content && **content == rendered) {
+    sockaddr_un server{};
+    server.sun_family = AF_UNIX;
+    if (paths.chronySocket.string().size() >= sizeof(server.sun_path)) {
+        return fail("chronyd command socket path is too long: " + paths.chronySocket.string());
+    }
+    std::strncpy(server.sun_path, paths.chronySocket.c_str(), sizeof(server.sun_path) - 1);
+
+    UniqueFd fd(::socket(AF_UNIX, SOCK_DGRAM, 0));
+    if (!fd) {
+        return errnoFail("socket for chronyd command connection");
+    }
+    const auto clientPath = paths.chronySocket.parent_path()
+        / ("stellerid-chrony-" + std::to_string(::getpid()) + "-"
+            + std::to_string(reinterpret_cast<std::uintptr_t>(&fd) & 0xffff) + ".sock");
+    sockaddr_un client{};
+    client.sun_family = AF_UNIX;
+    if (clientPath.string().size() >= sizeof(client.sun_path)) {
+        return fail("chronyd client socket path is too long: " + clientPath.string());
+    }
+    std::strncpy(client.sun_path, clientPath.c_str(), sizeof(client.sun_path) - 1);
+    ::unlink(clientPath.c_str());
+    if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&client), sizeof(client)) < 0) {
+        return errnoFail("bind chronyd client socket " + clientPath.string());
+    }
+    const auto cleanup = [&clientPath] { ::unlink(clientPath.c_str()); };
+
+    timeval timeout{};
+    timeout.tv_sec = 2;
+    if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
+        cleanup();
+        return errnoFail("setsockopt chronyd command socket");
+    }
+    if (::sendto(fd.get(), request.data(), request.size(), 0,
+            reinterpret_cast<sockaddr*>(&server), sizeof(server))
+        != static_cast<ssize_t>(request.size())) {
+        cleanup();
+        return errnoFail("send to chronyd command socket " + paths.chronySocket.string());
+    }
+    std::vector<std::uint8_t> packet(1024);
+    const auto received = ::recv(fd.get(), packet.data(), packet.size(), 0);
+    cleanup();
+    if (received < 0) {
+        return errnoFail("recv from chronyd command socket");
+    }
+    packet.resize(static_cast<std::size_t>(received));
+    return parseChronyReply(packet);
+}
+
+Result<ChronyReply> chronyCommand(const SystemPaths& paths, std::uint16_t command,
+    const NtpServer* addSource = nullptr, std::uint32_t index = 0,
+    std::string_view deleteAddress = {})
+{
+    static std::atomic<std::uint32_t> sequence{1};
+    const std::uint32_t seq = sequence.fetch_add(1);
+    auto request = encodeChronyRequest(command, seq, addSource, index, deleteAddress);
+    if (!request) {
+        return std::unexpected(request.error());
+    }
+    auto reply = chronyExchange(paths, *request);
+    if (!reply) {
+        return reply;
+    }
+    if (reply->command != command || reply->sequence != seq) {
+        return fail("malformed reply from chronyd command socket (command/sequence mismatch)");
+    }
+    return reply;
+}
+
+Result<> chronyExpectOk(const ChronyReply& reply, const std::string& what,
+    std::uint16_t alsoOk = kChronyStatusSuccess)
+{
+    if (reply.status == kChronyStatusSuccess || reply.status == alsoOk) {
         return {};
     }
-    return writeFileAtomic(paths.resolvConf, rendered, 0644);
+    return fail(what + ": chronyd refused (" + chronyStatusText(reply.status) + ")");
 }
 
-Result<NtpConf> parseNtpConf(std::string_view content)
+// ---------------------------------------------------------------------
+// Shared stream-socket helpers (unbound control, gpsd).
+// ---------------------------------------------------------------------
+
+Result<UniqueFd> connectUnixStream(const std::filesystem::path& path,
+    const std::string& what, int timeoutMs)
 {
-    NtpConf parsed;
-    for (const auto& line : splitLines(content)) {
-        auto tokens = splitWhitespace(trim(line));
-        // A # comment ends the directive.
-        const auto comment = std::find_if(tokens.begin(), tokens.end(),
-            [](const std::string& token) { return token.starts_with('#'); });
-        tokens.erase(comment, tokens.end());
-        if (tokens.empty()
-            || (tokens.front() != "server" && tokens.front() != "peer" && tokens.front() != "pool")) {
-            parsed.preservedLines.push_back(line);
+    struct stat st {};
+    if (::stat(path.c_str(), &st) < 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            return fail(what + " socket " + path.string()
+                + " does not exist (the daemon is not running; the service manager owns it)");
+        }
+        return errnoFail("stat " + what + " socket " + path.string());
+    }
+    if (!S_ISSOCK(st.st_mode)) {
+        return fail(what + " socket " + path.string() + " is not a UNIX socket");
+    }
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.string().size() >= sizeof(address.sun_path)) {
+        return fail(what + " socket path is too long: " + path.string());
+    }
+    std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
+    UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+    if (!fd) {
+        return errnoFail("socket for " + what + " connection");
+    }
+    timeval timeout{};
+    timeout.tv_sec = timeoutMs / 1000;
+    timeout.tv_usec = (timeoutMs % 1000) * 1000;
+    if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
+        || ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
+        return errnoFail("setsockopt " + what + " socket");
+    }
+    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
+        return errnoFail("connect to " + what + " socket " + path.string());
+    }
+    return fd;
+}
+
+Result<> sendAll(int fd, std::string_view data, const std::string& what)
+{
+    std::size_t sent = 0;
+    while (sent < data.size()) {
+#ifdef MSG_NOSIGNAL
+        const auto written = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+#else
+        const auto written = ::send(fd, data.data() + sent, data.size() - sent, 0);
+#endif
+        if (written < 0 && errno == EINTR) {
             continue;
         }
-        if (tokens.size() < 2) {
-            return fail("malformed ntp.conf line: " + line);
+        if (written <= 0) {
+            return errnoFail("send to " + what);
         }
-        NtpServer server;
-        server.associationType = tokens.front();
-        server.address = tokens[1];
-        bool unmodeled = false;
-        for (std::size_t i = 2; i < tokens.size(); ++i) {
-            if (tokens[i] == "iburst") {
-                server.iburst = true;
-            } else if (tokens[i] == "prefer") {
-                server.prefer = true;
-            } else {
-                unmodeled = true;
-            }
-        }
-        if (unmodeled) {
-            parsed.unmodeledServerLines.push_back(line);
-        }
-        parsed.servers.push_back(server);
+        sent += static_cast<std::size_t>(written);
     }
-    return parsed;
+    return {};
 }
 
-std::string renderNtpConf(const NtpConf& preserved, const std::vector<NtpServer>& servers)
+/// Read until EOF (unbound-control replies end by closing).
+Result<std::string> recvToEof(int fd, const std::string& what)
 {
-    std::string out;
-    auto lines = preserved.preservedLines;
-    while (!lines.empty() && trim(lines.back()).empty()) {
-        lines.pop_back();
+    std::string reply;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+        const auto received = ::recv(fd, buffer.data(), buffer.size(), 0);
+        if (received < 0 && errno == EINTR) {
+            continue;
+        }
+        if (received < 0) {
+            return errnoFail("recv from " + what);
+        }
+        if (received == 0) {
+            return reply;
+        }
+        reply.append(buffer.data(), static_cast<std::size_t>(received));
+        if (reply.size() > 1024 * 1024) {
+            return fail("malformed reply from " + what + " (too long)");
+        }
     }
-    for (const auto& line : lines) {
-        out += line + "\n";
+}
+
+Result<std::string> unboundCommand(const SystemPaths& paths, const std::string& command)
+{
+    auto fd = connectUnixStream(paths.unboundSocket, "unbound control", 5000);
+    if (!fd) {
+        return std::unexpected(fd.error());
     }
-    for (const auto& server : servers) {
-        out += server.associationType + " " + server.address;
+    if (auto sent = sendAll(fd->get(), encodeUnboundCommand(command), "unbound control socket");
+        !sent) {
+        return std::unexpected(sent.error());
+    }
+    ::shutdown(fd->get(), SHUT_WR);
+    auto reply = recvToEof(fd->get(), "unbound control socket");
+    if (!reply) {
+        return reply;
+    }
+    const auto text = trim(*reply);
+    if (text.starts_with("error")) {
+        return fail("unbound refused '" + command + "': " + text);
+    }
+    return reply;
+}
+
+bool socketExists(const std::filesystem::path& path)
+{
+    struct stat st {};
+    return ::stat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode);
+}
+
+} // namespace
+
+Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
+    std::uint32_t sequence, const NtpServer* addSource, std::uint32_t index,
+    std::string_view deleteAddress)
+{
+    const std::size_t length = chronyRequestLength(command);
+    if (length == 0) {
+        return fail("unsupported chrony command " + std::to_string(command));
+    }
+    std::vector<std::uint8_t> packet(length, 0);
+    packet[0] = 6; // PROTO_VERSION_NUMBER
+    packet[1] = 1; // PKT_TYPE_CMD_REQUEST
+    putU16(packet, 4, command);
+    putU16(packet, 6, 0); // attempt
+    putU32(packet, 8, sequence);
+    constexpr std::size_t data = 20;
+    switch (command) {
+    case kChronyReqNSources:
+        break;
+    case kChronyReqSourceData:
+    case kChronyReqSelectData:
+        putU32(packet, data, index);
+        break;
+    case kChronyReqNtpSourceName:
+    case kChronyReqDelSource:
+        if (!putChronyIp(packet, data, deleteAddress)) {
+            return fail("chrony source address '" + std::string(deleteAddress)
+                + "' is not an IP address");
+        }
+        break;
+    case kChronyReqAddSource2: {
+        if (!addSource) {
+            return fail("chrony add-source request without a source");
+        }
+        const auto& server = *addSource;
+        std::uint32_t type = 0;
+        if (server.associationType == "server") {
+            type = 1; // REQ_ADDSRC_SERVER
+        } else if (server.associationType == "peer") {
+            type = 2; // REQ_ADDSRC_PEER
+        } else if (server.associationType == "pool") {
+            type = 3; // REQ_ADDSRC_POOL
+        } else {
+            return fail("invalid NTP association type '" + server.associationType + "'");
+        }
+        if (server.address.empty() || server.address.size() >= 256
+            || server.address.find_first_of(" \t\r\n") != std::string::npos) {
+            return fail("invalid NTP server address '" + server.address + "'");
+        }
+        // REQ_NTP_Source with chrony's own defaults (srcparams.h),
+        // exactly what chronyc sends for `add <type> <name>` plus
+        // the iburst/prefer options ietf-system models.
+        putU32(packet, data, type);
+        std::memcpy(packet.data() + data + 4, server.address.data(), server.address.size());
+        std::size_t at = data + 4 + 256;
+        const auto field = [&](std::uint32_t value) {
+            putU32(packet, at, value);
+            at += 4;
+        };
+        field(123); // port
+        field(6); // minpoll
+        field(10); // maxpoll
+        field(100); // presend_minpoll
+        field(0); // min_stratum
+        field(8); // poll_target
+        field(0); // version (chronyd default)
+        field(4); // max_sources
+        field(static_cast<std::uint32_t>(-1)); // min_samples
+        field(static_cast<std::uint32_t>(-1)); // max_samples
+        field(100000); // max_unreach
+        field(0); // filter_length
+        field(0); // authkey (INACTIVE_AUTHKEY)
+        field(4460); // nts_port
+        field(0); // cert_set
+        field(19); // max_nts_retry
+        field(chronyFloat(3.0)); // max_delay
+        field(chronyFloat(0.0)); // max_delay_ratio
+        field(chronyFloat(10.0)); // max_delay_dev_ratio
+        field(chronyFloat(0.0)); // max_delay_quant
+        field(chronyFloat(0.0)); // min_delay
+        field(chronyFloat(1.0)); // asymmetry
+        field(chronyFloat(0.0)); // offset
+        std::uint32_t flags = 0x1; // REQ_ADDSRC_ONLINE
         if (server.iburst) {
-            out += " iburst";
+            flags |= 0x4; // REQ_ADDSRC_IBURST
         }
         if (server.prefer) {
-            out += " prefer";
+            flags |= 0x8; // REQ_ADDSRC_PREFER
         }
-        out += "\n";
+        field(flags);
+        break;
     }
-    return out;
+    default:
+        return fail("unsupported chrony command " + std::to_string(command));
+    }
+    return packet;
 }
 
-Result<NtpConf> readNtpConf(const SystemPaths& paths)
+Result<ChronyReply> parseChronyReply(const std::vector<std::uint8_t>& packet)
 {
-    auto content = readFileIfExists(paths.ntpConf);
-    if (!content) {
-        return std::unexpected(content.error());
+    if (packet.size() < 28) {
+        return fail("malformed reply from chronyd command socket (too short)");
     }
-    if (!*content) {
-        return NtpConf{};
+    if (packet[0] != 6 || packet[1] != 2) { // version, PKT_TYPE_CMD_REPLY
+        return fail("malformed reply from chronyd command socket (bad version/type)");
     }
-    return parseNtpConf(**content);
+    ChronyReply reply;
+    reply.command = getU16(packet, 4);
+    reply.reply = getU16(packet, 6);
+    reply.status = getU16(packet, 8);
+    reply.sequence = getU32(packet, 16);
+    reply.payload.assign(packet.begin() + 28, packet.end());
+    return reply;
 }
 
-Result<> checkNtpConfWritable(const SystemPaths& paths)
+bool chronyAvailable(const SystemPaths& paths)
 {
-    std::error_code error;
-    if (std::filesystem::is_symlink(paths.ntpConf, error)) {
-        return fail(paths.ntpConf.string() + " is a symlink; refusing to replace it");
+    return socketExists(paths.chronySocket);
+}
+
+Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths)
+{
+    auto count = chronyCommand(paths, kChronyReqNSources);
+    if (!count) {
+        return std::unexpected(count.error());
     }
-    auto parsed = readNtpConf(paths);
-    if (!parsed) {
-        return std::unexpected(parsed.error());
+    if (auto ok = chronyExpectOk(*count, "chrony source count"); !ok) {
+        return std::unexpected(ok.error());
     }
-    if (!parsed->unmodeledServerLines.empty()) {
-        return fail(paths.ntpConf.string()
-            + " contains a server line with options ietf-system does not model ('"
-            + trim(parsed->unmodeledServerLines.front())
-            + "'); refusing to rewrite it");
+    if (count->payload.size() < 4) {
+        return fail("malformed chrony source-count reply");
+    }
+    const std::uint32_t total = getU32(count->payload, 0);
+    std::vector<ChronySource> sources;
+    for (std::uint32_t i = 0; i < total; ++i) {
+        auto data = chronyCommand(paths, kChronyReqSourceData, nullptr, i);
+        if (!data) {
+            return std::unexpected(data.error());
+        }
+        if (auto ok = chronyExpectOk(*data, "chrony source data"); !ok) {
+            return std::unexpected(ok.error());
+        }
+        // RPY_Source_Data: ip_addr(20) poll stratum state mode
+        // flags reachability (u16 each) since_sample(u32) floats.
+        if (data->payload.size() < 36) {
+            return fail("malformed chrony source-data reply");
+        }
+        ChronySource source;
+        source.address = chronyIpToString(data->payload, 0);
+        const std::uint16_t mode = getU16(data->payload, 26);
+        source.associationType = mode == 1 ? "peer" : mode == 2 ? "refclock" : "server";
+        source.name = source.address;
+        if (!source.address.empty()) {
+            if (auto name = chronyCommand(paths, kChronyReqNtpSourceName, nullptr, 0,
+                    source.address);
+                name && name->status == kChronyStatusSuccess && name->payload.size() >= 256) {
+                const auto* bytes = reinterpret_cast<const char*>(name->payload.data());
+                const std::size_t length = ::strnlen(bytes, 256);
+                if (length > 0) {
+                    source.name.assign(bytes, length);
+                }
+            }
+        }
+        if (auto select = chronyCommand(paths, kChronyReqSelectData, nullptr, i);
+            select && select->status == kChronyStatusSuccess && select->payload.size() >= 32) {
+            // RPY_SelectData conf_options at payload offset 28;
+            // RPY_SD_OPTION_PREFER is 0x2.
+            source.prefer = (getU16(select->payload, 28) & 0x2) != 0;
+        }
+        sources.push_back(std::move(source));
+    }
+    return sources;
+}
+
+Result<> chronyReconcileSources(const SystemPaths& paths,
+    const std::vector<NtpServer>& servers)
+{
+    auto current = chronyListSources(paths);
+    if (!current) {
+        return std::unexpected(current.error());
+    }
+    const auto desiredFor = [&servers](const ChronySource& source) -> const NtpServer* {
+        for (const auto& server : servers) {
+            const bool peer = server.associationType == "peer";
+            if (server.address == source.name
+                && peer == (source.associationType == "peer")) {
+                return &server;
+            }
+        }
+        return nullptr;
+    };
+    // Delete first: undesired sources, and sources whose prefer
+    // flag changed (prefer is an add-time option; there is also
+    // REQ_MODIFY_SELECTOPTS, but delete+add keeps one code path
+    // and re-reads state the same way for every change).
+    std::vector<std::string> keptNames;
+    for (const auto& source : *current) {
+        if (source.associationType == "refclock") {
+            continue; // e.g. gpsd PPS: not stelleri's to delete
+        }
+        const NtpServer* desired = desiredFor(source);
+        if (desired && desired->prefer == source.prefer) {
+            keptNames.push_back(desired->address + "|" + desired->associationType);
+            continue;
+        }
+        if (source.address.empty()) {
+            return fail("chronyd source '" + source.name
+                + "' has no resolved address to delete it by");
+        }
+        auto reply = chronyCommand(paths, kChronyReqDelSource, nullptr, 0, source.address);
+        if (!reply) {
+            return std::unexpected(reply.error());
+        }
+        if (auto ok = chronyExpectOk(*reply, "delete chrony source " + source.name,
+                kChronyStatusNoSuchSource);
+            !ok) {
+            return ok;
+        }
+    }
+    for (const auto& server : servers) {
+        if (contains(keptNames, server.address + "|" + server.associationType)) {
+            continue;
+        }
+        auto reply = chronyCommand(paths, kChronyReqAddSource2, &server);
+        if (!reply) {
+            return std::unexpected(reply.error());
+        }
+        // A pool adds several sources under one name; re-adding a
+        // name chronyd already has one member of is already-known,
+        // which is the desired end state.
+        if (auto ok = chronyExpectOk(*reply,
+                "add chrony " + server.associationType + " " + server.address,
+                kChronyStatusSourceAlreadyKnown);
+            !ok) {
+            return ok;
+        }
     }
     return {};
 }
 
-Result<> writeNtpConf(const SystemPaths& paths, const std::vector<NtpServer>& servers)
+std::string encodeUnboundCommand(std::string_view command)
 {
-    if (auto writable = checkNtpConfWritable(paths); !writable) {
-        return writable;
-    }
-    auto content = readFileIfExists(paths.ntpConf);
-    if (!content) {
-        return std::unexpected(content.error());
-    }
-    NtpConf preserved;
-    if (*content) {
-        auto parsed = parseNtpConf(**content);
-        if (!parsed) {
-            return std::unexpected(parsed.error());
+    return "UBCT1 " + std::string(command) + "\n";
+}
+
+Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
+parseUnboundForwards(std::string_view reply)
+{
+    std::vector<std::pair<std::string, std::vector<std::string>>> zones;
+    for (const auto& line : splitLines(reply)) {
+        const auto tokens = splitWhitespace(trim(line));
+        if (tokens.empty()) {
+            continue;
         }
-        preserved = *parsed;
+        // "<zone> IN forward [+i] <addr>..." (daemon/remote.c
+        // ssl_print_name_dp). Anything else is not a forward list.
+        if (tokens.size() < 3 || tokens[1] != "IN" || tokens[2] != "forward") {
+            return fail("malformed unbound list_forwards reply line: " + line);
+        }
+        std::vector<std::string> addresses;
+        for (std::size_t i = 3; i < tokens.size(); ++i) {
+            if (tokens[i] == "+i" || tokens[i] == "+t") {
+                continue;
+            }
+            addresses.push_back(tokens[i]);
+        }
+        zones.emplace_back(tokens[0], std::move(addresses));
     }
-    const auto rendered = renderNtpConf(preserved, servers);
-    if (*content && **content == rendered) {
+    return zones;
+}
+
+bool unboundAvailable(const SystemPaths& paths)
+{
+    return socketExists(paths.unboundSocket);
+}
+
+Result<std::vector<std::string>> unboundRootForwarders(const SystemPaths& paths)
+{
+    auto reply = unboundCommand(paths, "list_forwards");
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    auto zones = parseUnboundForwards(*reply);
+    if (!zones) {
+        return std::unexpected(zones.error());
+    }
+    for (const auto& [zone, addresses] : *zones) {
+        if (zone == ".") {
+            return addresses;
+        }
+    }
+    return std::vector<std::string>{};
+}
+
+Result<> unboundReconcileForwarders(const SystemPaths& paths,
+    const std::vector<std::string>& servers)
+{
+    for (const auto& server : servers) {
+        if (!isIpAddress(server)) {
+            return fail("dns-resolver server address '" + server + "' is not an IP address");
+        }
+    }
+    auto current = unboundRootForwarders(paths);
+    if (!current) {
+        return std::unexpected(current.error());
+    }
+    if (*current == servers) {
         return {};
     }
-    return writeFileAtomic(paths.ntpConf, rendered, 0644);
+    if (!current->empty()) {
+        auto reply = unboundCommand(paths, "forward_remove .");
+        if (!reply) {
+            return std::unexpected(reply.error());
+        }
+        if (trim(*reply) != "ok") {
+            return fail("unbound forward_remove did not confirm: " + trim(*reply));
+        }
+    }
+    if (!servers.empty()) {
+        std::string command = "forward_add .";
+        for (const auto& server : servers) {
+            command += " " + server;
+        }
+        auto reply = unboundCommand(paths, command);
+        if (!reply) {
+            return std::unexpected(reply.error());
+        }
+        if (trim(*reply) != "ok") {
+            return fail("unbound forward_add did not confirm: " + trim(*reply));
+        }
+    }
+    return {};
+}
+
+namespace {
+
+// Minimal field extraction for one gpsd JSON report line. gpsd
+// reports are flat objects with scalar values; this is not a
+// general JSON parser and refuses nothing it does not need.
+std::optional<std::string_view> gpsdField(std::string_view line, std::string_view key)
+{
+    const std::string needle = "\"" + std::string(key) + "\":";
+    const auto at = line.find(needle);
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    auto rest = line.substr(at + needle.size());
+    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) {
+        rest.remove_prefix(1);
+    }
+    return rest;
+}
+
+std::optional<double> gpsdNumber(std::string_view line, std::string_view key)
+{
+    auto rest = gpsdField(line, key);
+    if (!rest) {
+        return std::nullopt;
+    }
+    const std::string text(*rest);
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::string> gpsdString(std::string_view line, std::string_view key)
+{
+    auto rest = gpsdField(line, key);
+    if (!rest || rest->empty() || rest->front() != '"') {
+        return std::nullopt;
+    }
+    std::string value;
+    for (std::size_t i = 1; i < rest->size(); ++i) {
+        const char c = (*rest)[i];
+        if (c == '\\' && i + 1 < rest->size()) {
+            value.push_back((*rest)[++i]);
+        } else if (c == '"') {
+            return value;
+        } else {
+            value.push_back(c);
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+Result<std::optional<GpsFix>> parseGpsdTpv(std::string_view line)
+{
+    const auto text = trim(line);
+    if (text.empty() || text.front() != '{') {
+        return std::nullopt;
+    }
+    if (gpsdString(text, "class") != std::optional<std::string>("TPV")) {
+        return std::nullopt;
+    }
+    GpsFix fix;
+    if (auto mode = gpsdNumber(text, "mode")) {
+        fix.mode = static_cast<int>(*mode);
+    }
+    fix.device = gpsdString(text, "device");
+    fix.time = gpsdString(text, "time");
+    fix.latitude = gpsdNumber(text, "lat");
+    fix.longitude = gpsdNumber(text, "lon");
+    fix.height = gpsdNumber(text, "altHAE");
+    if (!fix.height) {
+        fix.height = gpsdNumber(text, "altMSL");
+    }
+    fix.speed = gpsdNumber(text, "speed");
+    fix.track = gpsdNumber(text, "track");
+    return fix;
+}
+
+bool gpsdAvailable(const SystemPaths& paths)
+{
+    return socketExists(paths.gpsdControlSocket);
+}
+
+Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
+{
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* resolved = nullptr;
+    const std::string port = std::to_string(paths.gpsdPort);
+    if (::getaddrinfo(paths.gpsdHost.c_str(), port.c_str(), &hints, &resolved) != 0
+        || !resolved) {
+        return fail("cannot resolve gpsd host '" + paths.gpsdHost + "'");
+    }
+    UniqueFd fd(::socket(resolved->ai_family, resolved->ai_socktype, resolved->ai_protocol));
+    if (!fd) {
+        ::freeaddrinfo(resolved);
+        return errnoFail("socket for gpsd client connection");
+    }
+    timeval timeout{};
+    timeout.tv_sec = timeoutMs / 1000;
+    timeout.tv_usec = (timeoutMs % 1000) * 1000;
+    ::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    const int connected = ::connect(fd.get(), resolved->ai_addr, resolved->ai_addrlen);
+    ::freeaddrinfo(resolved);
+    if (connected < 0) {
+        return errnoFail("connect to gpsd at " + paths.gpsdHost + ":" + port
+            + " (gpsd is not running; the service manager owns it)");
+    }
+    if (auto sent = sendAll(fd.get(), "?WATCH={\"enable\":true,\"json\":true};\n",
+            "gpsd client socket");
+        !sent) {
+        return std::unexpected(sent.error());
+    }
+    std::string pending;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+        const auto newline = pending.find('\n');
+        if (newline != std::string::npos) {
+            const std::string line = pending.substr(0, newline);
+            pending.erase(0, newline + 1);
+            auto fix = parseGpsdTpv(line);
+            if (!fix) {
+                return std::unexpected(fix.error());
+            }
+            if (*fix) {
+                return **fix;
+            }
+            continue;
+        }
+        const auto received = ::recv(fd.get(), buffer.data(), buffer.size(), 0);
+        if (received < 0 && errno == EINTR) {
+            continue;
+        }
+        if (received < 0) {
+            return errnoFail("recv from gpsd client socket (no TPV report)");
+        }
+        if (received == 0) {
+            return fail("gpsd closed the client connection without a TPV report");
+        }
+        pending.append(buffer.data(), static_cast<std::size_t>(received));
+        if (pending.size() > 64 * 1024) {
+            return fail("malformed gpsd reply (no complete report line)");
+        }
+    }
+}
+
+Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add)
+{
+    if (device.empty()
+        || device.find_first_of(" \t\r\n") != std::string_view::npos) {
+        return fail("invalid gpsd device '" + std::string(device) + "'");
+    }
+    auto fd = connectUnixStream(paths.gpsdControlSocket, "gpsd control", 5000);
+    if (!fd) {
+        return std::unexpected(fd.error());
+    }
+    const std::string command = std::string(add ? "+" : "-") + std::string(device) + "\n";
+    if (auto sent = sendAll(fd->get(), command, "gpsd control socket"); !sent) {
+        return sent;
+    }
+    ::shutdown(fd->get(), SHUT_WR);
+    auto reply = recvToEof(fd->get(), "gpsd control socket");
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    const auto text = trim(*reply);
+    if (text == "OK" || text.starts_with("OK")) {
+        return {};
+    }
+    return fail("gpsd refused to " + std::string(add ? "add" : "remove") + " device '"
+        + std::string(device) + "': " + (text.empty() ? "no reply" : text));
 }
 
 bool validTimezoneName(std::string_view name)

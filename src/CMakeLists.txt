@@ -18,6 +18,12 @@
 # subtree lands, the vendored build); the control-socket client in
 # kernel/Wireless.cpp works with any wpa_supplicant meanwhile.
 include(${CMAKE_SOURCE_DIR}/cmake/WpaSupplicant.cmake)
+# Vendored-daemon builds (subtree if present, else pinned tarball):
+# chronyd (NTP), unbound (DNS), gpsd (GPS). stellerid configures
+# them over their control sockets only; it manages no config files.
+include(${CMAKE_SOURCE_DIR}/cmake/Chrony.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/Unbound.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/Gpsd.cmake)
 
 add_library(stelleri-core STATIC
     core/Datastore.cpp
@@ -45,7 +51,9 @@ add_library(stelleri-kernel STATIC
 )
 target_include_directories(stelleri-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # devinfo: libdevinfo device-tree snapshot for kernel/Hardware.cpp.
-target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl devinfo)
+# nv: libnv nvlist packing for kernel/Interface.cpp (wg, pfsync NV, IFCAP2, ovpn).
+# 80211: lib80211 regdata for kernel/Wireless.cpp regdomain/country SET.
+target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl devinfo nv 80211)
 target_compile_options(stelleri-kernel PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-plugins STATIC

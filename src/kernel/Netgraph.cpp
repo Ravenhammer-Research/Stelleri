@@ -19,6 +19,15 @@
 #include <netgraph/ng_bpf.h>
 #include <netgraph/ng_one2many.h>
 #include <netgraph/ng_tee.h>
+#include <netgraph/ng_eiface.h>
+#include <netgraph/ng_ppp.h>
+#include <netgraph/ng_pptpgre.h>
+#include <netgraph/ng_l2tp.h>
+#include <netgraph/ng_cisco.h>
+#include <netgraph/ng_etf.h>
+#include <netgraph/ng_hub.h>
+#include <net/if_atm.h>
+#include <netgraph/atm/ng_atm.h>
 
 #include <cerrno>
 #include <chrono>
@@ -167,8 +176,18 @@ std::optional<std::string> netgraphCreationHook(const std::string& type)
     // disconnects the temporary control-socket hook.
     if (type == "bridge")
         return "link0";
-    if (type == "iface" || type == "eiface")
+    if (type == "iface")
         return "inet";
+    if (type == "eiface")
+        return "ether"; // ng_eiface's single hook, not "inet"
+    if (type == "ppp")
+        return "bypass";
+    if (type == "pptpgre" || type == "l2tp")
+        return "lower";
+    if (type == "cisco" || type == "etf" || type == "frame_relay")
+        return "downstream";
+    if (type == "hub" || type == "hole")
+        return "hook"; // any unique hook name is accepted
     if (type == "vlan")
         return "downstream";
     if (type == "pppoe")
@@ -186,8 +205,10 @@ bool netgraphCreatable(const std::string& type)
 {
     // ether nodes are created by the kernel per Ethernet interface
     // (and the module does not autoload); a socket node belongs to
-    // the process holding the PF_NETGRAPH socket.
-    return type != "ether" && type != "socket";
+    // the process holding the PF_NETGRAPH socket; atm nodes are
+    // auto-created per natm interface, are persistent, and ignore
+    // NGM_SHUTDOWN.
+    return type != "ether" && type != "socket" && type != "atm";
 }
 
 std::vector<std::uint8_t> encodeNetgraphMkpeer(const std::string& type,
@@ -1032,6 +1053,409 @@ Result<NetgraphTeeStats> NetgraphSocket::teeGetStats(const std::string& path)
     };
     return NetgraphTeeStats { hook(stats->right), hook(stats->left),
         hook(stats->right2left), hook(stats->left2right) };
+}
+
+namespace {
+
+std::vector<std::uint8_t> uint16Bytes(std::uint16_t value)
+{
+    return toBytes(value);
+}
+
+struct ng_ppp_node_conf rawPppConfig(const NetgraphPppConfig& config)
+{
+    struct ng_ppp_node_conf raw {};
+    raw.bund.mrru = config.bundle.mrru;
+    raw.bund.enableMultilink = config.bundle.enableMultilink ? 1 : 0;
+    raw.bund.recvShortSeq = config.bundle.recvShortSeq ? 1 : 0;
+    raw.bund.xmitShortSeq = config.bundle.xmitShortSeq ? 1 : 0;
+    raw.bund.enableRoundRobin = config.bundle.enableRoundRobin ? 1 : 0;
+    raw.bund.enableIP = config.bundle.enableIp ? 1 : 0;
+    raw.bund.enableIPv6 = config.bundle.enableIpv6 ? 1 : 0;
+    raw.bund.enableAtalk = config.bundle.enableAtalk ? 1 : 0;
+    raw.bund.enableIPX = config.bundle.enableIpx ? 1 : 0;
+    raw.bund.enableCompression =
+        static_cast<std::uint8_t>(config.bundle.compression);
+    raw.bund.enableDecompression =
+        static_cast<std::uint8_t>(config.bundle.decompression);
+    raw.bund.enableEncryption = config.bundle.enableEncryption ? 1 : 0;
+    raw.bund.enableDecryption = config.bundle.enableDecryption ? 1 : 0;
+    raw.bund.enableVJCompression = config.bundle.enableVjCompression ? 1 : 0;
+    raw.bund.enableVJDecompression =
+        config.bundle.enableVjDecompression ? 1 : 0;
+    for (std::size_t i = 0; i < config.links.size() && i < NG_PPP_MAX_LINKS;
+         ++i) {
+        raw.links[i].enableLink = config.links[i].enableLink ? 1 : 0;
+        raw.links[i].enableProtoComp = config.links[i].enableProtoComp ? 1 : 0;
+        raw.links[i].enableACFComp = config.links[i].enableAcfComp ? 1 : 0;
+        raw.links[i].mru = config.links[i].mru;
+        raw.links[i].latency = config.links[i].latencyMs;
+        raw.links[i].bandwidth = config.links[i].bandwidth;
+    }
+    return raw;
+}
+
+NetgraphPppConfig pppConfigOf(const struct ng_ppp_node_conf& raw)
+{
+    NetgraphPppConfig config;
+    config.bundle.mrru = raw.bund.mrru;
+    config.bundle.enableMultilink = raw.bund.enableMultilink != 0;
+    config.bundle.recvShortSeq = raw.bund.recvShortSeq != 0;
+    config.bundle.xmitShortSeq = raw.bund.xmitShortSeq != 0;
+    config.bundle.enableRoundRobin = raw.bund.enableRoundRobin != 0;
+    config.bundle.enableIp = raw.bund.enableIP != 0;
+    config.bundle.enableIpv6 = raw.bund.enableIPv6 != 0;
+    config.bundle.enableAtalk = raw.bund.enableAtalk != 0;
+    config.bundle.enableIpx = raw.bund.enableIPX != 0;
+    config.bundle.compression =
+        static_cast<NetgraphPppCompression>(raw.bund.enableCompression);
+    config.bundle.decompression =
+        static_cast<NetgraphPppCompression>(raw.bund.enableDecompression);
+    config.bundle.enableEncryption = raw.bund.enableEncryption != 0;
+    config.bundle.enableDecryption = raw.bund.enableDecryption != 0;
+    config.bundle.enableVjCompression = raw.bund.enableVJCompression != 0;
+    config.bundle.enableVjDecompression = raw.bund.enableVJDecompression != 0;
+    for (std::size_t i = 0; i < config.links.size() && i < NG_PPP_MAX_LINKS;
+         ++i) {
+        config.links[i].enableLink = raw.links[i].enableLink != 0;
+        config.links[i].enableProtoComp = raw.links[i].enableProtoComp != 0;
+        config.links[i].enableAcfComp = raw.links[i].enableACFComp != 0;
+        config.links[i].mru = raw.links[i].mru;
+        config.links[i].latencyMs = raw.links[i].latency;
+        config.links[i].bandwidth = raw.links[i].bandwidth;
+    }
+    return config;
+}
+
+} // namespace
+
+std::vector<std::uint8_t> encodeNetgraphPppConfig(
+    const NetgraphPppConfig& config)
+{
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::None)
+        == NG_PPP_COMPRESS_NONE);
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Simple)
+        == NG_PPP_COMPRESS_SIMPLE);
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Full)
+        == NG_PPP_COMPRESS_FULL);
+    static_assert(kNetgraphPppMaxLinks == NG_PPP_MAX_LINKS);
+    return toBytes(rawPppConfig(config));
+}
+
+Result<NetgraphPppConfig> parseNetgraphPppConfig(
+    std::span<const std::uint8_t> payload)
+{
+    auto raw = fromBytes<struct ng_ppp_node_conf>(payload, "ppp config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return pppConfigOf(*raw);
+}
+
+std::vector<std::uint8_t> encodeNetgraphEtfFilter(
+    const NetgraphEtfFilter& filter)
+{
+    struct ng_etffilter raw {};
+    copyFixed(raw.matchhook, filter.hook);
+    raw.ethertype = filter.ethertype;
+    return toBytes(raw);
+}
+
+Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
+    const NetgraphCiscoConfig& config)
+{
+    struct ng_cisco_ipaddr raw {};
+    if (::inet_pton(AF_INET, config.address.c_str(), &raw.ipaddr) != 1)
+        return fail("netgraph cisco address is not numeric IPv4: "
+            + config.address);
+    if (::inet_pton(AF_INET, config.netmask.c_str(), &raw.netmask) != 1)
+        return fail("netgraph cisco netmask is not numeric IPv4: "
+            + config.netmask);
+    return toBytes(raw);
+}
+
+Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(
+    std::span<const std::uint8_t> payload)
+{
+    auto raw = fromBytes<struct ng_cisco_ipaddr>(payload, "cisco ipaddr");
+    if (!raw)
+        return std::unexpected(raw.error());
+    char address[INET_ADDRSTRLEN] = {};
+    char netmask[INET_ADDRSTRLEN] = {};
+    if (::inet_ntop(AF_INET, &raw->ipaddr, address, sizeof(address)) == nullptr
+        || ::inet_ntop(AF_INET, &raw->netmask, netmask, sizeof(netmask))
+            == nullptr)
+        return errnoFail("netgraph cisco inet_ntop");
+    return NetgraphCiscoConfig { address, netmask };
+}
+
+Result<NetgraphEifaceState> NetgraphSocket::eifaceState(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_EIFACE_COOKIE, NGM_EIFACE_GET_IFNAME,
+        {}, true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto name = replyString(*reply, "eiface ifname");
+    if (!name)
+        return std::unexpected(name.error());
+    return NetgraphEifaceState { *name };
+}
+
+Result<> NetgraphSocket::eifaceSetAddress(const std::string& path,
+    const std::string& mac)
+{
+    auto address = parseMacAddress(mac);
+    if (!address)
+        return fail("invalid MAC address: " + mac);
+    return noReply(sendMessage(path, NGM_EIFACE_COOKIE, NGM_EIFACE_SET,
+        std::span<const std::uint8_t>(address->data(), address->size()),
+        false));
+}
+
+Result<NetgraphPppConfig> NetgraphSocket::pppGetConfig(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_PPP_COOKIE, NGM_PPP_GET_CONFIG, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    return parseNetgraphPppConfig(*reply);
+}
+
+Result<> NetgraphSocket::pppSetConfig(const std::string& path,
+    const NetgraphPppConfig& config)
+{
+    return noReply(sendMessage(path, NGM_PPP_COOKIE, NGM_PPP_SET_CONFIG,
+        encodeNetgraphPppConfig(config), false));
+}
+
+Result<NetgraphPppLinkStats> NetgraphSocket::pppGetLinkStats(
+    const std::string& path, std::uint16_t link)
+{
+    auto reply = sendMessage(path, NGM_PPP_COOKIE, NGM_PPP_GET_LINK_STATS64,
+        uint16Bytes(link), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto stats = fromBytes<struct ng_ppp_link_stat64>(*reply, "ppp stats");
+    if (!stats)
+        return std::unexpected(stats.error());
+    return NetgraphPppLinkStats { stats->xmitFrames, stats->xmitOctets,
+        stats->recvFrames, stats->recvOctets, stats->badProtos, stats->runts,
+        stats->dupFragments, stats->dropFragments };
+}
+
+Result<NetgraphPptpgreConfig> NetgraphSocket::pptpgreGetConfig(
+    const std::string& path, std::uint16_t cid)
+{
+    auto reply = sendMessage(path, NGM_PPTPGRE_COOKIE,
+        NGM_PPTPGRE_GET_CONFIG, uint16Bytes(cid), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_pptpgre_conf>(*reply, "pptpgre config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphPptpgreConfig { raw->enabled != 0,
+        raw->enableDelayedAck != 0, raw->enableAlwaysAck != 0,
+        raw->enableWindowing != 0, raw->cid, raw->peerCid, raw->recvWin,
+        raw->peerPpd };
+}
+
+Result<> NetgraphSocket::pptpgreSetConfig(const std::string& path,
+    const NetgraphPptpgreConfig& config)
+{
+    struct ng_pptpgre_conf raw {};
+    raw.enabled = config.enabled ? 1 : 0;
+    raw.enableDelayedAck = config.enableDelayedAck ? 1 : 0;
+    raw.enableAlwaysAck = config.enableAlwaysAck ? 1 : 0;
+    raw.enableWindowing = config.enableWindowing ? 1 : 0;
+    raw.cid = config.cid;
+    raw.peerCid = config.peerCid;
+    raw.recvWin = config.recvWin;
+    raw.peerPpd = config.peerPpd;
+    return noReply(sendMessage(path, NGM_PPTPGRE_COOKIE,
+        NGM_PPTPGRE_SET_CONFIG, toBytes(raw), false));
+}
+
+Result<NetgraphPptpgreStats> NetgraphSocket::pptpgreGetStats(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_PPTPGRE_COOKIE, NGM_PPTPGRE_GET_STATS,
+        {}, true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto s = fromBytes<struct ng_pptpgre_stats>(*reply, "pptpgre stats");
+    if (!s)
+        return std::unexpected(s.error());
+    return NetgraphPptpgreStats { s->xmitPackets, s->xmitOctets,
+        s->xmitLoneAcks, s->xmitDrops, s->xmitTooBig, s->recvPackets,
+        s->recvOctets, s->recvRunts, s->recvBadGRE, s->recvBadAcks,
+        s->recvBadCID, s->recvOutOfOrder, s->recvDuplicates, s->recvLoneAcks,
+        s->recvAckTimeouts, s->memoryFailures, s->recvReorderOverflow,
+        s->recvReorderTimeouts };
+}
+
+Result<NetgraphL2tpConfig> NetgraphSocket::l2tpGetConfig(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_CONFIG, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_l2tp_config>(*reply, "l2tp config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphL2tpConfig { raw->enabled != 0, raw->match_id != 0,
+        raw->tunnel_id, raw->peer_id, raw->peer_win, raw->rexmit_max,
+        raw->rexmit_max_to };
+}
+
+Result<> NetgraphSocket::l2tpSetConfig(const std::string& path,
+    const NetgraphL2tpConfig& config)
+{
+    struct ng_l2tp_config raw {};
+    raw.enabled = config.enabled ? 1 : 0;
+    raw.match_id = config.matchId ? 1 : 0;
+    raw.tunnel_id = config.tunnelId;
+    raw.peer_id = config.peerId;
+    raw.peer_win = config.peerWin;
+    raw.rexmit_max = config.rexmitMax;
+    raw.rexmit_max_to = config.rexmitMaxToSec;
+    return noReply(sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_SET_CONFIG,
+        toBytes(raw), false));
+}
+
+Result<NetgraphL2tpSessionConfig> NetgraphSocket::l2tpGetSessionConfig(
+    const std::string& path, std::uint16_t sessionId)
+{
+    auto reply = sendMessage(path, NGM_L2TP_COOKIE,
+        NGM_L2TP_GET_SESS_CONFIG, uint16Bytes(sessionId), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ng_l2tp_sess_config>(*reply,
+        "l2tp session config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    return NetgraphL2tpSessionConfig { raw->session_id, raw->peer_id,
+        raw->control_dseq != 0, raw->enable_dseq != 0,
+        raw->include_length != 0 };
+}
+
+Result<> NetgraphSocket::l2tpSetSessionConfig(const std::string& path,
+    const NetgraphL2tpSessionConfig& config)
+{
+    struct ng_l2tp_sess_config raw {};
+    raw.session_id = config.sessionId;
+    raw.peer_id = config.peerId;
+    raw.control_dseq = config.controlDseq ? 1 : 0;
+    raw.enable_dseq = config.enableDseq ? 1 : 0;
+    raw.include_length = config.includeLength ? 1 : 0;
+    return noReply(sendMessage(path, NGM_L2TP_COOKIE,
+        NGM_L2TP_SET_SESS_CONFIG, toBytes(raw), false));
+}
+
+Result<NetgraphL2tpStats> NetgraphSocket::l2tpGetStats(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_STATS, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto s = fromBytes<struct ng_l2tp_stats>(*reply, "l2tp stats");
+    if (!s)
+        return std::unexpected(s.error());
+    return NetgraphL2tpStats { s->xmitPackets, s->xmitOctets, s->xmitZLBs,
+        s->xmitDrops, s->xmitTooBig, s->xmitInvalid, s->xmitDataTooBig,
+        s->xmitRetransmits, s->recvPackets, s->recvOctets, s->recvRunts,
+        s->recvInvalid, s->recvWrongTunnel, s->recvUnknownSID, s->recvBadAcks,
+        s->recvOutOfOrder, s->recvDuplicates, s->recvDataDrops, s->recvZLBs,
+        s->memoryFailures };
+}
+
+Result<NetgraphL2tpSessionStats> NetgraphSocket::l2tpGetSessionStats(
+    const std::string& path, std::uint16_t sessionId)
+{
+    auto reply = sendMessage(path, NGM_L2TP_COOKIE,
+        NGM_L2TP_GET_SESSION_STATS, uint16Bytes(sessionId), true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto s = fromBytes<struct ng_l2tp_session_stats>(*reply,
+        "l2tp session stats");
+    if (!s)
+        return std::unexpected(s.error());
+    return NetgraphL2tpSessionStats { s->xmitPackets, s->xmitOctets,
+        s->recvPackets, s->recvOctets };
+}
+
+Result<NetgraphCiscoConfig> NetgraphSocket::ciscoGetConfig(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_CISCO_COOKIE, NGM_CISCO_GET_IPADDR,
+        {}, true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    return parseNetgraphCiscoConfig(*reply);
+}
+
+Result<> NetgraphSocket::ciscoSetConfig(const std::string& path,
+    const NetgraphCiscoConfig& config)
+{
+    auto payload = encodeNetgraphCiscoConfig(config);
+    if (!payload)
+        return std::unexpected(payload.error());
+    return noReply(sendMessage(path, NGM_CISCO_COOKIE, NGM_CISCO_SET_IPADDR,
+        *payload, false));
+}
+
+Result<NetgraphCiscoStats> NetgraphSocket::ciscoGetStats(
+    const std::string& path)
+{
+    auto reply = sendMessage(path, NGM_CISCO_COOKIE, NGM_CISCO_GET_STATUS,
+        {}, true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto s = fromBytes<struct ng_cisco_stats>(*reply, "cisco stats");
+    if (!s)
+        return std::unexpected(s.error());
+    return NetgraphCiscoStats { s->seqRetries, s->keepAlivePeriod };
+}
+
+Result<> NetgraphSocket::etfSetFilter(const std::string& path,
+    const NetgraphEtfFilter& filter)
+{
+    return noReply(sendMessage(path, NGM_ETF_COOKIE, NGM_ETF_SET_FILTER,
+        encodeNetgraphEtfFilter(filter), false));
+}
+
+Result<> NetgraphSocket::hubSetPersistent(const std::string& path)
+{
+    return noReply(sendMessage(path, NGM_HUB_COOKIE,
+        NGM_HUB_SET_PERSISTENT, {}, false));
+}
+
+Result<NetgraphAtmState> NetgraphSocket::atmState(const std::string& path)
+{
+    NetgraphAtmState state;
+    auto ifname = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_IFNAME, {},
+        true);
+    if (!ifname)
+        return std::unexpected(ifname.error());
+    auto name = replyString(*ifname, "atm ifname");
+    if (!name)
+        return std::unexpected(name.error());
+    state.interfaceName = *name;
+    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_CONFIG, {},
+        true);
+    if (!reply)
+        return std::unexpected(reply.error());
+    auto raw = fromBytes<struct ngm_atm_config>(*reply, "atm config");
+    if (!raw)
+        return std::unexpected(raw.error());
+    state.pcr = raw->pcr;
+    state.vpiBits = raw->vpi_bits;
+    state.vciBits = raw->vci_bits;
+    state.maxVpcs = raw->max_vpcs;
+    state.maxVccs = raw->max_vccs;
+    return state;
 }
 
 } // namespace stelleri::kernel

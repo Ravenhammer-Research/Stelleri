@@ -1,0 +1,23 @@
+# Sparverius service unit for hostapd (hostap), one instance
+# per hostap wlan interface. Launch/restart owner is the
+# service manager, as with lldpd: stellerid never execs hostapd
+# (AGENTS.md bans exec*/posix_spawn); it generates
+# /var/run/stelleri/hostapd-wlan0.conf on commit and RELOADs the
+# running daemon over its control socket
+# (/var/run/hostapd/wlan0). Substitute the interface name in
+# the config path for additional hostap VAPs. The VAP itself is
+# cloned by stellerid from wireless configuration, so this unit
+# must start after stellerid has applied it.
+[Unit]
+Description=hostapd for wlan0
+After=stellerid.service
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/hostapd /var/run/stelleri/hostapd-wlan0.conf
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

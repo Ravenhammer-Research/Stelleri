@@ -1,0 +1,21 @@
+# Sparverius service unit for unbound.
+#
+# unbound cannot be bootstrapped over its control socket
+# (control is off by default, no command-line directives), so
+# the unit points at the static bootstrap config installed from
+# cmake/unbound-bootstrap.conf.in. That file is fixed and never
+# generated from NETCONF configuration; stellerid sets the root
+# forwarders over the control socket
+# (/var/run/unbound/unbound.ctl) at runtime.
+[Unit]
+Description=DNS resolver (unbound)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/unbound -d -c @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/unbound-bootstrap.conf
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

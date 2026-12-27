@@ -8,30 +8,49 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace stelleri::kernel {
 
-/// Files the ietf-system plugin reads and writes. Paths are injectable so
-/// unit tests can point them at a temporary directory; production uses the
-/// FreeBSD locations. No shell, sysrc or other tools are involved: the
-/// hostname and clock go through libc/kernel calls and the files are
-/// replaced atomically (temp file in the same directory, fsync, rename,
-/// fsync of the directory).
+/// Host locations the ietf-system plugin uses. Paths are injectable so
+/// unit tests can point them at a temporary directory / fake daemon
+/// sockets. stelleri does NOT manage daemon configuration files
+/// (Paige): NTP is configured on the running chronyd over its Unix
+/// command socket, DNS forwarding on the running unbound over its
+/// control socket, and GPS devices/fixes through gpsd's control and
+/// client sockets -- the same pattern as lldpd. The daemons are
+/// vendored (cmake/Chrony.cmake, cmake/Unbound.cmake,
+/// cmake/Gpsd.cmake) and started by the service manager; stellerid
+/// never execs them. The only files left here are the timezone
+/// files: FreeBSD has no timezone daemon or socket, /etc/localtime
+/// (a TZif copy) plus /var/db/zoneinfo (its name) IS the mechanism
+/// tzsetup(8) uses, so those two are replaced atomically (temp file
+/// in the same directory, fsync, rename, fsync of the directory).
 struct SystemPaths {
-    std::filesystem::path resolvConf{"/etc/resolv.conf"};
-    std::filesystem::path ntpConf{"/etc/ntp.conf"};
     std::filesystem::path localtime{"/etc/localtime"};
     std::filesystem::path zoneinfoDb{"/var/db/zoneinfo"};
     std::filesystem::path zoneinfoDir{"/usr/share/zoneinfo"};
+    /// chronyd Unix command socket (bindcmdaddress in the unit's
+    /// command-line directives; chrony needs no config file).
+    std::filesystem::path chronySocket{"/var/run/chrony/chronyd.sock"};
+    /// unbound control socket (control-interface in the static
+    /// bootstrap config the service ships; see cmake/Unbound.cmake
+    /// for why unbound cannot be bootstrapped socket-only).
+    std::filesystem::path unboundSocket{"/var/run/unbound/unbound.ctl"};
+    /// gpsd control socket (gpsd -F), for device add/remove.
+    std::filesystem::path gpsdControlSocket{"/var/run/gpsd.sock"};
+    /// gpsd client socket (JSON protocol), loopback by default.
+    std::string gpsdHost{"127.0.0.1"};
+    int gpsdPort{2947};
 };
 
 /// Read a whole file. std::nullopt when it does not exist.
 Result<std::optional<std::string>> readFileIfExists(const std::filesystem::path& path);
 
 /// Atomically replace `path` with `content` (mode applied to the new file).
-/// A symlink at `path` is replaced, not followed; callers that must not
-/// break a symlink check first (the DNS/NTP writers below refuse).
+/// A symlink at `path` is replaced, not followed. Only the timezone
+/// code below uses this; daemon configuration goes over sockets.
 Result<> writeFileAtomic(const std::filesystem::path& path, std::string_view content,
     int mode = 0644);
 
@@ -46,6 +65,14 @@ Result<std::string> hostname();
 Result<> setHostname(std::string_view name);
 
 /// DNS resolver settings as modelled by ietf-system:dns-resolver.
+/// `servers` becomes unbound's root (".") forward-zone addresses,
+/// set over the control socket. `search`/`timeoutSeconds`/`attempts`
+/// are stub-resolver (libc resolv.conf) options: unbound has no
+/// equivalent (search-domain expansion happens in the client, not
+/// the recursive server), so SystemPlugin rejects them plainly
+/// instead of writing resolv.conf or silently dropping them. The
+/// stub side is a static base-system resolv.conf pointing at
+/// 127.0.0.1, which stelleri does not manage.
 struct DnsResolverConfig {
     std::vector<std::string> search;
     std::vector<std::string> servers; // IP addresses, in query order
@@ -55,35 +82,8 @@ struct DnsResolverConfig {
     bool operator==(const DnsResolverConfig&) const = default;
 };
 
-/// A parsed resolv.conf. Comment/blank lines and resolver options
-/// ietf-system does not model (ndots, rotate, ...) are preserved across a
-/// rewrite; directives that would change meaning if kept next to the
-/// modelled ones (domain, sortlist, anything unknown) land in
-/// `unmodeledLines` and make the config writer refuse rather than guess.
-struct ResolvConf {
-    DnsResolverConfig resolver;
-    std::vector<std::string> preservedComments;
-    std::vector<std::string> preservedOptions;
-    std::vector<std::string> unmodeledLines;
-};
-
-Result<ResolvConf> parseResolvConf(std::string_view content);
-std::string renderResolvConf(const ResolvConf& preserved, const DnsResolverConfig& resolver);
-
-/// Read resolv.conf; an absent file is an empty configuration.
-Result<ResolvConf> readResolvConf(const SystemPaths& paths);
-
-/// The refusals writeResolvConf() would make, without writing: symlinked
-/// file or unmodelled directives. Lets callers validate before touching
-/// anything else on the host.
-Result<> checkResolvConfWritable(const SystemPaths& paths);
-
-/// Write `resolver` to resolv.conf atomically, preserving comments and
-/// unmodelled options. Refuses when the file is a symlink (someone else
-/// owns the target, e.g. resolvconf) or contains unmodelled directives.
-Result<> writeResolvConf(const SystemPaths& paths, const DnsResolverConfig& resolver);
-
-/// One NTP association as modelled by ietf-system:ntp/server.
+/// One NTP association as modelled by ietf-system:ntp/server,
+/// applied to chronyd with REQ_ADD_SOURCE2 over its command socket.
 struct NtpServer {
     std::string address; // host name or IP address
     std::string associationType{"server"}; // server | peer | pool
@@ -93,32 +93,116 @@ struct NtpServer {
     bool operator==(const NtpServer&) const = default;
 };
 
-/// A parsed ntp.conf. Only server/peer/pool lines are modelled; every
-/// other line (restrict, driftfile, tos, comments, ...) is preserved
-/// verbatim across a rewrite. Server lines carrying options ietf-system
-/// does not model (minpoll, key, ...) land in `unmodeledServerLines` and
-/// make the config writer refuse rather than drop them silently.
-struct NtpConf {
-    std::vector<NtpServer> servers;
-    std::vector<std::string> preservedLines;
-    std::vector<std::string> unmodeledServerLines;
+/// A source chronyd currently has (REQ_N_SOURCES + REQ_SOURCE_DATA
+/// + REQ_NTP_SOURCE_NAME + REQ_SELECT_DATA). `associationType` is
+/// "peer" for peer mode and "server" otherwise: chrony does not
+/// distinguish a pool member from a server in source data (pool
+/// members appear as individual sources named by the pool host), so
+/// reconcile matches pool/server by name. Reference clocks
+/// (mode ref, e.g. a gpsd PPS refclock) are reported with
+/// associationType "refclock" and are never deleted by reconcile.
+struct ChronySource {
+    std::string name;
+    std::string address; // resolved IP, as chronyd reports it
+    std::string associationType{"server"};
+    bool prefer{false};
+
+    bool operator==(const ChronySource&) const = default;
 };
 
-Result<NtpConf> parseNtpConf(std::string_view content);
-std::string renderNtpConf(const NtpConf& preserved, const std::vector<NtpServer>& servers);
+/// Encode one chrony command-socket request (protocol version 6,
+/// candm.h of the pinned chrony). Pure, for tests. `command` is a
+/// REQ_* code; only the commands stelleri uses are encodable
+/// (N_SOURCES, SOURCE_DATA, NTP_SOURCE_NAME, SELECT_DATA,
+/// ADD_SOURCE2, DEL_SOURCE) -- anything else is an error, never a
+/// hand-rolled guess at an unreviewed packet.
+Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
+    std::uint32_t sequence,
+    const NtpServer* addSource = nullptr,
+    std::uint32_t index = 0,
+    std::string_view deleteAddress = {});
 
-/// Read ntp.conf; an absent file is an empty configuration.
-Result<NtpConf> readNtpConf(const SystemPaths& paths);
+/// One decoded chrony reply header plus the raw payload bytes
+/// after it. Pure, for tests.
+struct ChronyReply {
+    std::uint16_t command{0};
+    std::uint16_t reply{0};
+    std::uint16_t status{0}; // STT_*; 0 is success
+    std::uint32_t sequence{0};
+    std::vector<std::uint8_t> payload;
+};
+Result<ChronyReply> parseChronyReply(const std::vector<std::uint8_t>& packet);
 
-/// The refusals writeNtpConf() would make, without writing.
-Result<> checkNtpConfWritable(const SystemPaths& paths);
+/// True when the chronyd command socket exists.
+bool chronyAvailable(const SystemPaths& paths);
 
-/// Write the server/peer/pool lines of ntp.conf atomically, preserving
-/// every other line. Refuses on a symlinked file or unmodelled server
-/// options. Note ntpd reads ntp.conf at startup: a running ntpd picks the
-/// change up on its next restart, which is the service manager's call,
-/// not stelleri's.
-Result<> writeNtpConf(const SystemPaths& paths, const std::vector<NtpServer>& servers);
+/// Sources chronyd currently has. Error (not empty) when chronyd
+/// is not reachable: callers must not read "no daemon" as "no
+/// sources configured".
+Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths);
+
+/// Reconcile chronyd's NTP sources to exactly `servers` over the
+/// command socket: delete non-refclock sources that are not
+/// desired (or whose prefer flag changed), add the missing ones.
+/// chronyd is started by the service manager with no sources in
+/// its command-line directives, so every non-refclock source is
+/// stelleri's to manage. iburst only takes effect on add (chrony
+/// has no readback for it), so toggling iburst alone on an
+/// existing source does not re-add it.
+Result<> chronyReconcileSources(const SystemPaths& paths,
+    const std::vector<NtpServer>& servers);
+
+/// Encode one unbound-control command line ("UBCT1 <command>\n",
+/// UNBOUND_CONTROL_VERSION 1). Pure, for tests.
+std::string encodeUnboundCommand(std::string_view command);
+
+/// Parse `list_forwards` output ("<zone> IN forward [+i] <addr>...")
+/// into zone -> addresses. Pure, for tests.
+Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
+parseUnboundForwards(std::string_view reply);
+
+/// True when the unbound control socket exists.
+bool unboundAvailable(const SystemPaths& paths);
+
+/// Addresses of unbound's root (".") forward zone, empty when
+/// unbound recurses from the root hints itself.
+Result<std::vector<std::string>> unboundRootForwarders(const SystemPaths& paths);
+
+/// Reconcile unbound's root forward zone to exactly `servers`
+/// (forward_remove + forward_add over the control socket); an
+/// empty list removes the forward zone (plain recursion). Other
+/// forward/stub zones are left alone.
+Result<> unboundReconcileForwarders(const SystemPaths& paths,
+    const std::vector<std::string>& servers);
+
+/// One gpsd TPV (time-position-velocity) report.
+struct GpsFix {
+    int mode{0}; // 0 unknown, 1 no fix, 2 2D, 3 3D
+    std::optional<std::string> device;
+    std::optional<std::string> time; // ISO8601 UTC, as gpsd sent it
+    std::optional<double> latitude;
+    std::optional<double> longitude;
+    std::optional<double> height; // altHAE, metres above ellipsoid
+    std::optional<double> speed; // m/s
+    std::optional<double> track; // degrees true
+};
+
+/// Parse one gpsd JSON report line; std::nullopt when it is not a
+/// TPV object. Pure, for tests.
+Result<std::optional<GpsFix>> parseGpsdTpv(std::string_view line);
+
+/// True when the gpsd control socket exists.
+bool gpsdAvailable(const SystemPaths& paths);
+
+/// Ask gpsd, over its client socket (?WATCH JSON), for the
+/// current fix. Waits at most `timeoutMs` for a TPV report.
+Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs = 2000);
+
+/// Add (`add` true, "+<device>") or remove ("-<device>") a device
+/// in gpsd's pool over its control socket. `device` is a gpsd
+/// source name (/dev/cuaU0, tcp://..., ntrip://...); whitespace
+/// and control characters are refused (one command per line).
+Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add);
 
 /// Snapshot of the timezone files, for baseline capture/restore.
 struct TimezoneState {

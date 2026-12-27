@@ -34,6 +34,9 @@ private:
     struct Baseline {
         std::optional<std::uint32_t> mtu;
         std::optional<int> capsEnabled;
+        // IFCAP2 enabled names at baseline (SIOCGIFCAPNV); absent
+        // when the interface has no IFCAP_NV.
+        std::optional<std::vector<std::string>> cap2Enabled;
         std::optional<std::uint32_t> media;
         // ifconfig flag names on before stelleri first changed them,
         // so removing a flag leaf reverts to the captured value.

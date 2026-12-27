@@ -42,11 +42,47 @@ void unlinkChild(const libyang::DataNode& parent, const char* name)
 
 SystemPlugin::SystemPlugin(kernel::SystemPaths paths,
     HostnameBackend hostnameBackend,
-    std::optional<std::string> sparveriusSocketPath)
+    std::optional<std::string> sparveriusSocketPath,
+    DaemonBackend daemonBackend)
     : m_paths(std::move(paths))
     , m_hostname(std::move(hostnameBackend))
+    , m_daemons(std::move(daemonBackend))
     , m_sparveriusSocketPath(std::move(sparveriusSocketPath))
 {
+    // Default daemon backend: the kernel socket clients. Each
+    // captures the paths by value so a test-injected backend is
+    // the only way apply() avoids the real sockets.
+    if (!m_daemons.applyDnsForwarders) {
+        m_daemons.applyDnsForwarders = [paths = m_paths](const std::vector<std::string>& servers) {
+            return kernel::unboundReconcileForwarders(paths, servers);
+        };
+    }
+    if (!m_daemons.readDnsForwarders) {
+        m_daemons.readDnsForwarders = [paths = m_paths] {
+            return kernel::unboundRootForwarders(paths);
+        };
+    }
+    if (!m_daemons.applyNtpSources) {
+        m_daemons.applyNtpSources = [paths = m_paths](const std::vector<kernel::NtpServer>& servers) {
+            return kernel::chronyReconcileSources(paths, servers);
+        };
+    }
+    if (!m_daemons.readNtpSources) {
+        m_daemons.readNtpSources = [paths = m_paths] {
+            return kernel::chronyListSources(paths);
+        };
+    }
+    if (!m_daemons.setGpsDevice) {
+        m_daemons.setGpsDevice = [paths = m_paths](const std::string& device, bool add) {
+            return kernel::gpsdSetDevice(paths, device, add);
+        };
+    }
+    if (!m_daemons.readGpsFix) {
+        m_daemons.readGpsFix = [paths = m_paths] {
+            // Operational reads must not stall on a silent gpsd.
+            return kernel::gpsdPollFix(paths, 250);
+        };
+    }
 }
 
 Result<> SystemPlugin::requestRestart(const std::string& user, std::uint32_t sessionId) const
@@ -125,6 +161,16 @@ SystemPlugin::Settings SystemPlugin::desiredSettings(
         }
         settings.ntpServers = std::move(servers);
     }
+
+    if (auto gps = yang::child(*system, "gps", "stelleri-system")) {
+        std::vector<std::string> devices;
+        for (auto entry : yang::children(*gps, "device", "stelleri-system")) {
+            if (auto path = yang::value(entry, "path", "stelleri-system")) {
+                devices.push_back(*path);
+            }
+        }
+        settings.gpsDevices = std::move(devices);
+    }
     return settings;
 }
 
@@ -154,24 +200,16 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
     }
     if (settings.dns) {
         const auto& dns = *settings.dns;
-        // FreeBSD libc limits (resolv.h): MAXNS nameservers are used,
-        // search is capped, timeout/attempts are clamped. Reject what
-        // would silently not take effect instead of clamping it here.
-        if (dns.servers.size() > 3) {
-            return fail("dns-resolver has more than 3 servers; the FreeBSD resolver uses "
-                        "at most 3 nameservers");
-        }
-        if (dns.search.size() > 6) {
-            return fail("dns-resolver search has more than 6 domains; the FreeBSD resolver "
-                        "uses at most 6");
-        }
-        if (dns.timeoutSeconds && (*dns.timeoutSeconds < 1 || *dns.timeoutSeconds > 30)) {
-            return fail("dns-resolver options/timeout must be 1..30 seconds "
-                        "(the FreeBSD resolver clamps above 30)");
-        }
-        if (dns.attempts && (*dns.attempts < 1 || *dns.attempts > 5)) {
-            return fail("dns-resolver options/attempts must be 1..5 "
-                        "(the FreeBSD resolver clamps above 5)");
+        // Servers go to unbound as its root forward zone over the
+        // control socket. search/timeout/attempts are libc stub
+        // options (resolv.conf); unbound cannot apply them and
+        // stelleri does not manage resolv.conf, so refuse plainly
+        // instead of silently dropping them.
+        if (!dns.search.empty() || dns.timeoutSeconds || dns.attempts) {
+            return fail("ietf-system dns-resolver search/options are not supported: they are "
+                        "stub-resolver (resolv.conf) settings, unbound forwarding has no "
+                        "equivalent, and stelleri does not manage resolv.conf; configure "
+                        "server addresses only");
         }
         std::set<std::string> seen;
         for (const auto& server : dns.servers) {
@@ -179,16 +217,9 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
                 return fail("dns-resolver server address '" + server + "' is listed twice");
             }
         }
-        if (auto writable = kernel::checkResolvConfWritable(m_paths); !writable) {
-            return writable;
-        }
     }
     if (settings.ntpServers) {
-        if (!settings.ntpEnabled) {
-            return fail("ietf-system ntp/enabled=false is not supported: stelleri writes "
-                        "ntp.conf server lines but does not manage the ntpd service; "
-                        "remove /system/ntp or stop ntpd through the service manager");
-        }
+        // enabled=false reconciles chronyd to no sources (apply()).
         std::set<std::pair<std::string, std::string>> seen;
         for (const auto& server : *settings.ntpServers) {
             if (server.address.empty()
@@ -200,8 +231,17 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
                     + "' is listed twice");
             }
         }
-        if (auto writable = kernel::checkNtpConfWritable(m_paths); !writable) {
-            return writable;
+    }
+    if (settings.gpsDevices) {
+        std::set<std::string> seen;
+        for (const auto& device : *settings.gpsDevices) {
+            if (device.empty()
+                || device.find_first_of(" \t\r\n") != std::string::npos) {
+                return fail("invalid gpsd device '" + device + "'");
+            }
+            if (!seen.insert(device).second) {
+                return fail("gps device '" + device + "' is listed twice");
+            }
         }
     }
     return {};
@@ -259,47 +299,45 @@ Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     }
 
     if (desired.dns || previous.dns) {
-        if (!m_resolvConfBaseline) {
-            auto content = kernel::readFileIfExists(m_paths.resolvConf);
-            if (!content) {
-                return std::unexpected(content.error());
-            }
-            m_resolvConfBaseline = *content;
-        }
-        if (desired.dns) {
-            if (auto written = kernel::writeResolvConf(m_paths, *desired.dns); !written) {
-                return written;
-            }
-        } else if (*m_resolvConfBaseline) {
-            if (auto written = kernel::writeFileAtomic(m_paths.resolvConf,
-                    **m_resolvConfBaseline, 0644);
-                !written) {
-                return written;
-            }
-        } else if (auto removed = kernel::removeFileIfExists(m_paths.resolvConf); !removed) {
-            return removed;
+        // Removing dns-resolver removes unbound's root forward
+        // zone (plain recursion); there is no file baseline.
+        const std::vector<std::string> servers
+            = desired.dns ? desired.dns->servers : std::vector<std::string>{};
+        if (auto applied = m_daemons.applyDnsForwarders(servers); !applied) {
+            return applied;
         }
     }
 
     if (desired.ntpServers || previous.ntpServers) {
-        if (!m_ntpConfBaseline) {
-            auto content = kernel::readFileIfExists(m_paths.ntpConf);
-            if (!content) {
-                return std::unexpected(content.error());
-            }
-            m_ntpConfBaseline = *content;
+        // enabled=false, or removing /system/ntp, reconciles
+        // chronyd to no sources. Refclocks are never deleted
+        // (kernel::chronyReconcileSources).
+        const std::vector<kernel::NtpServer> servers
+            = desired.ntpServers && desired.ntpEnabled ? *desired.ntpServers
+                                                        : std::vector<kernel::NtpServer>{};
+        if (auto applied = m_daemons.applyNtpSources(servers); !applied) {
+            return applied;
         }
-        if (desired.ntpServers) {
-            if (auto written = kernel::writeNtpConf(m_paths, *desired.ntpServers); !written) {
-                return written;
+    }
+
+    if (desired.gpsDevices || previous.gpsDevices) {
+        const std::vector<std::string> want
+            = desired.gpsDevices ? *desired.gpsDevices : std::vector<std::string>{};
+        const std::vector<std::string> had
+            = previous.gpsDevices ? *previous.gpsDevices : std::vector<std::string>{};
+        for (const auto& device : had) {
+            if (std::find(want.begin(), want.end(), device) == want.end()) {
+                if (auto removed = m_daemons.setGpsDevice(device, false); !removed) {
+                    return removed;
+                }
             }
-        } else if (*m_ntpConfBaseline) {
-            if (auto written = kernel::writeFileAtomic(m_paths.ntpConf, **m_ntpConfBaseline, 0644);
-                !written) {
-                return written;
+        }
+        for (const auto& device : want) {
+            if (std::find(had.begin(), had.end(), device) == had.end()) {
+                if (auto added = m_daemons.setGpsDevice(device, true); !added) {
+                    return added;
+                }
             }
-        } else if (auto removed = kernel::removeFileIfExists(m_paths.ntpConf); !removed) {
-            return removed;
         }
     }
     return {};
@@ -332,51 +370,74 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
             unlinkChild(*clock, "timezone-name");
         }
 
-        // DNS/NTP: replace the configured containers with what the files
-        // actually say. A file that cannot be parsed is skipped, not
-        // fatal to the whole operational datastore.
+        // DNS/NTP: replace the configured containers with what
+        // the daemons actually have. A daemon that is not running
+        // is skipped, not fatal to the whole operational
+        // datastore, and its container is absent rather than
+        // claiming the configured values are in effect.
         unlinkChild(*system, "dns-resolver");
-        if (auto resolv = kernel::readResolvConf(m_paths)) {
-            const auto& dns = resolv->resolver;
-            if (!dns.servers.empty() || !dns.search.empty() || dns.timeoutSeconds
-                || dns.attempts) {
-                for (const auto& domain : dns.search) {
-                    system->newPath("dns-resolver/search", domain);
-                }
-                for (const auto& server : dns.servers) {
-                    const std::string base = "dns-resolver/server[name='" + server + "']";
-                    update(*system, base + "/udp-and-tcp/address", server);
-                }
-                if (dns.timeoutSeconds) {
-                    update(*system, "dns-resolver/options/timeout",
-                        std::to_string(*dns.timeoutSeconds));
-                }
-                if (dns.attempts) {
-                    update(*system, "dns-resolver/options/attempts",
-                        std::to_string(*dns.attempts));
-                }
+        if (auto forwarders = m_daemons.readDnsForwarders();
+            forwarders && !forwarders->empty()) {
+            for (const auto& server : *forwarders) {
+                const std::string base = "dns-resolver/server[name='" + server + "']";
+                update(*system, base + "/udp-and-tcp/address", server);
             }
         }
 
         unlinkChild(*system, "ntp");
-        if (auto ntp = kernel::readNtpConf(m_paths); ntp && !ntp->servers.empty()) {
-            for (const auto& server : ntp->servers) {
-                // ntp.conf has no entry names; type:address is unique
-                // where a bare address would collide between, say, a
-                // server and a peer line for the same host. The enabled
-                // leaf stays at its default: presence of the container
-                // in operational data means servers are configured in
-                // ntp.conf, not that ntpd is running.
-                const std::string base = "ntp/server[name='" + server.associationType + ":"
-                    + server.address + "']";
-                update(*system, base + "/udp/address", server.address);
-                update(*system, base + "/association-type", server.associationType);
-                if (server.iburst) {
-                    update(*system, base + "/iburst", "true");
+        if (auto sources = m_daemons.readNtpSources(); sources && !sources->empty()) {
+            bool any = false;
+            for (const auto& source : *sources) {
+                if (source.associationType == "refclock") {
+                    continue; // not an ietf-system association
                 }
-                if (server.prefer) {
+                any = true;
+                const std::string base = "ntp/server[name='" + source.associationType + ":"
+                    + source.name + "']";
+                update(*system, base + "/udp/address", source.name);
+                update(*system, base + "/association-type", source.associationType);
+                if (source.prefer) {
                     update(*system, base + "/prefer", "true");
                 }
+            }
+            if (!any) {
+                unlinkChild(*system, "ntp");
+            }
+        }
+
+        // GPS fix (stelleri-system augment on system-state). The
+        // module may not be registered yet (coordinator wires
+        // SchemaContext); a failed tree creation is skipped, not
+        // fatal. gpsd not running likewise leaves it absent.
+        if (auto fix = m_daemons.readGpsFix()) {
+            try {
+                const auto gps = "stelleri-system:gps";
+                update(*state, std::string(gps) + "/fix-mode", std::to_string(fix->mode));
+                if (fix->device) {
+                    update(*state, std::string(gps) + "/device", *fix->device);
+                }
+                if (fix->time) {
+                    update(*state, std::string(gps) + "/timestamp", *fix->time);
+                }
+                if (fix->latitude) {
+                    update(*state, std::string(gps) + "/latitude",
+                        std::to_string(*fix->latitude));
+                }
+                if (fix->longitude) {
+                    update(*state, std::string(gps) + "/longitude",
+                        std::to_string(*fix->longitude));
+                }
+                if (fix->height) {
+                    update(*state, std::string(gps) + "/height", std::to_string(*fix->height));
+                }
+                if (fix->speed) {
+                    update(*state, std::string(gps) + "/speed", std::to_string(*fix->speed));
+                }
+                if (fix->track) {
+                    update(*state, std::string(gps) + "/track", std::to_string(*fix->track));
+                }
+            } catch (const std::exception&) {
+                // stelleri-system not implemented in this context yet.
             }
         }
 

@@ -14,7 +14,15 @@ namespace stelleri::kernel {
 /// This is the kernel-layer value object: it knows wpa_supplicant field
 /// semantics but nothing about YANG (the plugin translates).
 struct WirelessNetwork {
+    /// YANG list key / UTF-8 SSID. When ssidOctets is set it is the
+    /// actual on-air SSID and this is only the operator's key for
+    /// it (a placeholder, or the UTF-8 rendering when one exists).
     std::string ssid;
+    /// Raw SSID octets (1..32) for a non-UTF-8 SSID, from the
+    /// ssid-octets binary leaf. Encoded to wpa_supplicant/hostapd
+    /// as an unquoted hex string, the form both accept for
+    /// arbitrary octets.
+    std::optional<std::string> ssidOctets;
     /// OPEN, WPA2_PERSONAL, WPA3_SAE, WPA3_2_SAE_TRANSITION,
     /// WPA2_ENTERPRISE, WPA3_ENTERPRISE or ENHANCED_OPEN (the
     /// stelleri-wireless security-mode names, which are also the
@@ -30,6 +38,21 @@ struct WirelessNetwork {
     /// passphrase; if it reaches the encoder, resolution failed).
     std::optional<std::string> passphraseKeystoreRef;
     std::optional<std::string> passwordKeystoreRef;
+    /// Unresolved ietf-keystore asymmetric-key / certificate /
+    /// private-key-passphrase refs and ietf-truststore CA bag ref
+    /// (plugin resolves them into the PEM fields below; a ref that
+    /// reaches the encoder unresolved fails naming it).
+    std::optional<std::string> asymmetricKeyRef;
+    std::optional<std::string> certificateRef;
+    std::optional<std::string> privateKeyPassphraseKeystoreRef;
+    std::optional<std::string> caTruststoreRef;
+    /// Resolved PEM material from keystore/truststore. Materialized
+    /// to 0600 files under /var/run/stelleri by the config writers;
+    /// the encoders reference those deterministic paths, never PEM
+    /// inline over the control socket.
+    std::optional<std::string> clientCertificatePem;
+    std::optional<std::string> privateKeyPem;
+    std::optional<std::string> caCertificatePem;
     /// disabled / optional / required; empty = security-mode default.
     std::string managementFrameProtection;
 
@@ -63,6 +86,38 @@ struct WirelessNetwork {
     bool operator==(const WirelessNetwork&) const = default;
 };
 
+/// hostapd parameters for a hostap-mode VAP. The SSID/security/
+/// passphrase come from the single desired network (hostapd
+/// multi-BSS needs extra BSS interfaces stelleri does not clone,
+/// so exactly one network is supported); this carries the
+/// AP-only remainder hostapd.conf needs.
+struct WirelessHostapConfig {
+    std::optional<std::uint32_t> channel; // 0/absent = ACS (channel=0)
+    std::string hwMode; // a / b / g / ad, empty = derive from channel
+    std::optional<bool> ieee80211n;
+    std::optional<bool> ieee80211ac;
+    std::optional<bool> ieee80211ax;
+    std::optional<std::uint32_t> maxNumSta;
+    std::optional<bool> apIsolate;
+    std::optional<bool> ignoreBroadcastSsid;
+    std::optional<std::string> bridge; // bridge interface name
+    std::optional<std::uint32_t> wpaGroupRekeySeconds;
+    // Enterprise (WPA2/WPA3-Enterprise) authenticator side.
+    std::optional<std::string> radiusAuthServer;
+    std::optional<std::uint32_t> radiusAuthPort; // default 1812
+    std::optional<std::string> radiusAuthSecret;
+    std::optional<std::string> radiusAuthSecretKeystoreRef;
+    bool empty() const
+    {
+        return !channel && hwMode.empty() && !ieee80211n && !ieee80211ac
+            && !ieee80211ax && !maxNumSta && !apIsolate
+            && !ignoreBroadcastSsid && !bridge && !wpaGroupRekeySeconds
+            && !radiusAuthServer && !radiusAuthPort && !radiusAuthSecret
+            && !radiusAuthSecretKeystoreRef;
+    }
+    bool operator==(const WirelessHostapConfig&) const = default;
+};
+
 /// The wireless configuration of one interface as a whole: apply is
 /// reconciliation, so the plugin hands over the complete desired set
 /// and networks stelleri previously installed that are no longer in
@@ -81,10 +136,10 @@ struct WirelessConfig {
     std::optional<std::string> vapBssid; // icp_bssid at creation
     std::optional<bool> beacons; // false = IEEE80211_CLONE_NOBEACONS
     std::optional<std::string> country; // ISO alpha-2
-    /// net80211 regulatory-domain name/SKU is read back in state;
-    /// setting the kernel regdomain needs the lib80211 regdata
-    /// database to build a channel list (see applyWireless), so
-    /// there is deliberately no config field for it here.
+    /// Per-interface country goes to wpa_supplicant/hostapd. The
+    /// kernel regdomain is set per parent radio (WirelessRadioConfig
+    /// via lib80211 regdata), not per VAP, so there is deliberately
+    /// no regdomain field here.
     std::optional<std::uint32_t> scanIntervalSeconds;
     /// bgscan simple-module thresholds: scan when signal drops
     /// below thresholdDb, every shortIntervalSeconds while below
@@ -98,6 +153,7 @@ struct WirelessConfig {
     std::string roaming;
     std::optional<bool> powerSave;
     std::optional<bool> backgroundScan;
+    std::optional<WirelessHostapConfig> hostap;
     std::vector<WirelessNetwork> networks;
 
     bool empty() const
@@ -107,7 +163,7 @@ struct WirelessConfig {
             && !country && roaming.empty() && !powerSave && !backgroundScan
             && !scanIntervalSeconds && !bgscanThresholdDb
             && !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds
-            && !relativeRssi && networks.empty();
+            && !relativeRssi && !hostap && networks.empty();
     }
     bool operator==(const WirelessConfig&) const = default;
 };
@@ -118,6 +174,11 @@ struct WirelessConfig {
 struct WirelessScanResult {
     std::string bssid; // "aa:bb:cc:dd:ee:ff"
     std::optional<std::string> ssid; // unset: hidden or non-UTF-8
+    /// Raw SSID octets when the source reported them (net80211
+    /// scan cache always; wpa_supplicant SCAN_RESULTS only as
+    /// text, so only when it decodes). Exact form of a non-UTF-8
+    /// SSID; ssid above is its UTF-8 rendering when one exists.
+    std::optional<std::string> ssidOctets;
     std::uint32_t frequency{0}; // MHz, 0 = unknown
     std::uint32_t channel{0}; // IEEE channel, 0 = unknown
     /// openconfig-wifi-types OPERATING_FREQUENCY identity suffix
@@ -136,11 +197,13 @@ struct WirelessScanResult {
 /// Association state of one station interface.
 struct WirelessState {
     bool wpaSupplicantAvailable{false};
+    bool hostapdAvailable{false}; // hostapd ctrl socket answered PING
     std::string wpaState; // STATUS wpa_state, empty when unavailable
     /// openconfig-wifi-types CLIENT_STATE identity suffix derived from
     /// wpaState, empty when unavailable.
     std::string clientState;
     std::optional<std::string> ssid;
+    std::optional<std::string> ssidOctets; // raw associated SSID
     std::optional<std::string> bssid;
     std::uint32_t frequency{0}; // MHz
     std::uint32_t channel{0};
@@ -155,6 +218,9 @@ struct WirelessState {
     std::string operatingMode; // wpa STATUS mode=, empty if unknown
     std::optional<std::string> country; // net80211 regdomain isocc
     std::optional<std::uint32_t> regdomainSku;
+    /// Regdomain name for the SKU from lib80211 regdata, absent
+    /// when the database is unavailable or has no such SKU.
+    std::optional<std::string> regdomain;
     std::vector<WirelessScanResult> scanResults;
 };
 
@@ -201,20 +267,22 @@ struct WirelessRadioState {
     std::optional<std::uint32_t> vhtCaps; // raw dc_vhtcaps
     std::optional<std::string> country; // kernel regdomain isocc
     std::optional<std::uint32_t> regdomainSku;
+    std::optional<std::string> regdomain; // name via lib80211 regdata
     std::optional<double> txPowerDb; // effective limit, TXPOWER
     std::optional<double> txPowerMaxDb; // user cap, TXPOWMAX
     std::vector<WirelessRadioChannel> channels;
     bool channelsTruncated{false};
 };
 
-/// Desired parent-radio configuration. txPowerMaxDb is applied
-/// (SIOCS80211 IEEE80211_IOC_TXPOWMAX to every VAP of the radio;
-/// the kernel cap is per-VAP, so no VAP means it cannot be
-/// applied yet and apply fails naming that). country/regdomain
-/// are checked against kernel state only: setting the kernel
-/// regdomain needs a channel list built from the lib80211 regdata
-/// database, which is not linked yet, so a mismatch fails naming
-/// that gap instead of storing a value the kernel does not have.
+/// Desired parent-radio configuration. country/regdomain are set
+/// on the kernel (SIOCS80211 IEEE80211_IOC_REGDOMAIN) with a
+/// channel list built from the lib80211 regdata database
+/// (/etc/regdomain.xml) exactly as ifconfig does; txPowerMaxDb is
+/// applied per-VAP (IEEE80211_IOC_TXPOWMAX to every VAP). All
+/// three need a VAP as the ioctl channel: with no VAP the config
+/// is validated against regdata and left pending (reported as
+/// such in operational state), applied when a VAP exists -- no
+/// temporary VAP is cloned as a side effect.
 struct WirelessRadioConfig {
     std::optional<std::string> country; // ISO alpha-2
     std::optional<std::string> regdomain; // e.g. FCC, ETSI
@@ -250,7 +318,8 @@ Result<> applyWirelessRadio(const std::string& name,
 /// Apply only the tx-power cap to the radio's current VAPs.
 /// Used when a VAP of the radio changed in the same commit (a
 /// freshly cloned VAP starts at the kernel default cap). Fails
-/// when the radio has no VAP to carry the per-VAP cap.
+/// when the radio has no VAP to carry the per-VAP cap; callers
+/// that accept pending config check for a VAP first.
 Result<> applyWirelessRadioTxPower(const std::string& name,
     double txPowerMaxDb);
 
@@ -275,13 +344,24 @@ Result<> createWirelessVap(const std::string& interface,
 /// created from configuration that is being removed.
 Result<> destroyWirelessVap(const std::string& interface);
 
-/// Trigger an on-demand scan and return the resulting scan cache.
-/// Prefers wpa_supplicant SCAN (it owns selection in manual
-/// roaming); falls back to the net80211 IEEE80211_IOC_SCAN_REQ
-/// ioctl. Does not wait for scan completion beyond the control
-/// socket reply: callers re-read state / scan-results.
+/// Trigger an on-demand scan, wait (bounded) for it to complete,
+/// and return the resulting snapshot -- the scan-window semantics
+/// `show wifi ap-scan` needs: enabling scanning briefly and
+/// displaying the AP table from this one call, not a stale cache.
+/// With wpa_supplicant: ATTACH for events, SCAN (FAIL-BUSY means a
+/// scan is already running and is waited on the same way), then
+/// wait for CTRL-EVENT-SCAN-RESULTS (CTRL-EVENT-SCAN-FAILED is an
+/// error) up to timeoutSeconds, then SCAN_RESULTS merged with the
+/// kernel cache for noise/IE fields wpa does not report. Without
+/// a supplicant: IEEE80211_IOC_SCAN_REQ, then poll the kernel
+/// scan cache until it changes and is stable across two polls
+/// (net80211 has no userspace scan-done ioctl; the routing-socket
+/// RTM_IEEE80211_SCAN event is what wpa_supplicant itself waits
+/// on) up to the same bound. On timeout the best snapshot so far
+/// is returned, never an unbounded wait; timeoutSeconds is
+/// clamped to 1..60.
 Result<std::vector<WirelessScanResult>> triggerWirelessScan(
-    const std::string& interface);
+    const std::string& interface, std::uint32_t timeoutSeconds = 15);
 
 /// WPS push-button / PIN enrolment via the wpa_supplicant control
 /// socket (WPS_PBC / WPS_PIN). PIN enrolment returns the generated
@@ -331,6 +411,44 @@ Result<> wpaSupplicantTerminate(const std::string& interface);
 /// (base and ports, and the vendored build when it lands) uses
 /// /var/run/wpa_supplicant.
 std::string wpaSupplicantControlDir();
+
+/// Render the per-interface hostapd.conf for a hostap-mode VAP:
+/// interface/driver=bsd, ctrl_interface, country, channel/hw_mode
+/// and one BSS from the single desired network (same security
+/// vocabulary as the station encoder). Pure function; secrets are
+/// in the output, so the file form is 0600. stellerid never execs
+/// hostapd either: launch/restart are sparverius's, config
+/// generation and the control socket (RELOAD) are stelleri's.
+Result<std::string> hostapdConfig(const std::string& interface,
+    const WirelessConfig& config);
+
+/// Write hostapdConfig() (and any keystore credential files it
+/// references) to <dir>/hostapd-<iface>.conf, 0600 atomic rename,
+/// and return the path.
+Result<std::string> writeHostapdConfig(const std::string& interface,
+    const WirelessConfig& config,
+    const std::string& directory = "/var/run/stelleri");
+
+/// hostapd control-socket directory (/var/run/hostapd).
+std::string hostapdControlDir();
+
+/// True when the hostapd control socket answers PING.
+bool hostapdAvailable(const std::string& interface);
+
+/// Ask a running hostapd to re-read its config (RELOAD).
+Result<> hostapdReload(const std::string& interface);
+
+/// The on-air SSID bytes of a network: ssidOctets when set, else
+/// the UTF-8 ssid. Pure.
+std::string effectiveSsid(const WirelessNetwork& network);
+
+/// PEM-encode DER bytes under `label` (64-column base64). Pure;
+/// used for keystore/truststore credential materialization.
+std::string pemEncode(const std::string& label, const std::string& der);
+
+/// Base64-encode raw bytes (YANG binary leaf form, e.g.
+/// ssid-octets in RPC output). Pure.
+std::string base64Encode(const std::string& bytes);
 
 /// True when the wpa_supplicant control socket for `interface`
 /// exists and answers PING.

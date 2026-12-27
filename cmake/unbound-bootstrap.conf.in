@@ -1,0 +1,28 @@
+# Static unbound bootstrap -- installed once, identical on every
+# host, NEVER generated or rewritten by stelleri. unbound has no
+# command-line configuration and remote control is off by
+# default, so this file exists only to turn the control socket
+# on; everything variable (root forwarders from ietf-system
+# dns-resolver) is set by stellerid over that socket at runtime.
+server:
+    interface: 127.0.0.1
+    interface: ::1
+    port: 53
+    do-ip4: yes
+    do-ip6: yes
+    access-control: 127.0.0.0/8 allow
+    access-control: ::1/128 allow
+    chroot: ""
+    directory: "/var/run/unbound"
+    pidfile: "/var/run/unbound/unbound.pid"
+    auto-trust-anchor-file: "/var/db/unbound/root.key"
+    hide-identity: yes
+    hide-version: yes
+
+remote-control:
+    control-enable: yes
+    control-interface: /var/run/unbound/unbound.ctl
+    # No TLS on the control socket: it is a Unix socket in a
+    # root-owned directory, the same trust boundary as the
+    # chronyd/lldpd/wpa_supplicant control sockets.
+    control-use-cert: no

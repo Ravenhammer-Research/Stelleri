@@ -60,7 +60,7 @@ std::string netgraphIdPath(std::uint32_t id);
 /// A hook name the given type accepts for a freshly created node,
 /// used as the peer hook of the creating NGM_MKPEER when the node
 /// has no configured connection to create it through. Nullopt for
-/// types that cannot be created on demand (ether, socket) and for
+/// types that cannot be created on demand (ether, socket, atm) and for
 /// unknown types, whose creation hook only the type itself knows.
 std::optional<std::string> netgraphCreationHook(const std::string& type);
 /// Whether the type can be created with NGM_MKPEER at all. Ether
@@ -245,6 +245,207 @@ struct NetgraphTeeStats {
     NetgraphTeeHookStats left2right;
 };
 
+
+struct NetgraphEifaceState {
+    std::string interfaceName;
+};
+
+/// ng_ppp (ng_ppp.h). This is the kernel data plane only: LCP,
+/// IPCP/IPV6CP, CCP and authentication are negotiated by the
+/// controlling daemon over the bypass hook and are not parameters
+/// of this node. Multilink here is the bundle data-plane config
+/// (mrru, short sequence numbers, round-robin) applied after that
+/// negotiation, not LCP multilink negotiation itself.
+enum class NetgraphPppCompression : std::uint8_t {
+    None = 0, // NG_PPP_COMPRESS_NONE / NG_PPP_DECOMPRESS_NONE
+    Simple = 1, // NG_PPP_COMPRESS_SIMPLE / NG_PPP_DECOMPRESS_SIMPLE
+    Full = 2, // NG_PPP_COMPRESS_FULL / NG_PPP_DECOMPRESS_FULL
+};
+
+struct NetgraphPppLinkConfig {
+    bool enableLink = false;
+    bool enableProtoComp = false;
+    bool enableAcfComp = false;
+    std::uint16_t mru = 0;
+    std::uint32_t latencyMs = 0;
+    std::uint32_t bandwidth = 0; // bytes/sec/10, as in the header
+
+    bool operator==(const NetgraphPppLinkConfig&) const = default;
+};
+
+struct NetgraphPppBundleConfig {
+    std::uint16_t mrru = 0;
+    bool enableMultilink = false;
+    bool recvShortSeq = false;
+    bool xmitShortSeq = false;
+    bool enableRoundRobin = false;
+    bool enableIp = false;
+    bool enableIpv6 = false;
+    bool enableAtalk = false;
+    bool enableIpx = false;
+    NetgraphPppCompression compression = NetgraphPppCompression::None;
+    NetgraphPppCompression decompression = NetgraphPppCompression::None;
+    bool enableEncryption = false;
+    bool enableDecryption = false;
+    bool enableVjCompression = false;
+    bool enableVjDecompression = false;
+
+    bool operator==(const NetgraphPppBundleConfig&) const = default;
+};
+
+inline constexpr std::size_t kNetgraphPppMaxLinks = 16; // NG_PPP_MAX_LINKS
+
+struct NetgraphPppConfig {
+    NetgraphPppBundleConfig bundle;
+    std::array<NetgraphPppLinkConfig, kNetgraphPppMaxLinks> links {};
+
+    bool operator==(const NetgraphPppConfig&) const = default;
+};
+
+struct NetgraphPppLinkStats {
+    std::uint64_t xmitFrames = 0;
+    std::uint64_t xmitOctets = 0;
+    std::uint64_t recvFrames = 0;
+    std::uint64_t recvOctets = 0;
+    std::uint64_t badProtos = 0;
+    std::uint64_t runts = 0;
+    std::uint64_t dupFragments = 0;
+    std::uint64_t dropFragments = 0;
+};
+
+/// ng_pptpgre session config (struct ng_pptpgre_conf), keyed by cid;
+/// the hook is session_<cid as %04x>, or legacy upper.
+struct NetgraphPptpgreConfig {
+    bool enabled = false;
+    bool enableDelayedAck = false;
+    bool enableAlwaysAck = false;
+    bool enableWindowing = false;
+    std::uint16_t cid = 0;
+    std::uint16_t peerCid = 0;
+    std::uint16_t recvWin = 0;
+    std::uint16_t peerPpd = 0; // peer packet delay, 1/10 second
+
+    bool operator==(const NetgraphPptpgreConfig&) const = default;
+};
+
+struct NetgraphPptpgreStats {
+    std::uint32_t xmitPackets = 0;
+    std::uint32_t xmitOctets = 0;
+    std::uint32_t xmitLoneAcks = 0;
+    std::uint32_t xmitDrops = 0;
+    std::uint32_t xmitTooBig = 0;
+    std::uint32_t recvPackets = 0;
+    std::uint32_t recvOctets = 0;
+    std::uint32_t recvRunts = 0;
+    std::uint32_t recvBadGre = 0;
+    std::uint32_t recvBadAcks = 0;
+    std::uint32_t recvBadCid = 0;
+    std::uint32_t recvOutOfOrder = 0;
+    std::uint32_t recvDuplicates = 0;
+    std::uint32_t recvLoneAcks = 0;
+    std::uint32_t recvAckTimeouts = 0;
+    std::uint32_t memoryFailures = 0;
+    std::uint32_t recvReorderOverflow = 0;
+    std::uint32_t recvReorderTimeouts = 0;
+};
+
+/// ng_l2tp tunnel and session config (ng_l2tp.h).
+struct NetgraphL2tpConfig {
+    bool enabled = false;
+    bool matchId = false;
+    std::uint16_t tunnelId = 0;
+    std::uint16_t peerId = 0;
+    std::uint16_t peerWin = 1;
+    std::uint16_t rexmitMax = 0;
+    std::uint16_t rexmitMaxToSec = 0;
+
+    bool operator==(const NetgraphL2tpConfig&) const = default;
+};
+
+struct NetgraphL2tpSessionConfig {
+    std::uint16_t sessionId = 0;
+    std::uint16_t peerId = 0;
+    bool controlDseq = false;
+    bool enableDseq = false;
+    bool includeLength = false;
+
+    bool operator==(const NetgraphL2tpSessionConfig&) const = default;
+};
+
+struct NetgraphL2tpStats {
+    std::uint32_t xmitPackets = 0;
+    std::uint32_t xmitOctets = 0;
+    std::uint32_t xmitZlbs = 0;
+    std::uint32_t xmitDrops = 0;
+    std::uint32_t xmitTooBig = 0;
+    std::uint32_t xmitInvalid = 0;
+    std::uint32_t xmitDataTooBig = 0;
+    std::uint32_t xmitRetransmits = 0;
+    std::uint32_t recvPackets = 0;
+    std::uint32_t recvOctets = 0;
+    std::uint32_t recvRunts = 0;
+    std::uint32_t recvInvalid = 0;
+    std::uint32_t recvWrongTunnel = 0;
+    std::uint32_t recvUnknownSid = 0;
+    std::uint32_t recvBadAcks = 0;
+    std::uint32_t recvOutOfOrder = 0;
+    std::uint32_t recvDuplicates = 0;
+    std::uint32_t recvDataDrops = 0;
+    std::uint32_t recvZlbs = 0;
+    std::uint32_t memoryFailures = 0;
+};
+
+struct NetgraphL2tpSessionStats {
+    std::uint64_t xmitPackets = 0;
+    std::uint64_t xmitOctets = 0;
+    std::uint64_t recvPackets = 0;
+    std::uint64_t recvOctets = 0;
+};
+
+/// ng_cisco cached IPv4 address/netmask (struct ng_cisco_ipaddr).
+struct NetgraphCiscoConfig {
+    std::string address;
+    std::string netmask;
+
+    bool operator==(const NetgraphCiscoConfig&) const = default;
+};
+
+struct NetgraphCiscoStats {
+    std::uint32_t seqRetries = 0;
+    std::uint32_t keepAlivePeriodSec = 0;
+};
+
+/// ng_etf ethertype-to-hook filter (struct ng_etffilter). The node
+/// has no getter and no delete operation.
+struct NetgraphEtfFilter {
+    std::string hook;
+    std::uint16_t ethertype = 0;
+
+    bool operator==(const NetgraphEtfFilter&) const = default;
+};
+
+/// ng_atm interface config state (struct ngm_atm_config). ATM nodes
+/// are auto-created per natm interface, persistent, and ignore
+/// shutdown; CPCS/VCC setup is not modeled here.
+struct NetgraphAtmState {
+    std::string interfaceName;
+    std::uint32_t pcr = 0;
+    std::uint32_t vpiBits = 0;
+    std::uint32_t vciBits = 0;
+    std::uint32_t maxVpcs = 0;
+    std::uint32_t maxVccs = 0;
+};
+
+// Pure encoders/parsers for the typed payloads above.
+std::vector<std::uint8_t> encodeNetgraphPppConfig(const NetgraphPppConfig& config);
+Result<NetgraphPppConfig> parseNetgraphPppConfig(
+    std::span<const std::uint8_t> payload);
+std::vector<std::uint8_t> encodeNetgraphEtfFilter(const NetgraphEtfFilter& filter);
+Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
+    const NetgraphCiscoConfig& config);
+Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(
+    std::span<const std::uint8_t> payload);
+
 /// One netgraph control socket. The socket itself is a socket node;
 /// creating a node is NGM_MKPEER from ".:" (this node) and the
 /// temporary hook used for that is disconnected again once the new
@@ -354,6 +555,53 @@ public:
 
     // tee (ng_tee.h)
     Result<NetgraphTeeStats> teeGetStats(const std::string& path);
+
+    // eiface (ng_eiface.h); single hook is "ether"
+    Result<NetgraphEifaceState> eifaceState(const std::string& path);
+    Result<> eifaceSetAddress(const std::string& path, const std::string& mac);
+
+    // ppp (ng_ppp.h)
+    Result<NetgraphPppConfig> pppGetConfig(const std::string& path);
+    Result<> pppSetConfig(const std::string& path,
+        const NetgraphPppConfig& config);
+    /// Link 0..15, or 0xffff for the multilink bundle.
+    Result<NetgraphPppLinkStats> pppGetLinkStats(const std::string& path,
+        std::uint16_t link);
+
+    // pptpgre (ng_pptpgre.h)
+    Result<NetgraphPptpgreConfig> pptpgreGetConfig(const std::string& path,
+        std::uint16_t cid);
+    Result<> pptpgreSetConfig(const std::string& path,
+        const NetgraphPptpgreConfig& config);
+    Result<NetgraphPptpgreStats> pptpgreGetStats(const std::string& path);
+
+    // l2tp (ng_l2tp.h)
+    Result<NetgraphL2tpConfig> l2tpGetConfig(const std::string& path);
+    Result<> l2tpSetConfig(const std::string& path,
+        const NetgraphL2tpConfig& config);
+    Result<NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
+        const std::string& path, std::uint16_t sessionId);
+    Result<> l2tpSetSessionConfig(const std::string& path,
+        const NetgraphL2tpSessionConfig& config);
+    Result<NetgraphL2tpStats> l2tpGetStats(const std::string& path);
+    Result<NetgraphL2tpSessionStats> l2tpGetSessionStats(
+        const std::string& path, std::uint16_t sessionId);
+
+    // cisco (ng_cisco.h)
+    Result<NetgraphCiscoConfig> ciscoGetConfig(const std::string& path);
+    Result<> ciscoSetConfig(const std::string& path,
+        const NetgraphCiscoConfig& config);
+    Result<NetgraphCiscoStats> ciscoGetStats(const std::string& path);
+
+    // etf (ng_etf.h): set-only, no getter/delete in the kernel
+    Result<> etfSetFilter(const std::string& path,
+        const NetgraphEtfFilter& filter);
+
+    // hub (ng_hub.h): one-way persistent flag, no getter/unset
+    Result<> hubSetPersistent(const std::string& path);
+
+    // atm (netgraph/atm/ng_atm.h): state only
+    Result<NetgraphAtmState> atmState(const std::string& path);
 
 private:
     explicit NetgraphSocket(UniqueFd fd)

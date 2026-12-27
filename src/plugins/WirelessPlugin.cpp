@@ -7,6 +7,8 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -53,6 +55,57 @@ std::optional<std::string> base64Decode(const std::string& text)
     return out;
 }
 
+std::string base64Encode(const std::string& bytes)
+{
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::size_t remaining = bytes.size() - i;
+        const auto b0 = static_cast<unsigned char>(bytes[i]);
+        const auto b1 = remaining > 1
+            ? static_cast<unsigned char>(bytes[i + 1]) : 0;
+        const auto b2 = remaining > 2
+            ? static_cast<unsigned char>(bytes[i + 2]) : 0;
+        out.push_back(table[b0 >> 2]);
+        out.push_back(table[((b0 & 0x03) << 4) | (b1 >> 4)]);
+        out.push_back(remaining > 1
+            ? table[((b1 & 0x0f) << 2) | (b2 >> 6)] : '=');
+        out.push_back(remaining > 2 ? table[b2 & 0x3f] : '=');
+    }
+    return out;
+}
+
+/// True when `der` is a DER SEQUENCE whose first element is also
+/// a SEQUENCE (an X.509 certificate), not a CMS ContentInfo
+/// (SEQUENCE of OID + [0]) -- cert-data may hold either, and only
+/// the certificate form can be PEM-materialized here.
+bool derIsCertificate(const std::string& der)
+{
+    if (der.size() < 4
+        || static_cast<unsigned char>(der[0]) != 0x30) {
+        return false;
+    }
+    std::size_t offset = 1;
+    const auto lengthByte = static_cast<unsigned char>(der[offset++]);
+    if ((lengthByte & 0x80) != 0) {
+        offset += lengthByte & 0x7f;
+    }
+    return offset < der.size()
+        && static_cast<unsigned char>(der[offset]) == 0x30;
+}
+
+struct AsymmetricMaterial {
+    std::optional<std::string> privateKeyPem;
+    std::map<std::string, std::string> certificatePems;
+};
+
+struct KeystoreMaterial {
+    std::map<std::string, std::string> secrets;
+    std::map<std::string, AsymmetricMaterial> asymmetric;
+    std::map<std::string, std::string> caBags; // truststore PEM bundles
+};
+
 /// ietf-keystore cleartext symmetric keys by name, from the same
 /// candidate/running tree. Only octet-string-key-format values
 /// resolve: the passphrase/password is the raw key bytes. Hidden
@@ -60,18 +113,15 @@ std::optional<std::string> base64Decode(const std::string& text)
 /// key-encryption-key handling, and pretending otherwise would be
 /// a silent secret failure -- an unresolved reference reaches the
 /// encoder, which fails naming it.
-std::map<std::string, std::string> keystoreSecrets(
+KeystoreMaterial keystoreMaterial(
     const std::optional<libyang::DataNode>& tree)
 {
-    std::map<std::string, std::string> secrets;
+    KeystoreMaterial material;
+    auto& secrets = material.secrets;
     auto keystore = yang::subtree(tree, "/ietf-keystore:keystore");
-    if (!keystore) {
-        return secrets;
-    }
+    if (keystore) {
     auto symmetric = yang::child(*keystore, "symmetric-keys", "ietf-keystore");
-    if (!symmetric) {
-        return secrets;
-    }
+    if (symmetric) {
     for (auto key : yang::children(*symmetric, "symmetric-key",
              "ietf-keystore")) {
         auto name = yang::value(key, "name", "ietf-keystore");
@@ -90,12 +140,100 @@ std::map<std::string, std::string> keystoreSecrets(
             secrets[*name] = *decoded;
         }
     }
-    return secrets;
+    }
+    // Asymmetric keys: cleartext private key (DER, format-labelled
+    // PEM) plus its certificates. Hidden/encrypted private keys
+    // do not resolve, exactly like symmetric ones: the reference
+    // reaches the encoder and fails naming it.
+    if (auto asymmetric = yang::child(*keystore, "asymmetric-keys",
+            "ietf-keystore")) {
+        for (auto key : yang::children(*asymmetric, "asymmetric-key",
+                 "ietf-keystore")) {
+            auto name = yang::value(key, "name", "ietf-keystore");
+            if (!name) {
+                continue;
+            }
+            AsymmetricMaterial entry;
+            auto format = yang::value(key, "private-key-format");
+            auto cleartext = yang::value(key, "cleartext-private-key");
+            if (format && cleartext) {
+                const std::string suffix = yang::identitySuffix(*format);
+                const char* label = nullptr;
+                if (suffix == "one-asymmetric-key-format") {
+                    label = "PRIVATE KEY";
+                } else if (suffix == "rsa-private-key-format") {
+                    label = "RSA PRIVATE KEY";
+                } else if (suffix == "ec-private-key-format") {
+                    label = "EC PRIVATE KEY";
+                }
+                if (label != nullptr) {
+                    if (auto der = base64Decode(*cleartext);
+                        der && !der->empty()
+                        && static_cast<unsigned char>((*der)[0])
+                            == 0x30) {
+                        entry.privateKeyPem
+                            = kernel::pemEncode(label, *der);
+                    }
+                }
+            }
+            if (auto certificates = yang::child(key, "certificates")) {
+                for (auto cert : yang::children(*certificates,
+                         "certificate")) {
+                    auto certName = yang::value(cert, "name");
+                    auto certData = yang::value(cert, "cert-data");
+                    if (!certName || !certData) {
+                        continue;
+                    }
+                    if (auto der = base64Decode(*certData);
+                        der && derIsCertificate(*der)) {
+                        entry.certificatePems[*certName]
+                            = kernel::pemEncode("CERTIFICATE", *der);
+                    }
+                }
+            }
+            material.asymmetric[*name] = std::move(entry);
+        }
+    }
+    }
+    // ietf-truststore CA bags: every certificate in the bag,
+    // concatenated PEM. A bag with an undecodable/CMS entry does
+    // not resolve at all rather than silently dropping a CA.
+    if (auto truststore = yang::subtree(tree,
+            "/ietf-truststore:truststore")) {
+        if (auto bags = yang::child(*truststore, "certificate-bags",
+                "ietf-truststore")) {
+            for (auto bag : yang::children(*bags, "certificate-bag",
+                     "ietf-truststore")) {
+                auto name = yang::value(bag, "name", "ietf-truststore");
+                if (!name) {
+                    continue;
+                }
+                std::string bundle;
+                bool complete = true;
+                for (auto cert : yang::children(bag, "certificate",
+                         "ietf-truststore")) {
+                    auto certData = yang::value(cert, "cert-data");
+                    auto der = certData ? base64Decode(*certData)
+                                        : std::nullopt;
+                    if (!der || !derIsCertificate(*der)) {
+                        complete = false;
+                        break;
+                    }
+                    bundle += kernel::pemEncode("CERTIFICATE", *der);
+                }
+                if (complete && !bundle.empty()) {
+                    material.caBags[*name] = std::move(bundle);
+                }
+            }
+        }
+    }
+    return material;
 }
 
 kernel::WirelessConfig configFrom(const libyang::DataNode& wireless,
-    const std::map<std::string, std::string>& secrets)
+    const KeystoreMaterial& material)
 {
+    const auto& secrets = material.secrets;
     kernel::WirelessConfig config;
     config.mode = leaf(wireless, "mode").value_or("");
     if (config.mode == "station") {
@@ -130,6 +268,12 @@ kernel::WirelessConfig configFrom(const libyang::DataNode& wireless,
     for (auto node : yang::children(wireless, "network", kModule)) {
         kernel::WirelessNetwork network;
         network.ssid = leaf(node, "ssid").value_or("");
+        if (auto octets = leaf(node, "ssid-octets")) {
+            // Binary leaf: libyang reports the canonical base64.
+            // A decode failure becomes empty octets, which the
+            // encoder rejects, never a guessed SSID.
+            network.ssidOctets = base64Decode(*octets).value_or("");
+        }
         network.security = leaf(node, "security").value_or("");
         network.enabled
             = yang::boolean(node, "enabled", kModule).value_or(true);
@@ -190,8 +334,75 @@ kernel::WirelessConfig configFrom(const libyang::DataNode& wireless,
             network.phase1 = leaf(*eap, "phase1");
             network.pacFile = leaf(*eap, "pac-file");
             network.keyId = leaf(*eap, "key-id");
+            network.asymmetricKeyRef = leaf(*eap, "asymmetric-key");
+            network.certificateRef = leaf(*eap, "certificate");
+            if (network.asymmetricKeyRef) {
+                if (auto it = material.asymmetric.find(
+                        *network.asymmetricKeyRef);
+                    it != material.asymmetric.end()) {
+                    network.privateKeyPem = it->second.privateKeyPem;
+                    if (network.certificateRef) {
+                        if (auto cert = it->second.certificatePems.find(
+                                *network.certificateRef);
+                            cert != it->second.certificatePems.end()) {
+                            network.clientCertificatePem = cert->second;
+                        }
+                    } else if (it->second.certificatePems.size() == 1) {
+                        network.clientCertificatePem
+                            = it->second.certificatePems.begin()->second;
+                    }
+                }
+            }
+            network.privateKeyPassphraseKeystoreRef
+                = leaf(*eap, "private-key-passphrase-keystore-ref");
+            if (network.privateKeyPassphraseKeystoreRef
+                && !network.privateKeyPassphrase) {
+                if (auto it = secrets.find(
+                        *network.privateKeyPassphraseKeystoreRef);
+                    it != secrets.end()) {
+                    network.privateKeyPassphrase = it->second;
+                }
+            }
+            network.caTruststoreRef
+                = leaf(*eap, "ca-certificate-truststore-ref");
+            if (network.caTruststoreRef && !network.caCertificate) {
+                if (auto it = material.caBags.find(
+                        *network.caTruststoreRef);
+                    it != material.caBags.end()) {
+                    network.caCertificatePem = it->second;
+                }
+            }
         }
         config.networks.push_back(std::move(network));
+    }
+    if (auto hostap = yang::child(wireless, "hostap", kModule)) {
+        kernel::WirelessHostapConfig ap;
+        ap.channel = yang::u32(*hostap, "channel", kModule);
+        ap.hwMode = leaf(*hostap, "hw-mode").value_or("");
+        ap.ieee80211n = yang::boolean(*hostap, "ieee80211n", kModule);
+        ap.ieee80211ac = yang::boolean(*hostap, "ieee80211ac", kModule);
+        ap.ieee80211ax = yang::boolean(*hostap, "ieee80211ax", kModule);
+        ap.maxNumSta = yang::u32(*hostap, "max-num-sta", kModule);
+        ap.apIsolate = yang::boolean(*hostap, "ap-isolate", kModule);
+        ap.ignoreBroadcastSsid
+            = yang::boolean(*hostap, "ignore-broadcast-ssid", kModule);
+        ap.bridge = leaf(*hostap, "bridge");
+        ap.wpaGroupRekeySeconds
+            = yang::u32(*hostap, "wpa-group-rekey", kModule);
+        ap.radiusAuthServer = leaf(*hostap, "radius-auth-server");
+        ap.radiusAuthPort
+            = yang::u32(*hostap, "radius-auth-port", kModule);
+        ap.radiusAuthSecret = leaf(*hostap, "radius-auth-secret");
+        ap.radiusAuthSecretKeystoreRef
+            = leaf(*hostap, "radius-auth-secret-keystore-ref");
+        if (ap.radiusAuthSecretKeystoreRef && !ap.radiusAuthSecret) {
+            if (auto it = secrets.find(
+                    *ap.radiusAuthSecretKeystoreRef);
+                it != secrets.end()) {
+                ap.radiusAuthSecret = it->second;
+            }
+        }
+        config.hostap = std::move(ap);
     }
     return config;
 }
@@ -204,27 +415,132 @@ bool configsEqual(const kernel::WirelessConfig& a,
 
 } // namespace
 
+
+namespace {
+
+/// Every (name, config) pair in the tree, global and
+/// schema-mounted, duplicates included so apply() can reject
+/// conflicting definitions of one physical VAP/radio instead of
+/// silently keeping the first.
+std::vector<std::pair<std::string, kernel::WirelessConfig>>
+allDesiredConfigs(const std::optional<libyang::DataNode>& tree)
+{
+    std::vector<std::pair<std::string, kernel::WirelessConfig>> all;
+    const auto material = keystoreMaterial(tree);
+    const auto collect = [&all, &material](
+                             const libyang::DataNode& container) {
+        for (auto iface
+             : yang::children(container, "interface", "ietf-interfaces")) {
+            auto name = yang::value(iface, "name", "ietf-interfaces");
+            auto wireless = yang::child(iface, "wireless", kModule);
+            if (name && wireless) {
+                all.emplace_back(*name,
+                    configFrom(*wireless, material));
+            }
+        }
+    };
+    if (auto interfaces = yang::subtree(tree, kInterfacesRoot)) {
+        collect(*interfaces);
+    }
+    if (auto instances = yang::subtree(tree,
+            "/ietf-network-instance:network-instances")) {
+        for (auto instance : yang::children(*instances,
+                 "network-instance", "ietf-network-instance")) {
+            if (!localyang::instanceEnabled(instance)) {
+                continue;
+            }
+            for (const auto& mountedRoot
+                 : localyang::mountedRoots(instance)) {
+                if (auto mounted = yang::child(mountedRoot.node,
+                        "interfaces", "ietf-interfaces")) {
+                    collect(*mounted);
+                }
+            }
+        }
+    }
+    return all;
+}
+
+kernel::WirelessRadioConfig radioConfigFrom(
+    const libyang::DataNode& radio)
+{
+    kernel::WirelessRadioConfig config;
+    config.country = leaf(radio, "country");
+    config.regdomain = leaf(radio, "regdomain");
+    if (auto txPower = leaf(radio, "tx-power-max")) {
+        config.txPowerMaxDb = std::strtod(txPower->c_str(), nullptr);
+    }
+    return config;
+}
+
+std::vector<std::pair<std::string, kernel::WirelessRadioConfig>>
+allDesiredRadioConfigs(const std::optional<libyang::DataNode>& tree)
+{
+    std::vector<std::pair<std::string, kernel::WirelessRadioConfig>>
+        all;
+    const auto collect = [&all](const libyang::DataNode& wireless) {
+        for (auto radio : yang::children(wireless, "radio", kModule)) {
+            if (auto name = leaf(radio, "name")) {
+                all.emplace_back(*name, radioConfigFrom(radio));
+            }
+        }
+    };
+    if (auto wireless = yang::subtree(tree, kWirelessRoot)) {
+        collect(*wireless);
+    }
+    // Per-instance radio list: the same /wireless/radio list
+    // schema-mounted below each enabled network instance. A
+    // physical radio is global hardware however many instances
+    // name it; identical configs collapse, conflicting ones are
+    // an apply error (see apply()).
+    if (auto instances = yang::subtree(tree,
+            "/ietf-network-instance:network-instances")) {
+        for (auto instance : yang::children(*instances,
+                 "network-instance", "ietf-network-instance")) {
+            if (!localyang::instanceEnabled(instance)) {
+                continue;
+            }
+            for (const auto& mountedRoot
+                 : localyang::mountedRoots(instance)) {
+                if (auto wireless = yang::child(mountedRoot.node,
+                        "wireless", kModule)) {
+                    collect(*wireless);
+                }
+            }
+        }
+    }
+    return all;
+}
+
+template <typename Config>
+std::optional<std::string> conflictError(
+    const std::vector<std::pair<std::string, Config>>& all,
+    const char* kind)
+{
+    std::map<std::string, Config> seen;
+    for (const auto& [name, config] : all) {
+        auto [it, inserted] = seen.emplace(name, config);
+        if (!inserted && !(it->second == config)) {
+            return std::string("conflicting wireless ") + kind + " '"
+                + name
+                + "' defined more than once (global and/or "
+                  "schema-mounted network instances) with "
+                  "different configuration; a physical "
+                + kind + " has one configuration";
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 std::map<std::string, kernel::WirelessRadioConfig>
 WirelessPlugin::desiredRadioConfigs(
     const std::optional<libyang::DataNode>& tree)
 {
     std::map<std::string, kernel::WirelessRadioConfig> configs;
-    auto wireless = yang::subtree(tree, kWirelessRoot);
-    if (!wireless) {
-        return configs;
-    }
-    for (auto radio : yang::children(*wireless, "radio", kModule)) {
-        auto name = leaf(radio, "name");
-        if (!name) {
-            continue;
-        }
-        kernel::WirelessRadioConfig config;
-        config.country = leaf(radio, "country");
-        config.regdomain = leaf(radio, "regdomain");
-        if (auto txPower = leaf(radio, "tx-power-max")) {
-            config.txPowerMaxDb = std::strtod(txPower->c_str(), nullptr);
-        }
-        configs[*name] = config;
+    for (auto& [name, config] : allDesiredRadioConfigs(tree)) {
+        configs.emplace(name, std::move(config));
     }
     return configs;
 }
@@ -236,60 +552,25 @@ std::vector<std::string> WirelessPlugin::roots() const
     // configuration did not change (re-ENABLEing a wpa_supplicant
     // network can bounce the association). The parent-radio list
     // is its own root. The keystore is a root too: rotating a
-    // symmetric key that a passphrase/password reference points at
-    // changes no wireless leaf, but the resolved secret changes
-    // and must reach wpa_supplicant.
+    // symmetric/asymmetric key or truststore CA bag that a
+    // reference points at changes no wireless leaf, but the
+    // resolved secret/certificate changes and must reach
+    // wpa_supplicant/hostapd.
     return {kInterfacesRoot, "/ietf-network-instance:network-instances",
-        kWirelessRoot, "/ietf-keystore:keystore"};
+        kWirelessRoot, "/ietf-keystore:keystore",
+        "/ietf-truststore:truststore"};
 }
 
 std::map<std::string, kernel::WirelessConfig>
 WirelessPlugin::desiredConfigs(const std::optional<libyang::DataNode>& tree)
 {
     std::map<std::string, kernel::WirelessConfig> configs;
-    const auto secrets = keystoreSecrets(tree);
-    const auto collect = [&configs, &secrets](
-                             const libyang::DataNode& container) {
-        for (auto iface
-             : yang::children(container, "interface", "ietf-interfaces")) {
-            auto name = yang::value(iface, "name", "ietf-interfaces");
-            auto wireless = yang::child(iface, "wireless", kModule);
-            if (!name || !wireless) {
-                continue;
-            }
-            // A wlan VAP is one kernel interface however many
-            // schema-mount roots name it; identical mounted and
-            // top-level configs collapse, conflicting ones are
-            // left for apply() to surface via the encoder by
-            // keeping the first and letting the second overwrite
-            // only if equal -- here: last wins is wrong, so keep
-            // first and mark conflict by clearing networks is
-            // also wrong. Keep first; InterfacesPlugin owns
-            // mounted-interface identity conflicts.
-            configs.emplace(*name, configFrom(*wireless, secrets));
-        }
-    };
-    if (auto interfaces = yang::subtree(tree, kInterfacesRoot)) {
-        collect(*interfaces);
-    }
-    // Schema-mounted wireless: interfaces below a network
-    // instance's vrf/vsi/vv root (same traversal InterfacesPlugin
-    // and FirewallPlugin use). The VAP itself is global; the FIB
-    // binding of its addresses is InterfacesPlugin's business.
-    if (auto instances = yang::subtree(tree,
-            "/ietf-network-instance:network-instances")) {
-        for (auto instance : yang::children(*instances, "network-instance",
-                 "ietf-network-instance")) {
-            if (!localyang::instanceEnabled(instance)) {
-                continue;
-            }
-            for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
-                if (auto mounted = yang::child(mountedRoot.node, "interfaces",
-                        "ietf-interfaces")) {
-                    collect(*mounted);
-                }
-            }
-        }
+    for (auto& [name, config] : allDesiredConfigs(tree)) {
+        // One kernel VAP however many roots name it; identical
+        // configs collapse. Conflicting duplicates keep the
+        // first here and are rejected in apply(), which is the
+        // path that would otherwise act on one of them silently.
+        configs.emplace(name, std::move(config));
     }
     return configs;
 }
@@ -302,6 +583,14 @@ Result<> WirelessPlugin::apply(
     const auto previous = desiredConfigs(running);
     const auto desiredRadios = desiredRadioConfigs(candidate);
     const auto previousRadios = desiredRadioConfigs(running);
+    if (auto conflict = conflictError(allDesiredConfigs(candidate),
+            "interface")) {
+        return fail(*conflict, EINVAL);
+    }
+    if (auto conflict = conflictError(allDesiredRadioConfigs(candidate),
+            "radio")) {
+        return fail(*conflict, EINVAL);
+    }
 
     // Validate changed radio config before touching any VAP, so a
     // bad radio leaf fails before a same-commit VAP is cloned.
@@ -381,15 +670,20 @@ Result<> WirelessPlugin::apply(
         appliedRadios.insert(name);
     }
     // A VAP cloned (or re-cloned) in this commit starts at the
-    // kernel default tx-power cap; re-apply an unchanged radio cap
-    // to the radio's VAPs so the new VAP carries it too.
+    // kernel defaults, and a radio config that was pending for
+    // lack of a VAP can now take effect: re-apply the full
+    // unchanged radio config (regdomain/country/tx-power-max)
+    // for every radio whose VAPs changed in this commit.
     for (const auto& [name, config] : desiredRadios) {
-        if (!config.txPowerMaxDb || appliedRadios.contains(name)
+        if (config.empty() || appliedRadios.contains(name)
             || !changedVapParents.contains(name)) {
             continue;
         }
-        if (auto res = kernel::applyWirelessRadioTxPower(name,
-                *config.txPowerMaxDb);
+        const kernel::WirelessRadioConfig empty;
+        const auto& had = previousRadios.contains(name)
+            ? previousRadios.at(name)
+            : empty;
+        if (auto res = kernel::applyWirelessRadio(name, config, had);
             !res) {
             return res;
         }
@@ -423,6 +717,8 @@ Result<> WirelessPlugin::provideOperational(
             };
             add("wpa-supplicant-available",
                 state.wpaSupplicantAvailable ? "true" : "false");
+            add("hostapd-available",
+                state.hostapdAvailable ? "true" : "false");
             if (!state.clientState.empty()) {
                 add("client-state",
                     "openconfig-wifi-types:" + state.clientState);
@@ -432,6 +728,9 @@ Result<> WirelessPlugin::provideOperational(
             }
             if (state.ssid) {
                 add("ssid", *state.ssid);
+            }
+            if (state.ssidOctets) {
+                add("ssid-octets", base64Encode(*state.ssidOctets));
             }
             if (state.bssid) {
                 add("bssid", *state.bssid);
@@ -479,12 +778,19 @@ Result<> WirelessPlugin::provideOperational(
             if (state.regdomainSku) {
                 add("regdomain-sku", std::to_string(*state.regdomainSku));
             }
+            if (state.regdomain) {
+                add("regdomain", *state.regdomain);
+            }
             for (const auto& result : state.scanResults) {
                 const std::string scanBase
                     = "scan-result[bssid='" + result.bssid + "']";
                 add(scanBase + "/bssid", result.bssid);
                 if (result.ssid) {
                     add(scanBase + "/ssid", *result.ssid);
+                }
+                if (result.ssidOctets) {
+                    add(scanBase + "/ssid-octets",
+                        base64Encode(*result.ssidOctets));
                 }
                 if (result.frequency != 0) {
                     add(scanBase + "/frequency",
@@ -603,14 +909,6 @@ Result<> WirelessPlugin::provideOperational(
                 root->mergeWithSiblings(std::move(created));
                 container = yang::subtree(root, kWirelessRoot);
             }
-            if (container) {
-                std::map<std::string, libyang::DataNode> entries;
-                for (auto entry
-                     : yang::children(*container, "radio", kModule)) {
-                    if (auto name = leaf(entry, "name")) {
-                        entries.emplace(*name, entry);
-                    }
-                }
                 const auto decimal = [](double value) {
                     char buffer[32] = {};
                     std::snprintf(buffer, sizeof(buffer), "%.1f", value);
@@ -679,6 +977,51 @@ Result<> WirelessPlugin::provideOperational(
                               add("regdomain-sku",
                                   std::to_string(*state.regdomainSku));
                           }
+                          if (state.regdomain) {
+                              add("regdomain", *state.regdomain);
+                          }
+                          {
+                              // Pending = configured radio leaves
+                              // the kernel does not have (yet):
+                              // no VAP to carry them, hardware
+                              // absent, or values differ.
+                              const auto cfgCountry
+                                  = leaf(entry, "country");
+                              const auto cfgRegdomain
+                                  = leaf(entry, "regdomain");
+                              const auto cfgTx
+                                  = leaf(entry, "tx-power-max");
+                              bool pending = false;
+                              if (cfgCountry || cfgRegdomain
+                                  || cfgTx) {
+                                  if (!state.present
+                                      || state.vaps.empty()) {
+                                      pending = true;
+                                  }
+                                  if (cfgCountry
+                                      && state.country != cfgCountry) {
+                                      pending = true;
+                                  }
+                                  if (cfgRegdomain
+                                      && state.regdomain
+                                          != cfgRegdomain) {
+                                      pending = true;
+                                  }
+                                  if (cfgTx) {
+                                      const double want = std::strtod(
+                                          cfgTx->c_str(), nullptr);
+                                      if (!state.txPowerMaxDb
+                                          || std::fabs(
+                                                 *state.txPowerMaxDb
+                                                 - want)
+                                              > 0.01) {
+                                      pending = true;
+                                      }
+                                  }
+                              }
+                              add("config-pending",
+                                  pending ? "true" : "false");
+                          }
                           if (state.txPowerDb) {
                               add("tx-power", decimal(*state.txPowerDb));
                           }
@@ -717,6 +1060,14 @@ Result<> WirelessPlugin::provideOperational(
                               }
                           }
                       };
+            if (container) {
+                std::map<std::string, libyang::DataNode> entries;
+                for (auto entry
+                     : yang::children(*container, "radio", kModule)) {
+                    if (auto name = leaf(entry, "name")) {
+                        entries.emplace(*name, entry);
+                    }
+                }
                 std::set<std::string> detectedNames;
                 for (const auto& state : detected) {
                     detectedNames.insert(state.name);
@@ -748,6 +1099,78 @@ Result<> WirelessPlugin::provideOperational(
                     absent.driver = kernel::wirelessDriverName(name);
                     absent.present = false;
                     fillRadio(entry, absent);
+                }
+            }
+            // Per-instance radio lists: same fill under each
+            // mounted root that already carries a wireless
+            // container. A mount whose schema has no
+            // stelleri-wireless module is skipped, not fatal.
+            if (auto instances = yang::subtree(root,
+                    "/ietf-network-instance:network-instances")) {
+                for (auto instance : yang::children(*instances,
+                         "network-instance",
+                         "ietf-network-instance")) {
+                    for (const auto& mountedRoot
+                         : localyang::mountedRoots(instance)) {
+                        auto mounted = yang::child(mountedRoot.node,
+                            "wireless", kModule);
+                        if (!mounted) {
+                            continue;
+                        }
+                        try {
+                            std::map<std::string, libyang::DataNode>
+                                entries;
+                            for (auto entry : yang::children(*mounted,
+                                     "radio", kModule)) {
+                                if (auto name = leaf(entry, "name")) {
+                                    entries.emplace(*name, entry);
+                                }
+                            }
+                            std::set<std::string> seen;
+                            for (const auto& state : detected) {
+                                seen.insert(state.name);
+                                auto found = entries.find(state.name);
+                                if (found == entries.end()) {
+                                    mounted->newPath(
+                                        "radio[name='" + state.name
+                                            + "']/name",
+                                        state.name,
+                                        libyang::CreationOptions::
+                                            Update);
+                                    for (auto entry : yang::children(
+                                             *mounted, "radio",
+                                             kModule)) {
+                                        if (leaf(entry, "name")
+                                            == state.name) {
+                                            found = entries
+                                                        .emplace(
+                                                            state.name,
+                                                            entry)
+                                                        .first;
+                                            break;
+                                        }
+                                    }
+                                    if (found == entries.end()) {
+                                        continue;
+                                    }
+                                }
+                                fillRadio(found->second, state);
+                            }
+                            for (const auto& [name, entry] : entries) {
+                                if (seen.contains(name)) {
+                                    continue;
+                                }
+                                kernel::WirelessRadioState absent;
+                                absent.name = name;
+                                absent.driver
+                                    = kernel::wirelessDriverName(name);
+                                absent.present = false;
+                                fillRadio(entry, absent);
+                            }
+                        } catch (const std::exception&) {
+                            continue; // mount without this module
+                        }
+                    }
                 }
             }
         }

@@ -56,10 +56,18 @@ struct MediaState {
     bool activeNow() const;
 };
 
-/// Interface capabilities from SIOCGIFCAP.
+/// Interface capabilities: low-32 IFCAP bits from SIOCGIFCAP plus
+/// IFCAP2 capabilities (bit >= 32) from the nvlist interface
+/// SIOCGIFCAPNV, by canonical ifconfig name (rxtls4, ipsec_offload,
+/// genevehwcsum, ...). cap2Known is false when the interface has no
+/// IFCAP_NV or the NV ioctl failed; the cap2 lists are then empty and
+/// must not be read as "no IFCAP2 capabilities".
 struct InterfaceCapabilities {
     int enabled = 0;
     int supported = 0;
+    std::vector<std::string> cap2Enabled;
+    std::vector<std::string> cap2Supported;
+    bool cap2Known = false;
 };
 
 /// One address as reported by the kernel, with provenance for ietf-ip
@@ -223,27 +231,94 @@ struct GeneveConfig {
     std::uint64_t rxcsumCount = 0; // state only
 };
 
-/// One carp(4) virtual host on an interface (carpreq, netinet/ip_carp.h).
-/// peer/version/VRRP fields exist only in the netlink interface and are
-/// not represented here.
+/// One carp(4) virtual host on an interface, over the generic-netlink
+/// carp family (netinet/ip_carp_nl.h); peer/version/VRRP fields exist
+/// only there. In setCarpVhid(), absent peer/peer6 mean the multicast
+/// groups (224.0.0.18 / ff02::12), absent version means "carp",
+/// absent vrrpPriority/vrrpInterval keep the kernel's current value,
+/// and empty state keeps the current election state. carpVhids()
+/// fills password from the kernel; callers must never report it.
 struct CarpVhid {
     int vhid = 0;
     int advBase = 1;
     int advSkew = 0;
     std::string password; // empty = no authentication key
-    std::string state; // state only: init/backup/master
+    std::string state; // init/backup/master; empty = keep current
+    std::optional<Address> peer; // IPv4 advertisement destination
+    std::optional<Address> peer6; // IPv6 advertisement destination
+    std::optional<std::string> version; // "carp" (2) or "vrrpv3" (3)
+    std::optional<std::uint8_t> vrrpPriority; // 1..255, vrrpv3 only
+    std::optional<std::uint16_t> vrrpInterval; // centiseconds, 0..4095
     bool operator==(const CarpVhid&) const = default;
 };
 
-/// pfsync(4) configuration (pfsyncreq, net/if_pfsync.h). The legacy
-/// ioctl carries an IPv4 syncpeer only; IPv6 syncpeer and the protocol
-/// version need the SIOC*PFSYNCNV nvlist interface.
+/// pfsync(4) configuration over the nvlist interface
+/// (SIOCGETPFSYNCNV/SIOCSETPFSYNCNV, net/if_pfsync.h), which carries
+/// an IPv6 syncpeer and the protocol version. In setPfsyncConfig(),
+/// absent version sends the kernel default
+/// (PFSYNC_MSG_VERSION_DEFAULT).
 struct PfsyncConfig {
     std::string syncDevice; // empty = none
-    std::optional<Address> syncPeer; // IPv4 only via this ioctl
+    std::optional<Address> syncPeer; // IPv4 or IPv6; absent = multicast
     std::uint32_t maxUpdates = 0;
     bool defer = false;
+    std::optional<std::uint32_t> version; // 1301/1400/1500
     bool syncOk = false; // state only
+};
+
+/// One wg(4) peer (wg(8) protocol, dev/wg/if_wg.h). In
+/// setWgConfig(), allowedIps replaces the peer's set as a whole,
+/// absent presharedKey sends an all-zero key (clear), absent
+/// persistentKeepalive sends 0 (off), and remove=true deletes the
+/// peer. An endpoint cannot be cleared in the protocol. rxBytes/
+/// txBytes/lastHandshake are state only; presharedKey is never
+/// filled by wgConfig().
+struct WgPeer {
+    std::array<std::uint8_t, 32> publicKey{};
+    std::optional<std::array<std::uint8_t, 32>> presharedKey;
+    std::optional<Address> endpointAddress;
+    std::uint16_t endpointPort = 0;
+    std::optional<std::uint16_t> persistentKeepalive; // seconds
+    std::vector<Address> allowedIps; // address + prefixLength
+    bool remove = false;
+    std::uint64_t rxBytes = 0; // state only
+    std::uint64_t txBytes = 0; // state only
+    std::int64_t lastHandshake = 0; // state only, epoch seconds, 0 = never
+    bool operator==(const WgPeer&) const = default;
+};
+
+/// wg(4) device configuration. In setWgConfig(), only present fields
+/// are sent, except privateKey: absent sends an all-zero key (clear),
+/// matching wg(8) with an empty key file. wgConfig() never fills
+/// privateKey (the kernel returns it; the wrapper drops it) and
+/// reports publicKey only when a private key is set.
+struct WgConfig {
+    std::optional<std::array<std::uint8_t, 32>> privateKey;
+    std::optional<std::array<std::uint8_t, 32>> publicKey; // state only
+    std::optional<std::uint16_t> listenPort; // 0 = random on up
+    std::optional<std::uint32_t> fwmark; // user-cookie, 0 = off
+    bool replacePeers = false;
+    std::vector<WgPeer> peers;
+};
+
+/// if_ovpn global counters (OVPN_GET_STATS): in/out pairs exactly as
+/// the kernel reports them.
+struct OvpnCounters {
+    std::uint64_t lostCtrlIn = 0, lostCtrlOut = 0;
+    std::uint64_t lostDataIn = 0, lostDataOut = 0;
+    std::uint64_t nomemDataIn = 0, nomemDataOut = 0;
+    std::uint64_t dataIn = 0, dataOut = 0; // data packets
+    std::uint64_t ctrlIn = 0, ctrlOut = 0; // control packets
+    std::uint64_t tunnelIn = 0, tunnelOut = 0; // tunnel bytes
+    std::uint64_t transportIn = 0, transportOut = 0; // transport bytes
+};
+
+/// One if_ovpn peer's counters (OVPN_GET_PEER_STATS). Peers and keys
+/// are owned by the OpenVPN daemon; only counters are readable.
+struct OvpnPeerStats {
+    std::uint32_t peerId = 0;
+    std::uint64_t packetsIn = 0, packetsOut = 0;
+    std::uint64_t bytesIn = 0, bytesOut = 0;
 };
 
 /// Create-time parameters that cannot be set after cloning.
@@ -270,11 +345,19 @@ public:
     /// Select media (SIOCSIFMEDIA). The interface must be down.
     Result<> setMedia(std::uint32_t media);
 
-    /// Enabled/supported interface capabilities (SIOCGIFCAP).
+    /// Enabled/supported interface capabilities (SIOCGIFCAP, plus
+    /// SIOCGIFCAPNV for IFCAP2 when the interface has IFCAP_NV).
     Result<InterfaceCapabilities> getCapabilities() const;
     /// Request capabilities (SIOCSIFCAP). Bits outside the supported set,
     /// and changes to IFCAP_CANTCHANGE bits, are an error, never masked.
     Result<> setCapabilities(int enabled);
+    /// Set/clear IFCAP2 capabilities by canonical name
+    /// (SIOCSIFCAPNV). Only the listed capabilities are affected.
+    /// Unknown-to-the-table names are passed to the kernel verbatim
+    /// (baseline revert of kernel-reported names); kernel rejection
+    /// is surfaced.
+    Result<> setCap2Capabilities(
+        const std::vector<std::pair<std::string, bool>>& changes);
 
     Result<> addAddress(const Address& address);
     Result<> addAddress(const Address& address, const AddressOptions& options);
@@ -294,6 +377,13 @@ public:
     /// Assign a random locally-administered unicast MAC
     /// (ifconfig 'ether random', SIOCSIFLLADDR). Returns it.
     Result<std::array<std::uint8_t, 6>> setRandomEtherAddress();
+    /// MAC label in mac_text(3) form (SIOCGIFMAC); nullopt when the
+    /// interface has no label. Fails when MAC is unavailable.
+    Result<std::optional<std::string>> macLabel() const;
+    /// Set the MAC label (SIOCSIFMAC, ifconfig 'maclabel'). An empty
+    /// string attempts to clear it; kernel/policy refusal is an
+    /// error, never hidden.
+    Result<> setMacLabel(const std::string& label);
     Result<std::vector<std::string>> groups() const; // SIOCGIFGROUP
     Result<> addGroup(const std::string& group); // SIOCAIFGROUP
     Result<> removeGroup(const std::string& group); // SIOCDIFGROUP
@@ -314,6 +404,9 @@ public:
     static Result<> create(const std::string& name, const CreateParams& params);
     /// Destroy this clone interface (SIOCIFDESTROY).
     Result<> destroy() const;
+    /// Rename this interface (SIOCSIFNAME, ifconfig 'name'). The new
+    /// name must be 1..15 characters and differ from the current one.
+    Result<> renameTo(const std::string& newName) const;
     /// Configure this VLAN interface's parent, tag and encapsulation
     /// protocol (SIOCSETVLAN, vlanreq.vlr_proto: ETHERTYPE_VLAN for
     /// 802.1Q, ETHERTYPE_QINQ for 802.1ad; 0 selects 802.1Q).
@@ -413,18 +506,39 @@ public:
     Result<> setGeneveConfig(const GeneveConfig& config,
         const std::vector<std::string>& fields);
 
-    // carp(4) virtual hosts on this interface (SIOCGVH/SIOCSVH,
-    // netinet/ip_carp.h). carp is not a clone interface: vhids live on
-    // a multicast-capable interface and addresses attach via
+    // carp(4) virtual hosts on this interface, over the
+    // generic-netlink carp family (CARP_NL_CMD_GET/SET,
+    // netinet/ip_carp_nl.h) because peer/version/VRRP exist only
+    // there. When the family is unavailable, reads fall back to
+    // SIOCGVH and writes without netlink-only fields to SIOCSVH;
+    // writes with peer/version/VRRP fields then fail explicitly.
+    // carp is not a clone interface: vhids live on a
+    // multicast-capable interface and addresses attach via
     // AddressOptions::vhid. Setting parameters for a vhid with no
     // attached address may fail in the kernel; callers add addresses
     // first.
     Result<std::vector<CarpVhid>> carpVhids() const;
     Result<> setCarpVhid(const CarpVhid& vhid);
 
-    // pfsync(4) (SIOCGETPFSYNC/SIOCSETPFSYNC, net/if_pfsync.h).
+    // pfsync(4) over the nvlist interface
+    // (SIOCGETPFSYNCNV/SIOCSETPFSYNCNV, net/if_pfsync.h).
     Result<PfsyncConfig> pfsyncConfig() const;
     Result<> setPfsyncConfig(const PfsyncConfig& config);
+
+    // wg(4) WireGuard (SIOCGWG/SIOCSWG, dev/wg/if_wg.h; packed
+    // nvlist payload, same protocol wg(8) speaks).
+    Result<WgConfig> wgConfig() const;
+    Result<> setWgConfig(const WgConfig& config);
+
+    // if_ovpn OpenVPN DCO (SIOCSDRVSPEC/SIOCGDRVSPEC ifdrv commands,
+    // net/if_ovpn.h). Peers/keys/socket are daemon-owned and not
+    // wrapped; mode and counters are.
+    /// Set tun/tap mode (OVPN_SET_IFMODE): "pointopoint" or
+    /// "broadcast", always with IFF_MULTICAST, matching OpenVPN.
+    /// The kernel refuses (EBUSY) while the interface is up.
+    Result<> setOvpnIfmode(const std::string& mode);
+    Result<OvpnCounters> ovpnCounters() const; // OVPN_GET_STATS
+    Result<std::vector<OvpnPeerStats>> ovpnPeerStats() const;
 
     // IPv6 ND6 per-interface flags (SIOCGIFINFO_IN6/SIOCSIFINFO_IN6,
     // in6_ndireq from netinet6/nd6.h): accept_rtadv is the autoconf/SLAAC
@@ -523,10 +637,19 @@ Address eui64Address(const Address& prefix,
 /// True for a multicast IP address (geneve/vxlan group checks).
 bool isMulticastAddress(const Address& address);
 
-/// Apply "name"/"-name" capability changes to `enabled`, bounded by
-/// `supported`.
+/// Apply "name"/"-name" low-32 capability changes to `enabled`,
+/// bounded by `supported`. IFCAP2 names are an error here; split them
+/// out with splitCapabilityChanges() first.
 Result<int> applyCapabilityChanges(int enabled, int supported,
     const std::vector<std::string>& changes);
+
+/// Split "name"/"-name" capability changes into low-32 changes (for
+/// applyCapabilityChanges) and IFCAP2 changes as canonical
+/// name -> on pairs (for setCap2Capabilities). "rxtls" expands to
+/// rxtls4+rxtls6, as in ifconfig(8).
+Result<std::pair<std::vector<std::string>,
+    std::vector<std::pair<std::string, bool>>>>
+splitCapabilityChanges(const std::vector<std::string>& changes);
 
 /// ifconfig(8)-style names of the capability bits in `capabilities`.
 std::vector<std::string> capabilityNames(int capabilities);
@@ -535,10 +658,22 @@ std::vector<std::string> capabilityNames(int capabilities);
 /// aliases (tso, wol, toe, hwcsum, ...). IFCAP2 bits (>=32, NV ioctl
 /// only) are deliberately not returned: SIOCGIFCAP cannot report them.
 std::optional<int> parseCapabilityName(const std::string& name);
-/// True for names that exist but need the IFCAP2/NV interface
-/// (rxtls4, rxtls6, ipsec_offload, geneve_hwcsum, geneve_hwtso), so the
-/// plugin can reject them explicitly instead of "unknown capability".
+/// True for IFCAP2 capability names (rxtls, rxtls4, rxtls6,
+/// ipsec_offload, genevehwcsum, genevehwtso and underscore aliases),
+/// which go through SIOCGIFCAPNV/SIOCSIFCAPNV, not SIOCGIFCAP.
 bool isCap2Name(const std::string& name);
+/// Canonical name for an IFCAP2 name/alias ("IPSEC" -> "ipsec_offload",
+/// "geneve_hwcsum" -> "genevehwcsum"), or nullopt when not IFCAP2.
+/// "rxtls" has no single canonical name and returns nullopt.
+std::optional<std::string> cap2CanonicalName(const std::string& name);
+/// Kernel nvlist name for a canonical IFCAP2 name ("ipsec_offload" ->
+/// "IPSEC", net/if_strings.h), or nullopt when not in the table.
+std::optional<std::string> cap2KernelName(const std::string& canonical);
+
+/// Base64 for wg(4) keys (YANG binary is base64 on the wire).
+/// Decoding rejects characters outside the alphabet and bad padding.
+std::string base64Encode(const std::uint8_t* data, std::size_t length);
+Result<std::vector<std::uint8_t>> base64Decode(const std::string& text);
 
 /// IANA ifType identity suffix for a kernel ifi_type (net/if_types.h),
 /// e.g. IFT_L2VLAN -> "l2vlan". Unknown types map to "other", never to a

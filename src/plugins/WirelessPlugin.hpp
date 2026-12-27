@@ -12,7 +12,9 @@
 namespace stelleri {
 
 /// Applies parent-radio configuration
-/// (`/stelleri-wireless:wireless/radio`) and station-mode wireless
+/// (`/stelleri-wireless:wireless/radio`, global and
+/// schema-mounted per network instance; conflicting definitions
+/// of one radio/VAP are rejected) and station/hostap wireless
 /// configuration
 /// (`stelleri-wireless:wireless` augmenting an `iana-if-type:ieee80211`
 /// ietf-interfaces entry) through net80211 ioctls and the

@@ -1,0 +1,21 @@
+# Sparverius service unit for chronyd (chrony).
+#
+# chronyd takes configuration directives on its command line and
+# then ignores any config file: the static bootstrap lives here,
+# no chrony.conf/ntp.conf is managed by anyone. No sources are
+# listed: stellerid adds/removes NTP sources over the command
+# socket (/var/run/chrony/chronyd.sock) from ietf-system
+# configuration. cmdport 0 disables the UDP command socket;
+# configuration commands are Unix-socket only anyway.
+[Unit]
+Description=NTP daemon (chrony)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/chronyd -n "bindcmdaddress /var/run/chrony/chronyd.sock" "cmdport 0" "driftfile /var/db/chrony/drift" "makestep 1.0 3" "rtcsync"
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

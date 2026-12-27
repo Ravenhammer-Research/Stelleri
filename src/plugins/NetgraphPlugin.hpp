@@ -103,9 +103,55 @@ public:
     virtual Result<kernel::NetgraphOne2manyLinkStats> one2manyGetLinkStats(
         const std::string& name, std::int32_t link);
     virtual Result<kernel::NetgraphTeeStats> teeGetStats(const std::string& name);
+
+    virtual Result<kernel::NetgraphEifaceState> eifaceState(
+        const std::string& name);
+    virtual Result<> eifaceSetAddress(const std::string& name,
+        const std::string& mac);
+    virtual Result<kernel::NetgraphPppConfig> pppGetConfig(
+        const std::string& name);
+    virtual Result<> pppSetConfig(const std::string& name,
+        const kernel::NetgraphPppConfig& config);
+    virtual Result<kernel::NetgraphPppLinkStats> pppGetLinkStats(
+        const std::string& name, std::uint16_t link);
+    virtual Result<kernel::NetgraphPptpgreConfig> pptpgreGetConfig(
+        const std::string& name, std::uint16_t cid);
+    virtual Result<> pptpgreSetConfig(const std::string& name,
+        const kernel::NetgraphPptpgreConfig& config);
+    virtual Result<kernel::NetgraphPptpgreStats> pptpgreGetStats(
+        const std::string& name);
+    virtual Result<kernel::NetgraphL2tpConfig> l2tpGetConfig(
+        const std::string& name);
+    virtual Result<> l2tpSetConfig(const std::string& name,
+        const kernel::NetgraphL2tpConfig& config);
+    virtual Result<kernel::NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
+        const std::string& name, std::uint16_t sessionId);
+    virtual Result<> l2tpSetSessionConfig(const std::string& name,
+        const kernel::NetgraphL2tpSessionConfig& config);
+    virtual Result<kernel::NetgraphL2tpStats> l2tpGetStats(
+        const std::string& name);
+    virtual Result<kernel::NetgraphL2tpSessionStats> l2tpGetSessionStats(
+        const std::string& name, std::uint16_t sessionId);
+    virtual Result<kernel::NetgraphCiscoConfig> ciscoGetConfig(
+        const std::string& name);
+    virtual Result<> ciscoSetConfig(const std::string& name,
+        const kernel::NetgraphCiscoConfig& config);
+    virtual Result<kernel::NetgraphCiscoStats> ciscoGetStats(
+        const std::string& name);
+    virtual Result<> etfSetFilter(const std::string& name,
+        const kernel::NetgraphEtfFilter& filter);
+    virtual Result<> hubSetPersistent(const std::string& name);
+    virtual Result<kernel::NetgraphAtmState> atmState(const std::string& name);
 };
 
-/// Reconciles /stelleri-netgraph:netgraph with the kernel graph.
+/// Reconciles every stelleri-netgraph:netgraph container -- the
+/// top-level one and any schema-mounted under a network instance
+/// (vrf-root/vsi-root/vv-root) -- with the one global kernel graph.
+/// Mounted and top-level entries are merged; the same node name or
+/// hook endpoint configured in two places is a commit error, since
+/// kernel names/hooks are global and two mounts must not fight
+/// over one node. Operational state is populated into each
+/// container present in the operational tree.
 ///
 /// The datastore is the configuration: candidate/commit/rollback,
 /// NACM and subscriptions apply to netgraph exactly as to every
@@ -125,7 +171,8 @@ public:
 /// -- as far as the kernel allows -- the graph stay as they were.
 /// Parameters with no kernel getter (iface point-to-point, socket
 /// linger, bridge persistent, pppoe enaddr, ether multicast
-/// membership, ksocket bind/connect/listen) cannot be journaled to
+/// membership, ksocket bind/connect/listen, eiface enaddr, etf
+/// filters, hub persistent) cannot be journaled to
 /// their previous value; they are applied on change and a rollback
 /// leaves them at the new value, which the failure message does not
 /// hide. A managed ksocket whose socket parameters change is shut
