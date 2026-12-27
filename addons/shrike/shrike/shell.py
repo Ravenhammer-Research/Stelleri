@@ -442,6 +442,14 @@ class Shell:
         if not self.session.operations:
             output.print_line("nothing to commit")
             return
+        committed = 0
+
+        def fail(message: str) -> None:
+            output.print_error(message)
+            if committed:
+                output.print_error(
+                    f"{committed} operation(s) already applied; remaining operations kept in candidate")
+
         while self.session.operations:
             operation = self.session.operations[0]
             path = operation.path
@@ -463,7 +471,7 @@ class Shell:
                         self.client.apply_lldp_edit(
                             ttl=int(value) if value else 0, remove=remove)
                     else:
-                        output.print_error(f"cannot commit {' '.join(path)}")
+                        fail(f"cannot commit {' '.join(path)}")
                         return
                 elif len(path) == 5 and path[2] == "interface" and path[4] == "enabled":
                     self.client.apply_lldp_edit(
@@ -472,13 +480,13 @@ class Shell:
                         remove=remove,
                     )
                 else:
-                    output.print_error(f"cannot commit {' '.join(path)}")
+                    fail(f"cannot commit {' '.join(path)}")
                     return
             elif not (len(path) >= 4 and path[0] == "interfaces" and path[1] == "interface"):
-                output.print_error(f"cannot commit {' '.join(path)}")
+                fail(f"cannot commit {' '.join(path)}")
                 return
             elif remove:
-                output.print_error(f"cannot commit delete of {' '.join(path)}")
+                fail(f"cannot commit delete of {' '.join(path)}")
                 return
             else:
                 name, setting = path[2], path[3]
@@ -489,9 +497,10 @@ class Shell:
                 elif setting == "mtu":
                     self.client.apply_interface_edit(name, mtu=int(value))
                 else:
-                    output.print_error(f"cannot commit {' '.join(path)}")
+                    fail(f"cannot commit {' '.join(path)}")
                     return
             self.session.operations.pop(0)
+            committed += 1
         output.print_line("commit complete")
 
     def do_rollback(self, params: dict[str, str]) -> None:
