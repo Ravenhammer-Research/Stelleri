@@ -162,6 +162,29 @@ TEST_F(SystemTest, GpsdTpvParsing)
     EXPECT_FALSE((*noFix)->latitude.has_value());
 }
 
+TEST_F(SystemTest, GpsdPollParsing)
+{
+    auto fix = parseGpsdPoll(
+        "{\"class\":\"POLL\",\"time\":\"2026-12-27T20:00:01.000Z\",\"active\":1,"
+        "\"tpv\":[{\"class\":\"TPV\",\"device\":\"/dev/cuaU0\",\"mode\":2,"
+        "\"time\":\"2026-12-27T20:00:00.000Z\",\"lat\":47.6062,"
+        "\"lon\":-122.3321}],\"sky\":[{\"class\":\"SKY\"}]}");
+    ASSERT_TRUE(fix.has_value()) << fix.error().message;
+    ASSERT_TRUE(fix->has_value());
+    EXPECT_EQ((*fix)->mode, 2);
+    // The TPV time, not the POLL envelope time.
+    EXPECT_EQ((*fix)->time, "2026-12-27T20:00:00.000Z");
+    EXPECT_NEAR(*(*fix)->latitude, 47.6062, 1e-9);
+
+    auto empty = parseGpsdPoll(
+        "{\"class\":\"POLL\",\"active\":0,\"tpv\":[],\"sky\":[]}");
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_FALSE(empty->has_value());
+    auto other = parseGpsdPoll("{\"class\":\"TPV\",\"mode\":3}");
+    ASSERT_TRUE(other.has_value());
+    EXPECT_FALSE(other->has_value());
+}
+
 TEST_F(SystemTest, DaemonsAbsentRefusePlainly)
 {
     EXPECT_FALSE(chronyAvailable(paths));

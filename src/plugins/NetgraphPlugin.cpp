@@ -3253,8 +3253,10 @@ Result<> NetgraphPlugin::provideOperational(
             update(entry, "present", boolText(present));
             unlinkChildren(entry, "id");
             unlinkChildren(entry, "hook-count");
+            unlinkChildren(entry, "kernel-type");
             if (!present || !session)
                 continue;
+            update(entry, "kernel-type", found->second->type);
             update(entry, "id", std::to_string(found->second->id));
             update(entry, "hook-count",
                 std::to_string(found->second->hooks));
@@ -3454,8 +3456,10 @@ Result<> NetgraphPlugin::provideOperational(
                 };
                 if (auto stats = graph.pppGetLinkStats(name, 0xffff))
                     fillStats("ppp/bundle-statistics", *stats);
-                if (auto ppp = yang::child(entry, "ppp", kModule)) {
-                    for (auto link : yang::children(*ppp, "link", kModule)) {
+                {
+                    auto ppp = yang::child(entry, "ppp", kModule);
+                    for (auto link : ppp ? yang::children(*ppp, "link", kModule)
+                                         : std::vector<libyang::DataNode> {}) {
                         const auto index = yang::u32(link, "index", kModule)
                                                .value_or(0);
                         if (auto stats = graph.pppGetLinkStats(name,
@@ -3467,7 +3471,8 @@ Result<> NetgraphPlugin::provideOperational(
                     // Every connected link<N>, configured or not:
                     // a multilink bundle's links are negotiated,
                     // not all present as config entries.
-                    unlinkChildren(*ppp, "link-statistics");
+                    if (ppp)
+                        unlinkChildren(*ppp, "link-statistics");
                     for (const auto& hook : hooks) {
                         if (!hook.hook.starts_with("link"))
                             continue;
@@ -3487,8 +3492,9 @@ Result<> NetgraphPlugin::provideOperational(
                                     + std::to_string(index) + "']",
                                 *stats);
                     }
-                    if (auto sessionNode = yang::child(*ppp, "session",
-                            kModule)) {
+                    if (auto sessionNode = ppp ? yang::child(*ppp, "session",
+                                                     kModule)
+                                               : std::nullopt) {
                         unlinkChildren(*sessionNode, "state");
                         const std::string socketPath = yang::value(
                             *sessionNode, "daemon-socket", kModule)
@@ -3625,6 +3631,39 @@ Result<> NetgraphPlugin::provideOperational(
                         update(entry, base + "/recv-octets",
                             std::to_string(stats->recvOctets));
                     }
+                }
+                // Every connected session_<id %04x> hook, configured
+                // or not (daemon-negotiated sessions have no config
+                // entry); see session-statistics in the YANG.
+                if (auto l2tp = yang::child(entry, "l2tp", kModule))
+                    unlinkChildren(*l2tp, "session-statistics");
+                for (const auto& hook : hooks) {
+                    if (!hook.hook.starts_with("session_"))
+                        continue;
+                    std::uint32_t sid = 0;
+                    try {
+                        std::size_t used = 0;
+                        sid = static_cast<std::uint32_t>(std::stoul(
+                            hook.hook.substr(8), &used, 16));
+                        if (used != hook.hook.size() - 8 || sid > 0xffff)
+                            continue;
+                    } catch (...) {
+                        continue;
+                    }
+                    auto stats = graph.l2tpGetSessionStats(name,
+                        static_cast<std::uint16_t>(sid));
+                    if (!stats)
+                        continue;
+                    const std::string base = "l2tp/session-statistics[session-id='"
+                        + std::to_string(sid) + "']";
+                    update(entry, base + "/xmit-packets",
+                        std::to_string(stats->xmitPackets));
+                    update(entry, base + "/xmit-octets",
+                        std::to_string(stats->xmitOctets));
+                    update(entry, base + "/recv-packets",
+                        std::to_string(stats->recvPackets));
+                    update(entry, base + "/recv-octets",
+                        std::to_string(stats->recvOctets));
                 }
             } else if (type == "cisco") {
                 if (auto stats = graph.ciscoGetStats(name)) {

@@ -242,6 +242,7 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
     if (settings.ntpServers) {
         // enabled=false reconciles chronyd to no sources (apply()).
         std::set<std::pair<std::string, std::string>> seen;
+        std::set<std::string> serverOrPool;
         for (const auto& server : *settings.ntpServers) {
             if (server.address.empty()
                 || server.address.find_first_of(" \t\r\n#") != std::string::npos) {
@@ -250,6 +251,15 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
             if (!seen.emplace(server.associationType, server.address).second) {
                 return fail("NTP " + server.associationType + " '" + server.address
                     + "' is listed twice");
+            }
+            // chronyd cannot tell a pool member from a server, so
+            // the same address as both is indistinguishable state.
+            if (server.associationType != "peer"
+                && !serverOrPool.insert(server.address).second) {
+                return fail("NTP address '" + server.address
+                    + "' is listed as both server and pool; chronyd "
+                      "cannot distinguish pool members from servers, "
+                      "configure one association for it");
             }
         }
     }
@@ -402,9 +412,17 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
         unlinkChild(*system, "ntp");
         if (auto sources = m_daemons.readNtpSources(); sources && !sources->empty()) {
             bool any = false;
+            std::set<std::string> reported;
             for (const auto& source : *sources) {
                 if (source.associationType == "refclock") {
                     continue; // not an ietf-system association
+                }
+                // Pool members are several chrony sources under
+                // one pool name; the ietf-system entry is the
+                // pool, reported once.
+                if (!reported.insert(source.associationType + ":" + source.name)
+                         .second) {
+                    continue;
                 }
                 any = true;
                 const std::string base = "ntp/server[name='" + source.associationType + ":"
@@ -413,6 +431,10 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
                 update(*system, base + "/association-type", source.associationType);
                 if (source.prefer) {
                     update(*system, base + "/prefer", "true");
+                }
+                if (source.iburst) {
+                    update(*system, base + "/iburst",
+                        *source.iburst ? "true" : "false");
                 }
             }
             if (!any) {

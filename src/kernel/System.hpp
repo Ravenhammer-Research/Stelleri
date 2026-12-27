@@ -35,8 +35,14 @@ struct SystemPaths {
     /// command-line directives; chrony needs no config file).
     std::filesystem::path chronySocket{"/var/run/chrony/chronyd.sock"};
     /// unbound control socket (control-interface in the static
-    /// bootstrap config the service ships; see cmake/Unbound.cmake
-    /// for why unbound cannot be bootstrapped socket-only).
+    /// bootstrap config the service ships). Decision, settled:
+    /// unbound cannot be bootstrapped socket-only (it needs a
+    /// config file naming the control interface before it will
+    /// open one), so the static bootstrap config -- installed
+    /// once, identical on every host, never generated or
+    /// rewritten by stelleri -- is the accepted mechanism, not
+    /// a placeholder. Everything configurable after that goes
+    /// over this socket; stelleri manages no unbound config.
     std::filesystem::path unboundSocket{"/var/run/unbound/unbound.ctl"};
     /// gpsd control socket (gpsd -F), for device add/remove.
     std::filesystem::path gpsdControlSocket{"/var/run/gpsd.sock"};
@@ -97,15 +103,21 @@ struct NtpServer {
 /// + REQ_NTP_SOURCE_NAME + REQ_SELECT_DATA). `associationType` is
 /// "peer" for peer mode and "server" otherwise: chrony does not
 /// distinguish a pool member from a server in source data (pool
-/// members appear as individual sources named by the pool host), so
-/// reconcile matches pool/server by name. Reference clocks
-/// (mode ref, e.g. a gpsd PPS refclock) are reported with
-/// associationType "refclock" and are never deleted by reconcile.
+/// members appear as individual sources named by the pool host).
+/// When stelleri itself added the source as a pool in this
+/// daemon run, the tracked association is reported instead
+/// ("pool", and `iburst` as applied -- chrony reports neither);
+/// after a stellerid restart both are unknown again and a pool
+/// member reads as "server" with no iburst until the next
+/// reconcile re-adds it. Reference clocks (mode ref, e.g. a
+/// gpsd PPS refclock) are reported with associationType
+/// "refclock" and are never deleted by reconcile.
 struct ChronySource {
     std::string name;
     std::string address; // resolved IP, as chronyd reports it
     std::string associationType{"server"};
     bool prefer{false};
+    std::optional<bool> iburst; // only when stelleri applied it
 
     bool operator==(const ChronySource&) const = default;
 };
@@ -146,9 +158,13 @@ Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths);
 /// desired (or whose prefer flag changed), add the missing ones.
 /// chronyd is started by the service manager with no sources in
 /// its command-line directives, so every non-refclock source is
-/// stelleri's to manage. iburst only takes effect on add (chrony
-/// has no readback for it), so toggling iburst alone on an
-/// existing source does not re-add it.
+/// stelleri's to manage. iburst and the pool/server distinction
+/// are add-time only (chrony has no readback for either), so
+/// stelleri tracks what it applied per source name: toggling
+/// iburst, or switching server<->pool for a name, delete+re-adds
+/// the source once instead of silently doing nothing. A server
+/// and a pool with the same address cannot be told apart in
+/// chronyd at all and are refused by SystemPlugin validation.
 Result<> chronyReconcileSources(const SystemPaths& paths,
     const std::vector<NtpServer>& servers);
 
@@ -191,11 +207,21 @@ struct GpsFix {
 /// TPV object. Pure, for tests.
 Result<std::optional<GpsFix>> parseGpsdTpv(std::string_view line);
 
+/// Parse one gpsd JSON report line; when it is a POLL object,
+/// the first TPV in its tpv array. std::nullopt for other
+/// classes and for a POLL with no TPV yet. Pure, for tests.
+Result<std::optional<GpsFix>> parseGpsdPoll(std::string_view line);
+
 /// True when the gpsd control socket exists.
 bool gpsdAvailable(const SystemPaths& paths);
 
-/// Ask gpsd, over its client socket (?WATCH JSON), for the
-/// current fix. Waits at most `timeoutMs` for a TPV report.
+/// Ask gpsd, over its client socket, for the current fix:
+/// ?WATCH (JSON) plus ?POLL, so a fix gpsd already has returns
+/// at once instead of after the receiver's next report period,
+/// then streamed TPV reports until one arrives. `timeoutMs` is
+/// a total deadline for the whole exchange, not a per-read
+/// timeout: a gpsd streaming non-TPV reports (SKY, GST, ...)
+/// cannot stretch the wait past it.
 Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs = 2000);
 
 /// Device source names currently in gpsd's pool, read over the

@@ -303,6 +303,71 @@ class ShowMixin:
                                ["name", "path"], rows)
         self.do_show_system_state(params)
 
+    def do_show_gps(self, params: dict[str, str]) -> None:
+        """show gps: gpsd device pool (config) plus current fix."""
+        config = self.client.system_config()
+        if config.get("gps_devices"):
+            rows = [[device["name"], device["path"] or "-"]
+                    for device in config["gps_devices"]]
+            output.print_table("GPS devices (gpsd pool)",
+                               ["name", "path"], rows)
+        else:
+            output.print_line("gps devices: - (none configured)")
+        state = self.client.system_state()
+        fix = state.get("gps_fix") if state.get("available") else None
+        if not fix:
+            output.print_line("gps fix: - (no gpsd report)")
+            return
+        mode = {0: "no mode yet", 1: "no fix", 2: "2D", 3: "3D"}.get(
+            fix.get("fix_mode"), str(fix.get("fix_mode")))
+        output.print_line(f"gps fix: {mode}")
+        for label, key in (("gps device", "device"),
+                           ("gps timestamp", "timestamp"),
+                           ("gps latitude", "latitude"),
+                           ("gps longitude", "longitude"),
+                           ("gps height (m)", "height"),
+                           ("gps speed (m/s)", "speed"),
+                           ("gps track (deg)", "track")):
+            if fix.get(key):
+                output.print_line(f"{label}: {fix[key]}")
+
+    def do_show_dns(self, params: dict[str, str]) -> None:
+        """show dns: unbound root forwarders; stub options refused."""
+        config = self.client.system_config()
+        if config.get("dns_servers"):
+            rows = [[server["name"], server["address"] or "-"]
+                    for server in config["dns_servers"]]
+            output.print_table("DNS servers (unbound root forwarders)",
+                               ["name", "address"], rows)
+        else:
+            output.print_line(
+                "dns servers: - (unbound recurses from root hints)")
+        output.print_line(
+            "dns search/timeout/attempts: unsupported stub-resolver "
+            "(resolv.conf) settings; stelleri DNS is unbound "
+            "forwarding only")
+
+    def do_show_ntp(self, params: dict[str, str]) -> None:
+        """show ntp: chronyd associations (server/peer/pool)."""
+        config = self.client.system_config()
+        ntp_enabled = config.get("ntp_enabled")
+        output.print_line(
+            "ntp enabled: "
+            + ("-" if ntp_enabled is None else str(ntp_enabled).lower()))
+        if config.get("ntp_servers"):
+            rows = [[server["name"], server["address"] or "-",
+                     server["association_type"] or "-",
+                     "-" if server.get("iburst") is None
+                     else str(server["iburst"]).lower(),
+                     "-" if server.get("prefer") is None
+                     else str(server["prefer"]).lower()]
+                    for server in config["ntp_servers"]]
+            output.print_table("NTP servers (chronyd)",
+                               ["name", "address", "association", "iburst",
+                                "prefer"], rows)
+        else:
+            output.print_line("ntp servers: - (none configured)")
+
     def do_show_system_state(self, params: dict[str, str]) -> None:
         """show system-state: ietf-system platform/clock state."""
         state = self.client.system_state()

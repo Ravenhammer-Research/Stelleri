@@ -2188,7 +2188,23 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
   // names, widths and reset semantics, and clone/virtual interfaces
   // have none; that is not a generic source, so the leaves stay absent
   // rather than fabricated or populated for a few drivers only.
-  auto fill = [&](libyang::DataNode iface, const kernel::InterfaceState& state) {
+  // Forwarding is read once for the whole operational snapshot:
+  // the sysctls are global (per-VNET), so every host interface
+  // reports the same pair and a per-interface re-read could only
+  // straddle a sysctl change. Mounted (jail vnet-root) entries
+  // pass nullopt: the host sysctl is not the jail's, and the
+  // jail's per-VNET value is not readable from here, so the
+  // leaves are omitted rather than inherited from the host.
+  const std::optional<kernel::GlobalIpForwarding> hostForwarding =
+      []() -> std::optional<kernel::GlobalIpForwarding> {
+    if (auto forwarding = kernel::globalIpForwarding()) {
+      return *forwarding;
+    }
+    return std::nullopt;
+  }();
+  auto fill = [&](libyang::DataNode iface, const kernel::InterfaceState& state,
+                  const std::optional<kernel::GlobalIpForwarding>& forwarding)
+      -> std::string {
     const std::string& name = state.name;
     auto add = [&iface](const std::string& path, const std::string& value) {
       iface.newPath(path, value, libyang::CreationOptions::Update);
@@ -2228,7 +2244,7 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (state.mtu >= 1280) {
       add("ietf-ip:ipv6/mtu", std::to_string(state.mtu));
     }
-    if (auto forwarding = kernel::globalIpForwarding()) {
+    if (forwarding) {
       add("ietf-ip:ipv4/forwarding",
           forwarding->ipv4 ? "true" : "false");
       add("ietf-ip:ipv6/forwarding",
@@ -2281,6 +2297,12 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         driver = "gif";
       } else if (handle.greKey()) {
         driver = "gre";
+      } else if (handle.wgConfig()) {
+        driver = "wg";
+      } else if (kernel::epairPeer(name)) {
+        driver = "epair";
+      } else if (handle.ovpnCounters()) {
+        driver = "ovpn";
       }
     }
     // Lower-layer interfaces for the clone kinds that have them.
@@ -2818,10 +2840,13 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         }
       }
     }
+    return driver;
   };
 
   std::vector<std::string> configured;
-  auto fillContainer = [&](const libyang::DataNode& container) {
+  auto fillContainer = [&](const libyang::DataNode& container,
+                           const std::optional<kernel::GlobalIpForwarding>&
+                               forwarding) {
     for (auto iface : yang::children(container, "interface", "ietf-interfaces")) {
       auto name = yang::value(iface, "name", "ietf-interfaces");
       if (!name) {
@@ -2831,13 +2856,13 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         configured.push_back(*name);
       }
       if (auto state = kernel::Interface::get(*name)) {
-        fill(iface, *state);
+        fill(iface, *state, forwarding);
       }
     }
   };
 
   if (auto interfaces = yang::subtree(root, "/ietf-interfaces:interfaces")) {
-    fillContainer(*interfaces);
+    fillContainer(*interfaces, hostForwarding);
   }
   if (auto instances = yang::subtree(root, "/ietf-network-instance:network-instances")) {
     for (auto instance : yang::children(*instances, "network-instance",
@@ -2845,7 +2870,8 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
       for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
         if (auto mounted = yang::child(mountedRoot.node, "interfaces",
                                        "ietf-interfaces")) {
-          fillContainer(*mounted);
+          // No forwarding leaves under a mount (see hostForwarding).
+          fillContainer(*mounted, std::nullopt);
         }
       }
     }
@@ -2887,7 +2913,23 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         && iface.schema().name() != "interface") {
       iface = *iface.parent();
     }
-    fill(iface, state);
+    const std::string probedDriver = fill(iface, state, hostForwarding);
+    // A renamed unmanaged interface keeps its driver but not its
+    // name prefix, so the provisional type above (name prefix /
+    // ifi_type) can be wrong: when fill() probed a gated driver
+    // from its driver-private getter, that driver names the type.
+    if (probedDriver != driver) {
+      std::string probedType;
+      if (kernel::isStelleriIfType(probedDriver)) {
+        probedType = "stelleri-if-type:" + probedDriver;
+      } else if (auto iana = kernel::ianaTypeForCloneDriver(probedDriver)) {
+        probedType = "iana-if-type:" + *iana;
+      }
+      if (!probedType.empty()) {
+        iface.newPath("ietf-interfaces:type", probedType,
+            libyang::CreationOptions::Update);
+      }
+    }
     localyang::add(iface, "managed", "false", true);
   }
   return {};

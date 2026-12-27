@@ -285,6 +285,19 @@ module stelleri-netgraph {
         type uint32;
         description "Connected hooks on the kernel node, when present.";
       }
+      leaf kernel-type {
+        config false;
+        type node-type;
+        description
+          "The type of the kernel node of this name, when present.
+           Normally equal to type; a mismatch means the name now
+           belongs to a different node than the one configured
+           (renamed/recreated outside stelleri), and typed state
+           for the configured type is omitted rather than read
+           from the wrong driver. No standard module models a
+           netgraph node (checked in the module description), so
+           this is local like the rest of the node entry.";
+      }
 
       container ether {
         when "../type = 'ether'";
@@ -1409,6 +1422,22 @@ module stelleri-netgraph {
           leaf xmit-octets { config false; type uint64; }
           leaf recv-packets { config false; type uint64; }
           leaf recv-octets { config false; type uint64; }
+        }
+        list session-statistics {
+          key "session-id";
+          config false;
+          description
+            "NGM_L2TP_GET_SESSION_STATS for every connected
+             session_<id> hook, configured or not: sessions are
+             negotiated by the control daemon, so the kernel hook
+             list is the only complete enumeration (the session
+             list above carries config plus the same counters for
+             configured sessions).";
+          leaf session-id { type uint16; }
+          leaf xmit-packets { type uint64; }
+          leaf xmit-octets { type uint64; }
+          leaf recv-packets { type uint64; }
+          leaf recv-octets { type uint64; }
         }
         container statistics {
           config false;

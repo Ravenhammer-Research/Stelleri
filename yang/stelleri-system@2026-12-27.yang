@@ -16,7 +16,11 @@ module stelleri-system {
      augmenting ietf-system. NTP and DNS resolver configuration
      stay in ietf-system (RFC 7317) and are applied to chronyd /
      unbound over their control sockets by SystemPlugin; this
-     module adds only what no standard module models.
+     module adds only what no standard module models. Unbound's
+     static bootstrap config (installed once, never generated)
+     is the accepted bootstrap mechanism -- unbound cannot
+     start socket-only -- and is not configuration this module
+     or ietf-system carries.
 
      Why a new local module, checked 2026-12-27: the
      YangModels/yang standard/ietf (RFC) and standard/iana

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -586,6 +587,34 @@ bool socketExists(const std::filesystem::path& path)
 
 } // namespace
 
+namespace {
+
+// What stelleri last applied per chrony source name. iburst and
+// the pool/server distinction are add-time only in chrony (no
+// candm readback for either), so this is the only record; it is
+// per-process and keyed by socket path so tests with fake
+// daemons do not share state with the real one.
+struct AppliedChronySource {
+    std::string associationType;
+    bool iburst = false;
+};
+std::map<std::string, AppliedChronySource>& appliedChronySources()
+{
+    static std::map<std::string, AppliedChronySource> applied;
+    return applied;
+}
+std::mutex& appliedChronyLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+std::string appliedChronyKey(const SystemPaths& paths, const std::string& name)
+{
+    return paths.chronySocket.string() + "|" + name;
+}
+
+} // namespace
+
 Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
     std::uint32_t sequence, const NtpServer* addSource, std::uint32_t index,
     std::string_view deleteAddress)
@@ -754,6 +783,17 @@ Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths)
             // RPY_SD_OPTION_PREFER is 0x2.
             source.prefer = (getU16(select->payload, 28) & 0x2) != 0;
         }
+        if (source.associationType == "server") {
+            std::lock_guard lock(appliedChronyLock());
+            const auto& applied = appliedChronySources();
+            if (auto it = applied.find(appliedChronyKey(paths, source.name));
+                it != applied.end()) {
+                if (it->second.associationType == "pool") {
+                    source.associationType = "pool";
+                }
+                source.iburst = it->second.iburst;
+            }
+        }
         sources.push_back(std::move(source));
     }
     return sources;
@@ -776,18 +816,18 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
         }
         return nullptr;
     };
-    // iburst is add-time only and chronyd does not report it
-    // back (no candm field), so track what stelleri last applied
-    // per source name. Unknown (first reconcile after a restart
-    // with the source already present) or changed iburst means
-    // delete+re-add below, once; that churn is the only way to
-    // make a toggle take effect instead of silently doing
-    // nothing. Pool members share the pool name and its entry.
-    static std::map<std::string, bool> appliedIburst;
-    static std::mutex appliedIburstLock;
-    std::lock_guard lock(appliedIburstLock);
-    const auto iburstKey = [&paths](const std::string& name) {
-        return paths.chronySocket.string() + "|" + name;
+    // iburst and pool/server are add-time only and chronyd does
+    // not report them back (no candm field), so track what
+    // stelleri last applied per source name. Unknown (first
+    // reconcile after a restart with the source already present)
+    // or changed iburst/association means delete+re-add below,
+    // once; that churn is the only way to make a toggle take
+    // effect instead of silently doing nothing. Pool members
+    // share the pool name and its entry.
+    std::lock_guard lock(appliedChronyLock());
+    auto& applied = appliedChronySources();
+    const auto appliedKey = [&paths](const std::string& name) {
+        return appliedChronyKey(paths, name);
     };
 
     // Delete first: undesired sources, and sources whose prefer
@@ -802,11 +842,12 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
         }
         const NtpServer* desired = desiredFor(source);
         const auto tracked = desired
-            ? appliedIburst.find(iburstKey(desired->address))
-            : appliedIburst.end();
+            ? applied.find(appliedKey(desired->address))
+            : applied.end();
         if (desired && desired->prefer == source.prefer
-            && tracked != appliedIburst.end()
-            && tracked->second == desired->iburst) {
+            && tracked != applied.end()
+            && tracked->second.iburst == desired->iburst
+            && tracked->second.associationType == desired->associationType) {
             keptNames.push_back(desired->address + "|" + desired->associationType);
             continue;
         }
@@ -841,16 +882,23 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
             !ok) {
             return ok;
         }
-        appliedIburst[iburstKey(server.address)] = server.iburst;
+        applied[appliedKey(server.address)]
+            = AppliedChronySource { server.associationType, server.iburst };
     }
-    // Forget tracked iburst for sources no longer desired, so a
-    // later re-add is not mistaken for already-applied.
-    for (auto it = appliedIburst.begin(); it != appliedIburst.end();) {
+    // Forget tracked state for sources no longer desired, so a
+    // later re-add is not mistaken for already-applied. Entries
+    // for other sockets (tests) are left alone.
+    const std::string prefix = paths.chronySocket.string() + "|";
+    for (auto it = applied.begin(); it != applied.end();) {
+        if (!it->first.starts_with(prefix)) {
+            ++it;
+            continue;
+        }
         bool wanted = false;
         for (const auto& server : servers) {
-            wanted = wanted || it->first == iburstKey(server.address);
+            wanted = wanted || it->first == appliedKey(server.address);
         }
-        it = wanted ? std::next(it) : appliedIburst.erase(it);
+        it = wanted ? std::next(it) : applied.erase(it);
     }
     return {};
 }
@@ -1031,6 +1079,29 @@ Result<std::optional<GpsFix>> parseGpsdTpv(std::string_view line)
     return fix;
 }
 
+Result<std::optional<GpsFix>> parseGpsdPoll(std::string_view line)
+{
+    const auto text = trim(line);
+    if (text.empty() || text.front() != '{'
+        || gpsdString(text, "class") != std::optional<std::string>("POLL")) {
+        return std::nullopt;
+    }
+    // {"class":"POLL",...,"tpv":[{...TPV...}],"sky":[...]}: the
+    // first TPV object in the array, parsed by the TPV parser.
+    // Field searches in that parser are first-match, and the
+    // substring starts at the TPV object, so POLL-level fields
+    // (time, active) cannot shadow the fix's.
+    const auto tpvAt = text.find("\"tpv\"");
+    if (tpvAt == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto objectAt = text.find('{', tpvAt);
+    if (objectAt == std::string_view::npos) {
+        return std::nullopt;
+    }
+    return parseGpsdTpv(text.substr(objectAt));
+}
+
 bool gpsdAvailable(const SystemPaths& paths)
 {
     return socketExists(paths.gpsdControlSocket);
@@ -1063,11 +1134,19 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
         return errnoFail("connect to gpsd at " + paths.gpsdHost + ":" + port
             + " (gpsd is not running; the service manager owns it)");
     }
-    if (auto sent = sendAll(fd.get(), "?WATCH={\"enable\":true,\"json\":true};\n",
+    // ?POLL answers with the fix gpsd already has, so the common
+    // case does not wait out the receiver's report period; the
+    // WATCH stream covers a gpsd that has no fix yet.
+    if (auto sent = sendAll(fd.get(),
+            "?WATCH={\"enable\":true,\"json\":true};?POLL;\n",
             "gpsd client socket");
         !sent) {
         return std::unexpected(sent.error());
     }
+    // Total deadline, not a per-recv timeout: non-TPV reports
+    // arriving steadily must not stretch the wait.
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::milliseconds(timeoutMs);
     std::string pending;
     std::array<char, 4096> buffer{};
     for (;;) {
@@ -1079,10 +1158,36 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
             if (!fix) {
                 return std::unexpected(fix.error());
             }
+            if (!*fix) {
+                fix = parseGpsdPoll(line);
+                if (!fix) {
+                    return std::unexpected(fix.error());
+                }
+            }
             if (*fix) {
                 return **fix;
             }
             continue;
+        }
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0) {
+            return fail("no TPV report from gpsd within "
+                + std::to_string(timeoutMs) + " ms");
+        }
+        pollfd pfd {};
+        pfd.fd = fd.get();
+        pfd.events = POLLIN;
+        const int ready = ::poll(&pfd, 1, static_cast<int>(remaining.count()));
+        if (ready < 0 && errno == EINTR) {
+            continue;
+        }
+        if (ready < 0) {
+            return errnoFail("poll on gpsd client socket");
+        }
+        if (ready == 0) {
+            return fail("no TPV report from gpsd within "
+                + std::to_string(timeoutMs) + " ms");
         }
         const auto received = ::recv(fd.get(), buffer.data(), buffer.size(), 0);
         if (received < 0 && errno == EINTR) {

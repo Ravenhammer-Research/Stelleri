@@ -525,7 +525,18 @@ config entry is only needed for radio config leaves).
   `ietf-system` location is an admin string, and no
   OpenConfig/IEEE GNSS model exists. NTP/DNS are applied over
   the chronyd command socket / unbound control socket;
-  stellerid manages no daemon config files.
+  stellerid manages no daemon config files. Unbound bootstrap
+  is settled, not decision-pending: unbound cannot start
+  socket-only (it needs a config file naming its control
+  interface first), so the static bootstrap config shipped
+  with the service -- installed once, identical on every host,
+  never generated or rewritten by stelleri -- is the accepted
+  mechanism, and all DNS configuration after that is the root
+  forward zone over the control socket. Chrony iburst and the
+  pool/server distinction are add-time only with no readback,
+  so stelleri tracks what it applied and reports that;
+  gpsd fixes are read with ?POLL plus the WATCH stream under
+  one total deadline.
 
 The daemon never reads modules from the host: `SchemaContext` disables the
 default search dirs and current-working-directory search, and only searches

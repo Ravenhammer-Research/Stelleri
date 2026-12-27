@@ -337,3 +337,51 @@ TEST_F(SystemPluginTest, GpsDevicesReconcileDesiredAgainstPool)
     EXPECT_EQ(gpsReconciles.back().second,
         (std::vector<std::string>{"/dev/cuaU0"}));
 }
+
+TEST_F(SystemPluginTest, PoolMembersReportedOnceWithIburst)
+{
+    daemonBackend.readNtpSources = [] {
+        std::vector<kernel::ChronySource> sources;
+        for (const char* address : { "192.0.2.21", "192.0.2.22" }) {
+            kernel::ChronySource source;
+            source.name = "0.freebsd.pool.ntp.org";
+            source.address = address;
+            source.associationType = "pool";
+            source.iburst = true;
+            sources.push_back(source);
+        }
+        return Result<std::vector<kernel::ChronySource>>(sources);
+    };
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
+    std::optional<libyang::DataNode> root;
+    ASSERT_TRUE(plugin.provideOperational(root, schema.context()).has_value());
+    auto system = yang::subtree(root, "/ietf-system:system");
+    ASSERT_TRUE(system.has_value());
+    auto ntp = yang::child(*system, "ntp", "ietf-system");
+    ASSERT_TRUE(ntp.has_value());
+    auto servers = yang::children(*ntp, "server", "ietf-system");
+    ASSERT_EQ(servers.size(), 1u);
+    EXPECT_EQ(yang::value(servers.front(), "association-type", "ietf-system"),
+        "pool");
+    EXPECT_EQ(yang::value(servers.front(), "iburst", "ietf-system"), "true");
+}
+
+TEST_F(SystemPluginTest, ServerAndPoolSameAddressRejected)
+{
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
+    auto tree = build({
+        { "/ietf-system:system/ntp/server[name='a']/udp/address",
+            "0.freebsd.pool.ntp.org" },
+        { "/ietf-system:system/ntp/server[name='a']/association-type",
+            "server" },
+        { "/ietf-system:system/ntp/server[name='b']/udp/address",
+            "0.freebsd.pool.ntp.org" },
+        { "/ietf-system:system/ntp/server[name='b']/association-type",
+            "pool" },
+    });
+    ASSERT_TRUE(tree.has_value());
+    auto rejected = plugin.apply(tree, std::nullopt);
+    ASSERT_FALSE(rejected.has_value());
+    EXPECT_NE(rejected.error().message.find("both server and pool"),
+        std::string::npos);
+}

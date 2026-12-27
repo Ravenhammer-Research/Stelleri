@@ -1189,3 +1189,29 @@ TEST_F(NetgraphPluginTest, OperationalNewTypedState)
                   .size(),
         1u);
 }
+
+TEST_F(NetgraphPluginTest, OperationalL2tpSessionStatisticsAndKernelType)
+{
+    graph.addNode("l2tp0", "l2tp");
+    graph.addNode("peer", "tee");
+    // Daemon-negotiated session hook with no config entry.
+    graph.addEdge("l2tp0", "session_0007", "peer", "left");
+    NetgraphPlugin plugin(backend());
+    auto root = build({
+        { nodePath("l2tp0", "type"), "l2tp" },
+    });
+    ASSERT_TRUE(root.has_value());
+    auto result = plugin.provideOperational(root, schema.context());
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    auto entry = yang::subtree(root,
+        "/stelleri-netgraph:netgraph/node[name='l2tp0']");
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(yang::value(*entry, "kernel-type", "stelleri-netgraph"),
+        "l2tp");
+    auto stats = yang::subtree(root,
+        "/stelleri-netgraph:netgraph/node[name='l2tp0']"
+        "/l2tp/session-statistics[session-id='7']");
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(yang::value(*stats, "xmit-packets", "stelleri-netgraph"),
+        "3");
+}

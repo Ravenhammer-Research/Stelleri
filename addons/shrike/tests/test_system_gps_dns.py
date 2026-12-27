@@ -41,5 +41,21 @@ class SystemGpsDnsTest(unittest.TestCase):
         self.assertEqual(shell.session.operations, [])
 
 
+    def test_show_gps_dns_ntp(self):
+        shell = config_shell()
+        with mock.patch("shrike.shell.output.print_line") as line, \
+                mock.patch("shrike.shell.output.print_table") as table, \
+                mock.patch("shrike.shell.output.print_error") as error:
+            shell.execute("show gps")
+            shell.execute("show dns")
+            shell.execute("show ntp")
+        self.assertFalse(error.called)
+        printed = " ".join(
+            str(call) for call in line.call_args_list + table.call_args_list)
+        self.assertIn("unbound root forwarders", printed)
+        self.assertIn("gps fix", printed)
+        self.assertIn("NTP servers (chronyd)", printed)
+
+
 if __name__ == "__main__":
     unittest.main()
