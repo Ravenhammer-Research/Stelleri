@@ -59,6 +59,7 @@ struct InterfaceState {
     unsigned mtu = 0;
     unsigned ifIndex = 0;
     std::uint64_t speed = 0; // bits per second
+    std::uint8_t ifType = 0;
     std::string physAddress;
     std::string description;
     std::vector<Address> addresses;

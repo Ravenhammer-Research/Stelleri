@@ -7,6 +7,7 @@
 
 #include <arpa/inet.h>
 #include <net/if.h>
+#include <net/if_types.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 
@@ -858,9 +859,25 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
       root->newPath(base + path, value, libyang::CreationOptions::Update);
     };
     // type is mandatory, so the list entry is created together with it.
-    if (!root->newPath(base + "/type", (state.flags & IFF_LOOPBACK) != 0
-                                          ? "iana-if-type:softwareLoopback"
-                                          : "iana-if-type:ethernetCsmacd")) {
+    const char* ifType = "iana-if-type:other";
+    switch (state.ifType) {
+    case IFT_LOOP: ifType = "iana-if-type:softwareLoopback"; break;
+    case IFT_ETHER: ifType = "iana-if-type:ethernetCsmacd"; break;
+    case IFT_BRIDGE: ifType = "iana-if-type:bridge"; break;
+    case IFT_L2VLAN: ifType = "iana-if-type:l2vlan"; break;
+    case IFT_GIF: ifType = "iana-if-type:tunnel"; break;
+    case IFT_WIREGUARD: ifType = "iana-if-type:tunnel"; break;
+    default:
+        if ((state.flags & IFF_LOOPBACK) != 0) {
+            ifType = "iana-if-type:softwareLoopback";
+        } else if ((state.flags & IFF_POINTOPOINT) != 0) {
+            ifType = "iana-if-type:tunnel";
+        } else {
+            ifType = "iana-if-type:ethernetCsmacd";
+        }
+        break;
+    }
+    if (!root->newPath(base + "/type", ifType)) {
       continue;
     }
     add("/admin-status", (state.flags & IFF_UP) != 0 ? "up" : "down");

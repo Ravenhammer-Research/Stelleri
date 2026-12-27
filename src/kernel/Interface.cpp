@@ -730,6 +730,7 @@ Result<InterfaceState> Interface::get(const std::string& name)
         }
         if (ifa->ifa_addr->sa_family == AF_LINK && ifa->ifa_data) {
             const auto* data = static_cast<const if_data*>(ifa->ifa_data);
+            state.ifType = data->ifi_type;
             state.speed = data->ifi_baudrate;
             state.counters.inOctets = data->ifi_ibytes;
             state.counters.outOctets = data->ifi_obytes;
