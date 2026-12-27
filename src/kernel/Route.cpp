@@ -407,7 +407,7 @@ Result<RouteMonitor> RouteMonitor::open(int fib)
 Result<std::vector<RouteEvent>> RouteMonitor::drain()
 {
     std::vector<RouteEvent> events;
-    std::array<char, 2048> buffer{};
+    std::array<char, 8192> buffer{};
     for (;;) {
         const auto length = ::read(m_fd.get(), buffer.data(), buffer.size());
         if (length < 0) {
@@ -424,8 +424,11 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
         }
 
         for (const char* next = buffer.data(); next < buffer.data() + length;) {
+            if (static_cast<std::size_t>(buffer.data() + length - next) < sizeof(rt_msghdr)) {
+                break;
+            }
             const auto* header = reinterpret_cast<const rt_msghdr*>(next);
-            if (header->rtm_msglen == 0 || next + header->rtm_msglen > buffer.data() + length) {
+            if (header->rtm_msglen < sizeof(rt_msghdr) || next + header->rtm_msglen > buffer.data() + length) {
                 break;
             }
             next += header->rtm_msglen;
