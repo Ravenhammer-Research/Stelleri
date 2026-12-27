@@ -103,6 +103,17 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
         .def_readonly("enabled", &stelleri::client::LldpInterfaceState::enabled);
 
+    py::class_<stelleri::client::LldpNeighbor>(module, "LldpNeighbor")
+        .def_readonly("interface", &stelleri::client::LldpNeighbor::interface)
+        .def_readonly("id", &stelleri::client::LldpNeighbor::id)
+        .def_readonly("port_id", &stelleri::client::LldpNeighbor::portId)
+        .def_readonly("port_description", &stelleri::client::LldpNeighbor::portDescription)
+        .def_readonly("chassis_id", &stelleri::client::LldpNeighbor::chassisId)
+        .def_readonly("system_name", &stelleri::client::LldpNeighbor::systemName)
+        .def_readonly("system_description", &stelleri::client::LldpNeighbor::systemDescription)
+        .def_readonly("ttl", &stelleri::client::LldpNeighbor::ttl)
+        .def_readonly("age", &stelleri::client::LldpNeighbor::age);
+
     py::class_<stelleri::client::LldpState>(module, "LldpState")
         .def_readonly("available", &stelleri::client::LldpState::available)
         .def_readonly("enabled", &stelleri::client::LldpState::enabled)
@@ -180,6 +191,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *state;
             },
             "LLDP operational state.")
+        .def("lldp_neighbors",
+            [](stelleri::client::NetconfSession& session) {
+                auto neighbors = session.lldpNeighbors();
+                if (!neighbors) {
+                    throw std::runtime_error(neighbors.error().message);
+                }
+                return *neighbors;
+            },
+            "LLDP neighbors from the operational datastore.")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();

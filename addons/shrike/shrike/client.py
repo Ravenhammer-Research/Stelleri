@@ -172,6 +172,28 @@ class StelleriClient:
             ],
         }
 
+    def lldp_neighbors(self) -> list[dict]:
+        """LLDP neighbors as structured data."""
+        session = self._session()
+        try:
+            neighbors = session.lldp_neighbors()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "interface": n.interface,
+                "id": n.id,
+                "port_id": n.port_id,
+                "port_description": n.port_description,
+                "chassis_id": n.chassis_id,
+                "system_name": n.system_name,
+                "system_description": n.system_description,
+                "ttl": int(n.ttl),
+                "age": int(n.age),
+            }
+            for n in neighbors
+        ]
+
     def interfaces(self) -> list[dict]:
         """Interfaces from the instance's operational data."""
         session = self._session()

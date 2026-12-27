@@ -93,6 +93,19 @@ struct LldpInterfaceState {
     bool enabled{false};
 };
 
+/// One LLDP neighbor from operational state.
+struct LldpNeighbor {
+    std::string interface;
+    std::string id;
+    std::string portId;
+    std::string portDescription;
+    std::string chassisId;
+    std::string systemName;
+    std::string systemDescription;
+    std::uint32_t ttl{0};
+    std::uint32_t age{0};
+};
+
 /// Global LLDP operational state. `available` is false when the instance
 /// reports no LLDP state (for example, when lldpd is not running).
 struct LldpState {
@@ -143,6 +156,8 @@ public:
     Result<std::vector<NetworkInstance>> networkInstances();
     /// LLDP operational state from the operational datastore.
     Result<LldpState> lldpState();
+    /// LLDP neighbors from the operational datastore.
+    Result<std::vector<LldpNeighbor>> lldpNeighbors();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
     /// The running configuration serialized as XML.

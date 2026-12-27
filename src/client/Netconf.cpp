@@ -479,6 +479,53 @@ Result<LldpState> NetconfSession::lldpState()
     }
 }
 
+Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors()
+{
+    try {
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        std::vector<LldpNeighbor> result;
+        if (!data) {
+            return result;
+        }
+        auto lldp = findTopLevel(*data, "lldp", "openconfig-lldp");
+        if (!lldp) {
+            return result;
+        }
+        auto interfaces = yang::child(*lldp, "interfaces", "openconfig-lldp");
+        if (!interfaces) {
+            return result;
+        }
+        for (auto iface : yang::children(*interfaces, "interface", "openconfig-lldp")) {
+            const auto ifName = leaf(iface, "name", "openconfig-lldp");
+            auto neighbors = yang::child(iface, "neighbors", "openconfig-lldp");
+            if (!neighbors) {
+                continue;
+            }
+            for (auto node : yang::children(*neighbors, "neighbor", "openconfig-lldp")) {
+                LldpNeighbor n;
+                n.interface = ifName;
+                n.id = leaf(node, "id", "openconfig-lldp");
+                if (auto state = yang::child(node, "state", "openconfig-lldp")) {
+                    if (n.id.empty()) n.id = leaf(*state, "id", "openconfig-lldp");
+                    n.portId = leaf(*state, "port-id", "openconfig-lldp");
+                    n.portDescription = leaf(*state, "port-description", "openconfig-lldp");
+                    n.chassisId = leaf(*state, "chassis-id", "openconfig-lldp");
+                    n.systemName = leaf(*state, "system-name", "openconfig-lldp");
+                    n.systemDescription = leaf(*state, "system-description", "openconfig-lldp");
+                    n.ttl = number(*state, "ttl", "openconfig-lldp");
+                    n.age = number(*state, "age", "openconfig-lldp");
+                }
+                if (!n.id.empty() || !n.systemName.empty()) {
+                    result.push_back(std::move(n));
+                }
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read LLDP neighbors", exception));
+    }
+}
+
 Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
 {
     try {
