@@ -51,7 +51,7 @@
 ## NETCONF
 - [x] Server on libnetconf2 over a UNIX socket (no SSH/TLS transport served by stellerid)
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
-  - [ ] copy-config: currently copy-to-running rejected; other targets are a bare unchecked tree copy (no lock check, validation, NACM write check, plugin reconcile, or notifications; copy to operational leaves `m_operationalModules` stale). Checked semantics + tests
+  - [ ] copy-config: copy-to-running rejected; target lock/validation/NACM write check and operational module refresh are present, but copy still lacks plugin reconcile/notifications and fuller semantics/tests (especially candidate/startup implications)
   - [x] edit-config: only candidate accepted; `default-operation`/`test-option`/`continue-on-error` never read (implement or explicitly reject/document)
   - [x] `get-data` with unrecognised datastore name must error (currently falls through to merged view)
   - [x] kill-session/idle-timeout must clean up Datastore state synchronously (currently deferred to poll-term, and `sessionClosed()` does not release locks anyway)
