@@ -317,7 +317,7 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
 
 std::vector<std::string> FirewallPlugin::roots() const
 {
-    return {"/ietf-access-control-list:acls"};
+    return {"/ietf-access-control-list:acls", "/ietf-network-instance:network-instances"};
 }
 
 Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate,
