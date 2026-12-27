@@ -113,7 +113,7 @@ private:
     std::chrono::steady_clock::time_point m_lastNetworkAttempt{};
     std::map<std::uint32_t, nc_session*> m_sessions;
     std::map<std::uint32_t, std::chrono::steady_clock::time_point> m_lastActivity;
-    std::map<std::uint32_t, Subscription> m_subscriptions;
+    std::unordered_multimap<std::uint32_t, Subscription> m_subscriptions;
     netconf::NotificationLog m_notificationLog;
 
     static NetconfServer* s_instance;

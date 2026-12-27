@@ -340,8 +340,10 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
         const auto id = nc_session_get_id(session);
         (void)m_datastore.sessionClosed(id);
-        if (m_subscriptions.erase(id)) {
-            nc_session_dec_notif_status(session);
+        if (const auto count = m_subscriptions.erase(id); count > 0) {
+            for (std::size_t i = 0; i < count; ++i) {
+                nc_session_dec_notif_status(session);
+            }
         }
         m_sessions.erase(id);
         m_lastActivity.erase(id);
@@ -448,8 +450,10 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             }
             nc_session_set_status(it->second, NC_STATUS_INVALID);
             (void)m_datastore.sessionClosed(*id);
-            if (m_subscriptions.erase(*id)) {
-                nc_session_dec_notif_status(it->second);
+            if (const auto count = m_subscriptions.erase(*id); count > 0) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    nc_session_dec_notif_status(it->second);
+                }
             }
             m_lastActivity.erase(*id);
             // The session object is reaped by the poll loop.
@@ -464,9 +468,6 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     }
 
     if (module == "stelleri-notifications" && name == "create-subscription") {
-        if (m_subscriptions.contains(sessionId)) {
-            return errorReply(ctx, "session already has an active subscription", NC_ERR_OP_FAILED);
-        }
         const auto stream = yang::value(rpc, "stream").value_or("NETCONF");
         if (stream != "NETCONF") {
             return errorReply(ctx, "stream '" + stream + "' is not supported", NC_ERR_INVALID_VALUE);
@@ -499,7 +500,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             subscription.stopTime = *parsedTime;
         }
         nc_session_inc_notif_status(session);
-        m_subscriptions[sessionId] = subscription;
+        m_subscriptions.emplace(sessionId, subscription);
         if (auto res = replaySubscription(sessionId, subscription); !res) {
             return errorReply(ctx, res.error().message);
         }
@@ -615,8 +616,10 @@ void NetconfServer::checkIdleTimeout()
             if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
                 nc_session_set_status(session->second, NC_STATUS_INVALID);
                 (void)m_datastore.sessionClosed(id);
-                if (m_subscriptions.erase(id)) {
-                    nc_session_dec_notif_status(session->second);
+                if (const auto count = m_subscriptions.erase(id); count > 0) {
+                    for (std::size_t i = 0; i < count; ++i) {
+                        nc_session_dec_notif_status(session->second);
+                    }
                 }
             }
             it = m_lastActivity.erase(it);

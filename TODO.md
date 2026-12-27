@@ -67,7 +67,7 @@
 - [ ] NACM notification filtering — verify end-to-end (live + replay delivery untested over the wire)
 - [x] Built-in wheel administrator rule-list (explicit rules still win)
 - [x] DTLS-over-SCTP transport inside libnetconf2 (mutual certs, optional PAM password auth; plain SCTP disabled in stellerid by policy)
-- [ ] Subscriptions: handle `stream`, multiple subscriptions per session (currently second silently overwrites first), and `delete-subscription` RPC
+- [x] Subscriptions: handle `stream`, multiple subscriptions per session (currently second silently overwrites first), and `delete-subscription` RPC (no delete-subscription RPC in stelleri-notifications schema)
 - [x] Fix stale `Server.hpp` "NETCONF server over SSH" comment
 
 ## Kernel and plugins
