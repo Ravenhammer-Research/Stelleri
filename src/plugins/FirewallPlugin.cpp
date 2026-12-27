@@ -249,7 +249,7 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
     return plan;
 }
 
-Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode>& tree)
+Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode>& tree, bool strict)
 {
     std::map<std::uint8_t, Plan> result;
 
@@ -278,7 +278,10 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
             auto res = addAcl(acl, std::nullopt);
             if (!res) {
-                return std::unexpected(res.error());
+                if (strict) {
+                    return std::unexpected(res.error());
+                }
+                continue;
             }
         }
     }
@@ -299,7 +302,10 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
                 auto res = addAcl(acl, firewallSet);
                 if (!res) {
-                    return std::unexpected(res.error());
+                    if (strict) {
+                        return std::unexpected(res.error());
+                    }
+                    continue;
                 }
             }
         }
@@ -317,11 +323,11 @@ std::vector<std::string> FirewallPlugin::roots() const
 Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running)
 {
-    auto previous = plans(running);
+    auto previous = plans(running, false);
     if (!previous) {
         return std::unexpected(previous.error());
     }
-    auto desired = plans(candidate);
+    auto desired = plans(candidate, true);
     if (!desired) {
         return std::unexpected(desired.error());
     }

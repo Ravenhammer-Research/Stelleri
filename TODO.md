@@ -89,7 +89,7 @@
   - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); populate mounted-ACL statistics; populate `interface-stats`
   - [ ] Include `/ietf-network-instance:network-instances` in `roots()` trigger (changing only `stelleri:firewall-set` never re-applies today; two mounted ACLs in one instance also collide on the shared set)
   - [ ] Per-instance direction maps (currently global-by-name; mounted attachments arrive too late / cross-contaminate same-named ACLs across instances)
-  - [ ] `plans(running)` must not wedge all future commits on a legacy ACL missing `ipfw-set`
+  - [x] `plans(running)` must not wedge all future commits on a legacy ACL missing `ipfw-set`
   - [ ] Decide ignore-vs-reject for unsupported ACE fields/actions/operators (currently most match fields silently ignored; unsupported actions/operators fail)
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
   - [ ] Missing state: `admin-status`, `last-change`, broadcast counters, address `origin`/`status`
