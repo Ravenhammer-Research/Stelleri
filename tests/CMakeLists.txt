@@ -9,7 +9,6 @@ find_package(GTest REQUIRED)
 add_executable(stelleri-tests
     client/LldpTest.cpp
     core/DatastoreTest.cpp
-    core/ExamplesTest.cpp
     core/ModInfoTest.cpp
     core/NacmTest.cpp
     core/SchemaMountOperationalTest.cpp
@@ -34,7 +33,6 @@ target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf s
 target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
 target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
-    STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
     STELLERI_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
 
@@ -50,7 +48,6 @@ add_executable(stelleri-privileged-tests
 target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest_main)
 target_compile_definitions(stelleri-privileged-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
-    STELLERI_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
 gtest_discover_tests(stelleri-privileged-tests)
 

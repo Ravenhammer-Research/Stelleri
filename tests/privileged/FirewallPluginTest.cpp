@@ -13,8 +13,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
 #include <string>
 
 using namespace stelleri;
@@ -166,38 +164,3 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
 
 } // namespace
 
-TEST(PrivilegedFirewall, AppliesAclExample)
-{
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
-
-    SchemaContext schema(STELLERI_YANG_DIR);
-    std::ifstream in(std::string(STELLERI_EXAMPLES_DIR) + "/firewall.xml");
-    ASSERT_TRUE(in);
-    const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-
-    auto candidate = schema.context().parseData(xml,
-        libyang::DataFormat::XML,
-        libyang::ParseOptions::Strict,
-        libyang::ValidationOptions::NoState);
-    ASSERT_TRUE(candidate.has_value());
-
-    FirewallPlugin plugin;
-    auto applied = plugin.apply(candidate, std::nullopt);
-    if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
-    }
-    ASSERT_TRUE(applied.has_value()) << applied.error().message;
-
-    auto socket = kernel::IpfwSocket::open();
-    ASSERT_TRUE(socket.has_value()) << socket.error().message;
-    auto rules = socket->listRules();
-    ASSERT_TRUE(rules.has_value()) << rules.error().message;
-    const auto count = std::count_if(rules->begin(), rules->end(), [](const kernel::IpfwRuleState& rule) {
-        return rule.set == 10 && rule.number != 65535;
-    });
-    EXPECT_EQ(count, 2);
-
-    EXPECT_TRUE(socket->deleteSet(10).has_value());
-}

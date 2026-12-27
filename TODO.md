@@ -134,10 +134,7 @@
 ## Daemon and ops
 - [x] stellerid, CLI flags and graceful shutdown
 - [x] README, TODO, AGENTS.md
-- [x] Example YANG payloads under examples/
-- [ ] Example NETCONF session transcripts (`examples/` currently six payload fragments, no envelopes/transcripts)
-- [ ] Missing example payloads: LLDP, neighbor ARP/NDP, clone/VLAN, media/capabilities, ACL attachment-points, IPv6, NACM, shared-schema-mount operational data
-- [ ] `ExamplesTest` hardcodes the six filenames — auto-discover example files
+- [x] Example YANG payloads under examples/ — deleted (XML payload examples removed by decision; do not re-add XML examples)
 
 ## Client library / bindings
 - [x] Expose `discard()` in the shrike Python client wrapper (C++ client `Netconf.hpp` and CPython binding already support it)
@@ -146,7 +143,7 @@
 - [ ] Add structured edit support beyond `InterfaceEdit`/`LldpEdit`/`NeighborEdit`/`AclEdit`/`AddressEdit`/`StaticRouteEdit`/`NetworkInstanceEdit` (typed helpers or safe generic data-node edit path; no XML assembly): clone/VLAN (addresses, neighbors, ACLs/firewall, static routes, network-instances fib/firewall-set/fib-root, interface media/capabilities and network-instance binding/`managed` now have typed edits; empty vrf-root creation rejected server-side until schema-mount provisioning handles it — see schema-mount items; client MTU fixed to ietf-ip ipv4/mtu)
 - [x] Client `runningConfig()` dropped all but the first top-level tree (libyang-cpp `childrenDfs()` stops before following top-level siblings); iterate siblings explicitly (server merged view/NMDA were correct)
 - [x] Expose new edit operations through CPython bindings and the shrike client wrapper; add structured reads for ACL/firewall, neighbors, LLDP neighbors
-- [ ] Remove hand-written XML payload strings from existing tests (`tests/netconf/*E2ETest.cpp`, privileged plugin tests) and replace with libyang data-node construction / structured client edits, per AGENTS.md "no XML strings at all" (new code/tests must not add XML strings; `examples/*.xml` payload files remain a separate decision)
+- [ ] Remove hand-written XML payload strings from existing tests (`tests/netconf/*E2ETest.cpp`, privileged plugin tests) and replace with libyang data-node construction / structured client edits, per AGENTS.md "no XML strings at all" (new code/tests must not add XML strings; `examples/*.xml` payload files deleted by decision)
 
 ## CLI (shrike)
 - [x] Modes, completion, help topics and examples; no shell-out for unknown commands (in config modes unknown lines are silently recorded — see below)
