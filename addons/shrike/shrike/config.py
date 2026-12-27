@@ -43,6 +43,10 @@ Candidate operation paths (value None deletes):
   routing static <protocol> <family> <prefix>
       (value: "gateway <ip>" | "interface <name>" | "special <kind>",
        optionally followed by "network-instance <name>")
+  routing multipath true|false   (net.route.multipath, per-VNET)
+  routing rib <fibN-ipv4|fibN-ipv6> lookup-algorithm <name>
+      (fixed FIB lookup algorithm for that FIB and family; both are
+       recorded as generic yang edits of stelleri-routing leaves)
   network-instance <name> fib|firewall-set|enabled|root-type
   network-instance <name>                             (delete the entry)
   acl <name> type|ipfw-set   (type: ipv4/ipv6/eth/mixed-eth-*-acl-type)
@@ -173,6 +177,51 @@ class ConfigMixin:
     def record_vnet(self, tail: tuple[str, ...],
                     value: str | None) -> None:
         self.record(ConfigOperation(("vnet", *tail), value))
+
+    def _record_routing_tokens(self, tokens: list[str],
+                               delete: bool) -> bool:
+        """`routing multipath true|false` and
+        `routing rib <fibN-ipv4|fibN-ipv6> lookup-algorithm <name>`
+        (tokens after the leading `routing`), recorded as generic
+        yang edits of the stelleri-routing leaves. Deleting either
+        stops managing it; the kernel cannot return a fixed lookup
+        algorithm to automatic selection."""
+        base = "/ietf-routing:routing"
+        if tokens[:1] == ["multipath"]:
+            if delete and len(tokens) == 1:
+                self.record(ConfigOperation(
+                    ("yang", f"{base}/stelleri-routing:multipath"), None))
+                return True
+            if len(tokens) == 2 and tokens[1] in ("true", "false"):
+                self.record(ConfigOperation(
+                    ("yang", f"{base}/stelleri-routing:multipath"),
+                    tokens[1]))
+                return True
+            output.print_error(
+                "usage: routing multipath true|false "
+                "(delete routing multipath stops managing it)")
+            return True
+        if tokens[:1] == ["rib"] and len(tokens) >= 3 \
+                and tokens[2] == "lookup-algorithm":
+            rib = tokens[1]
+            if "'" in rib:
+                output.print_error(f"invalid RIB name '{rib}'")
+                return True
+            path = (f"{base}/ribs/rib[name='{rib}']"
+                    "/stelleri-routing:lookup-algorithm")
+            if delete and len(tokens) == 3:
+                self.record(ConfigOperation(("yang", path), None))
+                return True
+            if len(tokens) == 4:
+                self.record(ConfigOperation(("yang", path), tokens[3]))
+                return True
+            output.print_error(
+                "usage: routing rib fib<N>-ipv4|fib<N>-ipv6 "
+                "lookup-algorithm <name> (radix, bsearch, "
+                "radix_lockless, dpdk_lpm, dxr, ...; see "
+                "'show routing')")
+            return True
+        return False
 
     def configure_line(self, tokens: list[str]) -> None:
         """Configuration lines: `set ...`/`delete ...` path forms or
@@ -399,6 +448,8 @@ class ConfigMixin:
                 return True
             return False
         if self.mode == "config-router":
+            if tokens[:1] in (["multipath"], ["rib"]):
+                return self._record_routing_tokens(tokens, False)
             if len(tokens) == 3 and tokens[0] == "route":
                 family = "ipv6" if ":" in tokens[1] else "ipv4"
                 self._record_static_route(family, tokens[1], tokens[2])
@@ -409,6 +460,8 @@ class ConfigMixin:
                 return True
             return False
         if self.mode == "config":
+            if tokens[:1] == ["routing"]:
+                return self._record_routing_tokens(tokens[1:], False)
             if len(tokens) == 4 and tokens[1] == "route" and tokens[0] in ("ip", "ipv6"):
                 family = "ipv4" if tokens[0] == "ip" else "ipv6"
                 self._record_static_route(family, tokens[2], tokens[3])
@@ -859,6 +912,9 @@ class ConfigMixin:
                 return rec(base + ("neighbor", family, values[0]),
                            values[1] if len(values) == 2 else "")
             return False
+
+        if rest[:1] == ["routing"]:
+            return self._record_routing_tokens(rest[1:], delete)
 
         if rest[:3] == ["routing-options", "static", "route"] and len(rest) >= 4:
             prefix = rest[3]

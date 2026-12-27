@@ -23,6 +23,17 @@ TEST(Route, ListsFibZero)
     EXPECT_TRUE(sawLoopback);
 }
 
+TEST(FibAlgoList, ParsesSysctlValue)
+{
+    EXPECT_EQ(parseFibAlgoList("radix, bsearch, radix_lockless"),
+        (std::vector<std::string>{"radix", "bsearch", "radix_lockless"}));
+    EXPECT_EQ(parseFibAlgoList("radix"),
+        (std::vector<std::string>{"radix"}));
+    EXPECT_TRUE(parseFibAlgoList("").empty());
+    EXPECT_EQ(parseFibAlgoList(" radix ,, dxr "),
+        (std::vector<std::string>{"radix", "dxr"}));
+}
+
 #include "kernel/Neighbor.hpp"
 
 #include <netlink/route/neigh.h>

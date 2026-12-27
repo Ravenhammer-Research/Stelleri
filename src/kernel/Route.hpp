@@ -88,6 +88,39 @@ private:
     int m_seq = 0;
 };
 
+/// Longest-prefix-match lookup algorithm state of one FIB and address
+/// family (net.route.algo.inet[.algo|_list] / inet6 equivalents).
+struct FibLookupAlgorithm {
+    int fib = 0;
+    int family = 0; // AF_INET or AF_INET6
+    std::string current;
+    std::vector<std::string> available;
+
+    bool operator==(const FibLookupAlgorithm&) const = default;
+};
+
+/// Split an algo_list sysctl value ("radix, bsearch, ...") into names.
+/// Pure, so it is unit-testable without a kernel.
+std::vector<std::string> parseFibAlgoList(const std::string& text);
+
+/// Current and available lookup algorithms for one FIB/family. The
+/// sysctl handlers select the table by the caller's process FIB, so
+/// this runs under the same FIB lock as socket creation. Fails when
+/// the kernel has no FIB_ALGO (the sysctls do not exist).
+Result<FibLookupAlgorithm> fibLookupAlgorithm(int fib, int family);
+
+/// Fix the lookup algorithm of one FIB/family and read it back under
+/// the same FIB scope. Kernel semantics the caller must know: writing
+/// the name already in use is a no-op and does not pin the algorithm,
+/// pinning disables automatic re-selection for the whole address
+/// family in the VNET (not just this FIB), and there is no operation
+/// to return to automatic selection.
+Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name);
+
+/// net.route.multipath: per-VNET scalable-multipath toggle.
+Result<bool> routeMultipath();
+Result<> setRouteMultipath(bool enabled);
+
 /// Non-blocking listener for kernel routing/address/interface events.
 class RouteMonitor {
 public:

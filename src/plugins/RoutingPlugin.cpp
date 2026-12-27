@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace stelleri {
@@ -217,6 +218,223 @@ Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::Dat
     return result;
 }
 
+struct DesiredAlgorithm {
+    int fib = 0;
+    int family = 0;
+    std::string name;
+    std::string ribName;
+
+    bool operator==(const DesiredAlgorithm&) const = default;
+};
+
+struct RoutingSettings {
+    std::optional<bool> multipath;
+    std::vector<DesiredAlgorithm> algorithms;
+};
+
+/// System RIB names are fib<N>-ipv4 / fib<N>-ipv6 (see
+/// provideOperational); those are the only RIBs that name a kernel
+/// table a lookup algorithm can be fixed on.
+bool parseSystemRibName(const std::string& name, int& fib, int& family)
+{
+    if (!name.starts_with("fib")) {
+        return false;
+    }
+    const auto dash = name.find('-', 3);
+    if (dash == std::string::npos || dash == 3) {
+        return false;
+    }
+    const std::string suffix = name.substr(dash + 1);
+    if (suffix == "ipv4") {
+        family = AF_INET;
+    } else if (suffix == "ipv6") {
+        family = AF_INET6;
+    } else {
+        return false;
+    }
+    try {
+        std::size_t used = 0;
+        const auto value = std::stoul(name.substr(3, dash - 3), &used);
+        if (used != dash - 3 || value > 2147483647ul) {
+            return false;
+        }
+        fib = static_cast<int>(value);
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
+    std::optional<int> mountedFib, RoutingSettings& settings)
+{
+    if (auto multipath = localyang::boolean(routing, "multipath")) {
+        if (mountedFib) {
+            return fail("stelleri-routing:multipath below a network "
+                        "instance: net.route.multipath is per-VNET, set "
+                        "it on the global routing container");
+        }
+        if (settings.multipath && *settings.multipath != *multipath) {
+            return fail("conflicting stelleri-routing:multipath values");
+        }
+        settings.multipath = *multipath;
+    }
+    auto ribs = yang::child(routing, "ribs", "ietf-routing");
+    if (!ribs) {
+        return {};
+    }
+    for (auto rib : yang::children(*ribs, "rib", "ietf-routing")) {
+        auto algorithm = localyang::value(rib, "lookup-algorithm");
+        if (!algorithm) {
+            continue;
+        }
+        const auto ribName = yang::value(rib, "name", "ietf-routing")
+            .value_or("");
+        DesiredAlgorithm desired;
+        desired.name = *algorithm;
+        desired.ribName = ribName;
+        if (!parseSystemRibName(ribName, desired.fib, desired.family)) {
+            return fail("lookup-algorithm on RIB '" + ribName
+                + "': only the system RIBs fib<N>-ipv4 / fib<N>-ipv6 "
+                  "name a kernel table");
+        }
+        if (auto family = yang::value(rib, "address-family",
+                "ietf-routing")) {
+            const std::string wanted = desired.family == AF_INET
+                ? "ietf-routing:ipv4" : "ietf-routing:ipv6";
+            if (*family != wanted) {
+                return fail("lookup-algorithm on RIB '" + ribName
+                    + "' with address-family " + *family
+                    + " does not match the RIB name");
+            }
+        }
+        if (mountedFib && desired.fib != *mountedFib) {
+            return fail("lookup-algorithm on RIB '" + ribName
+                + "' below a network instance owning FIB "
+                + std::to_string(*mountedFib));
+        }
+        for (const auto& existing : settings.algorithms) {
+            if (existing.fib == desired.fib
+                && existing.family == desired.family) {
+                if (existing.name != desired.name) {
+                    return fail("conflicting lookup-algorithm values '"
+                        + existing.name + "' and '" + desired.name
+                        + "' for FIB " + std::to_string(desired.fib)
+                        + (desired.family == AF_INET ? " IPv4" : " IPv6"));
+                }
+                desired.name.clear(); // duplicate of the same setting
+                break;
+            }
+        }
+        if (!desired.name.empty()) {
+            settings.algorithms.push_back(std::move(desired));
+        }
+    }
+    return {};
+}
+
+Result<RoutingSettings> desiredSettings(
+    const std::optional<libyang::DataNode>& tree)
+{
+    RoutingSettings settings;
+    if (auto routing = yang::subtree(tree, "/ietf-routing:routing")) {
+        if (auto res = collectSettingsFromRouting(*routing, std::nullopt,
+                settings);
+            !res) {
+            return std::unexpected(res.error());
+        }
+    }
+    auto instances = yang::subtree(tree,
+        "/ietf-network-instance:network-instances");
+    if (instances) {
+        const auto fibs = networkInstanceFibs(tree);
+        for (auto instance : yang::children(*instances,
+                 "network-instance", "ietf-network-instance")) {
+            if (!localyang::instanceEnabled(instance)) {
+                continue;
+            }
+            auto name = yang::value(instance, "name",
+                "ietf-network-instance");
+            if (!name) {
+                continue;
+            }
+            const auto it = fibs.find(*name);
+            if (it == fibs.end()) {
+                continue; // desiredRoutes reports the unknown instance
+            }
+            for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
+                auto rootNode = mountedRoot.node;
+                if (auto mounted = yang::child(rootNode, "routing",
+                        "ietf-routing")) {
+                    if (mountedRoot.rootName == "vsi-root") {
+                        continue; // desiredRoutes rejects L3 below vsi
+                    }
+                    if (auto res = collectSettingsFromRouting(*mounted,
+                            static_cast<int>(it->second), settings);
+                        !res) {
+                        return std::unexpected(res.error());
+                    }
+                }
+            }
+        }
+    }
+    return settings;
+}
+
+/// Apply the candidate's multipath / lookup-algorithm settings.
+/// Presence-managed: a leaf absent from the candidate is not touched
+/// (and the kernel cannot return a fixed algorithm to automatic
+/// selection), while a present leaf is enforced against the kernel on
+/// every apply, so drift is corrected on the next commit.
+Result<> applySettings(const std::optional<libyang::DataNode>& candidate)
+{
+    auto settings = desiredSettings(candidate);
+    if (!settings) {
+        return std::unexpected(settings.error());
+    }
+    if (settings->multipath) {
+        auto current = kernel::routeMultipath();
+        if (!current) {
+            return std::unexpected(current.error());
+        }
+        if (*current != *settings->multipath) {
+            if (auto res = kernel::setRouteMultipath(*settings->multipath);
+                !res) {
+                return res;
+            }
+        }
+    }
+    for (const auto& desired : settings->algorithms) {
+        auto info = kernel::fibLookupAlgorithm(desired.fib, desired.family);
+        if (!info) {
+            return fail("lookup-algorithm for RIB '" + desired.ribName
+                + "': " + info.error().message);
+        }
+        bool available = false;
+        std::string availableList;
+        for (const auto& name : info->available) {
+            available = available || name == desired.name;
+            availableList += (availableList.empty() ? "" : ", ") + name;
+        }
+        if (!available) {
+            return fail("lookup-algorithm '" + desired.name + "' for RIB '"
+                + desired.ribName + "' is not available for "
+                + (desired.family == AF_INET ? "IPv4" : "IPv6")
+                + " (available: " + availableList
+                + "; module algorithms need their kernel module loaded)");
+        }
+        if (info->current != desired.name) {
+            if (auto res = kernel::setFibLookupAlgorithm(desired.fib,
+                    desired.family, desired.name);
+                !res) {
+                return fail("lookup-algorithm for RIB '" + desired.ribName
+                    + "': " + res.error().message);
+            }
+        }
+    }
+    return {};
+}
+
 bool contains(const std::vector<DesiredRoute>& routes, const DesiredRoute& route)
 {
     for (const auto& candidate : routes) {
@@ -244,6 +462,9 @@ Result<> RoutingPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     auto desired = desiredRoutes(candidate);
     if (!desired) {
         return std::unexpected(desired.error());
+    }
+    if (auto res = applySettings(candidate); !res) {
+        return res;
     }
 
     for (const auto& route : *previous) {
@@ -291,6 +512,28 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
         }
     }
 
+    // Lookup-algorithm state per (FIB, family), read once; a kernel
+    // without FIB_ALGO has no such sysctls and the leaves are omitted
+    // rather than invented. Multipath state is global (per-VNET) and
+    // only reported on the global routing container.
+    std::map<std::pair<int, int>,
+        std::optional<kernel::FibLookupAlgorithm>> algorithmCache;
+    auto algorithmInfo = [&](int fib, int family)
+        -> const std::optional<kernel::FibLookupAlgorithm>& {
+        const auto key = std::make_pair(fib, family);
+        auto it = algorithmCache.find(key);
+        if (it == algorithmCache.end()) {
+            std::optional<kernel::FibLookupAlgorithm> info;
+            if (auto read = kernel::fibLookupAlgorithm(fib, family)) {
+                info = *read;
+            }
+            it = algorithmCache.emplace(key, std::move(info)).first;
+        }
+        return it->second;
+    };
+    const auto multipath = kernel::routeMultipath();
+    bool multipathReported = false;
+
     auto fillRibs = [&](const std::optional<libyang::DataNode>& parent,
                         const std::set<int>& whichFibs) -> Result<> {
         for (const int fib : whichFibs) {
@@ -330,6 +573,24 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                     ribNode = *ribNode.parent();
                 }
                 localyang::add(ribNode, "fib", std::to_string(fib), true);
+                if (const auto& info = algorithmInfo(fib, family)) {
+                    localyang::add(ribNode, "current-lookup-algorithm",
+                        info->current, true);
+                    for (const auto& name : info->available) {
+                        localyang::add(ribNode,
+                            "available-lookup-algorithms", name);
+                    }
+                }
+                if (!parent && !multipathReported && multipath) {
+                    auto routingNode = ribNode;
+                    while (routingNode.parent()
+                        && routingNode.schema().name() != "routing") {
+                        routingNode = *routingNode.parent();
+                    }
+                    localyang::add(routingNode, "multipath-state",
+                        *multipath ? "true" : "false", true);
+                    multipathReported = true;
+                }
                 if (fib == 0) {
                     try {
                         ribNode.newPath("ietf-routing:default-rib", "true",

@@ -67,6 +67,32 @@ def build(cmd, L, P, modesets):
         cmd((L("ipv6"), L("route"), P("prefix"), P("nexthop")),
             lambda s, p: s._record_static_route("ipv6", p["prefix"], p["nexthop"]),
             config, "add an IPv6 static route"),
+        cmd((L("routing"), L("multipath"), P("state")),
+            lambda s, p: s._record_routing_tokens(
+                ["multipath", p["state"]], False),
+            config, "enable or disable multipath routing "
+            "(net.route.multipath, per-VNET)",
+            "routing multipath true"),
+        cmd((L("routing"), L("rib"), P("rib"), L("lookup-algorithm"),
+             P("algorithm")),
+            lambda s, p: s._record_routing_tokens(
+                ["rib", p["rib"], "lookup-algorithm", p["algorithm"]],
+                False),
+            config, "fix the FIB lookup algorithm of a system RIB "
+            "(fib<N>-ipv4|fib<N>-ipv6; radix, bsearch, radix_lockless, "
+            "dpdk_lpm, dxr, ...)",
+            "routing rib fib0-ipv4 lookup-algorithm radix_lockless"),
+        cmd((L("multipath"), P("state")),
+            lambda s, p: s._record_routing_tokens(
+                ["multipath", p["state"]], False),
+            config_router, "enable or disable multipath routing "
+            "(net.route.multipath, per-VNET)"),
+        cmd((L("rib"), P("rib"), L("lookup-algorithm"), P("algorithm")),
+            lambda s, p: s._record_routing_tokens(
+                ["rib", p["rib"], "lookup-algorithm", p["algorithm"]],
+                False),
+            config_router, "fix the FIB lookup algorithm of a system "
+            "RIB (fib<N>-ipv4|fib<N>-ipv6)"),
         cmd((L("access-list"), P("name"), L("ipfw-set"), P("set")),
             lambda s, p: s.record(ConfigOperation(("acl", p["name"], "ipfw-set"), p["set"])),
             config, "bind an ACL to an ipfw set", "access-list edge ipfw-set 10"),

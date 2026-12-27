@@ -471,4 +471,170 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
 }
 
 
+namespace {
+
+const char* algoSysctl(int family, bool list)
+{
+    if (family == AF_INET) {
+        return list ? "net.route.algo.inet.algo_list"
+                    : "net.route.algo.inet.algo";
+    }
+    if (family == AF_INET6) {
+        return list ? "net.route.algo.inet6.algo_list"
+                    : "net.route.algo.inet6.algo";
+    }
+    return nullptr;
+}
+
+Result<std::string> readSysctlString(const char* name)
+{
+    std::size_t needed = 0;
+    if (::sysctlbyname(name, nullptr, &needed, nullptr, 0) < 0) {
+        return fail(std::string("sysctl ") + name + ": "
+                + std::strerror(errno),
+            errno);
+    }
+    std::string value(needed, '\0');
+    if (::sysctlbyname(name, value.data(), &needed, nullptr, 0) < 0) {
+        return fail(std::string("sysctl ") + name + ": "
+                + std::strerror(errno),
+            errno);
+    }
+    value.resize(needed);
+    while (!value.empty() && value.back() == '\0') {
+        value.pop_back();
+    }
+    return value;
+}
+
+} // namespace
+
+std::vector<std::string> parseFibAlgoList(const std::string& text)
+{
+    std::vector<std::string> names;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const auto comma = text.find(',', pos);
+        const auto end = comma == std::string::npos ? text.size() : comma;
+        std::size_t begin = pos;
+        std::size_t finish = end;
+        while (begin < finish && text[begin] == ' ') {
+            ++begin;
+        }
+        while (finish > begin && text[finish - 1] == ' ') {
+            --finish;
+        }
+        if (finish > begin) {
+            names.push_back(text.substr(begin, finish - begin));
+        }
+        if (comma == std::string::npos) {
+            break;
+        }
+        pos = comma + 1;
+    }
+    return names;
+}
+
+Result<FibLookupAlgorithm> fibLookupAlgorithm(int fib, int family)
+{
+    const char* currentName = algoSysctl(family, false);
+    const char* listName = algoSysctl(family, true);
+    if (currentName == nullptr) {
+        return fail("unsupported address family for FIB lookup algorithm");
+    }
+    try {
+        // The handler picks the table from curthread->td_proc->p_fibnum;
+        // both reads must happen inside this scope.
+        FibScope scope(fib);
+        auto current = readSysctlString(currentName);
+        if (!current) {
+            return std::unexpected(current.error());
+        }
+        auto list = readSysctlString(listName);
+        if (!list) {
+            return std::unexpected(list.error());
+        }
+        FibLookupAlgorithm result;
+        result.fib = fib;
+        result.family = family;
+        result.current = *current;
+        result.available = parseFibAlgoList(*list);
+        return result;
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
+}
+
+Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name)
+{
+    const char* sysctlName = algoSysctl(family, false);
+    if (sysctlName == nullptr) {
+        return fail("unsupported address family for FIB lookup algorithm");
+    }
+    // The kernel copies into char[32]; a longer name cannot be an
+    // algorithm it knows.
+    if (name.empty() || name.size() >= 32) {
+        return fail("invalid FIB lookup algorithm name '" + name + "'");
+    }
+    try {
+        FibScope scope(fib);
+        if (::sysctlbyname(sysctlName, nullptr, nullptr, name.c_str(),
+                name.size() + 1)
+            < 0) {
+            return fail(std::string("sysctl ") + sysctlName + "=" + name
+                    + ": " + std::strerror(errno),
+                errno);
+        }
+        auto actual = readSysctlString(sysctlName);
+        if (!actual) {
+            return std::unexpected(actual.error());
+        }
+        if (*actual != name) {
+            return fail(std::string("sysctl ") + sysctlName + " is '"
+                + *actual + "' after setting it to '" + name + "'");
+        }
+        return {};
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
+}
+
+Result<bool> routeMultipath()
+{
+    unsigned int value = 0;
+    std::size_t length = sizeof(value);
+    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0)
+        < 0) {
+        return fail(std::string("sysctl net.route.multipath: ")
+                + std::strerror(errno),
+            errno);
+    }
+    if (length != sizeof(value)) {
+        return fail("sysctl net.route.multipath returned an unexpected size");
+    }
+    return value != 0;
+}
+
+Result<> setRouteMultipath(bool enabled)
+{
+    unsigned int value = enabled ? 1 : 0;
+    if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value,
+            sizeof(value))
+        < 0) {
+        return fail(std::string("sysctl net.route.multipath: ")
+                + std::strerror(errno),
+            errno);
+    }
+    auto actual = routeMultipath();
+    if (!actual) {
+        return std::unexpected(actual.error());
+    }
+    if (*actual != enabled) {
+        return fail(std::string("net.route.multipath is ")
+            + (*actual ? "1" : "0") + " after setting it to "
+            + (enabled ? "1" : "0"));
+    }
+    return {};
+}
+
 } // namespace stelleri::kernel

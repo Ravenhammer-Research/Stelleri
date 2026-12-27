@@ -89,6 +89,30 @@ def build(cmd, L, P, modesets):
                  else word for word in w], True),
             config, f"delete {' '.join(word or '<name>' for word in words)}"))
     commands += [
+        cmd((L("set"), L("routing"), L("multipath"), P("state")),
+            lambda s, p: s.do_set_line(
+                ["routing", "multipath", p["state"]], False),
+            config, "enable or disable multipath routing "
+            "(net.route.multipath, per-VNET)",
+            "set routing multipath true"),
+        cmd((L("delete"), L("routing"), L("multipath")),
+            lambda s, p: s.do_set_line(["routing", "multipath"], True),
+            config, "stop managing multipath routing (kernel value "
+            "is left as it is)"),
+        cmd((L("set"), L("routing"), L("rib"), P("rib"),
+             L("lookup-algorithm"), P("algorithm")),
+            lambda s, p: s.do_set_line(
+                ["routing", "rib", p["rib"], "lookup-algorithm",
+                 p["algorithm"]], False),
+            config, "fix the FIB lookup algorithm of a system RIB "
+            "(fib<N>-ipv4|fib<N>-ipv6)",
+            "set routing rib fib0-ipv4 lookup-algorithm radix_lockless"),
+        cmd((L("delete"), L("routing"), L("rib"), P("rib"),
+             L("lookup-algorithm")),
+            lambda s, p: s.do_set_line(
+                ["routing", "rib", p["rib"], "lookup-algorithm"], True),
+            config, "stop managing a RIB lookup algorithm (the kernel "
+            "cannot return it to automatic selection)"),
         cmd((L("set"), L("protocols"), L("lldp"), L("interface"), P("interface"),
              L("enabled"), P("state")),
             lambda s, p: s.do_set_line(

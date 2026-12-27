@@ -21,9 +21,18 @@ module stelleri-routing {
      family; route changes are observed by subscribing to that
      operational data (yang-push, RFC 8641), not by a local
      notification. What remains here is which network instance a
-     control-plane protocol's routes belong to, which FIB a RIB is, and
-     the FreeBSD route flags word, none of which a bundled standard
-     module models.";
+     control-plane protocol's routes belong to, which FIB a RIB is,
+     the FreeBSD route flags word, the per-FIB longest-prefix-match
+     lookup algorithm, and the multipath toggle, none of which a
+     bundled standard module models. Checked for the last two:
+     ietf-routing / ietf-ipv4-unicast-routing /
+     ietf-ipv6-unicast-routing (RFC 8349), ietf-rib-extension
+     (RFC 9403, multiple next hops per route, not a kernel multipath
+     switch or a lookup algorithm), ietf-network-instance (RFC 8529)
+     and the OpenConfig network-instance / AFT models (ECMP is
+     expressed as next-hop groups; no FIB lookup-algorithm or
+     multipath-enable leaf). No standard leaf covers either, so both
+     are local augments of ietf-routing.";
 
   revision 2026-12-27 {
     description
@@ -42,6 +51,29 @@ module stelleri-routing {
     }
   }
 
+  augment "/rt:routing" {
+    leaf multipath {
+      type boolean;
+      description
+        "Scalable multipath routing (net.route.multipath): when true,
+         a destination may have several equal-cost next hops. The
+         kernel toggle is per-VNET, not per FIB or per address
+         family, so it lives on the routing container, not on a RIB
+         or a network instance; setting it below a mounted
+         network-instance routing tree is rejected. Presence-managed:
+         when absent the kernel value is left alone, and deleting the
+         leaf stops managing it rather than restoring a default. The
+         kernel default is true.";
+    }
+    leaf multipath-state {
+      config false;
+      type boolean;
+      description
+        "Current kernel value of net.route.multipath, whether or not
+         multipath is configured.";
+    }
+  }
+
   augment "/rt:routing/rt:ribs/rt:rib" {
     leaf fib {
       config false;
@@ -49,6 +81,56 @@ module stelleri-routing {
       description
         "FreeBSD forwarding information base (routing table) whose
          contents this RIB reports.";
+    }
+    leaf lookup-algorithm {
+      type string {
+        length "1..31";
+        pattern "[A-Za-z0-9_]+";
+      }
+      description
+        "Fixed longest-prefix-match lookup algorithm for this RIB,
+         i.e. for this FIB and address family
+         (net.route.algo.inet.algo / net.route.algo.inet6.algo, read
+         and written with the caller's process FIB selecting the
+         table). Only the system RIBs (fib<N>-ipv4 / fib<N>-ipv6, or
+         the same names below the network instance owning FIB N) may
+         carry it. Known names are radix, bsearch (IPv4 only),
+         radix_lockless, dpdk_lpm (dpdk_lpm4.ko / dpdk_lpm6.ko) and
+         dxr (IPv4 only, fib_dxr.ko); the type is a string, not an
+         enumeration, because loadable modules register further
+         algorithms, and the kernel's available list
+         (available-lookup-algorithms) is what is validated against.
+
+         Absent means unmanaged: the kernel selects the algorithm
+         automatically from the table size. Two kernel limits apply.
+         Writing a name equal to the algorithm already in use is a
+         no-op in the kernel and does not pin it, so automatic
+         selection may still move this RIB later. And pinning is
+         recorded per address family for the whole VNET, not per
+         FIB: fixing one FIB's IPv4 algorithm also stops automatic
+         re-selection for every other FIB's IPv4 table. There is no
+         kernel operation to return to automatic selection, so
+         deleting this leaf stops managing the RIB and leaves the
+         algorithm as it is.";
+    }
+    leaf current-lookup-algorithm {
+      config false;
+      type string;
+      description
+        "Lookup algorithm the kernel is currently using for this RIB,
+         whether it was fixed by lookup-algorithm or selected
+         automatically. The kernel does not expose whether automatic
+         selection is still enabled, so no such state is reported.";
+    }
+    leaf-list available-lookup-algorithms {
+      config false;
+      type string;
+      description
+        "Lookup algorithms registered for this RIB's address family
+         (net.route.algo.inet.algo_list /
+         net.route.algo.inet6.algo_list). Module algorithms such as
+         dpdk_lpm and dxr appear only while their kernel module is
+         loaded.";
     }
   }
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from . import output
 from .client import ClientError
 from .session import masked_entry_value
@@ -55,6 +57,55 @@ class ShowMixin:
         output.print_table("Routes",
             ["family", "instance", "destination", "gateway", "interface", "protocol"],
             rows)
+
+    def do_show_routing(self, params: dict[str, str]) -> None:
+        """show routing: multipath state (per-VNET) and the current,
+        configured and available FIB lookup algorithm of each system
+        RIB (per FIB and address family), from operational data."""
+        entries = self.client.get_data(
+            "operational", xpath_filter="/ietf-routing:routing")
+        multipath = configured_multipath = None
+        ribs: dict[str, dict] = {}
+        for path, value in entries:
+            if path.endswith(":multipath-state"):
+                multipath = value
+                continue
+            if path.endswith(":multipath"):
+                configured_multipath = value
+                continue
+            match = re.search(r"/rib\[name='([^']+)'\]/(?:[^/]*:)?"
+                              r"(fib|lookup-algorithm|"
+                              r"current-lookup-algorithm|"
+                              r"available-lookup-algorithms)$", path)
+            if not match:
+                continue
+            rib = ribs.setdefault(match.group(1),
+                                  {"available": []})
+            leaf = match.group(2)
+            if leaf == "available-lookup-algorithms":
+                if value not in rib["available"]:
+                    rib["available"].append(value)
+            else:
+                rib[leaf] = value
+        output.print_line(
+            "multipath: " + (multipath if multipath is not None else "-")
+            + (f" (configured {configured_multipath})"
+               if configured_multipath is not None else " (unmanaged)"))
+        if not ribs:
+            output.print_line(
+                "(no RIB lookup-algorithm state reported; kernel "
+                "without FIB_ALGO?)")
+            return
+        rows = [
+            [name, rib.get("fib", "-"),
+             rib.get("current-lookup-algorithm", "-"),
+             rib.get("lookup-algorithm", "-"),
+             ", ".join(rib["available"]) or "-"]
+            for name, rib in sorted(ribs.items())
+        ]
+        output.print_table(
+            "RIB lookup algorithms",
+            ["rib", "fib", "current", "configured", "available"], rows)
 
     def do_show_network_instances(self, params: dict[str, str]) -> None:
         rows = [
