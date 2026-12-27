@@ -1,0 +1,488 @@
+module stelleri-wireless {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-wireless";
+  prefix st-wifi;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+  import iana-if-type {
+    prefix ianaift;
+  }
+  import ietf-yang-types {
+    prefix yang;
+  }
+  import openconfig-wifi-types {
+    prefix oc-wifi-types;
+  }
+
+  organization "stelleri";
+  description
+    "Client-mode (station) IEEE 802.11 configuration and state for a
+     FreeBSD net80211 interface, augmenting ietf-interfaces (RFC 8343)
+     entries of type iana-if-type:ieee80211. The interface itself (name,
+     type, enabled, addresses, oper-status, counters) is ietf-interfaces /
+     ietf-ip; WiFi band and client-state values are the
+     openconfig-wifi-types identities (OPERATING_FREQUENCY, CLIENT_STATE),
+     bundled exact from openconfig/public and populated below.
+
+     Why a local module at all (checked 2026-12-27 against the
+     YangModels/yang catalog): standard/ietf (RFC) has no wireless LAN
+     module -- ietf-microwave-radio-link is point-to-point microwave
+     topology, the softwire modules are DS-Lite, and no RFC module
+     mentions an SSID outside IPFIX; standard/iana contributes only the
+     ieee80211 if-type identity. standard/ieee/published/802.11 and
+     standard/ieee/draft/802.11 contain no module at all (README only),
+     so there is no published IEEE 802.11 YANG to use; the nearest IEEE
+     module, ieee802-dot1x (802.1X PAE), models authenticator/supplicant
+     port state machines and timers but no SSID, no scan results, no
+     EAP method/identity/credential leaves, and most of its tree
+     (MKA, virtual ports, authenticator) would be unpopulated here.
+     The OpenConfig WiFi models (openconfig-access-points,
+     openconfig-ap-manager, openconfig-wifi-mac, openconfig-wifi-phy)
+     model the access-point/controller side: radios keyed by slot id
+     and frequency broadcasting SSIDs, clients associated TO the AP,
+     RADIUS server-groups for the authenticator. They have no station
+     desired-network list, no scan-result list, no supplicant EAP
+     identity/password/certificate leaves, and no association state of
+     this host as a client; populating them for a station would mean
+     asserting this host is an AP. Only openconfig-wifi-types is
+     therefore bundled, and the station remainder -- which on FreeBSD
+     is exactly the net80211 ioctl surface plus the wpa_supplicant
+     control-socket network block -- is modeled here. The security
+     enum values deliberately reuse the openconfig-wifi-mac opmode
+     names (OPEN, WPA2_PERSONAL, WPA3_SAE, WPA3_2_SAE_TRANSITION,
+     WPA2_ENTERPRISE, WPA3_ENTERPRISE, ENHANCED_OPEN) so the two
+     vocabularies do not drift.
+
+     Secrets: passphrase/password/private-key-passphrase are config
+     leaves and are therefore in the running/startup datastore like
+     any other configuration; NACM rules are the mechanism that keeps
+     them from readers who must not see them. They are never reported
+     back in operational state.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision: station networks (open / WPA2-PSK / WPA3-SAE /
+       transition / WPA2/WPA3-Enterprise EAP / Enhanced Open), roaming
+       and power-save knobs that map to net80211 ioctls, association
+       state and scan results.";
+  }
+
+  typedef security-mode {
+    type enumeration {
+      enum OPEN {
+        description "Open authentication, no encryption.";
+      }
+      enum WPA2_PERSONAL {
+        description "WPA2-Personal (RSN, PSK AKM, CCMP).";
+      }
+      enum WPA3_SAE {
+        description "WPA3-Personal (SAE AKM, PMF required).";
+      }
+      enum WPA3_2_SAE_TRANSITION {
+        description
+          "WPA3 transition mode: SAE and WPA2-PSK AKMs both accepted.";
+      }
+      enum WPA2_ENTERPRISE {
+        description "WPA2-Enterprise (802.1X/EAP AKM).";
+      }
+      enum WPA3_ENTERPRISE {
+        description
+          "WPA3-Enterprise (802.1X/EAP AKM, PMF required).";
+      }
+      enum ENHANCED_OPEN {
+        description
+          "Enhanced Open (OWE AKM, opportunistic encryption).";
+      }
+    }
+    description
+      "Layer-2 security of a desired network or of a scanned BSS.
+       Names match openconfig-wifi-mac opmode.";
+  }
+
+  typedef ssid {
+    type string {
+      length "1..32";
+    }
+    description
+      "An 802.11 SSID. SSIDs are octet strings of at most 32 bytes;
+       this leaf carries the UTF-8 form operators use. A non-UTF-8
+       SSID cannot be configured through this module (it is still
+       reported in scan results when it decodes, and omitted from the
+       ssid leaf there when it does not).";
+  }
+
+  augment "/if:interfaces/if:interface" {
+    when "derived-from-or-self(if:type, 'ianaift:ieee80211')";
+
+    container wireless {
+      description
+        "Station-mode wireless configuration and state for this
+         interface. Access-point/hostap, IBSS, mesh and monitor modes
+         are not modeled: stelleri manages client stations.";
+
+      leaf country {
+        type string {
+          length "2";
+          pattern "[A-Z][A-Z]";
+        }
+        description
+          "Regulatory country code (ISO 3166-1 alpha-2) handed to
+           wpa_supplicant (SET country). The kernel regulatory domain
+           itself is not changed by this leaf.";
+      }
+
+      leaf roaming {
+        type enumeration {
+          enum auto;
+          enum manual;
+          enum device;
+        }
+        default auto;
+        description
+          "Who controls the net80211 station state machine
+           (IEEE80211_IOC_ROAMING): auto = net80211 layer, manual =
+           application (wpa_supplicant) control, device = driver /
+           firmware control. When wpa_supplicant manages the
+           interface it expects manual; the plugin sets manual while
+           any network is configured unless this leaf says otherwise.";
+      }
+
+      leaf power-save {
+        type boolean;
+        description
+          "802.11 power save (IEEE80211_IOC_POWERSAVE CAM/PSP).
+           Absent leaves the kernel setting alone.";
+      }
+
+      leaf background-scan {
+        type boolean;
+        description
+          "Background scanning while associated
+           (IEEE80211_IOC_BGSCAN). Absent leaves the kernel setting
+           alone.";
+      }
+
+      list network {
+        key "ssid";
+        must "not(security = 'WPA2_ENTERPRISE' or "
+           + "security = 'WPA3_ENTERPRISE') or eap/method" {
+          error-message
+            "enterprise networks require eap/method and identity";
+        }
+        description
+          "A desired network: one wpa_supplicant network block.
+           Networks are tried in priority order (higher first) by
+           wpa_supplicant's own selection; stelleri does not pick
+           the BSS itself.";
+
+        leaf ssid {
+          type ssid;
+        }
+        leaf security {
+          type security-mode;
+          mandatory true;
+        }
+        leaf enabled {
+          type boolean;
+          default true;
+          description
+            "Disabled networks stay configured in wpa_supplicant
+             (disabled=1) and are not selected.";
+        }
+        leaf priority {
+          type int32;
+          default 0;
+          description "wpa_supplicant network priority; higher wins.";
+        }
+        leaf hidden {
+          type boolean;
+          default false;
+          description
+            "The SSID is not broadcast; wpa_supplicant must probe
+             for it (scan_ssid=1).";
+        }
+        leaf bssid {
+          type yang:mac-address;
+          description
+            "Pin association to one BSSID. Absent roams freely
+             among BSSs of the SSID.";
+        }
+        leaf-list frequency {
+          type uint32;
+          units MHz;
+          description
+            "Restrict this network to these center frequencies
+             (wpa_supplicant freq_list). Absent means any channel.";
+        }
+        leaf passphrase {
+          when "../security = 'WPA2_PERSONAL' or "
+             + "../security = 'WPA3_SAE' or "
+             + "../security = 'WPA3_2_SAE_TRANSITION'";
+          type string {
+            length "8..63";
+          }
+          mandatory true;
+          description
+            "WPA2/WPA3-Personal passphrase. A raw 64-hex-digit PSK
+             is not accepted here; it is a different secret form
+             with no passphrase semantics.";
+        }
+        leaf management-frame-protection {
+          type enumeration {
+            enum disabled;
+            enum optional;
+            enum required;
+          }
+          description
+            "802.11w PMF (wpa_supplicant ieee80211w /
+             IEEE80211_IOC_MFP). Absent means the security mode's
+             default: required for WPA3 modes, optional for
+             WPA2-Enterprise, disabled otherwise.";
+        }
+
+        container eap {
+          when "../security = 'WPA2_ENTERPRISE' or "
+             + "../security = 'WPA3_ENTERPRISE'";
+          description
+            "802.1X/EAP supplicant parameters (the wpa_supplicant
+             network block EAP fields). ieee802-dot1x models the
+             PAE state machine, not these credentials, which is why
+             they live here.";
+
+          leaf method {
+            type enumeration {
+              enum PEAP;
+              enum TTLS;
+              enum TLS;
+              enum PWD;
+            }
+            mandatory true;
+            description "Outer EAP method.";
+          }
+          leaf identity {
+            type string;
+            mandatory true;
+            description "EAP identity (inner identity for PEAP/TTLS).";
+          }
+          leaf anonymous-identity {
+            type string;
+            description
+              "Outer (anonymous) identity for PEAP/TTLS tunnels.";
+          }
+          leaf password {
+            when "../method != 'TLS'";
+            type string;
+            mandatory true;
+            description "Password for PEAP/TTLS inner auth or EAP-PWD.";
+          }
+          leaf phase2 {
+            when "../method = 'PEAP' or ../method = 'TTLS'";
+            type string;
+            description
+              "Inner authentication, wpa_supplicant phase2 form,
+               e.g. 'auth=MSCHAPV2' (PEAP) or 'auth=PAP' (TTLS).
+               Absent defaults to auth=MSCHAPV2 for PEAP and
+               auth=PAP for TTLS.";
+          }
+          leaf ca-certificate {
+            type string;
+            description
+              "Path to the CA certificate (PEM) validating the
+               authentication server. Absent accepts any server
+               certificate, which wpa_supplicant warns about and
+               operators should not do for enterprise networks.";
+          }
+          leaf client-certificate {
+            when "../method = 'TLS'";
+            type string;
+            mandatory true;
+            description "Path to the client certificate (PEM).";
+          }
+          leaf private-key {
+            when "../method = 'TLS'";
+            type string;
+            mandatory true;
+            description "Path to the client private key (PEM).";
+          }
+          leaf private-key-passphrase {
+            type string;
+            description "Passphrase for the private key, if any.";
+          }
+          leaf domain-suffix-match {
+            type string;
+            description
+              "Required suffix of the authentication server
+               certificate name (wpa_supplicant domain_suffix_match).";
+          }
+        }
+      }
+
+      container state {
+        config false;
+        description
+          "Association state as reported by net80211 ioctls and the
+           wpa_supplicant control socket. Absent leaves mean the
+           source did not report them, never a fabricated value.";
+
+        leaf wpa-supplicant-available {
+          type boolean;
+          mandatory true;
+          description
+            "Whether the wpa_supplicant control socket for this
+             interface answered. Without it, configuration cannot
+             be applied and state is net80211-only.";
+        }
+        leaf client-state {
+          type identityref {
+            base oc-wifi-types:CLIENT_STATE;
+          }
+          description
+            "openconfig-wifi-types CLIENT_STATE derived from the
+             wpa_supplicant state (COMPLETED -> AUTHENTICATED,
+             ASSOCIATED/4WAY_HANDSHAKE/GROUP_HANDSHAKE ->
+             ASSOCIATED, AUTHENTICATING/ASSOCIATING -> L2AUTH_REQD,
+             DISCONNECTED/INACTIVE -> INACTIVE). Absent when
+             wpa_supplicant is unavailable.";
+        }
+        leaf wpa-state {
+          type string;
+          description
+            "Raw wpa_supplicant state (STATUS wpa_state), e.g.
+             COMPLETED, ASSOCIATED, SCANNING, DISCONNECTED.";
+        }
+        leaf ssid {
+          type string;
+          description "SSID of the BSS currently associated with.";
+        }
+        leaf bssid {
+          type yang:mac-address;
+          description "BSSID currently associated with.";
+        }
+        leaf frequency {
+          type uint32;
+          units MHz;
+          description "Center frequency of the current channel.";
+        }
+        leaf operating-frequency {
+          type identityref {
+            base oc-wifi-types:OPERATING_FREQUENCY;
+          }
+          description
+            "Band of the current channel, from the kernel channel
+             flags (2 GHz / 5 GHz; 6 GHz when frequency says so).";
+        }
+        leaf channel {
+          type uint32;
+          description "IEEE channel number of the current channel.";
+        }
+        leaf signal-db {
+          type int32;
+          units dBm;
+          description
+            "Receive signal strength of the associated BSS
+             (net80211 station info rssi; on FreeBSD this is in dBm
+             relative to the noise floor convention of the driver,
+             reported as-is).";
+        }
+        leaf noise-db {
+          type int32;
+          units dBm;
+          description "Noise floor reported for the associated BSS.";
+        }
+        leaf tx-rate-mbps {
+          type decimal64 {
+            fraction-digits 1;
+          }
+          units Mbps;
+          description
+            "Current transmit rate (net80211 isi_txmbps, .5 Mb/s
+             units in the kernel, reported in Mb/s).";
+        }
+        leaf key-management {
+          type string;
+          description
+            "wpa_supplicant key_mgmt of the current association,
+             e.g. WPA2-PSK, SAE, WPA2-EAP.";
+        }
+        leaf pairwise-cipher {
+          type string;
+          description "Pairwise cipher in use, e.g. CCMP.";
+        }
+        leaf group-cipher {
+          type string;
+          description "Group cipher in use, e.g. CCMP.";
+        }
+        leaf parent-device {
+          type string;
+          description
+            "Parent radio device of this VAP (IEEE80211_IOC_IC_NAME),
+             e.g. iwn0 for wlan0.";
+        }
+
+        list scan-result {
+          key "bssid";
+          description
+            "One BSS from the last scan known to the kernel scan
+             cache and/or wpa_supplicant (SCAN_RESULTS). This is
+             cached state, refreshed when wpa_supplicant scans and
+             when wireless configuration is applied; reading
+             operational data does not trigger a scan.";
+
+          leaf bssid {
+            type yang:mac-address;
+          }
+          leaf ssid {
+            type string;
+            description
+              "Broadcast SSID; absent for a hidden SSID or one that
+               is not valid UTF-8.";
+          }
+          leaf frequency {
+            type uint32;
+            units MHz;
+          }
+          leaf operating-frequency {
+            type identityref {
+              base oc-wifi-types:OPERATING_FREQUENCY;
+            }
+          }
+          leaf channel {
+            type uint32;
+          }
+          leaf signal-db {
+            type int32;
+            units dBm;
+          }
+          leaf noise-db {
+            type int32;
+            units dBm;
+          }
+          leaf security {
+            type security-mode;
+            description
+              "Security inferred from the RSN/WPA information
+               elements and capability privacy bit. Absent when
+               the elements do not map to a modeled mode (e.g.
+               WEP, WPA1-only, enterprise transition AKMs).";
+          }
+          leaf-list key-management {
+            type string;
+            description
+              "AKM suite names from the RSN/WPA elements, e.g.
+               PSK, SAE, 802.1X, OWE, FT-PSK.";
+          }
+          leaf privacy {
+            type boolean;
+            description "Capability-info privacy bit.";
+          }
+          leaf beacon-interval-ms {
+            type uint32;
+            units milliseconds;
+          }
+        }
+      }
+    }
+  }
+}

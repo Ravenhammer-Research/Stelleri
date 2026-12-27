@@ -1,6 +1,7 @@
 #include "netconf/Server.hpp"
 
 #include "core/YangUtils.hpp"
+#include "kernel/System.hpp"
 #include "netconf/ConfigChange.hpp"
 #include "netconf/Filter.hpp"
 #include "netconf/Notifications.hpp"
@@ -1432,6 +1433,39 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     }
     if (module == "ietf-yang-push" && name == "resync-subscription") {
         return handleResyncSubscription(rpc, session);
+    }
+    if (module == "ietf-system") {
+        if (name == "set-current-datetime") {
+            // RFC 7317: fail with error-app-tag ntp-active when NTP is
+            // enabled. errorReply() has no app-tag setter (libnetconf2
+            // exposes none here), so the tag is named in the message.
+            auto system = m_datastore.getConfig(DatastoreType::Running, "/ietf-system:system");
+            if (system) {
+                if (auto ntp = yang::child(*system, "ntp", "ietf-system");
+                    ntp && yang::boolean(*ntp, "enabled", "ietf-system").value_or(true)) {
+                    return errorReply(ctx,
+                        "ntp-active: system clock is disciplined by NTP "
+                        "(/ietf-system:system/ntp is configured)");
+                }
+            }
+            auto value = yang::value(rpc, "current-datetime", "ietf-system");
+            if (!value) {
+                return errorReply(ctx, "set-current-datetime is missing current-datetime",
+                    NC_ERR_INVALID_VALUE);
+            }
+            auto res = kernel::setCurrentDateTime(*value);
+            return res ? nc_server_reply_ok() : errorReply(ctx, res.error().message);
+        }
+        if (name == "system-restart" || name == "system-shutdown") {
+            // Deliberately not reboot(2): stellerid is not PID 1 and
+            // must not bypass the service manager's shutdown sequencing
+            // (service stop, unmount). Wire these to sparverius when it
+            // grows an IPC for it; until then refuse plainly.
+            return errorReply(ctx,
+                name + " is not supported: stellerid does not own system "
+                       "shutdown sequencing (PID 1 does)",
+                NC_ERR_OP_NOT_SUPPORTED);
+        }
     }
 
     return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);

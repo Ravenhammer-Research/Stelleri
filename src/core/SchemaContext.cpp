@@ -33,9 +33,12 @@ constexpr std::array kModules{
     "ietf-network-instance",
     "ietf-yang-schema-mount",
     "ietf-access-control-list",
+    "ietf-system",
     "iana-if-type",
     "iana-routing-types",
     "openconfig-lldp",
+    "openconfig-wifi-types",
+    "stelleri-wireless",
     "stelleri-if-type",
     "stelleri-interfaces",
     "stelleri-routing",
@@ -65,6 +68,14 @@ std::vector<std::string> featuresFor(std::string_view module)
     if (module == "ietf-access-control-list") {
         return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
             "match-on-tcp", "match-on-udp", "match-on-icmp", "acl-aggregate-stats", "interface-attachment"};
+    }
+    if (module == "ietf-system") {
+        // Hostname/timezone/DNS/NTP are implemented by SystemPlugin.
+        // authentication/local-users/radius are deliberately not
+        // advertised: no password-database management from stellerid.
+        // ntp-udp-port/dns-udp-tcp-port neither: ntp.conf and
+        // resolv.conf have no per-server port.
+        return {"timezone-name", "ntp"};
     }
     if (module == "ietf-subscribed-notifications") {
         // Dynamic subscriptions only: no configured subscriptions,
@@ -116,7 +127,8 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     // and operational trees must exist before any data trees do.
     for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-push",
              "ietf-system-capabilities", "ietf-notification-capabilities",
-             "stelleri-sctp-server"}) {
+             "ietf-system", "stelleri-sctp-server",
+             "openconfig-wifi-types", "stelleri-wireless"}) {
         if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
             module->setImplemented();
         }

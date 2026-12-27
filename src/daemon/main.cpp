@@ -10,6 +10,8 @@
 #include "plugins/LldpPlugin.hpp"
 #include "plugins/NetworkInstance.hpp"
 #include "plugins/RoutingPlugin.hpp"
+#include "plugins/SystemPlugin.hpp"
+#include "plugins/WirelessPlugin.hpp"
 
 #include <array>
 #include <chrono>
@@ -138,11 +140,18 @@ int main(int argc, char** argv)
         std::printf("stellerid: loaded %zu YANG modules from %s\n",
             schema.loadedModules().size(), options.yangDir.c_str());
 
+        // System first: hostname, timezone, DNS and NTP are in place
+        // before interfaces and routes come up.
+        stelleri::SystemPlugin system;
         stelleri::InterfacesPlugin interfaces;
         stelleri::RoutingPlugin routing;
         stelleri::FirewallPlugin firewall;
         stelleri::LldpPlugin lldp;
-        std::array<stelleri::Plugin*, 4> plugins{&interfaces, &routing, &firewall, &lldp};
+        // Wireless after interfaces: its operational state augments
+        // the interface entries InterfacesPlugin creates, and its
+        // config apply needs the wlan VAP to exist already.
+        stelleri::WirelessPlugin wireless;
+        std::array<stelleri::Plugin*, 6> plugins{&system, &interfaces, &routing, &firewall, &lldp, &wireless};
 
         // Loopback is owned by stelleri unconditionally (kernel state only,
         // nothing in the datastore); do it before anything might need it.

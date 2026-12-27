@@ -1,14 +1,20 @@
 # Target layout (all targets are built unconditionally; the kernel and
 # plugin targets use FreeBSD APIs, so there is no non-FreeBSD build):
 #   stelleri-core    datastore, NACM, schema context/mount, yang-library
-#   stelleri-kernel  FreeBSD kernel wrappers (ioctl/PF_ROUTE/ipfw/lldpd ctl)
-#   stelleri-plugins YANG-to-kernel providers (interfaces/routing/firewall/LLDP)
+#   stelleri-kernel  FreeBSD kernel wrappers (ioctl/PF_ROUTE/ipfw/lldpd ctl,
+#                    net80211 ioctls + wpa_supplicant control socket)
+#   stelleri-plugins YANG-to-kernel providers (system/interfaces/routing/firewall/LLDP)
 #   stelleri-netconf NETCONF server, sessions/subscriptions, notifications
 #                    (wraps libnetconf2's C server API; its private include
 #                    path exposes session_p.h for the DTLS-over-SCTP delta)
 #   stelleri-client  client session + LLDP discovery (shrike/CPython)
 #   stellerid        the daemon
 # Sessions and subscriptions live in netconf/, not core/.
+
+# Optional wpa_supplicant binary (system path or, once the hostap
+# subtree lands, the vendored build); the control-socket client in
+# kernel/Wireless.cpp works with any wpa_supplicant meanwhile.
+include(${CMAKE_SOURCE_DIR}/cmake/WpaSupplicant.cmake)
 
 add_library(stelleri-core STATIC
     core/Datastore.cpp
@@ -28,6 +34,8 @@ add_library(stelleri-kernel STATIC
     kernel/Lldpd.cpp
     kernel/Neighbor.cpp
     kernel/Route.cpp
+    kernel/System.cpp
+    kernel/Wireless.cpp
 )
 target_include_directories(stelleri-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl)
@@ -38,6 +46,8 @@ add_library(stelleri-plugins STATIC
     plugins/InterfacesPlugin.cpp
     plugins/LldpPlugin.cpp
     plugins/RoutingPlugin.cpp
+    plugins/SystemPlugin.cpp
+    plugins/WirelessPlugin.cpp
 )
 target_include_directories(stelleri-plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(stelleri-plugins PUBLIC stelleri-kernel)
@@ -54,12 +64,14 @@ target_include_directories(stelleri-netconf
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES}
 )
-target_link_libraries(stelleri-netconf PUBLIC stelleri-core PRIVATE netconf2 yang)
+# stelleri-kernel for the ietf-system set-current-datetime RPC.
+target_link_libraries(stelleri-netconf PUBLIC stelleri-core stelleri-kernel PRIVATE netconf2 yang)
 target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-client STATIC
     client/Lldp.cpp
     client/Netconf.cpp
+    client/Wireless.cpp
 )
 target_include_directories(stelleri-client
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
