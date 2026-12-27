@@ -495,6 +495,10 @@ class Shell:
         output.print_line("commit complete")
 
     def do_rollback(self, params: dict[str, str]) -> None:
+        try:
+            self.client.discard()
+        except ClientError:
+            pass
         self.session.clear()
         output.print_line("rollback complete")
 

@@ -101,6 +101,14 @@ class StelleriClient:
         """Close the session to the instance; the next command reconnects."""
         self._session_cache = None
 
+    def discard(self) -> None:
+        """Discard candidate changes on the server."""
+        session = self._session()
+        try:
+            session.discard()
+        except RuntimeError as error:
+            raise ClientError(str(error)) from error
+
     def local_instance(self) -> LocalInstance:
         """This instance, built from structured client data.
 
