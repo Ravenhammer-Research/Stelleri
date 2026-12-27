@@ -144,7 +144,7 @@
 - [x] Add `remove` support to `InterfaceEdit`/`apply_interface_edit()` + binding + shrike wrapper (LLDP edits already supported remove)
 - [x] `apply_interface_edit()`/`apply_lldp_edit()` failures discard the server-side candidate (best-effort) to avoid leaving it dirty
 - [ ] Add structured edit support beyond `InterfaceEdit`/`LldpEdit`/`NeighborEdit`/`AclEdit`/`AddressEdit`/`StaticRouteEdit` (typed helpers or safe generic data-node edit path; no XML assembly): clone/VLAN, media/capabilities, network-instance binding/`managed`, network-instances (fib/firewall-set/root-type) (addresses, neighbors, ACLs/firewall, and static routes now have typed edits; client MTU fixed to ietf-ip ipv4/mtu)
-- [ ] Classic `<get>` merged view drops config-only trees not contributed by operational plugins (e.g. `ietf-routing` static routes present in NMDA running but missing from client `runningConfig()`); fix `Datastore::getData()` merge or document
+- [x] Client `runningConfig()` dropped all but the first top-level tree (libyang-cpp `childrenDfs()` stops before following top-level siblings); iterate siblings explicitly (server merged view/NMDA were correct)
 - [x] Expose new edit operations through CPython bindings and the shrike client wrapper; add structured reads for ACL/firewall, neighbors, LLDP neighbors
 - [ ] Remove hand-written XML payload strings from existing tests (`tests/netconf/*E2ETest.cpp`, privileged plugin tests) and replace with libyang data-node construction / structured client edits, per AGENTS.md "no XML strings at all" (new code/tests must not add XML strings; `examples/*.xml` payload files remain a separate decision)
 

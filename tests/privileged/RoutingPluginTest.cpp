@@ -15,7 +15,6 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
-#include <vector>
 
 using namespace stelleri;
 

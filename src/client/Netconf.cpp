@@ -623,11 +623,15 @@ Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
         if (!data) {
             return result;
         }
-        for (auto node : data->childrenDfs()) {
-            if (!node.isTerm()) {
-                continue;
+        // childrenDfs() walks one subtree only (it stops before following
+        // top-level siblings), so iterate every top-level tree explicitly.
+        for (auto top : data->siblings()) {
+            for (auto node : top.childrenDfs()) {
+                if (!node.isTerm()) {
+                    continue;
+                }
+                result.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
             }
-            result.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
         }
         return result;
     } catch (const std::exception& exception) {

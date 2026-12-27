@@ -361,17 +361,21 @@ TEST_F(NetconfE2ETest, StaticRouteEditsViaClient)
     auto applied = client->applyStaticRouteEdits({route, hole});
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
-    // Verify through the raw NMDA running datastore (classic <get> uses
-    // the merged operational view, which is a separate concern).
-    auto raw = connect();
-    ASSERT_TRUE(raw);
-    const auto hasLeaf = [&raw](const std::string& value) {
-        return print(raw->getData(libnetconf::NmdaDatastore::Running)).find(value)
-            != std::string::npos;
+    const auto hasLeaf = [&client](const std::string& pathPart, const std::string& value) {
+        auto entries = client->runningConfig();
+        if (!entries) {
+            return false;
+        }
+        for (const auto& entry : *entries) {
+            if (entry.path.find(pathPart) != std::string::npos && entry.value == value) {
+                return true;
+            }
+        }
+        return false;
     };
-    EXPECT_TRUE(hasLeaf("203.0.113.0/24"));
-    EXPECT_TRUE(hasLeaf("192.0.2.1"));
-    EXPECT_TRUE(hasLeaf("blackhole"));
+    EXPECT_TRUE(hasLeaf("destination-prefix", "203.0.113.0/24"));
+    EXPECT_TRUE(hasLeaf("next-hop-address", "192.0.2.1"));
+    EXPECT_TRUE(hasLeaf("special-next-hop", "blackhole"));
 
     // next-hop-list/receive-style unsupported values are rejected client-side.
     hole.specialNextHop = "receive";
@@ -380,8 +384,8 @@ TEST_F(NetconfE2ETest, StaticRouteEditsViaClient)
     route.remove = true;
     applied = client->applyStaticRouteEdits({route});
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
-    EXPECT_FALSE(hasLeaf("203.0.113.0/24"));
-    EXPECT_TRUE(hasLeaf("198.51.100.0/24"));
+    EXPECT_FALSE(hasLeaf("destination-prefix", "203.0.113.0/24"));
+    EXPECT_TRUE(hasLeaf("destination-prefix", "198.51.100.0/24"));
 }
 
 TEST_F(NetconfE2ETest, DiscardChanges)
