@@ -283,6 +283,8 @@ class StelleriClient:
                         "security": scan.security,
                         "key_management": list(scan.key_management),
                         "privacy": bool(scan.privacy),
+                        "beacon_interval_ms": getattr(
+                            scan, "beacon_interval_ms", None),
                     }
                     for scan in state.scan_results
                 ],

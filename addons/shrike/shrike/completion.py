@@ -41,8 +41,7 @@ class ShrikeCompleter:
         tokens = tokenize(document.current_line_before_cursor)
         current = tokens[-1]
         for text, help_text in command_module.completion_candidates(
-            tokens, self.shell.commands, self.shell.mode, self.shell.value_sources,
-            getattr(self.shell, "dialect", "all")
+            tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
         ):
             yield Completion(
                 text,
@@ -70,8 +69,7 @@ class ShrikeAutoSuggest:
         candidates = [
             text
             for text, _ in command_module.completion_candidates(
-                tokens, self.shell.commands, self.shell.mode, self.shell.value_sources,
-                getattr(self.shell, "dialect", "all")
+                tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
             )
         ]
         prefix = common_prefix(candidates)

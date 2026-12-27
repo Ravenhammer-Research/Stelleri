@@ -1,7 +1,9 @@
 """Shrike - the Stelleri shell.
 
-A login shell that speaks the configuration CLI of Stelleri instances
-(Cisco IOS, Junos and FRR style).
+A login shell that speaks the configuration CLI of Stelleri instances:
+one grammar borrowing the best spellings from Cisco IOS, Junos, VyOS
+and vtysh, inventing its own where none of them fit. There are no
+per-vendor dialects to select.
 """
 
 from pathlib import Path

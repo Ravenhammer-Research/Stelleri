@@ -80,6 +80,15 @@ class FakeClient:
             }],
         }]
 
+    def wireless_states(self):
+        self.calls.append(("wireless_states", None))
+        return [{"interface": "wlan0", "scan_results": [{
+            "bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home",
+            "channel": 36, "frequency": 5180, "signal_db": -42,
+            "security": "WPA2_PERSONAL",
+            "key_management": ["PSK"], "beacon_interval_ms": 100,
+        }]}]
+
     def wireless_scan(self, interface):
         self.calls.append(("wireless_scan", interface))
         return [{
@@ -277,7 +286,7 @@ class WirelessRpcTest(unittest.TestCase):
         lines = []
         with mock.patch("shrike.shell.output.print_line", lines.append), \
                 mock.patch("shrike.shell.output.print_table"):
-            shell.execute("wireless scan wlan0")
+            shell.execute("show wifi ap-scan wlan0")
             shell.execute("wireless wps-push-button wlan0")
             shell.execute(
                 "wireless wps-push-button wlan0 aa:bb:cc:dd:ee:ff")
@@ -300,6 +309,46 @@ class WirelessRpcTest(unittest.TestCase):
                        ("wlan0", "DPP:C:81/1;K:abc;;")), client.calls)
         self.assertTrue(any("12345670" in line for line in lines))
 
+    def test_ap_scan_show_enables_brief_scan(self):
+        # Paige's UX: `show wifi ap-scan` enables scanning briefly
+        # and displays the AP table; there is no raw RPC-shaped
+        # scan command. Bare cached show forms never scan.
+        client = FakeClient()
+        shell = Shell(client=client)
+        shell.mode = "enable"
+        tables = []
+        errors = []
+        with mock.patch(
+                "shrike.shell.output.print_table",
+                lambda title, cols, rows: tables.append((title, cols, rows))), \
+                mock.patch("shrike.shell.output.print_line"), \
+                mock.patch("shrike.shell.output.print_error",
+                           errors.append):
+            for command in ("show wlan ap", "show wlan access-points",
+                            "show wireless ap", "show wlan scan",
+                            "show wireless scan"):
+                shell.execute(command)
+            self.assertNotIn(("wireless_scan", "wlan0"), client.calls)
+            self.assertEqual(
+                client.calls.count(("wireless_states", None)), 5)
+            # Cached table carries the beacon-interval-ms state leaf.
+            self.assertIn("beacon", tables[0][1])
+            self.assertIn("100 ms", tables[0][2][0])
+            # No interface: scan every reported wireless interface.
+            shell.execute("show wifi ap-scan")
+            shell.execute("show wifi ap-scan wlan0")
+            shell.execute("show wlan ap-scan wlan0")
+            # Raw RPC-shaped scan commands do not exist.
+            shell.execute("wireless scan wlan0")
+            shell.execute("wlan scan wlan0")
+            shell.execute("show wlan ap scan wlan0")
+            shell.execute("show wlan bogus")
+        self.assertEqual(
+            client.calls.count(("wireless_scan", "wlan0")), 3)
+        self.assertTrue(any(
+            title == "Access points (ap-scan)"
+            for title, _cols, _rows in tables))
+        self.assertEqual(len(errors), 4)
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,9 +23,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--socket", help="Stelleri NETCONF unix socket")
     parser.add_argument(
-        "--dialect", choices=("cisco", "junos", "frr", "all"),
-        help="CLI dialect (default all; also SHRIKE_DIALECT)")
-    parser.add_argument(
         "--login", action="store_true", help="behave as a login shell (used by the launcher)"
     )
     return parser
@@ -88,8 +85,6 @@ def main(argv: list[str] | None = None) -> int:
         host=arguments.host[0] if arguments.host else None, socket=arguments.socket
     )
     shell = Shell(client)
-    if arguments.dialect:
-        shell.dialect = arguments.dialect
 
     if arguments.command is not None:
         shell.execute(arguments.command)

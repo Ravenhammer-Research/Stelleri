@@ -41,6 +41,7 @@ struct WirelessScanResult {
     std::string security; // empty = unmapped (WEP/WPA1/...)
     std::vector<std::string> keyManagement;
     bool privacy{false};
+    std::optional<std::uint32_t> beaconIntervalMs;
 };
 
 /// Association state of one wireless interface from operational data.

@@ -272,12 +272,9 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             {"stelleri-network-instance", {}},
             {"stelleri-ipfw", {"ipfw-nat", "ipfw-dummynet"}},
             {"stelleri-if-type", {}},
-            {"stelleri-sctp-server", {"sctp-listen"}},
             {"stelleri-wireless", {}},
             {"stelleri-vnet", {}},
             {"stelleri-netgraph", {}},
-            {"ietf-netconf-server", {}},
-            {"libnetconf2-netconf-server", {"unix-socket-path"}},
             // Keystore/truststore containers and every key/cert leaf
             // are if-feature gated; without these features the
             // client context has no /keystore or /truststore tree
@@ -299,6 +296,25 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             {"ietf-truststore",
                 {"central-truststore-supported",
                     "inline-definitions-supported", "certificates"}},
+            // DTLS-over-SCTP endpoint tree: stelleri-sctp-server
+            // augments ietf-netconf-server and instantiates the
+            // ietf-tls-server grouping, whose server-identity
+            // certificate case and client-authentication container
+            // exist only with these features (exactly the features
+            // SchemaContext advertises; tls12 is the DTLS floor,
+            // hello-params/raw-key/PSK/keepalives are not served).
+            // These must preload before stelleri-sctp-server:
+            // loading the augment first pulls the imports in
+            // featureless, and the certificate/client-auth leaves
+            // then cannot be built or parsed here at all.
+            {"ietf-tls-common", {"tls12"}},
+            {"ietf-tls-server",
+                {"server-ident-x509-cert", "client-auth-supported",
+                    "client-auth-x509-cert"}},
+            {"ietf-netconf-server",
+                {"central-netconf-server-supported"}},
+            {"stelleri-sctp-server", {"sctp-listen"}},
+            {"libnetconf2-netconf-server", {"unix-socket-path"}},
         };
         for (const auto& module : preload) {
             try {

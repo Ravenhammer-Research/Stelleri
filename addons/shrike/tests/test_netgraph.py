@@ -103,7 +103,7 @@ class NetgraphConfigTest(unittest.TestCase):
                        "remove": True}, batch["netgraph"])
         self.assertIn({"name": "br0", "remove": True}, batch["netgraph"])
 
-    def test_junos_set_delete_forms(self):
+    def test_set_delete_path_forms(self):
         client = FakeClient()
         shell = config_shell(client)
         with mock.patch("shrike.shell.output.print_line"), \

@@ -408,65 +408,79 @@ def config_shell(client=None):
     return shell
 
 
-class DialectTest(unittest.TestCase):
-    def test_settings_dialect_switch_and_show_version(self):
+class UnifiedGrammarTest(unittest.TestCase):
+    """One grammar, no per-vendor dialects: every spelling parses in
+    the same session and there is no dialect to select."""
+
+    def test_no_dialect_setting(self):
         shell = config_shell()
         lines = []
-        with mock.patch("shrike.shell.output.print_line", lines.append):
+        with mock.patch("shrike.shell.output.print_line", lines.append), \
+                mock.patch("shrike.shell.output.print_error") as error:
             shell.execute("shrike settings dialect junos")
             shell.execute("show version")
             shell.execute("shrike settings")
-        self.assertEqual(shell.dialect, "junos")
-        self.assertTrue(any("Dialect: junos" in line for line in lines))
-        self.assertTrue(any("dialect: junos" in line for line in lines))
+        self.assertTrue(error.called)  # not a command any more
+        self.assertFalse(hasattr(shell, "dialect"))
+        self.assertTrue(any("Mode: config" in line for line in lines))
+        self.assertTrue(any("mode: config" in line for line in lines))
+        self.assertFalse(any("ialect" in line for line in lines))
 
-    def test_invalid_dialect_rejected(self):
+    def test_mixed_forms_one_session(self):
         shell = config_shell()
-        with mock.patch("shrike.shell.output.print_error"):
-            shell.execute("shrike settings dialect iosxr")
-        self.assertEqual(shell.dialect, "all")
-
-    def test_junos_dialect_rejects_hierarchical_and_cisco_show(self):
-        shell = config_shell()
-        shell.dialect = "junos"
-        shell.execute("interface igb0")
-        self.assertEqual(shell.mode, "config")  # cisco/frr command filtered out
-        shell.execute("set interfaces interface igb0 description uplink")
-        self.assertEqual(len(shell.session.operations), 1)
-        with mock.patch("shrike.shell.output.print_error") as error:
-            shell.execute("show ip route")
-        self.assertTrue(error.called)
-
-    def test_cisco_dialect_rejects_set(self):
-        shell = config_shell()
-        shell.dialect = "cisco"
-        with mock.patch("shrike.shell.output.print_error") as error:
+        with mock.patch("shrike.shell.output.print_line"), \
+                mock.patch("shrike.shell.output.print_error") as error:
+            # Hierarchical mode forms...
+            shell.execute("interface igb0")
+            self.assertEqual(shell.mode, "config-if")
+            shell.execute("shutdown")
+            shell.execute("exit")
+            shell.execute("hostname lab1")
+            # ...and set/delete path forms, same session, same candidate.
+            shell.execute("set interfaces interface igb0 description uplink")
             shell.execute("set protocols lldp enabled true")
-        self.assertTrue(error.called)
-        self.assertEqual(shell.session.operations, [])
-        shell.execute("interface igb0")
-        shell.execute("shutdown")
+            shell.execute("delete interfaces interface igb0 mtu")
+        self.assertFalse(error.called)
         self.assertEqual(
             shell.session.operations,
-            [ConfigOperation(("interfaces", "interface", "igb0", "enabled"), "false")])
+            [ConfigOperation(("interfaces", "interface", "igb0", "enabled"),
+                             "false"),
+             ConfigOperation(("system", "hostname"), "lab1"),
+             ConfigOperation(("interfaces", "interface", "igb0",
+                              "description"), "uplink"),
+             ConfigOperation(("protocols", "lldp", "enabled"), "true"),
+             ConfigOperation(("interfaces", "interface", "igb0", "mtu"),
+                             None)])
 
-    def test_completion_and_help_filtered_by_dialect(self):
+    def test_show_aliases_all_parse(self):
         shell = config_shell()
-        junos = [text for text, _ in commands.completion_candidates(
-            ["show", ""], shell.commands, "enable", shell.value_sources, "junos")]
-        self.assertIn("route", junos)
-        self.assertNotIn("ip", junos)
-        cisco = [text for text, _ in commands.completion_candidates(
-            ["show", ""], shell.commands, "enable", shell.value_sources, "cisco")]
-        self.assertIn("ip", cisco)
-        self.assertIn("interfaces", cisco)  # common in every dialect
+        with mock.patch("shrike.shell.output.print_table") as table, \
+                mock.patch("shrike.shell.output.print_line"), \
+                mock.patch("shrike.shell.output.print_error") as error:
+            for line in ("show routes", "show route", "show ip route",
+                         "show ipv6 route", "show vrf",
+                         "show routing-instances", "show route instance",
+                         "show access-lists", "show firewall",
+                         "show neighbors", "show arp"):
+                shell.execute(line)
+        self.assertFalse(error.called)
+        self.assertEqual(table.call_count, 11)
+
+    def test_completion_includes_all_spellings(self):
+        shell = config_shell()
+        candidates = [text for text, _ in commands.completion_candidates(
+            ["show", ""], shell.commands, "enable", shell.value_sources)]
+        for word in ("interfaces", "routes", "route", "ip", "ipv6",
+                     "configuration", "running-config", "vrf",
+                     "routing-instances", "access-lists", "firewall",
+                     "neighbors", "arp"):
+            self.assertIn(word, candidates)
 
     def test_advertise_uses_client_wrapper(self):
         client = FakeClient()
         shell = config_shell(client)
         shell.execute("shrike settings advertise lab1")
         self.assertEqual(client.advertised, ["lab1"])
-
 
 class ValidationTest(unittest.TestCase):
     def test_boolean_and_numeric_validation_at_record_time(self):
@@ -798,7 +812,6 @@ class CompletenessTest(unittest.TestCase):
 
     def test_hierarchical_system_forms(self):
         shell, client = full_shell()
-        shell.dialect = "cisco"
         shell.execute("hostname lab2")
         shell.execute("ntp server 192.0.2.10 prefer")
         shell.execute("ip name-server 192.0.2.53")
@@ -817,6 +830,10 @@ class CompletenessTest(unittest.TestCase):
         shell.execute("set netconf-server endpoint sctp1 sctp local-bind "
                       "0.0.0.0 port 6513")
         shell.execute("set netconf-server endpoint sctp1 sctp pam-service login")
+        shell.execute("set netconf-server endpoint sctp1 sctp "
+                      "server-identity host certificate ee")
+        shell.execute("set netconf-server endpoint sctp1 sctp "
+                      "client-authentication ca")
         shell.execute("set netconf-server endpoint unix1 unix socket-path "
                       "/var/run/stelleri/netconf.sock")
         shell.execute("delete yang /ietf-system:system/contact")
@@ -829,9 +846,42 @@ class CompletenessTest(unittest.TestCase):
         self.assertTrue(any("local-bind[local-address='0.0.0.0']/local-port"
                             in path for path in paths))
         self.assertTrue(any("pam-service" in path for path in paths))
+        # ietf-tls-server server-identity: asymmetric-key and its
+        # certificate leaf must-reference each other, so both land.
+        identity = [edit for edit in edits
+                    if "server-identity/certificate"
+                    "/central-keystore-reference" in edit[0]]
+        self.assertEqual(
+            {(path.rsplit("/", 1)[-1], value)
+             for path, value, _op in identity},
+            {("asymmetric-key", "host"), ("certificate", "ee")})
+        self.assertTrue(any(
+            "client-authentication/ca-certs"
+            "/central-truststore-reference" in path
+            for path in paths))
         self.assertTrue(any("libnetconf2-netconf-server:unix/socket-path"
                             in path for path in paths))
         self.assertEqual(edits[-1][2], "delete")
+
+    def test_server_identity_without_certificate_is_unknown(self):
+        # The one-reference form set only asymmetric-key, which the
+        # schema's must '../certificate' can never validate.
+        shell, _client = full_shell()
+        errors = []
+        with mock.patch("shrike.shell.output.print_error", errors.append), \
+                mock.patch("shrike.shell.output.print_line"):
+            shell.execute("set netconf-server endpoint sctp1 sctp "
+                          "server-identity host")
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(shell.session.operations, [])
+        # Delete removes the whole identity container.
+        shell.execute("delete netconf-server endpoint sctp1 sctp "
+                      "server-identity")
+        self.assertEqual(len(shell.session.operations), 1)
+        operation = shell.session.operations[0]
+        self.assertIsNone(operation.value)
+        self.assertTrue(operation.path[1].endswith(
+            "/tls-server-parameters/server-identity"))
 
     def test_interface_and_acl_extensions(self):
         shell, client = full_shell()

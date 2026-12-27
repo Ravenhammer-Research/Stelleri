@@ -1203,7 +1203,9 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("security", &stelleri::client::WirelessScanResult::security)
         .def_readonly("key_management",
             &stelleri::client::WirelessScanResult::keyManagement)
-        .def_readonly("privacy", &stelleri::client::WirelessScanResult::privacy);
+        .def_readonly("privacy", &stelleri::client::WirelessScanResult::privacy)
+        .def_readonly("beacon_interval_ms",
+            &stelleri::client::WirelessScanResult::beaconIntervalMs);
 
     py::class_<stelleri::client::WirelessState>(module, "WirelessState")
         .def_readonly("interface", &stelleri::client::WirelessState::interface)

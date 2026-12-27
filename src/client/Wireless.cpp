@@ -132,6 +132,11 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                     = yang::values(node, "key-management", kModule);
                 scan.privacy
                     = yang::boolean(node, "privacy", kModule).value_or(false);
+                if (auto beacon = yang::value(node,
+                        "beacon-interval-ms", kModule)) {
+                    scan.beaconIntervalMs = static_cast<std::uint32_t>(
+                        std::strtoul(beacon->c_str(), nullptr, 10));
+                }
                 if (!scan.bssid.empty()) {
                     state.scanResults.push_back(std::move(scan));
                 }
