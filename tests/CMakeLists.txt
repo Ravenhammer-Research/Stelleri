@@ -8,6 +8,7 @@ find_package(GTest REQUIRED)
 
 add_executable(stelleri-tests
     client/LldpTest.cpp
+    client/NetconfClientTest.cpp
     core/DatastoreTest.cpp
     core/ModInfoTest.cpp
     core/NacmTest.cpp
@@ -59,4 +60,16 @@ if(Python3_FOUND)
     set_tests_properties(shrike-tests PROPERTIES
         ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/addons/shrike"
     )
+    # CPython bindings tests: only meaningful when the stelleri_python
+    # module target was built (addons/cpython is added after tests/ in
+    # the top-level CMakeLists, so check the option and Python here;
+    # the module lands in ${CMAKE_BINARY_DIR}/addons/cpython).
+    if(STELLERI_BUILD_PYTHON)
+        add_test(NAME cpython-tests
+            COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/addons/cpython/tests -p "test_*.py"
+        )
+        set_tests_properties(cpython-tests PROPERTIES
+            ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}/addons/cpython"
+        )
+    endif()
 endif()

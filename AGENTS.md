@@ -28,8 +28,9 @@ Guidance for anyone (human or agent) working on stelleri.
 
 ## Layout
 
-- `src/core/` - datastore, sessions, subscriptions, schema handling
-- `src/netconf/` - NETCONF server and client glue
+- `src/core/` - datastore, NACM, schema context/mount, yang-library
+- `src/netconf/` - NETCONF server, sessions and subscriptions (client glue
+  is in `src/client/`)
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
   (and the lldpd control socket)
 - `src/plugins/` - YANG-to-kernel providers (interfaces, routing, firewall,
@@ -43,7 +44,10 @@ Guidance for anyone (human or agent) working on stelleri.
 - `addons/cpython/` - pybind11 bindings for the client library
 - `yang/` - bundled models; `ietf/`, `iana/`, `libyang/` and `libnetconf2/`
   are upstream copies, `openconfig/` holds the OpenConfig models,
-  `stelleri@*.yang` holds local augmentations
+  the local modules are split by domain: `stelleri-if-type`,
+  `stelleri-interfaces`, `stelleri-routing`, `stelleri-network-instance`,
+  `stelleri-ipfw` and `stelleri-sctp-server` (no single `stelleri`
+  module, no local notifications module)
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 
 ## Build and test
@@ -53,6 +57,11 @@ cmake --preset default
 cmake --build --preset default
 ctest --preset default
 ```
+
+Presets: `default` (Debug, `build/`), `release` (Release,
+`build-release/`) and `asan` (Debug + ASan/UBSan no-recover,
+`build-asan/`), each with build/test presets. FreeBSD only: kernel and
+plugin targets build unconditionally.
 
 Privileged tests (they change interfaces, routes and firewall state) are only
 run when `STELLERI_PRIVILEGED_TESTS=1` and the test runs as root:
@@ -66,12 +75,13 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - FreeBSD stores the FIB per process, not per socket. All `setfib()` calls go
   through `FibScope` in `src/kernel/Route.cpp`; any new socket creation that
   cares about FIB must use the same path.
-- Network instances use `stelleri:fib-root`, a local case of the mandatory
+- Network instances use `stelleri-network-instance:fib-root`, a local case of the mandatory
   `root-type` choice. `vrf-root` schema-mount is supported; `vsi-root`/`vv-root`
   are registered in core but not fully implemented by plugins. Do not enable
   cwd search in libyang to make unsupported cases "work".
-- ipfw sets named by `stelleri:ipfw-set` are owned by stelleri and rebuilt on
-  commit. Never point two ACLs at one set.
+- ipfw sets named by `stelleri-ipfw:ipfw-set` (or inherited from a network
+  instance's `stelleri-ipfw:firewall-set` for mounted ACLs) are owned by
+  stelleri and rebuilt on commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
 - Schema mount: the ext-data callback serves the consolidated operational
   datastore (like sysrepo's sr_ly_ext_data_clb), never a hand-built XML string.
@@ -107,27 +117,40 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   unless a configured rule denies them. Root gets no special pass beyond
   group membership (for UNIX-socket sessions the subject's system groups
   are used when `enable-external-groups` is on).
-- libnetconf2 carries a local DTLS-over-SCTP transport
-  (`NC_TI_SCTP_DTLS`, `session_{server,client}_sctp.c`; plain SCTP removed by
-  policy). DTLS (OpenSSL backend only, custom datagram BIO in
-  `session_openssl.c`) requires client certificates and optionally a PAM
-  password sent inside the tunnel. SCTP listeners bypass the YANG endpoint
-  choice and register in the server bind registry
-  (`nc_server_add_sctp_listener`); make that a proper endpoint transport when
-  upstreaming the patch. The build forces the OpenSSL backend
-  (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and needs libssh/libcurl/OpenSSL at
-  runtime on the target.
+- SSH endpoints will never be implemented, and plain SCTP does not exist.
+  stellerid serves the UNIX socket plus optional DTLS-over-SCTP listeners.
+  libnetconf2 carries that transport as a local delta
+  (`NC_TI_SCTP_DTLS`, `session_{server,client}_sctp.c`). DTLS (OpenSSL
+  backend only, custom datagram BIO in `session_openssl.c`, 1.2 floor)
+  requires a client certificate that names the username sent inside the
+  tunnel; the preamble is always username line + password line (empty
+  when none), and a PAM password is checked only when a PAM service is
+  configured (a non-empty password without PAM is rejected). SCTP
+  listeners still bypass the YANG endpoint choice and register in the
+  server bind registry (`nc_server_add_sctp_listener`); the proper
+  endpoint transport is the `stelleri-sctp-server` module, to be wired
+  through when upstreaming. Build coupling, explicitly: the delta is
+  compiled under libnetconf2's `ENABLE_SSH_TLS` guard, so the build keeps
+  it ON (OpenSSL backend forced via `CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`)
+  and needs libssh/libcurl/OpenSSL/PAM at runtime, even though no SSH/TLS
+  endpoint is ever configured. See `docs/libnetconf2-sctp-delta.md`.
 - `Datastore::loadStartup()` loads startup and reconciles it into the kernel at
   boot (including plugin-owned baseline such as loopback via
   `InterfacesPlugin::ensureLoopback()`). `stellerid --wait-online` only checks
   that the daemon is serving NETCONF; Sparverius must not inspect interfaces,
   addresses or routes.
 - The libnetconf2 SCTP/DTLS support is a local delta inside the
-  `3rdparty/libnetconf2` subtree (not upstreamed, not yet a patch series).
-  It is the one documented exception to the no-hand-edit rule: before the
-  next `git subtree pull` of libnetconf2, either send it upstream or turn it
-  into a patch series applied at build time. Do not copy this pattern to
-  other subtrees.
+  `3rdparty/libnetconf2` subtree: not upstreamed (that needs a CESNET MR,
+  not done), but recorded as a patch series in
+  `docs/libnetconf2-sctp-delta.md`. It is the one documented exception to
+  the no-hand-edit rule. Before the next `git subtree pull` of
+  libnetconf2, follow that document's checklist; a plain pull drops the
+  transport. Do not copy this pattern to other subtrees.
+- Subscriptions are RFC 8639 subscribed-notifications + RFC 8641
+  yang-push. No RFC 5277 `create-subscription`, no local route-change
+  notification, no kernel-routes container: kernel routes are operational
+  data under `/ietf-routing:routing/ribs/rib/routes`, observed by
+  yang-push.
 
 ## Style
 

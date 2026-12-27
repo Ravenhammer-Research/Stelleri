@@ -6,8 +6,12 @@ project(stelleri
     LANGUAGES C CXX
 )
 
+# FreeBSD only, unconditionally: src/CMakeLists.txt always builds the
+# kernel and plugin targets, which use FreeBSD headers/APIs. There is no
+# supported non-FreeBSD build (not even a datastore-only one); configuring
+# elsewhere will fail when those targets compile.
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-    message(WARNING "stelleri targets FreeBSD; kernel and plugin functionality depends on FreeBSD APIs")
+    message(WARNING "stelleri targets FreeBSD only; the kernel/plugin targets will not build on ${CMAKE_SYSTEM_NAME}")
 endif()
 
 set(CMAKE_CXX_STANDARD 26)
@@ -24,9 +28,12 @@ include(CTest)
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(src)
+
+# Defined before tests/ so tests/CMakeLists.txt can wire the CPython
+# bindings tests when the module will be built.
+option(STELLERI_BUILD_PYTHON "Build the CPython bindings" ON)
 add_subdirectory(tests)
 
-option(STELLERI_BUILD_PYTHON "Build the CPython bindings" ON)
 if(STELLERI_BUILD_PYTHON)
     find_package(Python 3.9 COMPONENTS Interpreter Development.Module)
     if(Python_FOUND)
@@ -38,14 +45,22 @@ endif()
 
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)
 
-# Sparverius service units for running the daemon.
+# Sparverius service units for running the daemon. The unit files name
+# /usr/local/sbin paths (see etc/); packagers installing under a different
+# prefix must adjust the units, or override these destinations to match
+# where Sparverius/PAM actually look. Note FreeBSD PAM reads /etc/pam.d,
+# so a /usr/local install needs STELLERI_PAMDIR=/etc/pam.d (or a copy).
+set(STELLERI_UNITDIR "${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units" CACHE PATH
+    "Directory for Sparverius service units")
+set(STELLERI_PAMDIR "${CMAKE_INSTALL_SYSCONFDIR}/pam.d" CACHE PATH
+    "Directory for the stelleri-netconf PAM service file")
 install(FILES
     etc/stellerid.service
     etc/stellerid-wait-online.service
     etc/stellerid-dtls-sctp.service
     etc/lldpd.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+    DESTINATION ${STELLERI_UNITDIR})
 
 # PAM service for DTLS-over-SCTP NETCONF password authentication.
-install(FILES etc/pam.d/stelleri-netconf DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/pam.d)
+install(FILES etc/pam.d/stelleri-netconf DESTINATION ${STELLERI_PAMDIR})
 

@@ -16,21 +16,21 @@
 #define PACKAGE_VERSION "@LLDPD_VERSION@"
 #define VERSION "@LLDPD_VERSION@"
 #define BUILD_DATE ""
-#define LLDP_CC "clang"
+#define LLDP_CC "@CMAKE_C_COMPILER@"
 #define LLDP_LD "ld"
 
 #define HOST_OS_FREEBSD 1
 #define STDC_HEADERS 1
 
-#define SYSCONFDIR "/usr/local/etc"
-#define LLDPD_CTL_SOCKET "/var/run/lldpd.socket"
-#define LLDPD_PID_FILE "/var/run/lldpd.pid"
+#define SYSCONFDIR "@STELLERI_LLDPD_SYSCONFDIR@"
+#define LLDPD_CTL_SOCKET "@STELLERI_LLDPD_RUNDIR@/lldpd.socket"
+#define LLDPD_PID_FILE "@STELLERI_LLDPD_RUNDIR@/lldpd.pid"
 
 /* Privilege separation of the lldpd daemon. */
 #define ENABLE_PRIVSEP /**/
 #define PRIVSEP_USER "_lldpd"
 #define PRIVSEP_GROUP "_lldpd"
-#define PRIVSEP_CHROOT "/var/run/lldpd"
+#define PRIVSEP_CHROOT "@STELLERI_LLDPD_RUNDIR@/lldpd"
 
 /* Protocol atoms enabled in the client library. */
 #define ENABLE_CDP /**/

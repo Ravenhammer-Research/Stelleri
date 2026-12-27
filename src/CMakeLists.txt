@@ -1,3 +1,15 @@
+# Target layout (all targets are built unconditionally; the kernel and
+# plugin targets use FreeBSD APIs, so there is no non-FreeBSD build):
+#   stelleri-core    datastore, NACM, schema context/mount, yang-library
+#   stelleri-kernel  FreeBSD kernel wrappers (ioctl/PF_ROUTE/ipfw/lldpd ctl)
+#   stelleri-plugins YANG-to-kernel providers (interfaces/routing/firewall/LLDP)
+#   stelleri-netconf NETCONF server, sessions/subscriptions, notifications
+#                    (wraps libnetconf2's C server API; its private include
+#                    path exposes session_p.h for the DTLS-over-SCTP delta)
+#   stelleri-client  client session + LLDP discovery (shrike/CPython)
+#   stellerid        the daemon
+# Sessions and subscriptions live in netconf/, not core/.
+
 add_library(stelleri-core STATIC
     core/Datastore.cpp
     core/ModInfo.cpp

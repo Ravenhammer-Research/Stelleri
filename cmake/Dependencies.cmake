@@ -78,10 +78,20 @@ set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_EXAMPLES OFF)
 set(ENABLE_COMMON_TARGETS OFF)
 set(ENABLE_PAM ON)
-# NETCONF over SSH/TLS (and the SCTP/DTLS transports added in libnetconf2)
-# are built: SSH password auth goes through PAM, DTLS uses OpenSSL.
-# Force the OpenSSL backend: the DTLS-over-SCTP support uses OpenSSL's
-# datagram SCTP BIO, which MbedTLS has no equivalent for here.
+# SSH-never build coupling, explicitly: stellerid will never serve SSH (or
+# plain TLS) NETCONF endpoints, and plain SCTP does not exist. But the
+# local DTLS-over-SCTP delta inside 3rdparty/libnetconf2 is compiled under
+# libnetconf2's ENABLE_SSH_TLS guard (session_p.h ti.dtls, the OpenSSL
+# session backend, the accept dispatch and libnetconf2's own CMake source
+# list), so decoupling it would mean patching all of those, not just the
+# SCTP files. Until the delta is upstreamed as a proper transport (see
+# docs/libnetconf2-sctp-delta.md), ENABLE_SSH_TLS stays ON as a build-time
+# coupling only: no SSH/TLS endpoint is ever configured by stellerid, and
+# libssh/libcurl/OpenSSL remain runtime dependencies of the binaries.
+# PAM is for the optional in-tunnel DTLS password check.
+# Force the OpenSSL backend: the DTLS-over-SCTP support uses a custom
+# OpenSSL datagram BIO over SCTP; the MbedTLS backend has no equivalent
+# and no stubs for the delta's two extra wrap functions.
 set(CMAKE_DISABLE_FIND_PACKAGE_MbedTLS TRUE)
 set(ENABLE_SSH_TLS ON)
 add_subdirectory(${STELLERI_3RDPARTY}/libnetconf2 ${CMAKE_BINARY_DIR}/3rdparty/libnetconf2 EXCLUDE_FROM_ALL)

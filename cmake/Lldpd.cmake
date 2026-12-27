@@ -9,12 +9,19 @@ set(LLDPD_SOURCE_DIR ${STELLERI_3RDPARTY}/lldpd)
 set(LLDPD_VERSION 1.0.23)
 set(LLDPD_GENERATED_DIR ${CMAKE_BINARY_DIR}/lldpd-generated)
 file(MAKE_DIRECTORY ${LLDPD_GENERATED_DIR})
+# Packaging paths for the generated config.h: derived from the install
+# prefix / runtime dir, overridable, never hardcoded to /usr/local.
+set(STELLERI_LLDPD_SYSCONFDIR "${CMAKE_INSTALL_FULL_SYSCONFDIR}" CACHE PATH
+    "lldpd SYSCONFDIR compiled into the vendored lldpd")
+set(STELLERI_LLDPD_RUNDIR "/var/run" CACHE PATH
+    "Runtime directory for the lldpd control socket, pid file and privsep chroot")
 configure_file(${PROJECT_SOURCE_DIR}/cmake/lldpd-config.h.in
     ${LLDPD_GENERATED_DIR}/config.h @ONLY)
 
 # Upstream generates atom-glue.c by preprocessing the atom sources and sorting
 # the registered builders and maps by priority.
-file(GLOB LLDPD_ATOM_FILES ${LLDPD_SOURCE_DIR}/src/lib/atoms/*.c)
+# CONFIGURE_DEPENDS: a subtree pull adding an atom must re-run CMake.
+file(GLOB LLDPD_ATOM_FILES CONFIGURE_DEPENDS ${LLDPD_SOURCE_DIR}/src/lib/atoms/*.c)
 set(lldpd_builder_entries "")
 set(lldpd_map_entries "")
 foreach(lldpd_atom_file ${LLDPD_ATOM_FILES})
@@ -32,7 +39,15 @@ foreach(lldpd_atom_file ${LLDPD_ATOM_FILES})
         foreach(lldpd_entry ${lldpd_registered})
             string(REGEX REPLACE "${macro}\\(([A-Za-z0-9_]+), *([0-9]+)\\)" "\\2 \\1"
                 lldpd_parsed "${lldpd_entry}")
-            string(REGEX REPLACE "^([0-9]) " "0\\1 " lldpd_padded "${lldpd_parsed}")
+            # Zero-pad the priority to 6 digits so the lexical SORT below
+            # is numeric for any priority, not just 0-99.
+            string(REGEX MATCH "^[0-9]+" lldpd_priority "${lldpd_parsed}")
+            string(LENGTH "${lldpd_priority}" lldpd_priority_len)
+            while(lldpd_priority_len LESS 6)
+                string(PREPEND lldpd_priority "0")
+                math(EXPR lldpd_priority_len "${lldpd_priority_len} + 1")
+            endwhile()
+            string(REGEX REPLACE "^[0-9]+ " "${lldpd_priority} " lldpd_padded "${lldpd_parsed}")
             list(APPEND ${entries} "${lldpd_padded}")
         endforeach()
         set(lldpd_builder_entries ${lldpd_builder_entries})
@@ -124,11 +139,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
         ${LLDPD_SOURCE_DIR}/src/ctl.c
         ${LLDPD_SOURCE_DIR}/src/lldpd-structs.c
     )
-    set(STELLERI_LLDPCLI_PATH "${CMAKE_INSTALL_FULL_SBINDIR}/lldpcli" CACHE STRING "Path to the lldpcli binary reported by lldpd")
+    # Empty default = derive from the current install prefix at every
+    # configure. Caching the derived absolute path went stale when
+    # CMAKE_INSTALL_PREFIX changed on reconfigure.
+    set(STELLERI_LLDPCLI_PATH "" CACHE FILEPATH
+        "Path to the lldpcli binary reported by lldpd (empty: <prefix>/sbin/lldpcli)")
+    if(STELLERI_LLDPCLI_PATH)
+        set(lldpd_lldpcli_path "${STELLERI_LLDPCLI_PATH}")
+    else()
+        set(lldpd_lldpcli_path "${CMAKE_INSTALL_FULL_SBINDIR}/lldpcli")
+    endif()
     set_target_properties(lldpd PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
     target_compile_definitions(lldpd PRIVATE
         HAVE_CONFIG_H
-        LLDPCLI_PATH="${STELLERI_LLDPCLI_PATH}"
+        LLDPCLI_PATH="${lldpd_lldpcli_path}"
     )
     target_include_directories(lldpd PRIVATE
         ${LLDPD_SOURCE_DIR}/include

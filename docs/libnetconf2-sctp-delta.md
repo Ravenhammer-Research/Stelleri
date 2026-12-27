@@ -1,0 +1,121 @@
+# libnetconf2 DTLS-over-SCTP delta: patch series and upstreaming
+
+> **Warning: do not `git subtree pull` `3rdparty/libnetconf2` without
+> preserving this delta.** It is not upstream. A plain pull either
+> conflicts or silently drops the DTLS-over-SCTP transport stellerid
+> serves. Either upstream it first, or re-apply the patch series below
+> on top of the new tag and re-run the SCTP tests before committing.
+
+Actual upstreaming cannot be done from this tree (it needs a CESNET
+issue/MR and review); this document is the patch-series record that
+makes that possible and keeps subtree pulls honest until then. The
+delta was 14 files, +1221/-19 at commits `808a165bd` + `7a606c735`
+(see TODO.md); the 2026-12-27 audit fixes are layered on top.
+
+## What the delta is
+
+DTLS-over-SCTP (RFC 6083) NETCONF transport for libnetconf2, OpenSSL
+backend only. **Plain SCTP does not exist** and must not be re-added:
+`NC_TI_SCTP_DTLS` is the only SCTP transport, listeners reject any
+other transport, and there is no unauthenticated SCTP path.
+
+Protocol, inside the DTLS tunnel before the NETCONF `<hello>`, always
+exactly two NUL-terminated lines:
+
+1. username — must be named by the verified client certificate
+   (dNSName/URI/email SAN if present, else subject CN), so a
+   certificate cannot claim another user's identity;
+2. password — empty when the client has none. Always sent and always
+   read, so PAM/no-PAM mismatch cannot desynchronise the stream into
+   the `<hello>`. A non-empty password is rejected when no PAM service
+   is configured; when one is, PAM must actually prompt for it
+   (a service that never asks fails closed).
+
+The client verifies the server certificate against the CA **and**
+against the host it connected to (dNSName SAN, or iPAddress SAN for an
+IP literal). DTLS 1.2 is the floor. One DTLS record is one SCTP user
+message on stream 0; only one stream is negotiated.
+
+## SSH-never build coupling (explicit)
+
+stellerid will never serve SSH or plain-TLS NETCONF endpoints. The
+delta nevertheless builds with libnetconf2 `ENABLE_SSH_TLS=ON`,
+because the transport is compiled under that guard in places outside
+the SCTP files themselves: `session_p.h` (`ti.dtls`), the OpenSSL
+session backend selection, the server accept dispatch, session
+free/poll paths, and libnetconf2's own CMake source list. Decoupling
+means patching all of those (a new `NC_ENABLED_SCTP_DTLS` guard or an
+upstream transport option), which is upstreaming work, not a local
+CMake toggle. Until then: `ENABLE_SSH_TLS=ON` is a build-time coupling
+only, no SSH/TLS endpoint is ever configured, and libssh/libcurl/
+OpenSSL are runtime dependencies. `cmake/Dependencies.cmake` says the
+same at the point of decision.
+
+## Patch series (logical order)
+
+1. **Transport type and session storage** — `NC_TI_SCTP_DTLS`,
+   `ti.dtls {session, config, ctx, sock}` in `session_p.h`, session
+   free/poll/read/write dispatch treating it like TLS with an SCTP fd.
+2. **OpenSSL DTLS backend** — `session_openssl.c`: DTLS `SSL_CTX`
+   creation (1.2 floor, no compression), custom datagram BIO over the
+   one-to-one SCTP socket (OpenSSL's `BIO_new_dgram_sctp()` fails on
+   connected sockets with this kernel/OpenSSL), verify-peer setup,
+   read/write/fd wraps selecting `ti.dtls`, plus the delta's two extra
+   wraps declared in `session_p.h`:
+   `nc_tls_config_up_ref_wrap()` (share a cached server config) and
+   `nc_tls_peer_cert_matches_username_wrap()` (cert-to-username).
+   The MbedTLS backend has no equivalents: it needs failing stubs for
+   both wraps, and a DTLS config constructor that fails, before it can
+   build this transport. stelleri forces OpenSSL
+   (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`).
+3. **Server transport** — `session_server_sctp.c`:
+   `nc_server_sctp_set_dtls_params()` (validates and builds/caches the
+   `SSL_CTX` at configuration time), `nc_sock_listen_sctp()`,
+   `nc_server_add_sctp_listener()` (bind-registry entry; bypasses the
+   YANG endpoint choice — see below), `nc_accept_dtls_session()`
+   (handshake, cert-to-username, preamble, optional PAM).
+4. **Client transport** — `session_client_sctp.c`:
+   `nc_connect_sctp_dtls()` (resolve/connect, hostname verification,
+   handshake, preamble, hello).
+5. **Public API and build wiring** — declarations for the three entry
+   points above, CMake source list entries for the two SCTP files
+   under the SSH/TLS guard, PAM linkage.
+6. **Endpoint transport (not done)** — a proper
+   `ietf-netconf-server` endpoint transport (the stelleri
+   `stelleri-sctp-server` module) so listeners come from YANG data
+   instead of `nc_server_add_sctp_listener()` registering under an
+   existing endpoint name. This is the piece upstream will want
+   designed, not just ported.
+
+## Known limitations to state upstream
+
+- Accept is synchronous: handshake + preamble + PAM run in the accept
+  path, so one slow peer stalls other accepts until the transport
+  timeout. A threaded/non-blocking accept is follow-up work.
+- Multihoming: an association can use every address the peer
+  advertises, and a `::` listener accepts IPv4-mapped associations,
+  but the local side binds a single address — no `sctp_bindx()` of all
+  local addresses, client or server.
+- No DTLS cookie exchange (HelloVerifyRequest): SCTP's own INIT/COOKIE
+  handshake already proves return routability before `accept()`.
+- Byte-at-a-time preamble reads leave any pipelined `<hello>` bytes in
+  OpenSSL's pending buffer; the poll path must check
+  `SSL_pending()` (via `nc_tls_get_num_pending_bytes_wrap()`), not only
+  the fd, or a pipelined hello stalls until more data arrives.
+- Test certificates must name their users/hosts: a client cert for
+  user `tester` needs SAN/CN `tester`, and a server cert reached as
+  `127.0.0.1` needs an iPAddress SAN for `127.0.0.1` (a CN of
+  `localhost` no longer suffices).
+
+## Before the next subtree pull
+
+1. `git log --oneline -- 3rdparty/libnetconf2` and diff against the
+   pinned upstream tag to regenerate the exact file list; update the
+   counts at the top of this file.
+2. Re-apply on the new tag in the order above; resolve conflicts in
+   `session_p.h`/`session_openssl.c` by hand (they are the files
+   upstream also touches most).
+3. Build with the OpenSSL backend, run the SCTP E2E tests (they
+   self-skip without the SCTP kernel module — a skip is not a pass),
+   and check plain SCTP is still absent:
+   `grep -RIn "NC_TI_SCTP[^_]" 3rdparty/libnetconf2/src` must be empty.
