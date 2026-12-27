@@ -11,14 +11,31 @@ namespace py = pybind11;
 
 namespace {
 
-void advertise(const std::string& name, const std::string& description,
-    const std::string& managementPattern)
+// A subtree filter is [(path, value_or_None), ...] (a bare path
+// string is a containment/selection node). Structured nodes only;
+// never XML text.
+std::vector<stelleri::client::SubtreeFilterNode> subtreeFilterFromList(
+    const py::handle& value, const char* name)
 {
-    if (auto result
-        = stelleri::client::advertiseInstance(name, description, managementPattern);
-        !result) {
-        throw std::runtime_error(result.error().message);
+    std::vector<stelleri::client::SubtreeFilterNode> result;
+    for (const auto& item : py::cast<py::list>(value)) {
+        stelleri::client::SubtreeFilterNode node;
+        if (py::isinstance<py::str>(item)) {
+            node.path = py::cast<std::string>(item);
+        } else {
+            auto tuple = py::cast<py::tuple>(item);
+            if (tuple.size() < 1 || tuple.size() > 2) {
+                throw std::runtime_error(std::string(name)
+                    + " entries must be (path[, value_or_None])");
+            }
+            node.path = py::cast<std::string>(tuple[0]);
+            if (tuple.size() == 2 && !tuple[1].is_none()) {
+                node.value = py::cast<std::string>(tuple[1]);
+            }
+        }
+        result.push_back(std::move(node));
     }
+    return result;
 }
 
 stelleri::client::SubscriptionRequest subscriptionRequestFromKwargs(const py::kwargs& kwargs)
@@ -46,9 +63,19 @@ stelleri::client::SubscriptionRequest subscriptionRequestFromKwargs(const py::kw
     request.replayStartTime = text("replay_start_time");
     request.streamFilterName = text("stream_filter_name");
     request.streamXpathFilter = text("stream_xpath_filter");
+    if (kwargs.contains("stream_subtree_filter")
+        && !kwargs["stream_subtree_filter"].is_none()) {
+        request.streamSubtreeFilter = subtreeFilterFromList(
+            kwargs["stream_subtree_filter"], "stream_subtree_filter");
+    }
     request.datastore = text("datastore");
     request.selectionFilterRef = text("selection_filter_ref");
     request.datastoreXpathFilter = text("datastore_xpath_filter");
+    if (kwargs.contains("datastore_subtree_filter")
+        && !kwargs["datastore_subtree_filter"].is_none()) {
+        request.datastoreSubtreeFilter = subtreeFilterFromList(
+            kwargs["datastore_subtree_filter"], "datastore_subtree_filter");
+    }
     request.stopTime = text("stop_time");
     request.encoding = text("encoding");
     request.dscp = number8("dscp");
@@ -122,7 +149,7 @@ std::vector<stelleri::client::LeafEdit> leafEditsFromList(const py::list& edits)
     return result;
 }
 
-stelleri::client::SystemEdit systemEditFromKwargs(const py::kwargs& kwargs)
+stelleri::client::SystemEdit systemEditFromDict(const py::dict& kwargs)
 {
     stelleri::client::SystemEdit edit;
     edit.contact = kwOpt<std::string>(kwargs, "contact");
@@ -162,7 +189,7 @@ stelleri::client::SystemEdit systemEditFromKwargs(const py::kwargs& kwargs)
     return edit;
 }
 
-stelleri::client::NacmEdit nacmEditFromKwargs(const py::kwargs& kwargs)
+stelleri::client::NacmEdit nacmEditFromDict(const py::dict& kwargs)
 {
     stelleri::client::NacmEdit edit;
     edit.enableNacm = kwOpt<bool>(kwargs, "enable_nacm");
@@ -212,7 +239,7 @@ stelleri::client::NacmEdit nacmEditFromKwargs(const py::kwargs& kwargs)
     return edit;
 }
 
-stelleri::client::IpfwEdit ipfwEditFromKwargs(const py::kwargs& kwargs)
+stelleri::client::IpfwEdit ipfwEditFromDict(const py::dict& kwargs)
 {
     stelleri::client::IpfwEdit edit;
     if (kwargs.contains("nat44") && !kwargs["nat44"].is_none()) {
@@ -262,6 +289,670 @@ stelleri::client::IpfwEdit ipfwEditFromKwargs(const py::kwargs& kwargs)
 }
 
 
+// Dict parsers for every typed edit: the single-domain apply_*
+// methods and apply_edit_batch share them, so a domain edit means
+// the same dict in both. Keys are the apply_* keyword names.
+stelleri::client::InterfaceEdit interfaceEditFromDict(const py::dict& dict)
+{
+    stelleri::client::InterfaceEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.type = kwOpt<std::string>(dict, "type");
+    edit.description = kwOpt<std::string>(dict, "description");
+    edit.enabled = kwOpt<bool>(dict, "enabled");
+    edit.mtu = kwOpt<std::uint32_t>(dict, "mtu");
+    edit.media = kwOpt<std::string>(dict, "media");
+    edit.mediaOptions = kwList(dict, "media_options");
+    edit.capabilities = kwList(dict, "capabilities");
+    edit.networkInstance = kwOpt<std::string>(dict, "network_instance");
+    edit.managed = kwOpt<bool>(dict, "managed");
+    edit.cloneType = kwOpt<std::string>(dict, "clone_type");
+    edit.parentInterface = kwOpt<std::string>(dict, "parent_interface");
+    edit.vlanId = kwOpt<std::uint32_t>(dict, "vlan_id");
+    edit.removeFields = kwList(dict, "remove_fields");
+    edit.removeMediaOptions = kwList(dict, "remove_media_options");
+    edit.removeCapabilities = kwList(dict, "remove_capabilities");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.linkUpDownTrapEnable = kwOpt<bool>(dict, "link_up_down_trap_enable");
+    edit.memberInterfaces = kwList(dict, "member_interfaces");
+    edit.removeMemberInterfaces = kwList(dict, "remove_member_interfaces");
+    edit.laggProtocol = kwOpt<std::string>(dict, "lagg_protocol");
+    edit.tunnelSource = kwOpt<std::string>(dict, "tunnel_source");
+    edit.tunnelDestination = kwOpt<std::string>(dict, "tunnel_destination");
+    edit.tunnelNetworkInstance = kwOpt<std::string>(dict, "tunnel_network_instance");
+    edit.ipv4Enabled = kwOpt<bool>(dict, "ipv4_enabled");
+    edit.ipv4Forwarding = kwOpt<bool>(dict, "ipv4_forwarding");
+    edit.ipv6Enabled = kwOpt<bool>(dict, "ipv6_enabled");
+    edit.ipv6Forwarding = kwOpt<bool>(dict, "ipv6_forwarding");
+    edit.ipv6Mtu = kwOpt<std::uint32_t>(dict, "ipv6_mtu");
+    edit.ipv4NetworkInstance = kwOpt<std::string>(dict, "ipv4_network_instance");
+    edit.ipv6NetworkInstance = kwOpt<std::string>(dict, "ipv6_network_instance");
+    edit.dupAddrDetectTransmits = kwOpt<std::uint32_t>(dict, "dup_addr_detect_transmits");
+    edit.autoconfCreateGlobalAddresses
+        = kwOpt<bool>(dict, "autoconf_create_global_addresses");
+    edit.autoconfCreateTemporaryAddresses
+        = kwOpt<bool>(dict, "autoconf_create_temporary_addresses");
+    edit.temporaryValidLifetime = kwOpt<std::uint32_t>(dict, "temporary_valid_lifetime");
+    edit.temporaryPreferredLifetime
+        = kwOpt<std::uint32_t>(dict, "temporary_preferred_lifetime");
+    auto stringMap = [&dict](const char* key) {
+        std::map<std::string, std::string> result;
+        if (dict.contains(key) && !dict[key].is_none()) {
+            for (const auto& [k, v] : py::cast<py::dict>(dict[key])) {
+                result[py::cast<std::string>(k)] = py::cast<std::string>(v);
+            }
+        }
+        return result;
+    };
+    auto stringListMap = [&dict](const char* key) {
+        std::map<std::string, std::vector<std::string>> result;
+        if (dict.contains(key) && !dict[key].is_none()) {
+            for (const auto& [k, v] : py::cast<py::dict>(dict[key])) {
+                result[py::cast<std::string>(k)]
+                    = py::cast<std::vector<std::string>>(v);
+            }
+        }
+        return result;
+    };
+    edit.localLeaves = stringMap("local_leaves");
+    edit.localLeafLists = stringListMap("local_leaf_lists");
+    edit.removeLocalLeaves = stringMap("remove_local_leaves");
+    edit.removeLocalLeafLists = stringListMap("remove_local_leaf_lists");
+    return edit;
+}
+
+stelleri::client::LldpEdit lldpEditFromDict(const py::dict& dict)
+{
+    stelleri::client::LldpEdit edit;
+    edit.enabled = kwOpt<bool>(dict, "enabled");
+    edit.systemName = kwOpt<std::string>(dict, "system_name");
+    edit.systemDescription = kwOpt<std::string>(dict, "system_description");
+    edit.helloTimer = kwOpt<std::uint32_t>(dict, "hello_timer");
+    edit.ttl = kwOpt<std::uint32_t>(dict, "ttl");
+    edit.interfaceName = kwOpt<std::string>(dict, "interface_name");
+    edit.interfaceEnabled = kwOpt<bool>(dict, "interface_enabled");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.chassisId = kwOpt<std::string>(dict, "chassis_id");
+    edit.chassisIdType = kwOpt<std::string>(dict, "chassis_id_type");
+    edit.managementInterface = kwOpt<std::string>(dict, "management_interface");
+    edit.suppressTlvAdvertisement = kwList(dict, "suppress_tlv_advertisement");
+    edit.removeSuppressTlvAdvertisement = kwList(dict, "remove_suppress_tlv_advertisement");
+    edit.interfacePortDescription = kwOpt<std::string>(dict, "interface_port_description");
+    edit.interfaceCustomTlvNames = kwList(dict, "interface_custom_tlv_names");
+    edit.removeInterfaceCustomTlvNames
+        = kwList(dict, "remove_interface_custom_tlv_names");
+    if (dict.contains("custom_tlvs") && !dict["custom_tlvs"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["custom_tlvs"])) {
+            auto tlvDict = py::cast<py::dict>(item);
+            stelleri::client::LldpEdit::CustomTlv tlv;
+            tlv.name = py::cast<std::string>(tlvDict["name"]);
+            tlv.type = kwOpt<std::uint32_t>(tlvDict, "type");
+            tlv.oui = kwOpt<std::string>(tlvDict, "oui");
+            tlv.ouiSubtype = kwOpt<std::uint32_t>(tlvDict, "oui_subtype");
+            tlv.value = kwOpt<std::string>(tlvDict, "value");
+            tlv.remove = kwOpt<bool>(tlvDict, "remove").value_or(false);
+            edit.customTlvs.push_back(std::move(tlv));
+        }
+    }
+    return edit;
+}
+
+stelleri::client::WirelessEdit wirelessEditFromDict(const py::dict& dict)
+{
+    stelleri::client::WirelessEdit edit;
+    edit.interface = kwOpt<std::string>(dict, "interface").value_or("");
+    edit.ssid = kwOpt<std::string>(dict, "ssid").value_or("");
+    edit.security = kwOpt<std::string>(dict, "security");
+    edit.enabled = kwOpt<bool>(dict, "enabled");
+    edit.priority = kwOpt<std::int32_t>(dict, "priority");
+    edit.hidden = kwOpt<bool>(dict, "hidden");
+    edit.bssid = kwOpt<std::string>(dict, "bssid");
+    if (dict.contains("frequencies") && !dict["frequencies"].is_none()) {
+        edit.frequencies = py::cast<std::vector<std::uint32_t>>(dict["frequencies"]);
+    }
+    edit.passphrase = kwOpt<std::string>(dict, "passphrase");
+    edit.managementFrameProtection = kwOpt<std::string>(dict, "management_frame_protection");
+    edit.eapMethod = kwOpt<std::string>(dict, "eap_method");
+    edit.identity = kwOpt<std::string>(dict, "identity");
+    edit.anonymousIdentity = kwOpt<std::string>(dict, "anonymous_identity");
+    edit.password = kwOpt<std::string>(dict, "password");
+    edit.phase2 = kwOpt<std::string>(dict, "phase2");
+    edit.caCertificate = kwOpt<std::string>(dict, "ca_certificate");
+    edit.clientCertificate = kwOpt<std::string>(dict, "client_certificate");
+    edit.privateKey = kwOpt<std::string>(dict, "private_key");
+    edit.privateKeyPassphrase = kwOpt<std::string>(dict, "private_key_passphrase");
+    edit.domainSuffixMatch = kwOpt<std::string>(dict, "domain_suffix_match");
+    edit.passwordKeystoreRef = kwOpt<std::string>(dict, "password_keystore_ref");
+    edit.pin = kwOpt<std::string>(dict, "pin");
+    edit.phase1 = kwOpt<std::string>(dict, "phase1");
+    edit.pacFile = kwOpt<std::string>(dict, "pac_file");
+    edit.keyId = kwOpt<std::string>(dict, "key_id");
+    edit.passphraseKeystoreRef = kwOpt<std::string>(dict, "passphrase_keystore_ref");
+    edit.fastTransition = kwOpt<bool>(dict, "fast_transition");
+    edit.proactiveKeyCaching = kwOpt<bool>(dict, "proactive_key_caching");
+    edit.fils = kwOpt<bool>(dict, "fils");
+    edit.wpsDisabled = kwOpt<bool>(dict, "wps_disabled");
+    edit.dppConnector = kwOpt<std::string>(dict, "dpp_connector");
+    edit.dppCsign = kwOpt<std::string>(dict, "dpp_csign");
+    edit.dppNetAccessKey = kwOpt<std::string>(dict, "dpp_netaccesskey");
+    edit.mode = kwOpt<std::string>(dict, "mode");
+    edit.parentDevice = kwOpt<std::string>(dict, "parent_device");
+    edit.macAddress = kwOpt<std::string>(dict, "mac_address");
+    edit.uniqueBssid = kwOpt<bool>(dict, "unique_bssid");
+    edit.vapBssid = kwOpt<std::string>(dict, "vap_bssid");
+    edit.beacons = kwOpt<bool>(dict, "beacons");
+    edit.country = kwOpt<std::string>(dict, "country");
+    edit.roaming = kwOpt<std::string>(dict, "roaming");
+    edit.powerSave = kwOpt<bool>(dict, "power_save");
+    edit.backgroundScan = kwOpt<bool>(dict, "background_scan");
+    edit.scanIntervalSeconds = kwOpt<std::uint32_t>(dict, "scan_interval");
+    edit.bgscanThresholdDb = kwOpt<std::int32_t>(dict, "signal_threshold_db");
+    edit.bgscanShortIntervalSeconds = kwOpt<std::uint32_t>(dict, "short_interval");
+    edit.bgscanLongIntervalSeconds = kwOpt<std::uint32_t>(dict, "long_interval");
+    edit.relativeRssi = kwOpt<std::int32_t>(dict, "relative_rssi");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::WirelessRadioEdit wirelessRadioEditFromDict(const py::dict& dict)
+{
+    stelleri::client::WirelessRadioEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.country = kwOpt<std::string>(dict, "country");
+    edit.regdomain = kwOpt<std::string>(dict, "regdomain");
+    edit.txPowerMaxDb = kwOpt<double>(dict, "tx_power_max");
+    if (dict.contains("remove_fields") && !dict["remove_fields"].is_none()) {
+        edit.removeFields
+            = py::cast<std::vector<std::string>>(dict["remove_fields"]);
+    }
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+
+stelleri::client::NetgraphEdit netgraphEditFromDict(const py::dict& dict)
+{
+    stelleri::client::NetgraphEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.type = kwOpt<std::string>(dict, "type");
+    edit.managed = kwOpt<bool>(dict, "managed");
+    edit.manageHooks = kwOpt<bool>(dict, "manage_hooks");
+    edit.description = kwOpt<std::string>(dict, "description");
+    edit.interface = kwOpt<std::string>(dict, "interface");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    if (dict.contains("remove_fields") && !dict["remove_fields"].is_none()) {
+        edit.removeFields
+            = py::cast<std::vector<std::string>>(dict["remove_fields"]);
+    }
+    if (dict.contains("remove_values") && !dict["remove_values"].is_none()) {
+        edit.removeValues
+            = py::cast<std::vector<std::string>>(dict["remove_values"]);
+    }
+    edit.hook = kwOpt<std::string>(dict, "hook").value_or("");
+    edit.peerNode = kwOpt<std::string>(dict, "peer_node").value_or("");
+    edit.peerHook = kwOpt<std::string>(dict, "peer_hook").value_or("");
+    edit.etherPromiscuous = kwOpt<bool>(dict, "ether_promiscuous");
+    edit.etherAutoSource = kwOpt<bool>(dict, "ether_auto_source");
+    edit.etherAddress = kwOpt<std::string>(dict, "ether_address");
+    if (dict.contains("ether_multicast") && !dict["ether_multicast"].is_none()) {
+        edit.etherMulticast
+            = py::cast<std::vector<std::string>>(dict["ether_multicast"]);
+    }
+    edit.ifacePointToPoint = kwOpt<bool>(dict, "iface_point_to_point");
+    edit.bridgeDebugLevel = kwOpt<std::uint32_t>(dict, "bridge_debug_level");
+    edit.bridgeLoopTimeout = kwOpt<std::uint32_t>(dict, "bridge_loop_timeout");
+    edit.bridgeMaxStaleness = kwOpt<std::uint32_t>(dict, "bridge_max_staleness");
+    edit.bridgeMinStableAge = kwOpt<std::uint32_t>(dict, "bridge_min_stable_age");
+    edit.bridgePersistent = kwOpt<bool>(dict, "bridge_persistent");
+    edit.vlanEncapFromFilter = kwOpt<bool>(dict, "vlan_encap_from_filter");
+    edit.vlanEncapFromNomatch = kwOpt<bool>(dict, "vlan_encap_from_nomatch");
+    if (dict.contains("vlan_filters") && !dict["vlan_filters"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["vlan_filters"])) {
+            auto filterDict = py::cast<py::dict>(item);
+            stelleri::client::NetgraphVlanFilterEdit filter;
+            filter.vid = kwOpt<std::uint16_t>(filterDict, "vid").value_or(0);
+            filter.hook = kwOpt<std::string>(filterDict, "hook").value_or("");
+            filter.pcp = kwOpt<std::uint8_t>(filterDict, "pcp");
+            filter.cfi = kwOpt<std::uint8_t>(filterDict, "cfi");
+            filter.remove = kwOpt<bool>(filterDict, "remove").value_or(false);
+            edit.vlanFilters.push_back(filter);
+        }
+    }
+    edit.pppoeMode = kwOpt<std::string>(dict, "pppoe_mode");
+    edit.pppoeAddress = kwOpt<std::string>(dict, "pppoe_address");
+    if (dict.contains("pppoe_sessions") && !dict["pppoe_sessions"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["pppoe_sessions"])) {
+            auto sessionDict = py::cast<py::dict>(item);
+            stelleri::client::NetgraphPppoeSessionEdit session;
+            session.hook = kwOpt<std::string>(sessionDict, "hook").value_or("");
+            session.role = kwOpt<std::string>(sessionDict, "role").value_or("");
+            session.serviceName = kwOpt<std::string>(sessionDict, "service_name");
+            session.remove = kwOpt<bool>(sessionDict, "remove").value_or(false);
+            edit.pppoeSessions.push_back(session);
+        }
+    }
+    edit.socketLinger = kwOpt<bool>(dict, "socket_linger");
+    edit.ksocketFamily = kwOpt<std::uint32_t>(dict, "ksocket_family");
+    edit.ksocketType = kwOpt<std::uint32_t>(dict, "ksocket_type");
+    edit.ksocketProtocol = kwOpt<std::uint32_t>(dict, "ksocket_protocol");
+    edit.ksocketBindAddress = kwOpt<std::string>(dict, "ksocket_bind_address");
+    edit.ksocketBindPort = kwOpt<std::uint32_t>(dict, "ksocket_bind_port");
+    edit.ksocketConnectAddress
+        = kwOpt<std::string>(dict, "ksocket_connect_address");
+    edit.ksocketConnectPort = kwOpt<std::uint32_t>(dict, "ksocket_connect_port");
+    edit.ksocketListenBacklog
+        = kwOpt<std::uint32_t>(dict, "ksocket_listen_backlog");
+    if (dict.contains("bpf_programs") && !dict["bpf_programs"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["bpf_programs"])) {
+            auto programDict = py::cast<py::dict>(item);
+            stelleri::client::NetgraphBpfProgramEdit program;
+            program.hook = kwOpt<std::string>(programDict, "hook").value_or("");
+            program.matchHook = kwOpt<std::string>(programDict, "match_hook");
+            program.notMatchHook
+                = kwOpt<std::string>(programDict, "not_match_hook");
+            program.remove = kwOpt<bool>(programDict, "remove").value_or(false);
+            if (programDict.contains("instructions")
+                && !programDict["instructions"].is_none()) {
+                for (const auto& insnItem :
+                     py::cast<py::list>(programDict["instructions"])) {
+                    auto insnDict = py::cast<py::dict>(insnItem);
+                    stelleri::client::NetgraphBpfInstructionEdit instruction;
+                    instruction.index
+                        = kwOpt<std::uint32_t>(insnDict, "index").value_or(0);
+                    instruction.code
+                        = kwOpt<std::uint16_t>(insnDict, "code").value_or(0);
+                    instruction.jt = kwOpt<std::uint8_t>(insnDict, "jt");
+                    instruction.jf = kwOpt<std::uint8_t>(insnDict, "jf");
+                    instruction.k = kwOpt<std::uint32_t>(insnDict, "k");
+                    program.instructions.push_back(instruction);
+                }
+            }
+            edit.bpfPrograms.push_back(program);
+        }
+    }
+    edit.one2manyTransmitAlgorithm
+        = kwOpt<std::string>(dict, "one2many_transmit_algorithm");
+    edit.one2manyFailureAlgorithm
+        = kwOpt<std::string>(dict, "one2many_failure_algorithm");
+    if (dict.contains("one2many_enabled_links")
+        && !dict["one2many_enabled_links"].is_none()) {
+        edit.one2manyEnabledLinks = py::cast<std::vector<std::uint32_t>>(
+            dict["one2many_enabled_links"]);
+    }
+    return edit;
+}
+
+stelleri::client::AddressEdit addressEditFromDict(const py::dict& dict)
+{
+    stelleri::client::AddressEdit edit;
+    edit.interface = kwOpt<std::string>(dict, "interface").value_or("");
+    edit.family = kwOpt<std::string>(dict, "family").value_or("");
+    edit.ip = kwOpt<std::string>(dict, "ip").value_or("");
+    edit.prefixLength = kwOpt<std::uint32_t>(dict, "prefix_length").value_or(0);
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    if (dict.contains("local_leaves") && !dict["local_leaves"].is_none()) {
+        for (const auto& [k, v]
+             : py::cast<py::dict>(dict["local_leaves"])) {
+            edit.localLeaves[py::cast<std::string>(k)]
+                = py::cast<std::string>(v);
+        }
+    }
+    return edit;
+}
+
+stelleri::client::NeighborEdit neighborEditFromDict(const py::dict& dict)
+{
+    stelleri::client::NeighborEdit edit;
+    edit.interface = kwOpt<std::string>(dict, "interface").value_or("");
+    edit.family = kwOpt<std::string>(dict, "family").value_or("");
+    edit.ip = kwOpt<std::string>(dict, "ip").value_or("");
+    edit.linkLayerAddress = kwOpt<std::string>(dict, "link_layer_address");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::StaticRouteEdit staticRouteEditFromDict(const py::dict& dict)
+{
+    stelleri::client::StaticRouteEdit edit;
+    edit.protocolName = kwOpt<std::string>(dict, "protocol_name").value_or("static1");
+    edit.family = kwOpt<std::string>(dict, "family").value_or("ipv4");
+    edit.destinationPrefix = kwOpt<std::string>(dict, "destination_prefix").value_or("");
+    edit.gateway = kwOpt<std::string>(dict, "gateway");
+    edit.outgoingInterface = kwOpt<std::string>(dict, "outgoing_interface");
+    edit.specialNextHop = kwOpt<std::string>(dict, "special_next_hop");
+    edit.networkInstance = kwOpt<std::string>(dict, "network_instance");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.description = kwOpt<std::string>(dict, "description");
+    edit.protocolDescription = kwOpt<std::string>(dict, "protocol_description");
+    if (dict.contains("next_hops") && !dict["next_hops"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["next_hops"])) {
+            auto pair = py::cast<py::tuple>(item);
+            std::optional<std::string> gateway;
+            std::optional<std::string> outgoing;
+            if (!pair[0].is_none()) {
+                gateway = py::cast<std::string>(pair[0]);
+            }
+            if (pair.size() > 1 && !pair[1].is_none()) {
+                outgoing = py::cast<std::string>(pair[1]);
+            }
+            edit.nextHops.emplace_back(gateway, outgoing);
+        }
+    }
+    return edit;
+}
+
+stelleri::client::NetworkInstanceEdit networkInstanceEditFromDict(const py::dict& dict)
+{
+    stelleri::client::NetworkInstanceEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.fib = kwOpt<std::uint32_t>(dict, "fib");
+    edit.firewallSet = kwOpt<std::uint16_t>(dict, "firewall_set");
+    edit.enabled = kwOpt<bool>(dict, "enabled");
+    edit.rootType = kwOpt<std::string>(dict, "root_type").value_or("fib-root");
+    edit.removeFields = kwList(dict, "remove_fields");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.description = kwOpt<std::string>(dict, "description");
+    return edit;
+}
+
+stelleri::client::AclEdit aclEditFromDict(const py::dict& dict)
+{
+    stelleri::client::AclEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    // apply_acl_edit's positional is `type`; shrike's batch dicts use
+    // `acl_type`. Accept either, `type` first.
+    edit.type = kwOpt<std::string>(dict, "type");
+    if (!edit.type) {
+        edit.type = kwOpt<std::string>(dict, "acl_type");
+    }
+    edit.ipfwSet = kwOpt<std::uint16_t>(dict, "ipfw_set");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    if (dict.contains("aces") && !dict["aces"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["aces"])) {
+            auto tuple = py::cast<py::tuple>(item);
+            if (tuple.size() != 6 && tuple.size() != 10) {
+                throw std::runtime_error(
+                    "ace must be (name, family, protocol, source, destination, "
+                    "forwarding[, remove, nat_instance, pipe, queue])");
+            }
+            stelleri::client::AceEdit ace;
+            ace.name = py::cast<std::string>(tuple[0]);
+            ace.family = py::cast<std::string>(tuple[1]);
+            if (!tuple[2].is_none()) ace.protocol = py::cast<std::uint16_t>(tuple[2]);
+            if (!tuple[3].is_none()) ace.sourceNetwork = py::cast<std::string>(tuple[3]);
+            if (!tuple[4].is_none()) ace.destinationNetwork = py::cast<std::string>(tuple[4]);
+            if (!tuple[5].is_none()) ace.forwarding = py::cast<std::string>(tuple[5]);
+            if (tuple.size() == 10) {
+                ace.remove = py::cast<bool>(tuple[6]);
+                if (!tuple[7].is_none()) ace.natInstance = py::cast<std::uint16_t>(tuple[7]);
+                if (!tuple[8].is_none()) ace.pipe = py::cast<std::uint16_t>(tuple[8]);
+                if (!tuple[9].is_none()) ace.queue = py::cast<std::uint16_t>(tuple[9]);
+            }
+            edit.aces.push_back(std::move(ace));
+        }
+    }
+    if (dict.contains("ace_details") && !dict["ace_details"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["ace_details"])) {
+            auto detail = py::cast<py::dict>(item);
+            const auto aceName = py::cast<std::string>(detail["name"]);
+            stelleri::client::AceEdit* ace = nullptr;
+            for (auto& candidate : edit.aces) {
+                if (candidate.name == aceName) {
+                    ace = &candidate;
+                }
+            }
+            if (!ace) {
+                edit.aces.push_back(stelleri::client::AceEdit{});
+                ace = &edit.aces.back();
+                ace->name = aceName;
+                ace->family = kwOpt<std::string>(detail, "family").value_or("ipv4");
+            }
+            ace->logging = kwOpt<bool>(detail, "logging");
+            ace->ingressInterface = kwOpt<std::string>(detail, "ingress_interface");
+            ace->egressInterface = kwOpt<std::string>(detail, "egress_interface");
+            ace->dscp = kwOpt<std::uint32_t>(detail, "dscp");
+            ace->ecn = kwOpt<std::uint32_t>(detail, "ecn");
+            ace->length = kwOpt<std::uint32_t>(detail, "length");
+            ace->ttl = kwOpt<std::uint32_t>(detail, "ttl");
+            ace->flowLabel = kwOpt<std::uint32_t>(detail, "flow_label");
+            ace->ihl = kwOpt<std::uint32_t>(detail, "ihl");
+            ace->ipv4Flags = kwOpt<std::string>(detail, "ipv4_flags");
+            ace->offset = kwOpt<std::uint32_t>(detail, "offset");
+            ace->identification = kwOpt<std::uint32_t>(detail, "identification");
+            ace->l4 = kwOpt<std::string>(detail, "l4").value_or(ace->l4);
+            ace->sourcePort = kwOpt<std::string>(detail, "source_port");
+            ace->destinationPort = kwOpt<std::string>(detail, "destination_port");
+            ace->icmpType = kwOpt<std::uint32_t>(detail, "icmp_type");
+            ace->icmpCode = kwOpt<std::uint32_t>(detail, "icmp_code");
+            ace->icmpRestOfHeader = kwOpt<std::uint32_t>(detail, "icmp_rest_of_header");
+            ace->tcpSequenceNumber = kwOpt<std::uint32_t>(detail, "tcp_sequence_number");
+            ace->tcpAcknowledgementNumber
+                = kwOpt<std::uint32_t>(detail, "tcp_acknowledgement_number");
+            ace->tcpDataOffset = kwOpt<std::uint32_t>(detail, "tcp_data_offset");
+            ace->tcpReserved = kwOpt<std::uint32_t>(detail, "tcp_reserved");
+            ace->tcpFlags = kwOpt<std::string>(detail, "tcp_flags");
+            ace->tcpWindowSize = kwOpt<std::uint32_t>(detail, "tcp_window_size");
+            ace->tcpUrgentPointer = kwOpt<std::uint32_t>(detail, "tcp_urgent_pointer");
+            ace->tcpOptions = kwOpt<std::string>(detail, "tcp_options");
+            ace->udpLength = kwOpt<std::uint32_t>(detail, "udp_length");
+            ace->ethSourceMac = kwOpt<std::string>(detail, "eth_source_mac");
+            ace->ethSourceMacMask
+                = kwOpt<std::string>(detail, "eth_source_mac_mask");
+            ace->ethDestinationMac
+                = kwOpt<std::string>(detail, "eth_destination_mac");
+            ace->ethDestinationMacMask
+                = kwOpt<std::string>(detail, "eth_destination_mac_mask");
+            ace->ethertype = kwOpt<std::string>(detail, "ethertype");
+        }
+    }
+    return edit;
+}
+
+stelleri::client::VnetJailEdit vnetJailEditFromDict(const py::dict& dict)
+{
+    stelleri::client::VnetJailEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.enabled = kwOpt<bool>(dict, "enabled");
+    if (dict.contains("interfaces") && !dict["interfaces"].is_none()) {
+        edit.interfaces
+            = py::cast<std::vector<std::string>>(dict["interfaces"]);
+    }
+    if (dict.contains("remove_interfaces")
+        && !dict["remove_interfaces"].is_none()) {
+        edit.removeInterfaces
+            = py::cast<std::vector<std::string>>(dict["remove_interfaces"]);
+    }
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::EpairPairEdit epairPairEditFromDict(const py::dict& dict)
+{
+    stelleri::client::EpairPairEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.aJail = kwOpt<std::string>(dict, "a_jail");
+    edit.bJail = kwOpt<std::string>(dict, "b_jail");
+    if (dict.contains("remove_fields") && !dict["remove_fields"].is_none()) {
+        edit.removeFields
+            = py::cast<std::vector<std::string>>(dict["remove_fields"]);
+    }
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::SymmetricKeyEdit symmetricKeyEditFromDict(const py::dict& dict)
+{
+    stelleri::client::SymmetricKeyEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.keyFormat = kwOpt<std::string>(dict, "key_format");
+    edit.cleartextKey = kwOpt<std::string>(dict, "cleartext_key");
+    edit.hidden = kwOpt<bool>(dict, "hidden").value_or(false);
+    edit.encryptedValue = kwOpt<std::string>(dict, "encrypted_value");
+    edit.encryptedValueFormat
+        = kwOpt<std::string>(dict, "encrypted_value_format");
+    edit.encryptedBySymmetricKeyRef
+        = kwOpt<std::string>(dict, "encrypted_by_symmetric_key_ref");
+    edit.encryptedByAsymmetricKeyRef
+        = kwOpt<std::string>(dict, "encrypted_by_asymmetric_key_ref");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::AsymmetricKeyEdit asymmetricKeyEditFromDict(const py::dict& dict)
+{
+    stelleri::client::AsymmetricKeyEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.publicKeyFormat = kwOpt<std::string>(dict, "public_key_format");
+    edit.publicKey = kwOpt<std::string>(dict, "public_key");
+    edit.privateKeyFormat = kwOpt<std::string>(dict, "private_key_format");
+    edit.cleartextPrivateKey
+        = kwOpt<std::string>(dict, "cleartext_private_key");
+    edit.hiddenPrivateKey
+        = kwOpt<bool>(dict, "hidden_private_key").value_or(false);
+    edit.encryptedPrivateKey
+        = kwOpt<std::string>(dict, "encrypted_private_key");
+    edit.encryptedValueFormat
+        = kwOpt<std::string>(dict, "encrypted_value_format");
+    edit.encryptedBySymmetricKeyRef
+        = kwOpt<std::string>(dict, "encrypted_by_symmetric_key_ref");
+    edit.encryptedByAsymmetricKeyRef
+        = kwOpt<std::string>(dict, "encrypted_by_asymmetric_key_ref");
+    if (dict.contains("certificates") && !dict["certificates"].is_none()) {
+        for (const auto& item : py::cast<py::list>(dict["certificates"])) {
+            auto certDict = py::cast<py::dict>(item);
+            stelleri::client::AsymmetricKeyEdit::Certificate cert;
+            cert.name = kwOpt<std::string>(certDict, "name").value_or("");
+            cert.certData = kwOpt<std::string>(certDict, "cert_data");
+            cert.remove = kwOpt<bool>(certDict, "remove").value_or(false);
+            edit.certificates.push_back(std::move(cert));
+        }
+    }
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+stelleri::client::TruststoreCertificateEdit truststoreCertificateEditFromDict(
+    const py::dict& dict)
+{
+    stelleri::client::TruststoreCertificateEdit edit;
+    edit.bag = kwOpt<std::string>(dict, "bag").value_or("");
+    edit.bagDescription = kwOpt<std::string>(dict, "bag_description");
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.certData = kwOpt<std::string>(dict, "cert_data");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.removeBag = kwOpt<bool>(dict, "remove_bag").value_or(false);
+    return edit;
+}
+
+stelleri::client::TruststorePublicKeyEdit truststorePublicKeyEditFromDict(
+    const py::dict& dict)
+{
+    stelleri::client::TruststorePublicKeyEdit edit;
+    edit.bag = kwOpt<std::string>(dict, "bag").value_or("");
+    edit.bagDescription = kwOpt<std::string>(dict, "bag_description");
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    edit.publicKeyFormat = kwOpt<std::string>(dict, "public_key_format");
+    edit.publicKey = kwOpt<std::string>(dict, "public_key");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    edit.removeBag = kwOpt<bool>(dict, "remove_bag").value_or(false);
+    return edit;
+}
+
+stelleri::client::AclAttachmentEdit aclAttachmentEditFromDict(const py::dict& dict)
+{
+    stelleri::client::AclAttachmentEdit edit;
+    edit.interface = kwOpt<std::string>(dict, "interface").value_or("");
+    edit.direction = kwOpt<std::string>(dict, "direction").value_or("ingress");
+    edit.aclName = kwOpt<std::string>(dict, "acl_name").value_or("");
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
+// One batched multi-domain edit (apply_edit_batch): a dict of domain
+// name -> list of edit dicts (the apply_* keyword dicts), plus
+// "leaf_edits" as [(path, value_or_None[, operation])]. Unknown
+// domains are an error, never silently dropped.
+stelleri::client::EditBatch editBatchFromDict(const py::dict& dict)
+{
+    stelleri::client::EditBatch batch;
+    for (const auto& item : dict) {
+        const auto domain = py::cast<std::string>(item.first);
+        if (item.second.is_none()) {
+            continue;
+        }
+        if (domain == "leaf_edits") {
+            batch.leaves = leafEditsFromList(py::cast<py::list>(item.second));
+            continue;
+        }
+        for (const auto& entry : py::cast<py::list>(item.second)) {
+            auto editDict = py::cast<py::dict>(entry);
+            if (domain == "interfaces") {
+                batch.interfaces.push_back(interfaceEditFromDict(editDict));
+            } else if (domain == "addresses") {
+                batch.addresses.push_back(addressEditFromDict(editDict));
+            } else if (domain == "neighbors") {
+                batch.neighbors.push_back(neighborEditFromDict(editDict));
+            } else if (domain == "static_routes") {
+                batch.staticRoutes.push_back(staticRouteEditFromDict(editDict));
+            } else if (domain == "network_instances") {
+                batch.networkInstances.push_back(networkInstanceEditFromDict(editDict));
+            } else if (domain == "lldp") {
+                batch.lldp.push_back(lldpEditFromDict(editDict));
+            } else if (domain == "acls") {
+                batch.acls.push_back(aclEditFromDict(editDict));
+            } else if (domain == "acl_attachments") {
+                batch.aclAttachments.push_back(aclAttachmentEditFromDict(editDict));
+            } else if (domain == "wireless") {
+                batch.wireless.push_back(wirelessEditFromDict(editDict));
+            } else if (domain == "wireless_radios") {
+                batch.wirelessRadios.push_back(
+                    wirelessRadioEditFromDict(editDict));
+            } else if (domain == "netgraph") {
+                batch.netgraph.push_back(netgraphEditFromDict(editDict));
+            } else if (domain == "vnet_jails") {
+                batch.vnetJails.push_back(vnetJailEditFromDict(editDict));
+            } else if (domain == "epair_pairs") {
+                batch.epairPairs.push_back(epairPairEditFromDict(editDict));
+            } else if (domain == "system") {
+                batch.system.push_back(systemEditFromDict(editDict));
+            } else if (domain == "nacm") {
+                batch.nacm.push_back(nacmEditFromDict(editDict));
+            } else if (domain == "ipfw") {
+                batch.ipfw.push_back(ipfwEditFromDict(editDict));
+            } else if (domain == "symmetric_keys") {
+                batch.symmetricKeys.push_back(symmetricKeyEditFromDict(editDict));
+            } else if (domain == "asymmetric_keys") {
+                batch.asymmetricKeys.push_back(asymmetricKeyEditFromDict(editDict));
+            } else if (domain == "truststore_certificates") {
+                batch.truststoreCertificates.push_back(
+                    truststoreCertificateEditFromDict(editDict));
+            } else if (domain == "truststore_public_keys") {
+                batch.truststorePublicKeys.push_back(
+                    truststorePublicKeyEditFromDict(editDict));
+            } else {
+                throw std::runtime_error("unknown edit batch domain '" + domain
+                    + "' (want interfaces/addresses/neighbors/static_routes/"
+                      "network_instances/lldp/acls/acl_attachments/wireless/"
+                      "wireless_radios/netgraph/vnet_jails/epair_pairs/system/nacm/"
+                      "ipfw/symmetric_keys/asymmetric_keys/"
+                      "truststore_certificates/truststore_public_keys/"
+                      "leaf_edits)");
+            }
+        }
+    }
+    return batch;
+}
+
+// Packs apply_* positional arguments plus extra keywords into the
+// edit dict the FromDict parsers consume.
+py::dict editDict(const py::kwargs& extra)
+{
+    py::dict dict;
+    for (const auto& item : extra) {
+        dict[item.first] = item.second;
+    }
+    return dict;
+}
+
 } // namespace
 
 PYBIND11_MODULE(stelleri, module)
@@ -287,6 +978,8 @@ PYBIND11_MODULE(stelleri, module)
     module.def("looks_like_stelleri", &stelleri::client::looksLikeStelleri,
         py::arg("name"), py::arg("description"),
         "True when an LLDP neighbor looks like a Stelleri instance.");
+    // The LLDP-discovery exception to the NETCONF-only client rule:
+    // module-level, no session -- it queries the local lldpd directly.
     module.def(
         "discover_instances",
         []() {
@@ -296,10 +989,7 @@ PYBIND11_MODULE(stelleri, module)
             }
             return *instances;
         },
-        "Find Stelleri instances through LLDP.");
-    module.def("advertise_instance", &advertise, py::arg("name"), py::arg("description"),
-        py::arg("management_pattern") = std::string{},
-        "Advertise this host as a Stelleri instance through LLDP.");
+        "Find Stelleri instances through LLDP (local lldpd).");
 
     py::class_<stelleri::client::Interface>(module, "Interface")
         .def_readonly("name", &stelleri::client::Interface::name)
@@ -336,6 +1026,8 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("lagg_protocol", &stelleri::client::Interface::laggProtocol)
         .def_readonly("tunnel_source", &stelleri::client::Interface::tunnelSource)
         .def_readonly("tunnel_destination", &stelleri::client::Interface::tunnelDestination)
+        .def_readonly("tunnel_network_instance", &stelleri::client::Interface::tunnelNetworkInstance)
+        .def_readonly("tunnel_fib", &stelleri::client::Interface::tunnelFib)
         .def_readonly("media_options", &stelleri::client::Interface::mediaOptions)
         .def_readonly("capabilities", &stelleri::client::Interface::capabilities)
         .def_readonly("entries", &stelleri::client::Interface::entries);
@@ -373,12 +1065,92 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("ip", &stelleri::client::Neighbor::ip)
         .def_readonly("link_layer_address", &stelleri::client::Neighbor::linkLayerAddress);
 
+    py::class_<stelleri::client::Ace>(module, "Ace")
+        .def_readonly("name", &stelleri::client::Ace::name)
+        .def_readonly("family", &stelleri::client::Ace::family)
+        .def_readonly("protocol", &stelleri::client::Ace::protocol)
+        .def_readonly("source_network", &stelleri::client::Ace::sourceNetwork)
+        .def_readonly("destination_network",
+            &stelleri::client::Ace::destinationNetwork)
+        .def_readonly("forwarding", &stelleri::client::Ace::forwarding)
+        .def_readonly("eth_source_mac", &stelleri::client::Ace::ethSourceMac)
+        .def_readonly("eth_source_mac_mask",
+            &stelleri::client::Ace::ethSourceMacMask)
+        .def_readonly("eth_destination_mac",
+            &stelleri::client::Ace::ethDestinationMac)
+        .def_readonly("eth_destination_mac_mask",
+            &stelleri::client::Ace::ethDestinationMacMask)
+        .def_readonly("ethertype", &stelleri::client::Ace::ethertype);
+
+    // Masked show structs: no secret material fields exist here.
+    py::class_<stelleri::client::SymmetricKey>(module, "SymmetricKey")
+        .def_readonly("name", &stelleri::client::SymmetricKey::name)
+        .def_readonly("key_format", &stelleri::client::SymmetricKey::keyFormat)
+        .def_readonly("key_type", &stelleri::client::SymmetricKey::keyType)
+        .def_readonly("encrypted_value_format",
+            &stelleri::client::SymmetricKey::encryptedValueFormat)
+        .def_readonly("encrypted_by_symmetric_key_ref",
+            &stelleri::client::SymmetricKey::encryptedBySymmetricKeyRef)
+        .def_readonly("encrypted_by_asymmetric_key_ref",
+            &stelleri::client::SymmetricKey::encryptedByAsymmetricKeyRef);
+
+    py::class_<stelleri::client::AsymmetricKey>(module, "AsymmetricKey")
+        .def_readonly("name", &stelleri::client::AsymmetricKey::name)
+        .def_readonly("public_key_format",
+            &stelleri::client::AsymmetricKey::publicKeyFormat)
+        .def_readonly("has_public_key",
+            &stelleri::client::AsymmetricKey::hasPublicKey)
+        .def_readonly("private_key_format",
+            &stelleri::client::AsymmetricKey::privateKeyFormat)
+        .def_readonly("private_key_type",
+            &stelleri::client::AsymmetricKey::privateKeyType)
+        .def_readonly("encrypted_value_format",
+            &stelleri::client::AsymmetricKey::encryptedValueFormat)
+        .def_readonly("encrypted_by_symmetric_key_ref",
+            &stelleri::client::AsymmetricKey::encryptedBySymmetricKeyRef)
+        .def_readonly("encrypted_by_asymmetric_key_ref",
+            &stelleri::client::AsymmetricKey::encryptedByAsymmetricKeyRef)
+        .def_readonly("certificates",
+            &stelleri::client::AsymmetricKey::certificates);
+
+    py::class_<stelleri::client::Keystore>(module, "Keystore")
+        .def_readonly("symmetric_keys",
+            &stelleri::client::Keystore::symmetricKeys)
+        .def_readonly("asymmetric_keys",
+            &stelleri::client::Keystore::asymmetricKeys);
+
+    py::class_<stelleri::client::TruststoreCertificate>(
+        module, "TruststoreCertificate")
+        .def_readonly("bag", &stelleri::client::TruststoreCertificate::bag)
+        .def_readonly("bag_description",
+            &stelleri::client::TruststoreCertificate::bagDescription)
+        .def_readonly("name", &stelleri::client::TruststoreCertificate::name)
+        .def_readonly("has_cert_data",
+            &stelleri::client::TruststoreCertificate::hasCertData);
+
+    py::class_<stelleri::client::TruststorePublicKey>(
+        module, "TruststorePublicKey")
+        .def_readonly("bag", &stelleri::client::TruststorePublicKey::bag)
+        .def_readonly("bag_description",
+            &stelleri::client::TruststorePublicKey::bagDescription)
+        .def_readonly("name", &stelleri::client::TruststorePublicKey::name)
+        .def_readonly("public_key_format",
+            &stelleri::client::TruststorePublicKey::publicKeyFormat)
+        .def_readonly("has_public_key",
+            &stelleri::client::TruststorePublicKey::hasPublicKey);
+
+    py::class_<stelleri::client::Truststore>(module, "Truststore")
+        .def_readonly("certificates",
+            &stelleri::client::Truststore::certificates)
+        .def_readonly("public_keys", &stelleri::client::Truststore::publicKeys);
+
     py::class_<stelleri::client::Acl>(module, "Acl")
         .def_readonly("name", &stelleri::client::Acl::name)
         .def_readonly("type", &stelleri::client::Acl::type)
         .def_readonly("ipfw_set", &stelleri::client::Acl::ipfwSet)
         .def_readonly("aces", &stelleri::client::Acl::aces)
-        .def_readonly("ace_summaries", &stelleri::client::Acl::aceSummaries);
+        .def_readonly("ace_summaries", &stelleri::client::Acl::aceSummaries)
+        .def_readonly("ace_details", &stelleri::client::Acl::aceDetails);
 
     py::class_<stelleri::client::LldpInterfaceState>(module, "LldpInterfaceState")
         .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
@@ -392,6 +1164,8 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("chassis_id", &stelleri::client::LldpNeighbor::chassisId)
         .def_readonly("system_name", &stelleri::client::LldpNeighbor::systemName)
         .def_readonly("system_description", &stelleri::client::LldpNeighbor::systemDescription)
+        .def_readonly("management_addresses",
+            &stelleri::client::LldpNeighbor::managementAddresses)
         .def_readonly("ttl", &stelleri::client::LldpNeighbor::ttl)
         .def_readonly("age", &stelleri::client::LldpNeighbor::age);
 
@@ -454,12 +1228,205 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("group_cipher", &stelleri::client::WirelessState::groupCipher)
         .def_readonly("parent_device",
             &stelleri::client::WirelessState::parentDevice)
+        .def_readonly("operating_mode",
+            &stelleri::client::WirelessState::operatingMode)
+        .def_readonly("country", &stelleri::client::WirelessState::country)
+        .def_readonly("regdomain_sku",
+            &stelleri::client::WirelessState::regdomainSku)
         .def_readonly("scan_results",
             &stelleri::client::WirelessState::scanResults);
+
+    py::class_<stelleri::client::WirelessRadioChannel>(module, "WirelessRadioChannel")
+        .def_readonly("frequency", &stelleri::client::WirelessRadioChannel::frequency)
+        .def_readonly("channel", &stelleri::client::WirelessRadioChannel::channel)
+        .def_readonly("flags", &stelleri::client::WirelessRadioChannel::flags)
+        .def_readonly("operating_frequency",
+            &stelleri::client::WirelessRadioChannel::operatingFrequency)
+        .def_readonly("width_mhz", &stelleri::client::WirelessRadioChannel::widthMhz)
+        .def_readonly("max_tx_power_db",
+            &stelleri::client::WirelessRadioChannel::maxTxPowerDb);
+
+    py::class_<stelleri::client::WirelessRadio>(module, "WirelessRadio")
+        .def_readonly("name", &stelleri::client::WirelessRadio::name)
+        .def_readonly("driver", &stelleri::client::WirelessRadio::driver)
+        .def_readonly("present", &stelleri::client::WirelessRadio::present)
+        .def_readonly("vaps", &stelleri::client::WirelessRadio::vaps)
+        .def_readonly("supported_modes",
+            &stelleri::client::WirelessRadio::supportedModes)
+        .def_readonly("bands", &stelleri::client::WirelessRadio::bands)
+        .def_readonly("capabilities",
+            &stelleri::client::WirelessRadio::capabilities)
+        .def_readonly("crypto_capabilities",
+            &stelleri::client::WirelessRadio::cryptoCapabilities)
+        .def_readonly("driver_caps", &stelleri::client::WirelessRadio::driverCaps)
+        .def_readonly("crypto_caps", &stelleri::client::WirelessRadio::cryptoCaps)
+        .def_readonly("ht_caps", &stelleri::client::WirelessRadio::htCaps)
+        .def_readonly("vht_caps", &stelleri::client::WirelessRadio::vhtCaps)
+        .def_readonly("country", &stelleri::client::WirelessRadio::country)
+        .def_readonly("regdomain_sku",
+            &stelleri::client::WirelessRadio::regdomainSku)
+        .def_readonly("tx_power_db", &stelleri::client::WirelessRadio::txPowerDb)
+        .def_readonly("tx_power_max_db",
+            &stelleri::client::WirelessRadio::txPowerMaxDb)
+        .def_readonly("channels_truncated",
+            &stelleri::client::WirelessRadio::channelsTruncated)
+        .def_readonly("channels", &stelleri::client::WirelessRadio::channels)
+        .def_readonly("configured_country",
+            &stelleri::client::WirelessRadio::configuredCountry)
+        .def_readonly("configured_regdomain",
+            &stelleri::client::WirelessRadio::configuredRegdomain)
+        .def_readonly("configured_tx_power_max_db",
+            &stelleri::client::WirelessRadio::configuredTxPowerMaxDb);
+
+
+    py::class_<stelleri::client::NetgraphHookState>(module, "NetgraphHookState")
+        .def_readonly("name", &stelleri::client::NetgraphHookState::name)
+        .def_readonly("peer_node", &stelleri::client::NetgraphHookState::peerNode)
+        .def_readonly("peer_hook", &stelleri::client::NetgraphHookState::peerHook)
+        .def_readonly("peer_id", &stelleri::client::NetgraphHookState::peerId)
+        .def_readonly("peer_type", &stelleri::client::NetgraphHookState::peerType);
+
+    py::class_<stelleri::client::NetgraphNodeState>(module, "NetgraphNodeState")
+        .def_readonly("id", &stelleri::client::NetgraphNodeState::id)
+        .def_readonly("name", &stelleri::client::NetgraphNodeState::name)
+        .def_readonly("type", &stelleri::client::NetgraphNodeState::type)
+        .def_readonly("hook_count",
+            &stelleri::client::NetgraphNodeState::hookCount)
+        .def_readonly("hooks", &stelleri::client::NetgraphNodeState::hooks);
+
+    py::class_<stelleri::client::NetgraphTypeState>(module, "NetgraphTypeState")
+        .def_readonly("name", &stelleri::client::NetgraphTypeState::name)
+        .def_readonly("hook_count",
+            &stelleri::client::NetgraphTypeState::hookCount);
+
+    py::class_<stelleri::client::NetgraphConfiguredNode>(
+        module, "NetgraphConfiguredNode")
+        .def_readonly("name", &stelleri::client::NetgraphConfiguredNode::name)
+        .def_readonly("type", &stelleri::client::NetgraphConfiguredNode::type)
+        .def_readonly("managed",
+            &stelleri::client::NetgraphConfiguredNode::managed)
+        .def_readonly("manage_hooks",
+            &stelleri::client::NetgraphConfiguredNode::manageHooks)
+        .def_readonly("description",
+            &stelleri::client::NetgraphConfiguredNode::description)
+        .def_readonly("interface",
+            &stelleri::client::NetgraphConfiguredNode::interface)
+        .def_readonly("present",
+            &stelleri::client::NetgraphConfiguredNode::present)
+        .def_readonly("id", &stelleri::client::NetgraphConfiguredNode::id)
+        .def_readonly("hook_count",
+            &stelleri::client::NetgraphConfiguredNode::hookCount);
+
+    py::class_<stelleri::client::NetgraphConnection>(module,
+        "NetgraphConnection")
+        .def_readonly("node", &stelleri::client::NetgraphConnection::node)
+        .def_readonly("hook", &stelleri::client::NetgraphConnection::hook)
+        .def_readonly("peer_node",
+            &stelleri::client::NetgraphConnection::peerNode)
+        .def_readonly("peer_hook",
+            &stelleri::client::NetgraphConnection::peerHook);
+
+    py::class_<stelleri::client::NetgraphState>(module, "NetgraphState")
+        .def_readonly("available", &stelleri::client::NetgraphState::available)
+        .def_readonly("error", &stelleri::client::NetgraphState::error)
+        .def_readonly("configured",
+            &stelleri::client::NetgraphState::configured)
+        .def_readonly("connections",
+            &stelleri::client::NetgraphState::connections)
+        .def_readonly("nodes", &stelleri::client::NetgraphState::nodes)
+        .def_readonly("types", &stelleri::client::NetgraphState::types);
+
+    py::class_<stelleri::client::VnetAssignedInterface>(module,
+        "VnetAssignedInterface")
+        .def(py::init<>())
+        .def_readonly("name",
+            &stelleri::client::VnetAssignedInterface::name)
+        .def_readonly("location",
+            &stelleri::client::VnetAssignedInterface::location);
+
+    py::class_<stelleri::client::VnetJail>(module, "VnetJail")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::VnetJail::name)
+        .def_readonly("enabled", &stelleri::client::VnetJail::enabled)
+        .def_readonly("interfaces", &stelleri::client::VnetJail::interfaces)
+        .def_readonly("present", &stelleri::client::VnetJail::present)
+        .def_readonly("jid", &stelleri::client::VnetJail::jid)
+        .def_readonly("vnet", &stelleri::client::VnetJail::vnet)
+        .def_readonly("persist", &stelleri::client::VnetJail::persist)
+        .def_readonly("path", &stelleri::client::VnetJail::path)
+        .def_readonly("hostname", &stelleri::client::VnetJail::hostname)
+        .def_readonly("interfaces_present",
+            &stelleri::client::VnetJail::interfacesPresent)
+        .def_readonly("present_error",
+            &stelleri::client::VnetJail::presentError)
+        .def_readonly("assigned", &stelleri::client::VnetJail::assigned);
+
+    py::class_<stelleri::client::EpairPair>(module, "EpairPair")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::EpairPair::name)
+        .def_readonly("a_interface", &stelleri::client::EpairPair::aInterface)
+        .def_readonly("b_interface", &stelleri::client::EpairPair::bInterface)
+        .def_readonly("a_jail", &stelleri::client::EpairPair::aJail)
+        .def_readonly("b_jail", &stelleri::client::EpairPair::bJail)
+        .def_readonly("a_location", &stelleri::client::EpairPair::aLocation)
+        .def_readonly("b_location", &stelleri::client::EpairPair::bLocation);
 
     py::class_<stelleri::client::ConfigEntry>(module, "ConfigEntry")
         .def_readonly("path", &stelleri::client::ConfigEntry::path)
         .def_readonly("value", &stelleri::client::ConfigEntry::value);
+
+    py::class_<stelleri::client::SystemConfig::NtpServer>(module, "SystemNtpServer")
+        .def_readonly("name", &stelleri::client::SystemConfig::NtpServer::name)
+        .def_readonly("address", &stelleri::client::SystemConfig::NtpServer::address)
+        .def_readonly("association_type",
+            &stelleri::client::SystemConfig::NtpServer::associationType)
+        .def_readonly("iburst", &stelleri::client::SystemConfig::NtpServer::iburst)
+        .def_readonly("prefer", &stelleri::client::SystemConfig::NtpServer::prefer);
+
+    py::class_<stelleri::client::SystemConfig::DnsServer>(module, "SystemDnsServer")
+        .def_readonly("name", &stelleri::client::SystemConfig::DnsServer::name)
+        .def_readonly("address", &stelleri::client::SystemConfig::DnsServer::address);
+
+    module.def("interface_clone_types",
+        &stelleri::client::interfaceCloneTypes,
+        "Every FreeBSD clone driver stelleri can create, as "
+        "(clone-type, ietf-interfaces:type identity) pairs: vlan, "
+        "bridge, lagg, lo, epair, tap, tun, gif, gre, vxlan, wg, "
+        "stf, ovpn, me, carp, disc, enc, pflog, pfsync, faith, "
+        "ppp, sppp, wlan.");
+    module.def("clone_type_identity",
+        &stelleri::client::cloneTypeIdentity,
+        py::arg("clone_type"),
+        "The ietf-interfaces:type identity for a clone driver, or "
+        "None for a driver stelleri does not know.");
+
+    py::class_<stelleri::client::SystemConfig>(module, "SystemConfig")
+        .def(py::init<>())
+        .def_readonly("contact", &stelleri::client::SystemConfig::contact)
+        .def_readonly("hostname", &stelleri::client::SystemConfig::hostname)
+        .def_readonly("location", &stelleri::client::SystemConfig::location)
+        .def_readonly("timezone_name", &stelleri::client::SystemConfig::timezoneName)
+        .def_readonly("timezone_utc_offset",
+            &stelleri::client::SystemConfig::timezoneUtcOffset)
+        .def_readonly("ntp_enabled", &stelleri::client::SystemConfig::ntpEnabled)
+        .def_readonly("ntp_servers", &stelleri::client::SystemConfig::ntpServers)
+        .def_readonly("dns_search", &stelleri::client::SystemConfig::dnsSearch)
+        .def_readonly("dns_servers", &stelleri::client::SystemConfig::dnsServers)
+        .def_readonly("dns_timeout", &stelleri::client::SystemConfig::dnsTimeout)
+        .def_readonly("dns_attempts", &stelleri::client::SystemConfig::dnsAttempts)
+        .def_readonly("entries", &stelleri::client::SystemConfig::entries);
+
+    py::class_<stelleri::client::SystemState>(module, "SystemState")
+        .def(py::init<>())
+        .def_readonly("available", &stelleri::client::SystemState::available)
+        .def_readonly("os_name", &stelleri::client::SystemState::osName)
+        .def_readonly("os_release", &stelleri::client::SystemState::osRelease)
+        .def_readonly("os_version", &stelleri::client::SystemState::osVersion)
+        .def_readonly("machine", &stelleri::client::SystemState::machine)
+        .def_readonly("current_datetime",
+            &stelleri::client::SystemState::currentDatetime)
+        .def_readonly("boot_datetime", &stelleri::client::SystemState::bootDatetime)
+        .def_readonly("entries", &stelleri::client::SystemState::entries);
 
     py::class_<stelleri::client::SubscriptionEstablished>(module, "SubscriptionEstablished")
         .def_readonly("id", &stelleri::client::SubscriptionEstablished::id)
@@ -474,6 +1441,10 @@ PYBIND11_MODULE(stelleri, module)
             &stelleri::client::SubscriptionInfo::streamXpathFilter)
         .def_readonly("datastore_xpath_filter",
             &stelleri::client::SubscriptionInfo::datastoreXpathFilter)
+        .def_readonly("stream_subtree_filter",
+            &stelleri::client::SubscriptionInfo::streamSubtreeFilter)
+        .def_readonly("datastore_subtree_filter",
+            &stelleri::client::SubscriptionInfo::datastoreSubtreeFilter)
         .def_readonly("stop_time", &stelleri::client::SubscriptionInfo::stopTime)
         .def_readonly("encoding", &stelleri::client::SubscriptionInfo::encoding)
         .def_readonly("entries", &stelleri::client::SubscriptionInfo::entries);
@@ -578,6 +1549,61 @@ PYBIND11_MODULE(stelleri, module)
                 return *acls;
             },
             "ACLs from the running configuration.")
+        .def("keystore",
+            [](stelleri::client::NetconfSession& session) {
+                auto store = session.keystore();
+                if (!store) {
+                    throw std::runtime_error(store.error().message);
+                }
+                return *store;
+            },
+            "Keystore keys from the running configuration, masked "
+            "(names/formats/types only, never secret material).")
+        .def("symmetric_keys",
+            [](stelleri::client::NetconfSession& session) {
+                auto keys = session.symmetricKeys();
+                if (!keys) {
+                    throw std::runtime_error(keys.error().message);
+                }
+                return *keys;
+            },
+            "Keystore symmetric keys, masked.")
+        .def("asymmetric_keys",
+            [](stelleri::client::NetconfSession& session) {
+                auto keys = session.asymmetricKeys();
+                if (!keys) {
+                    throw std::runtime_error(keys.error().message);
+                }
+                return *keys;
+            },
+            "Keystore asymmetric keys, masked.")
+        .def("truststore",
+            [](stelleri::client::NetconfSession& session) {
+                auto store = session.truststore();
+                if (!store) {
+                    throw std::runtime_error(store.error().message);
+                }
+                return *store;
+            },
+            "Truststore certificate/public-key bags, masked.")
+        .def("truststore_certificates",
+            [](stelleri::client::NetconfSession& session) {
+                auto certs = session.truststoreCertificates();
+                if (!certs) {
+                    throw std::runtime_error(certs.error().message);
+                }
+                return *certs;
+            },
+            "Truststore certificates, masked.")
+        .def("truststore_public_keys",
+            [](stelleri::client::NetconfSession& session) {
+                auto keys = session.truststorePublicKeys();
+                if (!keys) {
+                    throw std::runtime_error(keys.error().message);
+                }
+                return *keys;
+            },
+            "Truststore public keys, masked.")
         .def("lldp_state",
             [](stelleri::client::NetconfSession& session) {
                 auto state = session.lldpState();
@@ -596,6 +1622,20 @@ PYBIND11_MODULE(stelleri, module)
                 return *neighbors;
             },
             "LLDP neighbors from the operational datastore.")
+        .def("advertise_instance",
+            [](stelleri::client::NetconfSession& session,
+                const std::string& name, const std::string& description,
+                const std::string& managementInterface) {
+                if (auto result = session.advertiseInstance(
+                        name, description, managementInterface);
+                    !result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("name"), py::arg("description"),
+            py::arg("management_interface") = std::string{},
+            "Advertise this instance through LLDP by writing LLDP "
+            "configuration over NETCONF.")
         .def("wireless_states",
             [](stelleri::client::NetconfSession& session) {
                 auto states = session.wirelessStates();
@@ -614,6 +1654,91 @@ PYBIND11_MODULE(stelleri, module)
                 return *networks;
             },
             "Desired wireless networks from the running configuration.")
+        .def("wireless_radios",
+            [](stelleri::client::NetconfSession& session) {
+                auto radios = session.wirelessRadios();
+                if (!radios) {
+                    throw std::runtime_error(radios.error().message);
+                }
+                return *radios;
+            },
+            "Parent wireless radios (configured + operational state).")
+        .def("wireless_scan",
+            [](stelleri::client::NetconfSession& session,
+                const std::string& interface) {
+                auto results = session.wirelessScan(interface);
+                if (!results) {
+                    throw std::runtime_error(results.error().message);
+                }
+                return *results;
+            },
+            py::arg("interface"),
+            "stelleri-wireless wireless-scan RPC: trigger a scan and "
+            "return the scan-cache snapshot.")
+        .def("wps_push_button",
+            [](stelleri::client::NetconfSession& session,
+                const std::string& interface,
+                std::optional<std::string> bssid) {
+                auto result = session.wpsPushButton(interface, bssid);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("interface"), py::arg("bssid") = std::nullopt,
+            "stelleri-wireless wps-push-button RPC.")
+        .def("wps_pin",
+            [](stelleri::client::NetconfSession& session,
+                const std::string& interface,
+                std::optional<std::string> bssid,
+                std::optional<std::string> pin) {
+                auto result = session.wpsPin(interface, bssid, pin);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+                return *result;
+            },
+            py::arg("interface"), py::arg("bssid") = std::nullopt,
+            py::arg("pin") = std::nullopt,
+            "stelleri-wireless wps-pin RPC; returns the PIN in use.")
+        .def("dpp_bootstrap_qr_code",
+            [](stelleri::client::NetconfSession& session,
+                const std::string& interface, const std::string& uri) {
+                auto result = session.dppBootstrapQrCode(interface, uri);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("interface"), py::arg("uri"),
+            "stelleri-wireless dpp-bootstrap-qr-code RPC (DPP: URI).")
+        .def("netgraph_state",
+            [](stelleri::client::NetconfSession& session) {
+                auto state = session.netgraphState();
+                if (!state) {
+                    throw std::runtime_error(state.error().message);
+                }
+                return *state;
+            },
+            "Netgraph configured nodes/connections plus operational "
+            "topology (every kernel node and hook, installed types).")
+        .def("vnet_jails",
+            [](stelleri::client::NetconfSession& session) {
+                auto jails = session.vnetJails();
+                if (!jails) {
+                    throw std::runtime_error(jails.error().message);
+                }
+                return *jails;
+            },
+            "Vnet jail bindings with kernel state (operational). "
+            "Jails are bound, never created, by stelleri.")
+        .def("epair_pairs",
+            [](stelleri::client::NetconfSession& session) {
+                auto pairs = session.epairPairs();
+                if (!pairs) {
+                    throw std::runtime_error(pairs.error().message);
+                }
+                return *pairs;
+            },
+            "Epair pairs with peer ends and locations (operational).")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();
@@ -623,6 +1748,24 @@ PYBIND11_MODULE(stelleri, module)
                 return *entries;
             },
             "The running configuration as flattened leaf entries.")
+        .def("system_config",
+            [](stelleri::client::NetconfSession& session) {
+                auto config = session.systemConfig();
+                if (!config) {
+                    throw std::runtime_error(config.error().message);
+                }
+                return *config;
+            },
+            "ietf-system configuration (hostname/timezone/DNS/NTP), structured.")
+        .def("system_state",
+            [](stelleri::client::NetconfSession& session) {
+                auto state = session.systemState();
+                if (!state) {
+                    throw std::runtime_error(state.error().message);
+                }
+                return *state;
+            },
+            "ietf-system system-state (platform/clock), structured.")
         .def("apply_interface_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> description, std::optional<bool> enabled,
@@ -637,42 +1780,26 @@ PYBIND11_MODULE(stelleri, module)
                 std::vector<std::string> remove_fields,
                 std::vector<std::string> remove_media_options,
                 std::vector<std::string> remove_capabilities, py::kwargs extra) {
-                stelleri::client::InterfaceEdit edit;
-                edit.name = name;
-                edit.type = std::move(type);
-                edit.description = std::move(description);
-                edit.enabled = enabled;
-                edit.mtu = mtu;
-                edit.media = std::move(media);
-                edit.mediaOptions = std::move(media_options);
-                edit.capabilities = std::move(capabilities);
-                edit.networkInstance = std::move(network_instance);
-                edit.managed = managed;
-                edit.cloneType = std::move(clone_type);
-                edit.parentInterface = std::move(parent_interface);
-                edit.vlanId = vlan_id;
-                edit.removeFields = std::move(remove_fields);
-                edit.removeMediaOptions = std::move(remove_media_options);
-                edit.removeCapabilities = std::move(remove_capabilities);
-                edit.remove = remove;
-                edit.linkUpDownTrapEnable = kwOpt<bool>(extra, "link_up_down_trap_enable");
-                edit.memberInterfaces = kwList(extra, "member_interfaces");
-                edit.removeMemberInterfaces = kwList(extra, "remove_member_interfaces");
-                edit.laggProtocol = kwOpt<std::string>(extra, "lagg_protocol");
-                edit.tunnelSource = kwOpt<std::string>(extra, "tunnel_source");
-                edit.tunnelDestination = kwOpt<std::string>(extra, "tunnel_destination");
-                edit.ipv4Enabled = kwOpt<bool>(extra, "ipv4_enabled");
-                edit.ipv4Forwarding = kwOpt<bool>(extra, "ipv4_forwarding");
-                edit.ipv6Enabled = kwOpt<bool>(extra, "ipv6_enabled");
-                edit.ipv6Forwarding = kwOpt<bool>(extra, "ipv6_forwarding");
-                edit.ipv6Mtu = kwOpt<std::uint32_t>(extra, "ipv6_mtu");
-                edit.ipv4NetworkInstance = kwOpt<std::string>(extra, "ipv4_network_instance");
-                edit.ipv6NetworkInstance = kwOpt<std::string>(extra, "ipv6_network_instance");
-                edit.dupAddrDetectTransmits
-                    = kwOpt<std::uint32_t>(extra, "dup_addr_detect_transmits");
-                edit.autoconfCreateGlobalAddresses
-                    = kwOpt<bool>(extra, "autoconf_create_global_addresses");
-                auto result = session.applyInterfaceEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["name"] = name;
+                dict["description"] = description;
+                dict["enabled"] = enabled;
+                dict["mtu"] = mtu;
+                dict["media"] = media;
+                dict["media_options"] = media_options;
+                dict["capabilities"] = capabilities;
+                dict["network_instance"] = network_instance;
+                dict["managed"] = managed;
+                dict["type"] = type;
+                dict["clone_type"] = clone_type;
+                dict["parent_interface"] = parent_interface;
+                dict["vlan_id"] = vlan_id;
+                dict["remove"] = remove;
+                dict["remove_fields"] = remove_fields;
+                dict["remove_media_options"] = remove_media_options;
+                dict["remove_capabilities"] = remove_capabilities;
+                auto result = session.applyInterfaceEdits({interfaceEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -696,40 +1823,17 @@ PYBIND11_MODULE(stelleri, module)
                 std::optional<std::uint32_t> hello_timer, std::optional<std::uint32_t> ttl,
                 std::optional<std::string> interface_name,
                 std::optional<bool> interface_enabled, bool remove, py::kwargs extra) {
-                stelleri::client::LldpEdit edit;
-                edit.enabled = enabled;
-                edit.systemName = std::move(system_name);
-                edit.systemDescription = std::move(system_description);
-                edit.helloTimer = hello_timer;
-                edit.ttl = ttl;
-                edit.interfaceName = std::move(interface_name);
-                edit.interfaceEnabled = interface_enabled;
-                edit.remove = remove;
-                edit.chassisId = kwOpt<std::string>(extra, "chassis_id");
-                edit.chassisIdType = kwOpt<std::string>(extra, "chassis_id_type");
-                edit.managementInterface = kwOpt<std::string>(extra, "management_interface");
-                edit.suppressTlvAdvertisement = kwList(extra, "suppress_tlv_advertisement");
-                edit.removeSuppressTlvAdvertisement
-                    = kwList(extra, "remove_suppress_tlv_advertisement");
-                edit.interfacePortDescription
-                    = kwOpt<std::string>(extra, "interface_port_description");
-                edit.interfaceCustomTlvNames = kwList(extra, "interface_custom_tlv_names");
-                edit.removeInterfaceCustomTlvNames
-                    = kwList(extra, "remove_interface_custom_tlv_names");
-                if (extra.contains("custom_tlvs") && !extra["custom_tlvs"].is_none()) {
-                    for (const auto& item : py::cast<py::list>(extra["custom_tlvs"])) {
-                        auto dict = py::cast<py::dict>(item);
-                        stelleri::client::LldpEdit::CustomTlv tlv;
-                        tlv.name = py::cast<std::string>(dict["name"]);
-                        tlv.type = kwOpt<std::uint32_t>(dict, "type");
-                        tlv.oui = kwOpt<std::string>(dict, "oui");
-                        tlv.ouiSubtype = kwOpt<std::uint32_t>(dict, "oui_subtype");
-                        tlv.value = kwOpt<std::string>(dict, "value");
-                        tlv.remove = kwOpt<bool>(dict, "remove").value_or(false);
-                        edit.customTlvs.push_back(std::move(tlv));
-                    }
-                }
-                auto result = session.applyLldpEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["enabled"] = enabled;
+                dict["system_name"] = system_name;
+                dict["system_description"] = system_description;
+                dict["hello_timer"] = hello_timer;
+                dict["ttl"] = ttl;
+                dict["interface_name"] = interface_name;
+                dict["interface_enabled"] = interface_enabled;
+                dict["remove"] = remove;
+                auto result = session.applyLldpEdits({lldpEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -742,60 +1846,70 @@ PYBIND11_MODULE(stelleri, module)
             "Apply and commit LLDP configuration.")
         .def("apply_wireless_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
-                stelleri::client::WirelessEdit edit;
-                edit.interface = kwOpt<std::string>(kwargs, "interface").value_or("");
-                edit.ssid = kwOpt<std::string>(kwargs, "ssid").value_or("");
-                edit.security = kwOpt<std::string>(kwargs, "security");
-                edit.enabled = kwOpt<bool>(kwargs, "enabled");
-                edit.priority = kwOpt<std::int32_t>(kwargs, "priority");
-                edit.hidden = kwOpt<bool>(kwargs, "hidden");
-                edit.bssid = kwOpt<std::string>(kwargs, "bssid");
-                if (kwargs.contains("frequencies")
-                    && !kwargs["frequencies"].is_none()) {
-                    edit.frequencies
-                        = py::cast<std::vector<std::uint32_t>>(
-                            kwargs["frequencies"]);
-                }
-                edit.passphrase = kwOpt<std::string>(kwargs, "passphrase");
-                edit.managementFrameProtection
-                    = kwOpt<std::string>(kwargs, "management_frame_protection");
-                edit.eapMethod = kwOpt<std::string>(kwargs, "eap_method");
-                edit.identity = kwOpt<std::string>(kwargs, "identity");
-                edit.anonymousIdentity
-                    = kwOpt<std::string>(kwargs, "anonymous_identity");
-                edit.password = kwOpt<std::string>(kwargs, "password");
-                edit.phase2 = kwOpt<std::string>(kwargs, "phase2");
-                edit.caCertificate = kwOpt<std::string>(kwargs, "ca_certificate");
-                edit.clientCertificate
-                    = kwOpt<std::string>(kwargs, "client_certificate");
-                edit.privateKey = kwOpt<std::string>(kwargs, "private_key");
-                edit.privateKeyPassphrase
-                    = kwOpt<std::string>(kwargs, "private_key_passphrase");
-                edit.domainSuffixMatch
-                    = kwOpt<std::string>(kwargs, "domain_suffix_match");
-                edit.country = kwOpt<std::string>(kwargs, "country");
-                edit.roaming = kwOpt<std::string>(kwargs, "roaming");
-                edit.powerSave = kwOpt<bool>(kwargs, "power_save");
-                edit.backgroundScan = kwOpt<bool>(kwargs, "background_scan");
-                edit.remove = kwBool(kwargs, "remove", false);
-                auto result = session.applyWirelessEdits({edit},
+                auto result = session.applyWirelessEdits({wirelessEditFromDict(kwargs)},
                     kwBool(kwargs, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
             },
             "Apply a wireless network edit (keyword arguments).")
+        .def("apply_wireless_radio_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyWirelessRadioEdits(
+                    {wirelessRadioEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a parent wireless radio edit (keyword arguments: "
+            "name, country, regdomain, tx_power_max, remove_fields, "
+            "remove).")
+        .def("apply_netgraph_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyNetgraphEdits(
+                    {netgraphEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a netgraph node/connection edit (keyword arguments).")
+        .def("apply_vnet_jail_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyVnetEdits(
+                    {vnetJailEditFromDict(kwargs)}, {},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a vnet jail binding edit (keyword arguments: "
+            "name, enabled, interfaces, remove_interfaces, remove). "
+            "Creating a binding does not create a jail.")
+        .def("apply_epair_pair_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyVnetEdits({},
+                    {epairPairEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply an epair pair edit (keyword arguments: name, "
+            "a_jail, b_jail, remove_fields, remove).")
         .def("apply_neighbor_edit",
             [](stelleri::client::NetconfSession& session, const std::string& interface,
                 const std::string& family, const std::string& ip,
                 std::optional<std::string> link_layer_address, bool remove, py::kwargs extra) {
-                stelleri::client::NeighborEdit edit;
-                edit.interface = interface;
-                edit.family = family;
-                edit.ip = ip;
-                edit.linkLayerAddress = std::move(link_layer_address);
-                edit.remove = remove;
-                auto result = session.applyNeighborEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["interface"] = interface;
+                dict["family"] = family;
+                dict["ip"] = ip;
+                dict["link_layer_address"] = link_layer_address;
+                dict["remove"] = remove;
+                auto result = session.applyNeighborEdits({neighborEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -807,13 +1921,14 @@ PYBIND11_MODULE(stelleri, module)
             [](stelleri::client::NetconfSession& session, const std::string& interface,
                 const std::string& family, const std::string& ip,
                 std::uint32_t prefix_length, bool remove, py::kwargs extra) {
-                stelleri::client::AddressEdit edit;
-                edit.interface = interface;
-                edit.family = family;
-                edit.ip = ip;
-                edit.prefixLength = prefix_length;
-                edit.remove = remove;
-                auto result = session.applyAddressEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["interface"] = interface;
+                dict["family"] = family;
+                dict["ip"] = ip;
+                dict["prefix_length"] = prefix_length;
+                dict["remove"] = remove;
+                auto result = session.applyAddressEdits({addressEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -828,30 +1943,17 @@ PYBIND11_MODULE(stelleri, module)
                 std::optional<std::string> outgoing_interface,
                 std::optional<std::string> special_next_hop, bool remove,
                 std::optional<std::string> network_instance, py::kwargs extra) {
-                stelleri::client::StaticRouteEdit edit;
-                edit.protocolName = protocol_name;
-                edit.family = family;
-                edit.destinationPrefix = destination_prefix;
-                edit.gateway = std::move(gateway);
-                edit.outgoingInterface = std::move(outgoing_interface);
-                edit.specialNextHop = std::move(special_next_hop);
-                edit.networkInstance = std::move(network_instance);
-                edit.remove = remove;
-                edit.description = kwOpt<std::string>(extra, "description");
-                edit.protocolDescription = kwOpt<std::string>(extra, "protocol_description");
-                if (extra.contains("next_hops") && !extra["next_hops"].is_none()) {
-                    for (const auto& item : py::cast<py::list>(extra["next_hops"])) {
-                        auto pair = py::cast<py::tuple>(item);
-                        std::optional<std::string> gateway;
-                        std::optional<std::string> outgoing;
-                        if (!pair[0].is_none()) gateway = py::cast<std::string>(pair[0]);
-                        if (pair.size() > 1 && !pair[1].is_none()) {
-                            outgoing = py::cast<std::string>(pair[1]);
-                        }
-                        edit.nextHops.emplace_back(gateway, outgoing);
-                    }
-                }
-                auto result = session.applyStaticRouteEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["protocol_name"] = protocol_name;
+                dict["family"] = family;
+                dict["destination_prefix"] = destination_prefix;
+                dict["gateway"] = gateway;
+                dict["outgoing_interface"] = outgoing_interface;
+                dict["special_next_hop"] = special_next_hop;
+                dict["remove"] = remove;
+                dict["network_instance"] = network_instance;
+                auto result = session.applyStaticRouteEdits({staticRouteEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -868,17 +1970,16 @@ PYBIND11_MODULE(stelleri, module)
                 std::optional<std::uint16_t> firewall_set,
                 std::optional<bool> enabled, const std::string& root_type, bool remove,
                 std::vector<std::string> remove_fields, py::kwargs extra) {
-                stelleri::client::NetworkInstanceEdit edit;
-                edit.name = name;
-                edit.fib = fib;
-                edit.firewallSet = firewall_set;
-                edit.enabled = enabled;
-                edit.rootType = root_type;
-                edit.removeFields = std::move(remove_fields);
-                edit.remove = remove;
-                edit.description = kwOpt<std::string>(extra, "description");
-                auto result = session.applyNetworkInstanceEdits({edit},
-                    kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["name"] = name;
+                dict["fib"] = fib;
+                dict["firewall_set"] = firewall_set;
+                dict["enabled"] = enabled;
+                dict["root_type"] = root_type;
+                dict["remove"] = remove;
+                dict["remove_fields"] = remove_fields;
+                auto result = session.applyNetworkInstanceEdits(
+                    {networkInstanceEditFromDict(dict)}, kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -892,80 +1993,14 @@ PYBIND11_MODULE(stelleri, module)
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> type, std::optional<std::uint16_t> ipfw_set,
                 py::list aces, bool remove, py::kwargs extra) {
-                stelleri::client::AclEdit edit;
-                edit.name = name;
-                edit.type = std::move(type);
-                edit.ipfwSet = ipfw_set;
-                edit.remove = remove;
-                for (const auto& item : aces) {
-                    auto tuple = py::cast<py::tuple>(item);
-                    if (tuple.size() != 6 && tuple.size() != 10) {
-                        throw std::runtime_error(
-                            "ace must be (name, family, protocol, source, destination, "
-                            "forwarding[, remove, nat_instance, pipe, queue])");
-                    }
-                    stelleri::client::AceEdit ace;
-                    ace.name = py::cast<std::string>(tuple[0]);
-                    ace.family = py::cast<std::string>(tuple[1]);
-                    if (!tuple[2].is_none()) ace.protocol = py::cast<std::uint16_t>(tuple[2]);
-                    if (!tuple[3].is_none()) ace.sourceNetwork = py::cast<std::string>(tuple[3]);
-                    if (!tuple[4].is_none()) ace.destinationNetwork = py::cast<std::string>(tuple[4]);
-                    if (!tuple[5].is_none()) ace.forwarding = py::cast<std::string>(tuple[5]);
-                    if (tuple.size() == 10) {
-                        ace.remove = py::cast<bool>(tuple[6]);
-                        if (!tuple[7].is_none()) ace.natInstance = py::cast<std::uint16_t>(tuple[7]);
-                        if (!tuple[8].is_none()) ace.pipe = py::cast<std::uint16_t>(tuple[8]);
-                        if (!tuple[9].is_none()) ace.queue = py::cast<std::uint16_t>(tuple[9]);
-                    }
-                    edit.aces.push_back(std::move(ace));
-                }
-                if (extra.contains("ace_details") && !extra["ace_details"].is_none()) {
-                    for (const auto& item : py::cast<py::list>(extra["ace_details"])) {
-                        auto dict = py::cast<py::dict>(item);
-                        const auto aceName = py::cast<std::string>(dict["name"]);
-                        stelleri::client::AceEdit* ace = nullptr;
-                        for (auto& candidate : edit.aces) {
-                            if (candidate.name == aceName) {
-                                ace = &candidate;
-                            }
-                        }
-                        if (!ace) {
-                            edit.aces.push_back(stelleri::client::AceEdit{});
-                            ace = &edit.aces.back();
-                            ace->name = aceName;
-                            ace->family = kwOpt<std::string>(dict, "family").value_or("ipv4");
-                        }
-                        ace->logging = kwOpt<bool>(dict, "logging");
-                        ace->ingressInterface = kwOpt<std::string>(dict, "ingress_interface");
-                        ace->egressInterface = kwOpt<std::string>(dict, "egress_interface");
-                        ace->dscp = kwOpt<std::uint32_t>(dict, "dscp");
-                        ace->ecn = kwOpt<std::uint32_t>(dict, "ecn");
-                        ace->length = kwOpt<std::uint32_t>(dict, "length");
-                        ace->ttl = kwOpt<std::uint32_t>(dict, "ttl");
-                        ace->flowLabel = kwOpt<std::uint32_t>(dict, "flow_label");
-                        ace->ihl = kwOpt<std::uint32_t>(dict, "ihl");
-                        ace->ipv4Flags = kwOpt<std::string>(dict, "ipv4_flags");
-                        ace->offset = kwOpt<std::uint32_t>(dict, "offset");
-                        ace->identification = kwOpt<std::uint32_t>(dict, "identification");
-                        ace->l4 = kwOpt<std::string>(dict, "l4").value_or(ace->l4);
-                        ace->sourcePort = kwOpt<std::string>(dict, "source_port");
-                        ace->destinationPort = kwOpt<std::string>(dict, "destination_port");
-                        ace->icmpType = kwOpt<std::uint32_t>(dict, "icmp_type");
-                        ace->icmpCode = kwOpt<std::uint32_t>(dict, "icmp_code");
-                        ace->icmpRestOfHeader = kwOpt<std::uint32_t>(dict, "icmp_rest_of_header");
-                        ace->tcpSequenceNumber = kwOpt<std::uint32_t>(dict, "tcp_sequence_number");
-                        ace->tcpAcknowledgementNumber
-                            = kwOpt<std::uint32_t>(dict, "tcp_acknowledgement_number");
-                        ace->tcpDataOffset = kwOpt<std::uint32_t>(dict, "tcp_data_offset");
-                        ace->tcpReserved = kwOpt<std::uint32_t>(dict, "tcp_reserved");
-                        ace->tcpFlags = kwOpt<std::string>(dict, "tcp_flags");
-                        ace->tcpWindowSize = kwOpt<std::uint32_t>(dict, "tcp_window_size");
-                        ace->tcpUrgentPointer = kwOpt<std::uint32_t>(dict, "tcp_urgent_pointer");
-                        ace->tcpOptions = kwOpt<std::string>(dict, "tcp_options");
-                        ace->udpLength = kwOpt<std::uint32_t>(dict, "udp_length");
-                    }
-                }
-                auto result = session.applyAclEdits({edit}, kwBool(extra, "commit", true));
+                py::dict dict = editDict(extra);
+                dict["name"] = name;
+                dict["type"] = type;
+                dict["ipfw_set"] = ipfw_set;
+                dict["aces"] = aces;
+                dict["remove"] = remove;
+                auto result = session.applyAclEdits({aclEditFromDict(dict)},
+                    kwBool(extra, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
                 }
@@ -986,8 +2021,10 @@ PYBIND11_MODULE(stelleri, module)
                 return *result;
             },
             "Establish an RFC 8639 subscription. Keyword arguments: stream, "
-            "replay_start_time, stream_filter_name, stream_xpath_filter, datastore, "
-            "selection_filter_ref, datastore_xpath_filter, trigger "
+            "replay_start_time, stream_filter_name, stream_xpath_filter, "
+            "stream_subtree_filter ([(path, value_or_None)]), datastore, "
+            "selection_filter_ref, datastore_xpath_filter, "
+            "datastore_subtree_filter, trigger "
             "(periodic/on-change), period_centiseconds, anchor_time, "
             "dampening_period_centiseconds, sync_on_start, excluded_changes, "
             "stop_time, encoding, dscp, weighting, dependency.")
@@ -1097,6 +2134,23 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("edits"), py::arg("commit") = true,
             "Generic structured edits: [(path, value_or_None[, operation])].")
+        .def("apply_edit_batch",
+            [](stelleri::client::NetconfSession& session, py::dict batch, bool commit) {
+                auto result = session.applyEditBatch(editBatchFromDict(batch), commit);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("batch"), py::arg("commit") = true,
+            "Atomic multi-domain edit: one edit-config + one commit, "
+            "discard on failure. batch is {domain: [edit dicts]} with "
+            "domains interfaces/addresses/neighbors/static_routes/"
+            "network_instances/lldp/acls/acl_attachments/wireless/"
+            "wireless_radios/netgraph/vnet_jails/epair_pairs/system/"
+            "nacm/ipfw/symmetric_keys/asymmetric_keys/"
+            "truststore_certificates/truststore_public_keys, "
+            "plus leaf_edits=[(path, value_or_None[, operation])]. "
+            "Edit dict keys are the apply_* keyword names.")
         .def("edit_config",
             [](stelleri::client::NetconfSession& session, py::list edits) {
                 auto result = session.editConfig(leafEditsFromList(edits));
@@ -1116,7 +2170,7 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("datastore"), py::arg("edits"), "NMDA edit-data.")
         .def("apply_system_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
-                auto result = session.applySystemEdits({systemEditFromKwargs(kwargs)},
+                auto result = session.applySystemEdits({systemEditFromDict(kwargs)},
                     kwBool(kwargs, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
@@ -1125,7 +2179,7 @@ PYBIND11_MODULE(stelleri, module)
             "Apply an ietf-system edit (keyword arguments).")
         .def("apply_nacm_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
-                auto result = session.applyNacmEdits({nacmEditFromKwargs(kwargs)},
+                auto result = session.applyNacmEdits({nacmEditFromDict(kwargs)},
                     kwBool(kwargs, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
@@ -1134,7 +2188,7 @@ PYBIND11_MODULE(stelleri, module)
             "Apply an ietf-netconf-acm edit (keyword arguments).")
         .def("apply_ipfw_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
-                auto result = session.applyIpfwEdits({ipfwEditFromKwargs(kwargs)},
+                auto result = session.applyIpfwEdits({ipfwEditFromDict(kwargs)},
                     kwBool(kwargs, "commit", true));
                 if (!result) {
                     throw std::runtime_error(result.error().message);
@@ -1158,6 +2212,57 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("interface"), py::arg("direction"), py::arg("acl_name"),
             py::arg("remove") = false, py::arg("commit") = true,
             "Attach/detach an ACL at an interface attachment point.")
+        .def("apply_symmetric_key_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applySymmetricKeyEdits(
+                    {symmetricKeyEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Create/update/delete a keystore symmetric key (keywords: "
+            "name, key_format, cleartext_key, hidden, encrypted_value, "
+            "encrypted_value_format, encrypted_by_symmetric_key_ref, "
+            "encrypted_by_asymmetric_key_ref, remove).")
+        .def("apply_asymmetric_key_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyAsymmetricKeyEdits(
+                    {asymmetricKeyEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Create/update/delete a keystore asymmetric key (keywords: "
+            "name, public_key_format, public_key, private_key_format, "
+            "cleartext_private_key, hidden_private_key, "
+            "encrypted_private_key, encrypted_value_format, "
+            "encrypted_by_*_ref, certificates=[{name, cert_data, "
+            "remove}], remove).")
+        .def("apply_truststore_certificate_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyTruststoreCertificateEdits(
+                    {truststoreCertificateEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Create/update/delete a truststore certificate (keywords: "
+            "bag, bag_description, name, cert_data, remove, remove_bag).")
+        .def("apply_truststore_public_key_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyTruststorePublicKeyEdits(
+                    {truststorePublicKeyEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Create/update/delete a truststore public key (keywords: "
+            "bag, bag_description, name, public_key_format, public_key, "
+            "remove, remove_bag).")
         .def("copy_config",
             [](stelleri::client::NetconfSession& session, const std::string& source,
                 const std::string& target) {

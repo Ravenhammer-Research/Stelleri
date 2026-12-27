@@ -75,6 +75,60 @@ class FakeSession:
         notification.changes = []
         return notification
 
+    def system_config(self):
+        config = mock.Mock()
+        config.contact = ""
+        config.hostname = "lab1"
+        config.location = ""
+        config.timezone_name = "America/Los_Angeles"
+        config.timezone_utc_offset = None
+        config.ntp_enabled = True
+        server = mock.Mock()
+        server.name = "192.0.2.10"
+        server.address = "192.0.2.10"
+        server.association_type = "server"
+        server.iburst = True
+        server.prefer = True
+        config.ntp_servers = [server]
+        config.dns_search = ["example.org"]
+        dns = mock.Mock()
+        dns.name = "192.0.2.53"
+        dns.address = "192.0.2.53"
+        config.dns_servers = [dns]
+        config.dns_timeout = 5
+        config.dns_attempts = 2
+        config.entries = [("/ietf-system:system/hostname", "lab1")]
+        return config
+
+    def system_state(self):
+        state = mock.Mock()
+        state.available = True
+        state.os_name = "FreeBSD"
+        state.os_release = "16.0-CURRENT"
+        state.os_version = ""
+        state.machine = "amd64"
+        state.current_datetime = "2026-12-27T00:00:00Z"
+        state.boot_datetime = "2026-12-26T00:00:00Z"
+        state.entries = []
+        return state
+
+    def advertise_instance(self, *args):
+        self.calls.append(("advertise_instance", args))
+
+    def lldp_state(self):
+        state = mock.Mock()
+        state.available = True
+        state.enabled = True
+        state.hello_timer = 30
+        state.ttl = 120
+        state.system_name = "lab1"
+        state.system_description = "Stelleri instance lab1"
+        state.interfaces = []
+        return state
+
+    def interfaces(self):
+        return [{"name": "em0", "addresses": ["192.0.2.1/24"]}]
+
     def apply_interface_edit(self, *args):
         self.calls.append(("interface", args))
         raise RuntimeError("rejected")
@@ -105,7 +159,10 @@ class WrapperTest(unittest.TestCase):
         session = FakeSession()
         client = client_with_session(session)
         established = client.establish_subscription(
-            datastore="operational", trigger="periodic", period_centiseconds=1000)
+            datastore="operational", trigger="periodic", period_centiseconds=1000,
+            datastore_subtree_filter=[("/ietf-routing:routing", None)])
+        self.assertEqual(session.calls[-1][1]["datastore_subtree_filter"],
+                         [("/ietf-routing:routing", None)])
         self.assertEqual(established["id"], 42)
         client.modify_subscription(42, datastore="operational", trigger="on-change")
         client.delete_subscription(42)
@@ -114,6 +171,19 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(notification["subscription_id"], 42)
         self.assertEqual([call[0] for call in session.calls],
                          ["establish", "modify", "delete"])
+
+    def test_system_config_and_state_structured(self):
+        client = client_with_session(FakeSession())
+        config = client.system_config()
+        self.assertEqual(config["hostname"], "lab1")
+        self.assertEqual(config["timezone_name"], "America/Los_Angeles")
+        self.assertEqual(config["ntp_servers"][0]["address"], "192.0.2.10")
+        self.assertTrue(config["ntp_servers"][0]["prefer"])
+        self.assertEqual(config["dns_servers"][0]["address"], "192.0.2.53")
+        state = client.system_state()
+        self.assertTrue(state["available"])
+        self.assertEqual(state["os_name"], "FreeBSD")
+        self.assertEqual(state["machine"], "amd64")
 
     def test_failed_edit_discards_candidate(self):
         session = FakeSession()
@@ -128,13 +198,34 @@ class WrapperTest(unittest.TestCase):
         client.discard()  # must not try to connect
 
     def test_advertise_instance(self):
-        client = client_with_session(FakeSession())
-        calls = []
-        client._bindings = mock.Mock()
-        client._bindings.advertise_instance = lambda *args: calls.append(args)
+        # Advertising goes through the NETCONF session, never a
+        # module-level (lldpd/kernel) binding.
+        session = FakeSession()
+        client = client_with_session(session)
         client.advertise_instance("lab1")
-        self.assertEqual(calls[0][0], "lab1")
-        self.assertIn("Stelleri", calls[0][1])
+        self.assertEqual(session.calls[-1][0], "advertise_instance")
+        self.assertEqual(session.calls[-1][1][0], "lab1")
+        self.assertIn("Stelleri", session.calls[-1][1][1])
+
+    def test_discover_instances_over_lldp(self):
+        # Discovery is the exception to the NETCONF-only client rule:
+        # it goes through the module-level LLDP binding (local lldpd),
+        # not the NETCONF session. Only the synthesized local instance
+        # is read over NETCONF.
+        session = FakeSession()
+        client = client_with_session(session)
+        peer = mock.Mock()
+        peer.name = "lab2"
+        peer.management_addresses = ["192.0.2.2"]
+        client._bindings = mock.Mock()
+        client._bindings.discover_instances.return_value = [peer]
+        instances = client.discover()
+        client._bindings.discover_instances.assert_called_once_with()
+        self.assertNotIn(("discover_instances", ()), session.calls)
+        self.assertTrue(instances[0].local)
+        self.assertEqual(instances[0].name, "lab1")
+        self.assertEqual(instances[0].management_addresses, ["192.0.2.1"])
+        self.assertEqual(instances[1].name, "lab2")
 
 
 class TransportSelectionTest(unittest.TestCase):
@@ -201,6 +292,7 @@ class FullWrapperTest(unittest.TestCase):
 
         for name in ("get", "get_config", "get_data", "datastore_config",
                      "apply_leaf_edits", "edit_config", "edit_data",
+                     "apply_edit_batch",
                      "apply_system_edit", "apply_nacm_edit",
                      "apply_ipfw_edit", "apply_acl_attachment_edit",
                      "copy_config", "delete_config", "lock", "unlock",
@@ -217,6 +309,10 @@ class FullWrapperTest(unittest.TestCase):
                          [("/ietf-system:system/hostname", "lab1")])
         client.apply_leaf_edits([("/ietf-system:system/hostname", "lab1")],
                                 commit=False)
+        client.apply_edit_batch(
+            {"system": [{"hostname": "lab1"}],
+             "interfaces": [{"name": "igb0", "description": "uplink"}]},
+            commit=False)
         client.apply_system_edit(hostname="lab1")
         client.apply_nacm_edit(enable_nacm=True)
         client.apply_ipfw_edit(pipes=[{"pipe": 1, "bandwidth": 1000}])
@@ -230,7 +326,8 @@ class FullWrapperTest(unittest.TestCase):
         client.close_session()
         self.assertIsNone(client._session_cache)
         names = [name for name, _, _ in calls]
-        for expected in ("apply_leaf_edits", "apply_system_edit",
+        for expected in ("apply_leaf_edits", "apply_edit_batch",
+                         "apply_system_edit",
                          "apply_nacm_edit", "apply_ipfw_edit", "lock",
                          "commit", "cancel_commit", "validate",
                          "kill_session", "kill_subscription",

@@ -23,12 +23,13 @@ bool looksLikeStelleri(const std::string& name, const std::string& description);
 
 /// Queries the local lldpd for LLDP neighbors advertising themselves as
 /// Stelleri instances. Fails when lldpd is not running.
+///
+/// This is the one exception to the NETCONF-only client rule (Paige):
+/// finding peer Stelleri instances is done over LLDP, directly against
+/// the local lldpd, independently of any NETCONF session. Everything
+/// else in the client -- including advertising this instance, which is
+/// LLDP configuration written over NETCONF (NetconfSession::
+/// advertiseInstance) -- speaks NETCONF only.
 Result<std::vector<Instance>> discoverInstances();
-
-/// Asks the local lldpd to advertise this host as a Stelleri instance.
-/// `managementPattern`, when not empty, selects the interfaces whose
-/// addresses are advertised as management addresses (e.g. "fe80*").
-Result<> advertiseInstance(const std::string& name, const std::string& description,
-    const std::string& managementPattern = {});
 
 } // namespace stelleri::client

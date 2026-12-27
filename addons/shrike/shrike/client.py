@@ -9,7 +9,6 @@ Stelleri client library; shrike never parses XML and never shells out.
 from __future__ import annotations
 
 import os
-import socket
 from dataclasses import dataclass, field
 
 DEFAULT_SOCKET = "/var/run/stelleri/netconf.sock"
@@ -136,8 +135,9 @@ class StelleriClient:
     def local_instance(self) -> LocalInstance:
         """This instance, built from structured client data.
 
-        Name: the LLDP system-name if the instance reports one, else the
-        host name. Addresses: the instance's interface addresses (without
+        Name: the LLDP system-name if the instance reports one, else
+        the NETCONF target host (never the local OS host name).
+        Addresses: the instance's interface addresses (without
         prefix lengths), from `interfaces()`.
         """
         name = ""
@@ -148,7 +148,8 @@ class StelleriClient:
         except ClientError:
             pass
         if not name:
-            name = socket.gethostname() or "localhost"
+            # NETCONF only: never ask the local OS/kernel who we are.
+            name = self.host or ""
         addresses: list[str] = []
         try:
             for interface in self.interfaces():
@@ -165,6 +166,10 @@ class StelleriClient:
         return LocalInstance(name=name, management_addresses=addresses)
 
     def discover(self) -> list[object]:
+        # The one exception to the NETCONF-only client rule: finding
+        # peer Stelleri instances is done over LLDP, through the
+        # client library's direct query of the local lldpd,
+        # independently of the NETCONF session.
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
@@ -178,11 +183,16 @@ class StelleriClient:
 
     def advertise_instance(self, name: str, description: str = "",
                            management_pattern: str = "") -> None:
-        """Advertise this host as a Stelleri instance through LLDP."""
-        if self._bindings is None:
-            raise ClientError("the stelleri python bindings are not installed")
+        """Advertise this instance through LLDP, over NETCONF.
+
+        This writes LLDP system-name/system-description configuration
+        to the server, which applies it to lldpd. (Discovery is the
+        LLDP exception; advertising is not.) `management_pattern`
+        now names a single management interface (glob patterns are rejected by
+        the client library).
+        """
         try:
-            self._bindings.advertise_instance(
+            self._session().advertise_instance(
                 name, description or f"Stelleri instance {name}", management_pattern)
         except (RuntimeError, AttributeError) as error:
             raise ClientError(str(error)) from error
@@ -225,6 +235,8 @@ class StelleriClient:
                 "system_description": n.system_description,
                 "ttl": int(n.ttl),
                 "age": int(n.age),
+                "management_addresses": list(
+                    getattr(n, "management_addresses", []) or []),
             }
             for n in neighbors
         ]
@@ -256,6 +268,9 @@ class StelleriClient:
                 "pairwise_cipher": state.pairwise_cipher,
                 "group_cipher": state.group_cipher,
                 "parent_device": state.parent_device,
+                "operating_mode": getattr(state, "operating_mode", ""),
+                "country": getattr(state, "country", ""),
+                "regdomain_sku": getattr(state, "regdomain_sku", None),
                 "scan_results": [
                     {
                         "bssid": scan.bssid,
@@ -298,6 +313,169 @@ class StelleriClient:
             for network in networks
         ]
 
+    def wireless_radios(self) -> list[dict]:
+        """Parent wireless radios as structured data."""
+        session = self._session()
+        try:
+            radios = session.wireless_radios()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": radio.name,
+                "driver": radio.driver,
+                "present": bool(radio.present),
+                "vaps": list(radio.vaps),
+                "supported_modes": list(radio.supported_modes),
+                "bands": list(radio.bands),
+                "capabilities": list(radio.capabilities),
+                "crypto_capabilities": list(radio.crypto_capabilities),
+                "driver_caps": radio.driver_caps,
+                "crypto_caps": radio.crypto_caps,
+                "ht_caps": radio.ht_caps,
+                "vht_caps": radio.vht_caps,
+                "country": radio.country,
+                "regdomain_sku": radio.regdomain_sku,
+                "tx_power_db": radio.tx_power_db,
+                "tx_power_max_db": radio.tx_power_max_db,
+                "channels_truncated": bool(radio.channels_truncated),
+                "channels": [
+                    {
+                        "frequency": int(channel.frequency),
+                        "channel": int(channel.channel),
+                        "flags": int(channel.flags),
+                        "operating_frequency":
+                            channel.operating_frequency,
+                        "width_mhz": int(channel.width_mhz),
+                        "max_tx_power_db": channel.max_tx_power_db,
+                    }
+                    for channel in radio.channels
+                ],
+                "configured_country": radio.configured_country,
+                "configured_regdomain": radio.configured_regdomain,
+                "configured_tx_power_max_db":
+                    radio.configured_tx_power_max_db,
+            }
+            for radio in radios
+        ]
+
+    def netgraph_state(self) -> dict:
+        """Netgraph configured graph + operational topology.
+
+        Read from stellerid over NETCONF like everything else; there
+        is no netgraph socket or ngctl in shrike.
+        """
+        session = self._session()
+        try:
+            state = session.netgraph_state()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "available": bool(state.available),
+            "error": state.error,
+            "configured": [
+                {
+                    "name": node.name,
+                    "type": node.type,
+                    "managed": bool(node.managed),
+                    "manage_hooks": node.manage_hooks,
+                    "description": node.description,
+                    "interface": node.interface,
+                    "present": bool(node.present),
+                    "id": node.id,
+                    "hook_count": node.hook_count,
+                }
+                for node in state.configured
+            ],
+            "connections": [
+                {
+                    "node": connection.node,
+                    "hook": connection.hook,
+                    "peer_node": connection.peer_node,
+                    "peer_hook": connection.peer_hook,
+                }
+                for connection in state.connections
+            ],
+            "nodes": [
+                {
+                    "id": int(node.id),
+                    "name": node.name,
+                    "type": node.type,
+                    "hook_count": int(node.hook_count),
+                    "hooks": [
+                        {
+                            "name": hook.name,
+                            "peer_node": hook.peer_node,
+                            "peer_hook": hook.peer_hook,
+                            "peer_id": int(hook.peer_id),
+                            "peer_type": hook.peer_type,
+                        }
+                        for hook in node.hooks
+                    ],
+                }
+                for node in state.nodes
+            ],
+            "types": [
+                {"name": entry.name, "hook_count": int(entry.hook_count)}
+                for entry in state.types
+            ],
+        }
+
+
+    def vnet_jails(self) -> list[dict]:
+        """Vnet jail bindings + kernel state as structured data.
+
+        Read from stellerid over NETCONF like everything else;
+        shrike never talks to the kernel. A binding with
+        present=False names a jail that does not exist yet --
+        stelleri binds to existing jails, sparverius creates them.
+        """
+        session = self._session()
+        try:
+            jails = session.vnet_jails()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": jail.name,
+                "enabled": bool(jail.enabled),
+                "interfaces": list(jail.interfaces),
+                "present": bool(jail.present),
+                "jid": jail.jid,
+                "vnet": bool(jail.vnet),
+                "persist": bool(jail.persist),
+                "path": jail.path,
+                "hostname": jail.hostname,
+                "interfaces_present": list(jail.interfaces_present),
+                "present_error": jail.present_error,
+                "assigned": [
+                    {"name": entry.name, "location": entry.location}
+                    for entry in jail.assigned
+                ],
+            }
+            for jail in jails
+        ]
+
+    def epair_pairs(self) -> list[dict]:
+        """Epair pairs (peer ends, jail assignment, locations)."""
+        session = self._session()
+        try:
+            pairs = session.epair_pairs()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": pair.name,
+                "a_interface": pair.a_interface,
+                "b_interface": pair.b_interface,
+                "a_jail": pair.a_jail,
+                "b_jail": pair.b_jail,
+                "a_location": pair.a_location,
+                "b_location": pair.b_location,
+            }
+            for pair in pairs
+        ]
+
     def neighbors(self) -> list[dict]:
         """Neighbor entries as structured data."""
         session = self._session()
@@ -329,9 +507,133 @@ class StelleriClient:
                 "ipfw_set": acl.ipfw_set,
                 "aces": list(acl.aces),
                 "ace_summaries": list(getattr(acl, "ace_summaries", [])),
+                "ace_details": [
+                    {
+                        "name": ace.name,
+                        "family": ace.family,
+                        "protocol": ace.protocol,
+                        "source_network": ace.source_network,
+                        "destination_network": ace.destination_network,
+                        "forwarding": ace.forwarding,
+                        "eth_source_mac": ace.eth_source_mac,
+                        "eth_source_mac_mask": ace.eth_source_mac_mask,
+                        "eth_destination_mac": ace.eth_destination_mac,
+                        "eth_destination_mac_mask":
+                            ace.eth_destination_mac_mask,
+                        "ethertype": ace.ethertype,
+                    }
+                    for ace in getattr(acl, "ace_details", [])
+                ],
             }
             for acl in acls
         ]
+
+    def keystore(self) -> dict:
+        """Keystore keys, masked: names/formats/types only, never
+        secret material (the client structs carry none)."""
+        session = self._session()
+        try:
+            store = session.keystore()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "symmetric_keys": [
+                {
+                    "name": key.name,
+                    "key_format": key.key_format,
+                    "key_type": key.key_type,
+                    "encrypted_value_format": key.encrypted_value_format,
+                    "encrypted_by_symmetric_key_ref":
+                        key.encrypted_by_symmetric_key_ref,
+                    "encrypted_by_asymmetric_key_ref":
+                        key.encrypted_by_asymmetric_key_ref,
+                }
+                for key in store.symmetric_keys
+            ],
+            "asymmetric_keys": [
+                {
+                    "name": key.name,
+                    "public_key_format": key.public_key_format,
+                    "has_public_key": bool(key.has_public_key),
+                    "private_key_format": key.private_key_format,
+                    "private_key_type": key.private_key_type,
+                    "encrypted_value_format": key.encrypted_value_format,
+                    "encrypted_by_symmetric_key_ref":
+                        key.encrypted_by_symmetric_key_ref,
+                    "encrypted_by_asymmetric_key_ref":
+                        key.encrypted_by_asymmetric_key_ref,
+                    "certificates": list(key.certificates),
+                }
+                for key in store.asymmetric_keys
+            ],
+        }
+
+    def truststore(self) -> dict:
+        """Truststore bags, masked (presence/formats only)."""
+        session = self._session()
+        try:
+            store = session.truststore()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "certificates": [
+                {
+                    "bag": cert.bag,
+                    "bag_description": cert.bag_description,
+                    "name": cert.name,
+                    "has_cert_data": bool(cert.has_cert_data),
+                }
+                for cert in store.certificates
+            ],
+            "public_keys": [
+                {
+                    "bag": key.bag,
+                    "bag_description": key.bag_description,
+                    "name": key.name,
+                    "public_key_format": key.public_key_format,
+                    "has_public_key": bool(key.has_public_key),
+                }
+                for key in store.public_keys
+            ],
+        }
+
+    # -- stelleri-wireless RPCs ----------------------------------------
+    def wireless_scan(self, interface: str) -> list[dict]:
+        """wireless-scan RPC: trigger a scan, return its snapshot."""
+        session = self._session()
+        try:
+            results = session.wireless_scan(interface)
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "interface": scan.interface,
+                "bssid": scan.bssid,
+                "ssid": scan.ssid,
+                "frequency": int(scan.frequency),
+                "channel": int(getattr(scan, "channel", 0)),
+                "signal_db": scan.signal_db,
+                "security": scan.security,
+            }
+            for scan in results
+        ]
+
+    def wps_push_button(self, interface: str, bssid=None) -> None:
+        self._call("wps_push_button", interface, bssid)
+
+    def wps_pin(self, interface: str, bssid=None, pin=None) -> str:
+        """wps-pin RPC; returns the PIN in use (generated if unset)."""
+        return self._call("wps_pin", interface, bssid, pin) or ""
+
+    def dpp_bootstrap_qr_code(self, interface: str, uri: str) -> None:
+        self._call("dpp_bootstrap_qr_code", interface, uri)
+
+    def interface_clone_types(self) -> list[tuple[str, str]]:
+        """(clone-type, type identity) for every interface kind
+        stelleri can create; empty with older bindings."""
+        import stelleri as _stelleri
+        fn = getattr(_stelleri, "interface_clone_types", None)
+        return [tuple(pair) for pair in fn()] if fn else []
 
     def interfaces(self) -> list[dict]:
         """Interfaces from the instance's operational data."""
@@ -373,6 +675,8 @@ class StelleriClient:
                     "lagg_protocol": getattr(interface, "lagg_protocol", ""),
                     "tunnel_source": getattr(interface, "tunnel_source", ""),
                     "tunnel_destination": getattr(interface, "tunnel_destination", ""),
+                    "tunnel_network_instance": getattr(interface, "tunnel_network_instance", ""),
+                    "tunnel_fib": getattr(interface, "tunnel_fib", None),
                     "media_options": list(getattr(interface, "media_options", [])),
                     "capabilities": list(getattr(interface, "capabilities", [])),
                     "entries": [(path, value) for path, value
@@ -494,6 +798,45 @@ class StelleriClient:
                 except RuntimeError:
                     pass
             raise ClientError(str(error)) from error
+
+    def apply_wireless_radio_edit(self, **kwargs) -> None:
+        """Apply and commit one parent-radio change on the instance.
+
+        Keyword arguments mirror the stelleri-wireless radio leaves
+        (name, country, regdomain, tx_power_max, remove_fields,
+        remove).
+        """
+        session = self._session()
+        try:
+            session.apply_wireless_radio_edit(**kwargs)
+        except RuntimeError as error:
+            if kwargs.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
+            raise ClientError(str(error)) from error
+
+    def apply_netgraph_edit(self, **kwargs) -> None:
+        """Apply and commit one netgraph node/connection change.
+
+        Keyword arguments mirror the stelleri-netgraph leaves (name,
+        type, managed, manage_hooks, hook/peer_node/peer_hook for a
+        connection, typed parameters such as bridge_loop_timeout or
+        vlan_filters); remove=True deletes the node entry (shutting
+        a managed node down) or the connection.
+        """
+        session = self._session()
+        try:
+            session.apply_netgraph_edit(**kwargs)
+        except RuntimeError as error:
+            if kwargs.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
+            raise ClientError(str(error)) from error
+
 
     def apply_address_edit(self, interface: str, family: str, ip: str,
                            prefix_length: int, remove: bool = False, **extra) -> None:
@@ -624,6 +967,12 @@ class StelleriClient:
                     "datastore": info.datastore,
                     "stream_xpath_filter": info.stream_xpath_filter,
                     "datastore_xpath_filter": info.datastore_xpath_filter,
+                    "stream_subtree_filter": [
+                        (entry.path, entry.value)
+                        for entry in getattr(info, "stream_subtree_filter", [])],
+                    "datastore_subtree_filter": [
+                        (entry.path, entry.value)
+                        for entry in getattr(info, "datastore_subtree_filter", [])],
                     "stop_time": info.stop_time,
                     "encoding": info.encoding,
                     "entries": [(entry.path, entry.value) for entry in info.entries],
@@ -689,6 +1038,81 @@ class StelleriClient:
     def datastore_config(self, datastore: str) -> list[tuple[str, str]]:
         return self._entries("datastore_config", datastore)
 
+    def apply_edit_batch(self, batch: dict, commit: bool = True) -> None:
+        """Atomic multi-domain edit: ONE edit-config + ONE commit.
+
+        `batch` maps a domain name to a list of edit dicts (keys are
+        the apply_* keyword names): interfaces, addresses, neighbors,
+        static_routes, network_instances, lldp, acls,
+        acl_attachments, wireless, wireless_radios, netgraph, vnet_jails,
+        epair_pairs, system, nacm,
+        ipfw, symmetric_keys, asymmetric_keys,
+        truststore_certificates, truststore_public_keys, plus
+        leaf_edits=[(yang-path, value-or-None[, operation])]. On
+        failure with commit=True the server candidate is discarded
+        by the client library, so no domain is left half-applied;
+        with commit=False the caller owns the candidate (confirmed
+        commit / commit check) and discards it on failure.
+        """
+        try:
+            self._call("apply_edit_batch", dict(batch), commit)
+        except ClientError:
+            if commit:
+                try:
+                    self.discard()
+                except ClientError:
+                    pass
+            raise
+
+    def system_config(self) -> dict:
+        """ietf-system configuration, structured (hostname/timezone/
+        DNS/NTP)."""
+        session = self._session()
+        try:
+            config = session.system_config()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "contact": config.contact,
+            "hostname": config.hostname,
+            "location": config.location,
+            "timezone_name": config.timezone_name,
+            "timezone_utc_offset": config.timezone_utc_offset,
+            "ntp_enabled": config.ntp_enabled,
+            "ntp_servers": [
+                {"name": server.name, "address": server.address,
+                 "association_type": server.association_type,
+                 "iburst": server.iburst, "prefer": server.prefer}
+                for server in config.ntp_servers
+            ],
+            "dns_search": list(config.dns_search),
+            "dns_servers": [
+                {"name": server.name, "address": server.address}
+                for server in config.dns_servers
+            ],
+            "dns_timeout": config.dns_timeout,
+            "dns_attempts": config.dns_attempts,
+            "entries": [(path, value) for path, value in config.entries],
+        }
+
+    def system_state(self) -> dict:
+        """ietf-system system-state (platform/clock), structured."""
+        session = self._session()
+        try:
+            state = session.system_state()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "available": bool(state.available),
+            "os_name": state.os_name,
+            "os_release": state.os_release,
+            "os_version": state.os_version,
+            "machine": state.machine,
+            "current_datetime": state.current_datetime,
+            "boot_datetime": state.boot_datetime,
+            "entries": [(path, value) for path, value in state.entries],
+        }
+
     def apply_leaf_edits(self, edits, commit: bool = True) -> None:
         """Generic edits: [(yang-path, value-or-None[, operation])]."""
         try:
@@ -726,6 +1150,18 @@ class StelleriClient:
                 except ClientError:
                     pass
             raise
+
+    def apply_symmetric_key_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_symmetric_key_edit", kwargs)
+
+    def apply_asymmetric_key_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_asymmetric_key_edit", kwargs)
+
+    def apply_truststore_certificate_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_truststore_certificate_edit", kwargs)
+
+    def apply_truststore_public_key_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_truststore_public_key_edit", kwargs)
 
     def apply_acl_attachment_edit(self, interface: str, direction: str,
                                   acl_name: str, remove: bool = False,

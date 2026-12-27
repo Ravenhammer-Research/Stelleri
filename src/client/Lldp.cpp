@@ -86,27 +86,4 @@ Result<std::vector<Instance>> discoverInstances()
     }
 }
 
-Result<> advertiseInstance(const std::string& name, const std::string& description,
-    const std::string& managementPattern)
-{
-    if (auto ready = requireLldpd(); !ready) {
-        return ready;
-    }
-    try {
-        lldpcli::LldpCtl ctl;
-        auto configuration = ctl.GetConfiguration();
-        configuration.SetValue<std::string>(lldpctl_k_config_hostname, name);
-        configuration.SetValue<std::string>(lldpctl_k_config_description, description);
-        configuration.SetValue<int>(lldpctl_k_config_chassis_mgmt_advertise, 1);
-        if (!managementPattern.empty()) {
-            configuration.SetValue<std::string>(lldpctl_k_config_mgmt_pattern,
-                managementPattern);
-        }
-        return {};
-    } catch (const std::exception& exception) {
-        return std::unexpected(Error{"cannot configure lldpd: " + std::string(exception.what())});
-    }
-}
-
 } // namespace stelleri::client
-

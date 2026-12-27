@@ -1,11 +1,15 @@
 #pragma once
 
+#include "client/Lldp.hpp"
+#include "client/Netgraph.hpp"
+#include "client/Vnet.hpp"
 #include "client/Wireless.hpp"
 #include "core/Error.hpp"
 
 #include <libyang-cpp/Context.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,6 +62,11 @@ struct Interface {
     std::string laggProtocol;
     std::string tunnelSource;
     std::string tunnelDestination;
+    // stelleri-interfaces:bind-tunnel-ni-name (configured tunnel
+    // outer network instance) and kernel-state/tunnel-fib (numeric
+    // SIOCGTUNFIB value, present on gif/gre/vxlan/wg).
+    std::string tunnelNetworkInstance;
+    std::optional<std::uint32_t> tunnelFib;
     std::vector<std::string> mediaOptions;
     std::vector<std::string> capabilities;
     // Every leaf below this interface in the operational tree as
@@ -109,6 +118,25 @@ struct Neighbor {
     std::string linkLayerAddress;
 };
 
+/// One ACE from the running configuration, structured. The eth*
+/// fields are ietf-packet-fields acl-eth-header-fields under
+/// matches/eth (present in eth and mixed-eth-* ACLs); family is
+/// "ipv4"/"ipv6" when an IP match container is present, "eth" for
+/// an eth-only ACE, empty otherwise.
+struct Ace {
+    std::string name;
+    std::string family;
+    std::string protocol;
+    std::string sourceNetwork;
+    std::string destinationNetwork;
+    std::string forwarding;
+    std::string ethSourceMac;
+    std::string ethSourceMacMask;
+    std::string ethDestinationMac;
+    std::string ethDestinationMacMask;
+    std::string ethertype; // enumeration name or decimal, as reported
+};
+
 /// An ACL summary from the running configuration.
 struct Acl {
     std::string name;
@@ -116,8 +144,139 @@ struct Acl {
     std::optional<std::uint16_t> ipfwSet; // stelleri-ipfw:ipfw-set
     std::vector<std::string> aces; // ACE names, in list order
     // One flattened "name family protocol source destination forwarding"
-    // summary per ACE (absent fields are "-").
+    // summary per ACE (absent fields are "-"); eth matches append
+    // "eth <src-mac>[/mask] <dst-mac>[/mask] <ethertype>".
     std::vector<std::string> aceSummaries;
+    std::vector<Ace> aceDetails; // structured, in list order
+};
+
+/// Keystore/truststore show structs (ietf-keystore / ietf-truststore,
+/// RFC 9642/9641, with ietf-crypto-types groupings). Secret material
+/// is deliberately not carried: no cleartext/encrypted key value,
+/// private key, or cert-data field exists here, only presence and
+/// format, so a show surface built on these cannot leak a secret.
+/// Public keys/certificates are likewise presence-only (they are
+/// large binary, and show tables need names/formats, not blobs).
+struct SymmetricKey {
+    std::string name;
+    std::string keyFormat; // identity, e.g. ietf-crypto-types:octet-string-key-format
+    std::string keyType; // cleartext / hidden / encrypted / "" (none reported)
+    std::string encryptedValueFormat; // encrypted only
+    std::string encryptedBySymmetricKeyRef; // encrypted only
+    std::string encryptedByAsymmetricKeyRef; // encrypted only
+};
+
+struct AsymmetricKey {
+    std::string name;
+    std::string publicKeyFormat;
+    bool hasPublicKey{false};
+    std::string privateKeyFormat;
+    std::string privateKeyType; // cleartext / hidden / encrypted / ""
+    std::string encryptedValueFormat; // encrypted private key only
+    std::string encryptedBySymmetricKeyRef;
+    std::string encryptedByAsymmetricKeyRef;
+    std::vector<std::string> certificates; // certificate names only
+};
+
+struct Keystore {
+    std::vector<SymmetricKey> symmetricKeys;
+    std::vector<AsymmetricKey> asymmetricKeys;
+};
+
+struct TruststoreCertificate {
+    std::string bag;
+    std::string bagDescription;
+    std::string name;
+    bool hasCertData{false};
+};
+
+struct TruststorePublicKey {
+    std::string bag;
+    std::string bagDescription;
+    std::string name;
+    std::string publicKeyFormat;
+    bool hasPublicKey{false};
+};
+
+struct Truststore {
+    std::vector<TruststoreCertificate> certificates;
+    std::vector<TruststorePublicKey> publicKeys;
+};
+
+/// Create/update/delete one symmetric key
+/// (/ietf-keystore:keystore/symmetric-keys/symmetric-key).
+/// Exactly one key type may be set: cleartextKey (base64 binary,
+/// requires keyFormat), hidden, or encryptedValue (base64, requires
+/// keyFormat + encryptedValueFormat + exactly one encrypted-by ref).
+/// keyFormat/encryptedValueFormat are ietf-crypto-types identities,
+/// qualified or not. With `remove` the entry is deleted.
+struct SymmetricKeyEdit {
+    std::string name;
+    std::optional<std::string> keyFormat;
+    std::optional<std::string> cleartextKey;
+    bool hidden{false};
+    std::optional<std::string> encryptedValue;
+    std::optional<std::string> encryptedValueFormat;
+    std::optional<std::string> encryptedBySymmetricKeyRef;
+    std::optional<std::string> encryptedByAsymmetricKeyRef;
+    bool remove{false};
+};
+
+/// Create/update/delete one asymmetric key
+/// (/ietf-keystore:keystore/asymmetric-keys/asymmetric-key).
+/// publicKeyFormat+publicKey (base64) go together; the private key
+/// is exactly one of cleartextPrivateKey (base64, requires
+/// privateKeyFormat), hiddenPrivateKey, or encryptedPrivateKey
+/// (base64, requires privateKeyFormat + encryptedValueFormat +
+/// exactly one encrypted-by ref). Certificates carry base64
+/// cert-data; a certificate with `remove` is deleted.
+struct AsymmetricKeyEdit {
+    std::string name;
+    std::optional<std::string> publicKeyFormat;
+    std::optional<std::string> publicKey;
+    std::optional<std::string> privateKeyFormat;
+    std::optional<std::string> cleartextPrivateKey;
+    bool hiddenPrivateKey{false};
+    std::optional<std::string> encryptedPrivateKey;
+    std::optional<std::string> encryptedValueFormat;
+    std::optional<std::string> encryptedBySymmetricKeyRef;
+    std::optional<std::string> encryptedByAsymmetricKeyRef;
+    struct Certificate {
+        std::string name;
+        std::optional<std::string> certData; // base64
+        bool remove{false};
+    };
+    std::vector<Certificate> certificates;
+    bool remove{false};
+};
+
+/// Create/update/delete one truststore certificate
+/// (/ietf-truststore:truststore/certificate-bags/certificate-bag/
+/// certificate; cert-data is mandatory in the schema, base64).
+/// With `name` empty the edit is bag-only (create the bag / set its
+/// description); with `removeBag` the whole bag is deleted, with
+/// `remove` just the named certificate.
+struct TruststoreCertificateEdit {
+    std::string bag;
+    std::optional<std::string> bagDescription;
+    std::string name;
+    std::optional<std::string> certData; // base64
+    bool remove{false};
+    bool removeBag{false};
+};
+
+/// Create/update/delete one truststore public key
+/// (/ietf-truststore:truststore/public-key-bags/public-key-bag/
+/// public-key; public-key-format + public-key are mandatory).
+/// Bag-only / removeBag semantics as TruststoreCertificateEdit.
+struct TruststorePublicKeyEdit {
+    std::string bag;
+    std::optional<std::string> bagDescription;
+    std::string name;
+    std::optional<std::string> publicKeyFormat;
+    std::optional<std::string> publicKey; // base64
+    bool remove{false};
+    bool removeBag{false};
 };
 
 /// A change to one interface in the running configuration.
@@ -150,6 +309,10 @@ struct InterfaceEdit {
     std::optional<std::string> laggProtocol;
     std::optional<std::string> tunnelSource;
     std::optional<std::string> tunnelDestination;
+    // bind-tunnel-ni-name: network instance whose FIB is the tunnel
+    // outer FIB (gif/gre/vxlan/wg); remove via removeFields
+    // "tunnel-network-instance".
+    std::optional<std::string> tunnelNetworkInstance;
     std::optional<bool> ipv4Enabled;
     std::optional<bool> ipv4Forwarding;
     std::optional<bool> ipv6Enabled;
@@ -159,7 +322,47 @@ struct InterfaceEdit {
     std::optional<std::string> ipv6NetworkInstance; // ipv6 bind-ni-name
     std::optional<std::uint32_t> dupAddrDetectTransmits;
     std::optional<bool> autoconfCreateGlobalAddresses;
+    // Remaining ietf-ip ipv6/autoconf leaves. The server rejects
+    // create-temporary-addresses and the temporary lifetimes
+    // explicitly (global kernel settings on FreeBSD, not per-interface);
+    // they are carried here so the rejection is the server's, with
+    // its reason, not a silent client-side omission.
+    std::optional<bool> autoconfCreateTemporaryAddresses;
+    std::optional<std::uint32_t> temporaryValidLifetime;
+    std::optional<std::uint32_t> temporaryPreferredLifetime;
+    // Remaining stelleri-interfaces leaves by relative YANG path
+    // (e.g. "promisc", "metric", "geneve/vni",
+    // "bridge/member[name='em0']/ifpriority",
+    // "carp[vhid='1']/advbase") with the leaf value as text. This
+    // is how every ifconfig parameter the typed fields above do not
+    // name is carried; the server validates path and value against
+    // the YANG schema, so an unknown path is an error, never a
+    // silent drop. localLeafLists is the leaf-list form
+    // (e.g. "groups", "bridge/member[name='em0']/tagged",
+    // "lagg/hash"); removeLocalLeaves maps a path to a placeholder
+    // value that only has to parse (delete operation metadata is
+    // what the server acts on).
+    std::map<std::string, std::string> localLeaves;
+    std::map<std::string, std::vector<std::string>> localLeafLists;
+    std::map<std::string, std::string> removeLocalLeaves;
+    std::map<std::string, std::vector<std::string>> removeLocalLeafLists;
 };
+
+/// Every FreeBSD clone driver stelleri can create an interface
+/// with, as (clone-type, ietf-interfaces:type identity) pairs:
+/// vlan, bridge, lagg, lo, epair, tap, tun, gif, gre, vxlan, geneve, wg,
+/// stf, ovpn, me, carp, disc, enc, pflog, pfsync, faith, ppp,
+/// sppp and wlan (a net80211 VAP, created through the
+/// stelleri-wireless parent-device/mode leaves rather than a bare
+/// SIOCIFCREATE2). This mirrors the kernel/plugin mapping
+/// (ianaTypeForCloneDriver); the server still checks the driver
+/// against SIOCGIFCLONERS at commit, so a driver whose kernel
+/// module is not loaded fails there with that reason.
+std::vector<std::pair<std::string, std::string>> interfaceCloneTypes();
+/// The type identity for a clone driver, or nullopt for a driver
+/// stelleri does not know (such a clone edit must carry an
+/// explicit InterfaceEdit::type).
+std::optional<std::string> cloneTypeIdentity(const std::string& cloneType);
 
 /// A change to the LLDP configuration. With `interfaceName` set the edit
 /// applies to that interface (`interfaceEnabled`); otherwise it applies to
@@ -202,6 +405,11 @@ struct AddressEdit {
     std::string ip;
     std::uint32_t prefixLength{0};
     bool remove{false};
+    // stelleri-interfaces per-address augment leaves by name
+    // (vhid, broadcast-address, destination-address, deprecated,
+    // autoconf, anycast, prefer-source, eui64,
+    // preferred-lifetime, valid-lifetime), value as text.
+    std::map<std::string, std::string> localLeaves;
 };
 
 /// A change to one static route (ietf-routing static protocol).
@@ -252,7 +460,11 @@ struct NeighborEdit {
 /// One ACE in an ACL edit. `forwarding` is "accept", "drop", or "reject".
 struct AceEdit {
     std::string name;
-    std::string family{"ipv4"}; // "ipv4" or "ipv6"
+    // "ipv4"/"ipv6" select the matches/ipv4|ipv6 container; "eth"
+    // is an eth-only ACE (no IP container). Mixed eth+IP ACEs keep
+    // family ipv4/ipv6 and also set the eth* fields below; the ACL
+    // type (eth-acl-type / mixed-eth-*-acl-type) is AclEdit::type.
+    std::string family{"ipv4"};
     std::optional<std::uint16_t> protocol;
     std::optional<std::string> sourceNetwork;
     std::optional<std::string> destinationNetwork;
@@ -293,6 +505,15 @@ struct AceEdit {
     std::optional<std::uint32_t> tcpUrgentPointer;
     std::optional<std::string> tcpOptions; // binary, base64
     std::optional<std::uint32_t> udpLength;
+    // ietf-packet-fields acl-eth-header-fields under matches/eth.
+    // A mask without its address is rejected client-side (the
+    // server rejects it too). ethertype is an ietf-ethertypes
+    // enumeration name (ipv4/arp/lldp/...) or a decimal uint16.
+    std::optional<std::string> ethSourceMac;
+    std::optional<std::string> ethSourceMacMask;
+    std::optional<std::string> ethDestinationMac;
+    std::optional<std::string> ethDestinationMacMask;
+    std::optional<std::string> ethertype;
 };
 
 /// A change to one ACL (global, under /ietf-access-control-list:acls).
@@ -342,6 +563,48 @@ struct SystemEdit {
     // Leaf names to delete: contact, hostname, location, timezone-name,
     // timezone-utc-offset, ntp-enabled, dns-timeout, dns-attempts.
     std::vector<std::string> removeFields;
+};
+
+/// ietf-system configuration as reported by the instance
+/// (/ietf-system:system). Absent leaves are empty / nullopt; `entries`
+/// flattens every leaf of the subtree for anything not named here.
+struct SystemConfig {
+    std::string contact;
+    std::string hostname;
+    std::string location;
+    std::string timezoneName;
+    std::optional<std::int32_t> timezoneUtcOffset; // minutes
+    std::optional<bool> ntpEnabled;
+    struct NtpServer {
+        std::string name;
+        std::string address;
+        std::string associationType; // server/peer/pool
+        std::optional<bool> iburst;
+        std::optional<bool> prefer;
+    };
+    std::vector<NtpServer> ntpServers;
+    std::vector<std::string> dnsSearch;
+    struct DnsServer {
+        std::string name;
+        std::string address;
+    };
+    std::vector<DnsServer> dnsServers;
+    std::optional<std::uint32_t> dnsTimeout;
+    std::optional<std::uint32_t> dnsAttempts;
+    std::vector<std::pair<std::string, std::string>> entries;
+};
+
+/// ietf-system operational state (/ietf-system:system-state).
+/// `available` is false when the instance reports no system-state.
+struct SystemState {
+    bool available{false};
+    std::string osName;
+    std::string osRelease;
+    std::string osVersion;
+    std::string machine;
+    std::string currentDatetime;
+    std::string bootDatetime;
+    std::vector<std::pair<std::string, std::string>> entries;
 };
 
 /// ietf-netconf-acm (NACM) edit.
@@ -455,6 +718,83 @@ Result<> validateLeafEdits(const std::vector<LeafEdit>& edits);
 Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& context,
     const std::vector<LeafEdit>& edits, const std::vector<ConfigEntry>& current = {});
 
+/// The leaf edits a wireless edit expands to (stelleri-wireless leaves
+/// under the interface entry). Exposed so a wireless edit can join a
+/// batched edit forest instead of being sent on its own.
+Result<std::vector<LeafEdit>> wirelessLeafEdits(const std::vector<WirelessEdit>& edits);
+/// The leaf edits a parent-radio edit expands to
+/// (/stelleri-wireless:wireless/radio leaves).
+Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
+    const std::vector<WirelessRadioEdit>& edits);
+/// The leaf edits a netgraph edit expands to
+/// (/stelleri-netgraph:netgraph node/connection leaves). Exposed so
+/// a netgraph edit can join a batched edit forest.
+Result<std::vector<LeafEdit>> netgraphLeafEdits(
+    const std::vector<NetgraphEdit>& edits);
+/// The leaf edits vnet jail-binding / epair-pair edits expand to
+/// (/stelleri-vnet:vnet leaves). Exposed so they can join a
+/// batched edit forest.
+Result<std::vector<LeafEdit>> vnetLeafEdits(
+    const std::vector<VnetJailEdit>& jailEdits,
+    const std::vector<EpairPairEdit>& pairEdits);
+
+/// One batched multi-domain edit: every domain's typed edits plus
+/// generic leaf edits, built into a single libyang edit forest and
+/// sent as ONE edit-config to the candidate, followed by ONE commit
+/// (NetconfSession::applyEditBatch). This is the atomic-commit unit:
+/// either the whole batch lands or (on failure with commit) the
+/// candidate is discarded and nothing is committed. Domains are
+/// built in the order listed here, so a delete and a recreate of the
+/// same entry in one batch is not expressible; split such work into
+/// two batches.
+struct EditBatch {
+    std::vector<InterfaceEdit> interfaces;
+    std::vector<AddressEdit> addresses;
+    std::vector<NeighborEdit> neighbors;
+    std::vector<StaticRouteEdit> staticRoutes;
+    std::vector<NetworkInstanceEdit> networkInstances;
+    std::vector<LldpEdit> lldp;
+    std::vector<AclEdit> acls;
+    std::vector<AclAttachmentEdit> aclAttachments;
+    std::vector<WirelessEdit> wireless;
+    std::vector<WirelessRadioEdit> wirelessRadios;
+    std::vector<NetgraphEdit> netgraph;
+    std::vector<VnetJailEdit> vnetJails;
+    std::vector<EpairPairEdit> epairPairs;
+    std::vector<SystemEdit> system;
+    std::vector<NacmEdit> nacm;
+    std::vector<IpfwEdit> ipfw;
+    std::vector<SymmetricKeyEdit> symmetricKeys;
+    std::vector<AsymmetricKeyEdit> asymmetricKeys;
+    std::vector<TruststoreCertificateEdit> truststoreCertificates;
+    std::vector<TruststorePublicKeyEdit> truststorePublicKeys;
+    std::vector<LeafEdit> leaves;
+
+    bool empty() const
+    {
+        return interfaces.empty() && addresses.empty() && neighbors.empty()
+            && staticRoutes.empty() && networkInstances.empty() && lldp.empty()
+            && acls.empty() && aclAttachments.empty() && wireless.empty()
+            && wirelessRadios.empty() && netgraph.empty()
+            && vnetJails.empty() && epairPairs.empty()
+            && system.empty() && nacm.empty() && ipfw.empty()
+            && symmetricKeys.empty() && asymmetricKeys.empty()
+            && truststoreCertificates.empty() && truststorePublicKeys.empty()
+            && leaves.empty();
+    }
+};
+
+/// Builds the single edit forest for a whole EditBatch as libyang
+/// data nodes (never XML text): one tree per top-level node, every
+/// domain merged into it. `knownInterfaces` supplies the mandatory
+/// interface type leaf for interface/address/LLDP-interface edits
+/// (empty means the ethernet default for unknown names, as in the
+/// single-domain applies). `current` supplies placeholder values for
+/// leaf delete/remove edits without a value.
+Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& context,
+    const EditBatch& batch, const std::vector<Interface>& knownInterfaces = {},
+    const std::vector<ConfigEntry>& current = {});
+
 /// ietf-netconf commit parameters (confirmed-commit feature).
 struct CommitRequest {
     bool confirmed{false};
@@ -479,6 +819,7 @@ struct LldpNeighbor {
     std::string chassisId;
     std::string systemName;
     std::string systemDescription;
+    std::vector<std::string> managementAddresses;
     std::uint32_t ttl{0};
     std::uint32_t age{0};
 };
@@ -524,19 +865,33 @@ struct YangPushTrigger {
     std::vector<std::string> excludedChanges; // on-change, establish only
 };
 
+/// One node of a subtree filter (RFC 6241 Section 6), structured:
+/// an absolute module-qualified data path (list keys included, e.g.
+/// "/ietf-interfaces:interfaces/interface[name='igb0']/enabled") and,
+/// for a content-match node, the leaf value. No value means a
+/// containment node (a container/list entry: keep its whole subtree)
+/// or a selection node (a leaf: keep that leaf). The nodes are built
+/// into libyang data trees and attached as the anydata
+/// stream-subtree-filter / datastore-subtree-filter; never XML text.
+struct SubtreeFilterNode {
+    std::string path;
+    std::optional<std::string> value;
+};
+
 /// One RFC 8639 establish/modify-subscription request, with the RFC 8641
 /// yang-push datastore target. Exactly one of `stream` / `datastore` is
-/// set. Subtree filters are anydata in the schema and are deliberately
-/// not offered here: use an XPath filter or a named filter, never an
-/// XML string.
+/// set. At most one filter per target: named, XPath, or subtree
+/// (anydata, built from SubtreeFilterNode trees).
 struct SubscriptionRequest {
     std::optional<std::string> stream; // stream target, e.g. "NETCONF"
     std::optional<std::string> replayStartTime; // stream target, establish only
     std::optional<std::string> streamFilterName;
     std::optional<std::string> streamXpathFilter;
+    std::vector<SubtreeFilterNode> streamSubtreeFilter; // empty = absent
     std::optional<std::string> datastore; // identity, e.g. "operational"
     std::optional<std::string> selectionFilterRef;
     std::optional<std::string> datastoreXpathFilter;
+    std::vector<SubtreeFilterNode> datastoreSubtreeFilter; // empty = absent
     YangPushTrigger trigger; // datastore target only
     std::optional<std::string> stopTime;
     std::optional<std::string> encoding; // establish only, e.g. "encode-xml"
@@ -559,6 +914,9 @@ struct SubscriptionInfo {
     std::string datastore;
     std::string streamXpathFilter;
     std::string datastoreXpathFilter;
+    // Flattened leaves of the anydata subtree filters, when present.
+    std::vector<ConfigEntry> streamSubtreeFilter;
+    std::vector<ConfigEntry> datastoreSubtreeFilter;
     std::string stopTime;
     std::string encoding;
     std::vector<ConfigEntry> entries; // every leaf of the entry, flattened
@@ -602,6 +960,22 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
 std::vector<Route> parseRoutes(const libyang::DataNode& data);
 /// Parses operational network instances out of a data tree forest.
 std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data);
+/// Parses /stelleri-vnet:vnet jail bindings (config + jail-state)
+/// out of a data tree forest.
+std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data);
+/// Parses /stelleri-vnet:vnet epair pairs out of a data tree forest.
+std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data);
+/// Parses /ietf-system:system out of a data tree forest.
+SystemConfig parseSystemConfig(const libyang::DataNode& data);
+/// Parses /ietf-system:system-state out of a data tree forest.
+SystemState parseSystemState(const libyang::DataNode& data);
+/// Parses /ietf-keystore:keystore out of a data tree forest.
+/// Secret values are never copied into the result (see SymmetricKey).
+Keystore parseKeystore(const libyang::DataNode& data);
+/// Parses /ietf-truststore:truststore out of a data tree forest.
+Truststore parseTruststore(const libyang::DataNode& data);
+/// Parses /ietf-access-control-list:acls out of a data tree forest.
+std::vector<Acl> parseAcls(const libyang::DataNode& data);
 /// Parses one notification data tree into structured form.
 Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime = {});
 
@@ -640,17 +1014,68 @@ public:
     Result<std::vector<Neighbor>> neighbors();
     /// ACLs from the running configuration.
     Result<std::vector<Acl>> acls();
+    /// Keystore symmetric+asymmetric keys from the running
+    /// configuration, masked (no secret material; see SymmetricKey).
+    Result<Keystore> keystore();
+    Result<std::vector<SymmetricKey>> symmetricKeys();
+    Result<std::vector<AsymmetricKey>> asymmetricKeys();
+    /// Truststore certificate/public-key bags, masked likewise.
+    Result<Truststore> truststore();
+    Result<std::vector<TruststoreCertificate>> truststoreCertificates();
+    Result<std::vector<TruststorePublicKey>> truststorePublicKeys();
     /// LLDP operational state from the operational datastore.
     Result<LldpState> lldpState();
     /// LLDP neighbors from the operational datastore.
     Result<std::vector<LldpNeighbor>> lldpNeighbors();
+    /// Advertise this instance through LLDP by writing the LLDP
+    /// system-name/system-description configuration over NETCONF.
+    /// `managementInterface`, when not empty, names the interface
+    /// whose addresses are advertised as management addresses.
+    Result<> advertiseInstance(const std::string& name,
+        const std::string& description,
+        const std::string& managementInterface = {});
     /// Wireless association/scan state per interface, operational.
     Result<std::vector<WirelessState>> wirelessStates();
     /// Desired wireless networks from the running configuration
     /// (secrets are never read back into the client structs).
     Result<std::vector<WirelessNetwork>> wirelessNetworks();
+    /// Parent wireless radios (configured + operational state).
+    Result<std::vector<WirelessRadio>> wirelessRadios();
+    /// stelleri-wireless wireless-scan RPC: trigger an on-demand
+    /// scan on `interface` and return the scan-cache snapshot from
+    /// the RPC output (bssid/ssid/frequency/signal/security only;
+    /// channel/AKM detail is operational scan-result state).
+    Result<std::vector<WirelessScanResult>> wirelessScan(
+        const std::string& interface);
+    /// stelleri-wireless wps-push-button RPC (optional pinned bssid).
+    Result<> wpsPushButton(const std::string& interface,
+        const std::optional<std::string>& bssid = std::nullopt);
+    /// stelleri-wireless wps-pin RPC: with no pin the server/
+    /// supplicant generates one; returns the PIN in use (empty when
+    /// the reply carries none).
+    Result<std::string> wpsPin(const std::string& interface,
+        const std::optional<std::string>& bssid = std::nullopt,
+        const std::optional<std::string>& pin = std::nullopt);
+    /// stelleri-wireless dpp-bootstrap-qr-code RPC (DPP: URI).
+    Result<> dppBootstrapQrCode(const std::string& interface,
+        const std::string& uri);
+    /// Netgraph configured nodes/connections plus operational
+    /// topology (every kernel node and hook, installed types).
+    Result<NetgraphState> netgraphState();
+    /// Vnet jail bindings (configured assignment + kernel state
+    /// when the jail exists), operational. Jails are bound, never
+    /// created, by stelleri.
+    Result<std::vector<VnetJail>> vnetJails();
+    /// Epair pairs with peer ends and locations, operational.
+    Result<std::vector<EpairPair>> epairPairs();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
+    /// ietf-system configuration (hostname/timezone/DNS/NTP) from the
+    /// running configuration, structured.
+    Result<SystemConfig> systemConfig();
+    /// ietf-system system-state (platform/clock) from the operational
+    /// datastore, structured.
+    Result<SystemState> systemState();
     /// Applies interface changes through the candidate datastore.
     /// With `commit` (default) the candidate is committed right away;
     /// without it the edits stay in the candidate for an explicit
@@ -658,6 +1083,12 @@ public:
     Result<> applyInterfaceEdits(const std::vector<InterfaceEdit>& edits, bool commit = true);
     Result<> applyLldpEdits(const std::vector<LldpEdit>& edits, bool commit = true);
     Result<> applyWirelessEdits(const std::vector<WirelessEdit>& edits, bool commit = true);
+    Result<> applyWirelessRadioEdits(
+        const std::vector<WirelessRadioEdit>& edits, bool commit = true);
+    Result<> applyNetgraphEdits(const std::vector<NetgraphEdit>& edits,
+        bool commit = true);
+    Result<> applyVnetEdits(const std::vector<VnetJailEdit>& jailEdits,
+        const std::vector<EpairPairEdit>& pairEdits, bool commit = true);
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits, bool commit = true);
     Result<> applyAddressEdits(const std::vector<AddressEdit>& edits, bool commit = true);
     Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits, bool commit = true);
@@ -669,10 +1100,28 @@ public:
     Result<> applyIpfwEdits(const std::vector<IpfwEdit>& edits, bool commit = true);
     Result<> applyAclAttachmentEdits(const std::vector<AclAttachmentEdit>& edits,
         bool commit = true);
+    Result<> applySymmetricKeyEdits(const std::vector<SymmetricKeyEdit>& edits,
+        bool commit = true);
+    Result<> applyAsymmetricKeyEdits(const std::vector<AsymmetricKeyEdit>& edits,
+        bool commit = true);
+    Result<> applyTruststoreCertificateEdits(
+        const std::vector<TruststoreCertificateEdit>& edits, bool commit = true);
+    Result<> applyTruststorePublicKeyEdits(
+        const std::vector<TruststorePublicKeyEdit>& edits, bool commit = true);
     /// Generic structured edits (edit-config to candidate, merge /
     /// test-then-set / stop-on-error: the only combination the
     /// server implements). Reaches every configurable leaf.
     Result<> applyLeafEdits(const std::vector<LeafEdit>& edits, bool commit = true);
+    /// Atomic multi-domain commit: the whole batch is built as one
+    /// libyang edit forest, sent as ONE edit-config to the candidate,
+    /// then committed ONCE. On any edit/commit failure with `commit`
+    /// the candidate is discarded, so no domain of the batch is left
+    /// half-applied. With `commit` false the batch stays in the
+    /// candidate for an explicit commit()/validate()/discard()
+    /// (confirmed-commit workflow); the caller then owns discarding
+    /// the candidate on failure. An empty batch is a no-op (in
+    /// particular it does not commit a candidate it did not touch).
+    Result<> applyEditBatch(const EditBatch& batch, bool commit = true);
     /// edit-config without committing (candidate workflow).
     Result<> editConfig(const std::vector<LeafEdit>& edits);
     /// NMDA edit-data to the candidate or operational datastore.

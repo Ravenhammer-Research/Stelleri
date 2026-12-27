@@ -253,8 +253,8 @@ class ShellTest(unittest.TestCase):
         class FakeClient:
             name = "fake"
 
-            def apply_lldp_edit(self, **kwargs):
-                calls.append(kwargs)
+            def apply_edit_batch(self, batch, commit=True):
+                calls.extend(batch["lldp"])
 
         shell = Shell(client=FakeClient())
         shell.mode = "config"
@@ -271,14 +271,14 @@ class ShellTest(unittest.TestCase):
         class FakeClient:
             name = "fake"
 
-            def apply_lldp_edit(self, **kwargs):
-                calls.append(kwargs)
+            def apply_edit_batch(self, batch, commit=True):
+                calls.extend(batch["lldp"])
 
         shell = Shell(client=FakeClient())
         shell.mode = "config"
         shell.execute("protocols lldp hello-timer 10")
         shell.execute("commit")
-        self.assertEqual(calls, [{"hello_timer": 10, "remove": False}])
+        self.assertEqual(calls, [{"hello_timer": 10}])
         self.assertEqual(shell.session.operations, [])
 
 
@@ -329,6 +329,35 @@ class FakeClient:
 
     def apply_acl_edit(self, name, **kwargs):
         self._record("acl", {"name": name, **kwargs})
+
+    def apply_edit_batch(self, batch, commit=True):
+        # One atomic batch: a failing domain applies nothing, so the
+        # expansion records below only appear on success.
+        self.calls.append(("apply_edit_batch",
+                           {"batch": batch, "commit": commit}))
+        labels = {"interfaces": "interface", "addresses": "address",
+                  "neighbors": "neighbor", "static_routes": "route",
+                  "network_instances": "network_instance", "lldp": "lldp",
+                  "acls": "acl", "acl_attachments": "apply_acl_attachment_edit",
+                  "wireless": "wireless", "wireless_radios": "wireless_radio",
+                  "system": "apply_system_edit",
+                  "nacm": "apply_nacm_edit", "ipfw": "apply_ipfw_edit"}
+        fail_domain = {"route": "static_routes"}.get(self.fail_on, self.fail_on)
+        if fail_domain in batch:
+            from shrike.client import ClientError
+            raise ClientError(f"{self.fail_on} rejected by server")
+        for domain, edits in batch.items():
+            if domain == "leaf_edits":
+                self.calls.append(("apply_leaf_edits", {"args": (edits,)}))
+                continue
+            for edit in edits:
+                kwargs = dict(edit)
+                if domain == "neighbors":
+                    kwargs["mac"] = kwargs.pop("link_layer_address", None)
+                if domain == "static_routes":
+                    kwargs["protocol"] = kwargs.pop("protocol_name")
+                    kwargs["prefix"] = kwargs.pop("destination_prefix")
+                self.calls.append((labels[domain], kwargs))
 
     def discard(self):
         self.discarded += 1
@@ -487,16 +516,20 @@ class CoverageTest(unittest.TestCase):
         shell.execute("set interfaces interface igb0 media 1000baseT")
         shell.execute("set interfaces interface igb0 managed false")
         shell.execute("set interfaces interface igb0 network-instance red")
+        shell.execute("set interfaces interface gif0 tunnel-network-instance red")
         shell.execute("set interfaces interface igb0 capabilities rxcsum")
         shell.execute("set interfaces interface igb0 address 192.0.2.1/24")
         shell.execute("set interfaces interface igb0 neighbor 192.0.2.2 aa:bb:cc:dd:ee:ff")
         shell.execute("commit")
         methods = [method for method, _ in client.calls]
-        self.assertEqual(methods.count("interface"), 1)  # grouped into one edit
+        self.assertEqual(methods.count("interface"), 2)  # one edit per interface
         interface_kwargs = next(k for m, k in client.calls if m == "interface")
         self.assertEqual(interface_kwargs["media"], "1000baseT")
         self.assertEqual(interface_kwargs["managed"], False)
         self.assertEqual(interface_kwargs["network_instance"], "red")
+        gif_kwargs = next(k for m, k in client.calls
+                          if m == "interface" and k["name"] == "gif0")
+        self.assertEqual(gif_kwargs["tunnel_network_instance"], "red")
         self.assertEqual(interface_kwargs["capabilities"], ["rxcsum"])
         self.assertIn("address", methods)
         self.assertIn("neighbor", methods)
@@ -507,7 +540,7 @@ class CoverageTest(unittest.TestCase):
         shell = config_shell(client)
         shell.execute("interface vlan10 clone-type vlan parent-interface igb0 vlan-id 10")
         shell.execute("commit")
-        kwargs = client.calls[0][1]
+        kwargs = next(k for m, k in client.calls if m == "interface")
         self.assertEqual(kwargs["clone_type"], "vlan")
         self.assertEqual(kwargs["parent_interface"], "igb0")
         self.assertEqual(kwargs["vlan_id"], 10)
@@ -569,7 +602,7 @@ class CommitTest(unittest.TestCase):
         self.assertEqual(client.calls, [])
         self.assertEqual(len(shell.session.operations), 1)
 
-    def test_partial_commit_reports_applied_and_keeps_rest(self):
+    def test_failed_commit_is_atomic_and_keeps_everything(self):
         client = FakeClient(fail_on="route")
         shell = config_shell(client)
         shell.execute("set interfaces interface igb0 description uplink")
@@ -577,10 +610,18 @@ class CommitTest(unittest.TestCase):
         errors = []
         with mock.patch("shrike.shell.output.print_error", errors.append):
             shell.execute("commit")
-        self.assertTrue(any("already applied" in e for e in errors))
+        self.assertTrue(any("nothing was applied" in e for e in errors))
         self.assertTrue(any("kept in candidate" in e for e in errors))
-        # The route operation remains; the interface operation was applied.
-        self.assertEqual([op.path[0] for op in shell.session.operations], ["routing"])
+        self.assertFalse(any("already applied" in e for e in errors))
+        # One batch, one edit-config, one commit: the interface edit
+        # was not applied ahead of the failing route, and both
+        # operations stay in the candidate.
+        batches = [k for m, k in client.calls if m == "apply_edit_batch"]
+        self.assertEqual(len(batches), 1)
+        self.assertEqual(set(batches[0]["batch"]),
+                         {"interfaces", "static_routes"})
+        self.assertEqual([m for m, _ in client.calls], ["apply_edit_batch"])
+        self.assertEqual(len(shell.session.operations), 2)
 
     def test_rollback_calls_discard(self):
         client = FakeClient()
@@ -651,7 +692,9 @@ class FullClient(FakeClient):
                 "modify_subscription", "delete_subscription",
                 "kill_subscription", "resync_subscription",
                 "poll_notification", "running_config", "datastore_config",
-                "get_config", "get_data", "get_schema", "wireless_states"):
+                "get_config", "get_data", "get_schema", "wireless_states",
+                "wireless_radios",
+                "system_config", "system_state"):
             def record(*args, **kwargs):
                 self.calls.append((name, {"args": args, **kwargs}))
                 if name == "establish_subscription":
@@ -668,6 +711,42 @@ class FullClient(FakeClient):
                     return "module ietf-system {}"
                 if name == "poll_notification":
                     return None
+                if name == "system_config":
+                    return {"hostname": "lab1", "contact": "", "location": "",
+                            "timezone_name": "America/Los_Angeles",
+                            "timezone_utc_offset": None, "ntp_enabled": True,
+                            "ntp_servers": [{"name": "192.0.2.10",
+                                             "address": "192.0.2.10",
+                                             "association_type": "server",
+                                             "iburst": True, "prefer": True}],
+                            "dns_search": ["example.org"],
+                            "dns_servers": [{"name": "192.0.2.53",
+                                             "address": "192.0.2.53"}],
+                            "dns_timeout": 5, "dns_attempts": 2,
+                            "entries": []}
+                if name == "system_state":
+                    return {"available": True, "os_name": "FreeBSD",
+                            "os_release": "16.0-CURRENT", "os_version": "",
+                            "machine": "amd64",
+                            "current_datetime": "2026-12-27T00:00:00Z",
+                            "boot_datetime": "2026-12-26T00:00:00Z",
+                            "entries": []}
+                if name == "wireless_radios":
+                    return [{"name": "iwlwifi0", "driver": "iwlwifi",
+                             "present": True, "vaps": ["wlan0"],
+                             "supported_modes": ["station", "hostap"],
+                             "bands": ["FREQ_2GHZ", "FREQ_5GHZ"],
+                             "capabilities": ["background-scan"],
+                             "crypto_capabilities": ["aes-ccm"],
+                             "country": "US", "regdomain_sku": 16,
+                             "tx_power_db": 15.0,
+                             "tx_power_max_db": 15.0,
+                             "channels": [
+                                 {"frequency": 5180, "channel": 36,
+                                  "flags": 0,
+                                  "operating_frequency": "FREQ_5GHZ",
+                                  "width_mhz": 80,
+                                  "max_tx_power_db": 15.0}]}]
                 if name == "wireless_states":
                     return [{"interface": "wlan0", "ssid": "Home",
                              "channel": 36, "signal_db": -42,
@@ -701,17 +780,18 @@ class CompletenessTest(unittest.TestCase):
         shell.execute("set firewall dummynet queue 2 pipe 1")
         shell.execute("set firewall dummynet queue 2 weight 10")
         shell.execute("commit")
-        methods = [method for method, _ in client.calls]
-        self.assertEqual(methods, ["apply_system_edit", "apply_nacm_edit",
-                                   "apply_ipfw_edit"])
-        system = client.calls[0][1]
+        batches = [k for m, k in client.calls if m == "apply_edit_batch"]
+        self.assertEqual(len(batches), 1)
+        batch = batches[0]["batch"]
+        self.assertEqual(set(batch), {"system", "nacm", "ipfw"})
+        system = batch["system"][0]
         self.assertEqual(system["hostname"], "lab1")
         self.assertEqual(system["ntp_servers"][0]["prefer"], True)
-        nacm = client.calls[1][1]
+        nacm = batch["nacm"][0]
         self.assertEqual(nacm["groups"][0]["user_names"], ["paige"])
         self.assertEqual(
             nacm["rule_lists"][0]["rules"][0]["action"], "deny")
-        ipfw = client.calls[2][1]
+        ipfw = batch["ipfw"][0]
         self.assertEqual(ipfw["nat44"][0]["interface"], "em0")
         self.assertEqual(ipfw["pipes"][0]["bandwidth"], 1000000)
         self.assertEqual(ipfw["queues"][0]["pipe"], 1)
@@ -723,7 +803,9 @@ class CompletenessTest(unittest.TestCase):
         shell.execute("ntp server 192.0.2.10 prefer")
         shell.execute("ip name-server 192.0.2.53")
         shell.execute("commit")
-        system = client.calls[0][1]
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        system = batch["system"][0]
         self.assertEqual(system["hostname"], "lab2")
         self.assertEqual(system["dns_servers"][0]["address"], "192.0.2.53")
 
@@ -739,7 +821,9 @@ class CompletenessTest(unittest.TestCase):
                       "/var/run/stelleri/netconf.sock")
         shell.execute("delete yang /ietf-system:system/contact")
         shell.execute("commit")
-        edits = client.calls[0][1]["args"][0]
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        edits = batch["leaf_edits"]
         paths = [path for path, _, _ in edits]
         self.assertTrue(any("ietf-keystore" in path for path in paths))
         self.assertTrue(any("local-bind[local-address='0.0.0.0']/local-port"
@@ -760,9 +844,10 @@ class CompletenessTest(unittest.TestCase):
         shell.execute("set firewall acl edge ace ace1 destination-port eq:443")
         shell.execute("set firewall acl edge attachment ingress em0")
         shell.execute("commit")
-        methods = [method for method, _ in client.calls]
-        self.assertIn("apply_acl_attachment_edit", methods)
-        acl = next(k for m, k in client.calls if m == "apply_acl_edit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        self.assertIn("acl_attachments", batch)
+        acl = batch["acls"][0]
         self.assertEqual(acl["ace_details"][0]["destination_port"], "eq:443")
         self.assertEqual(acl["ace_details"][0]["logging"], True)
 
@@ -773,6 +858,13 @@ class CompletenessTest(unittest.TestCase):
                      "validate candidate", "copy-config running startup",
                      "delete-config startup", "kill-session 9",
                      "show datastore candidate", "show system",
+                     "show system-state",
+                     "subscription establish stream subtree "
+                     "/ietf-interfaces:interfaces",
+                     "subscription establish datastore operational "
+                     "periodic 1000 subtree /ietf-routing:routing",
+                     "subscription modify 7 stream subtree "
+                     "/ietf-system:system/hostname lab1",
                      "show nacm", "show ipfw", "show netconf-server",
                      "show schema ietf-system", "show notifications",
                      "subscription establish stream",
@@ -788,18 +880,32 @@ class CompletenessTest(unittest.TestCase):
                          "resync_subscription", "kill_subscription",
                          "close_session"):
             self.assertIn(expected, methods)
+        establish = [k for m, k in client.calls
+                     if m == "establish_subscription"]
+        self.assertEqual(establish[-2]["stream_subtree_filter"],
+                         [("/ietf-interfaces:interfaces", None)])
+        self.assertEqual(establish[-1]["datastore_subtree_filter"],
+                         [("/ietf-routing:routing", None)])
+        modify = next(k for m, k in client.calls
+                      if m == "modify_subscription")
+        self.assertEqual(modify["stream_subtree_filter"],
+                         [("/ietf-system:system/hostname", "lab1")])
 
     def test_confirmed_commit_and_check(self):
         shell, client = full_shell()
         shell.execute("set system host-name lab1")
         shell.execute("commit check")
-        # Edit-only apply + validate + discard; candidate kept.
-        self.assertEqual(client.calls[0][1]["commit"], False)
+        # Edit-only batch apply + validate + discard; candidate kept.
+        batch_call = next(k for m, k in client.calls
+                          if m == "apply_edit_batch")
+        self.assertEqual(batch_call["commit"], False)
         self.assertIn("validate", [m for m, _ in client.calls])
         self.assertEqual(len(shell.session.operations), 1)
         client.calls.clear()
         shell.execute("commit confirmed 120 persist boot1")
-        self.assertEqual(client.calls[0][1]["commit"], False)
+        batch_call = next(k for m, k in client.calls
+                          if m == "apply_edit_batch")
+        self.assertEqual(batch_call["commit"], False)
         commit = next(k for m, k in client.calls if m == "commit")
         self.assertEqual(commit["args"], ())
         self.assertTrue(commit["confirmed"])
@@ -869,7 +975,8 @@ class InterfaceTypeTableTest(unittest.TestCase):
                             member_interfaces=["em0", "em1"]),
             typed_interface("gif0", "iana-if-type:tunnel", clone_type="gif",
                             tunnel_source="192.0.2.1",
-                            tunnel_destination="198.51.100.1"),
+                            tunnel_destination="198.51.100.1",
+                            tunnel_network_instance="red", tunnel_fib=3),
             typed_interface("wlan0", "iana-if-type:ieee80211"),
         ]
         for kind, title, needle in (
@@ -878,7 +985,7 @@ class InterfaceTypeTableTest(unittest.TestCase):
                 ("vlan", "Vlan interfaces", "10"),
                 ("bridge", "Bridge interfaces", "em0, em1"),
                 ("lagg", "Lagg interfaces", "lacp"),
-                ("tunnel", "Tunnel interfaces", "198.51.100.1"),
+                ("tunnel", "Tunnel interfaces", "red (fib 3)"),
                 ("wireless", "Wireless interfaces", "Home")):
             tables, errors = self.tables_for(
                 f"show interfaces {kind}", interfaces)
@@ -924,3 +1031,243 @@ class InterfaceTypeTableTest(unittest.TestCase):
         for kind in ("ethernet", "wireless", "loopback", "vlan", "bridge",
                      "lagg", "tunnel"):
             self.assertIn(kind, texts)
+
+
+class InterfaceCreationTest(unittest.TestCase):
+    """Every clone type Paige asked for, with its parameters, in one
+    atomic batch."""
+
+    CASES = [
+        ("create interface vlan10 vlan parent-interface igb0 vlan-id 10 "
+         "mtu 1500 address 192.0.2.1/24 description lab vlan",
+         "vlan10", "vlan"),
+        ("create interface bridge0 bridge member-interfaces igb0 "
+         "member-interfaces igb1", "bridge0", "bridge"),
+        ("create interface lagg0 lagg member-interfaces igb0 "
+         "member-interfaces igb1 lagg-protocol lacp", "lagg0", "lagg"),
+        ("create interface lo1 lo address 127.0.0.2/8", "lo1", "lo"),
+        ("create interface epair0a epair", "epair0a", "epair"),
+        ("create interface tap0 tap", "tap0", "tap"),
+        ("create interface tun0 tun", "tun0", "tun"),
+        ("create interface gif0 gif tunnel-source 192.0.2.1 "
+         "tunnel-destination 198.51.100.1", "gif0", "gif"),
+        ("create interface gre0 gre tunnel-source 192.0.2.1 "
+         "tunnel-destination 198.51.100.1", "gre0", "gre"),
+        ("create interface vxlan0 vxlan tunnel-source 192.0.2.1 "
+         "tunnel-destination 198.51.100.1", "vxlan0", "vxlan"),
+        ("create interface wg0 wg", "wg0", "wg"),
+        ("create interface stf0 stf", "stf0", "stf"),
+        ("create interface ovpn0 ovpn", "ovpn0", "ovpn"),
+        ("create interface me0 me", "me0", "me"),
+        ("create interface carp0 carp address 192.0.2.10/24",
+         "carp0", "carp"),
+        ("create interface disc0 disc", "disc0", "disc"),
+        ("create interface enc0 enc", "enc0", "enc"),
+        ("create interface pflog0 pflog", "pflog0", "pflog"),
+        ("create interface pfsync0 pfsync", "pfsync0", "pfsync"),
+        ("create interface faith0 faith", "faith0", "faith"),
+        ("create interface ppp0 ppp", "ppp0", "ppp"),
+        ("create interface sppp0 sppp", "sppp0", "sppp"),
+        ("create interface wlan0 wlan parent-device iwlwifi0 "
+         "mode hostap mac-address 02:00:00:00:00:01 beacons true",
+         "wlan0", "wlan"),
+    ]
+
+    def test_every_clone_type_creates_in_one_batch(self):
+        for line, name, clone in self.CASES:
+            with self.subTest(clone=clone):
+                client = FakeClient()
+                shell = config_shell(client)
+                shell.execute(line)
+                self.assertTrue(shell.session.operations, line)
+                shell.execute("commit")
+                batches = [k for m, k in client.calls
+                           if m == "apply_edit_batch"]
+                self.assertEqual(len(batches), 1)
+                batch = batches[0]["batch"]
+                edit = next(e for e in batch["interfaces"]
+                            if e["name"] == name)
+                self.assertEqual(edit["clone_type"], clone)
+
+    def test_creation_parameters_land_in_batch(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute(
+            "create interface lagg0 lagg member-interfaces igb0 "
+            "member-interfaces igb1 lagg-protocol lacp mtu 9000 "
+            "capabilities rxcsum media-options full-duplex "
+            "address 192.0.2.1/24 neighbor 192.0.2.2 02:00:00:00:00:02 "
+            "description uplink bundle")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        edit = batch["interfaces"][0]
+        self.assertEqual(edit["member_interfaces"], ["igb0", "igb1"])
+        self.assertEqual(edit["lagg_protocol"], "lacp")
+        self.assertEqual(edit["mtu"], 9000)
+        self.assertEqual(edit["capabilities"], ["rxcsum"])
+        self.assertEqual(edit["media_options"], ["full-duplex"])
+        self.assertEqual(edit["description"], "uplink bundle")
+        self.assertEqual(batch["addresses"][0]["ip"], "192.0.2.1")
+        self.assertEqual(batch["neighbors"][0]["link_layer_address"],
+                         "02:00:00:00:00:02")
+
+    def test_wlan_vap_parameters_land_in_wireless_edit(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute(
+            "create interface wlan0 wlan parent-device iwlwifi0 "
+            "mode station country US roaming auto power-save true "
+            "background-scan true scan-interval 30 "
+            "signal-threshold-db -70 short-interval 5 long-interval 30 "
+            "relative-rssi 10")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        wireless = batch["wireless"][0]
+        self.assertEqual(wireless["parent_device"], "iwlwifi0")
+        self.assertEqual(wireless["mode"], "station")
+        self.assertEqual(wireless["country"], "US")
+        self.assertEqual(wireless["scan_interval"], 30)
+        self.assertEqual(wireless["signal_threshold_db"], -70)
+        self.assertEqual(wireless["relative_rssi"], 10)
+        # The parent-device leafref target is recorded too.
+        self.assertEqual(batch["wireless_radios"],
+                         [{"name": "iwlwifi0"}])
+
+    def test_bad_creation_records_nothing(self):
+        for line in (
+                "create interface vlan10 vlan vlan-id 10",
+                "create interface wlan0 wlan mode station",
+                "create interface gif0 gif tunnel-source 192.0.2.1",
+                "create interface igb9 vlan parent-interface igb0 "
+                "vlan-id 10",
+                "create interface bogus0 bogus"):
+            with self.subTest(line=line):
+                shell = config_shell(FakeClient())
+                errors = []
+                with mock.patch("shrike.shell.output.print_error",
+                                errors.append):
+                    shell.execute(line)
+                self.assertEqual(shell.session.operations, [])
+                self.assertTrue(errors)
+
+    def test_delete_interface(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute("delete interface vlan10")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        self.assertEqual(batch["interfaces"],
+                         [{"name": "vlan10", "remove": True}])
+
+    def test_wireless_network_new_leaves(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute("interface wlan0")
+        for leaf, value in (
+                ("security", "WPA3_ENTERPRISE"),
+                ("fast-transition", "true"),
+                ("proactive-key-caching", "true"),
+                ("fils", "true"),
+                ("wps-disabled", "true"),
+                ("frequency", "5180"),
+                ("eap-method", "FAST"),
+                ("identity", "paige"),
+                ("password-keystore-ref", "wifi-password"),
+                ("pin", "1234"),
+                ("phase1", "peaplabel=0"),
+                ("pac-file", "/etc/wpa/pac"),
+                ("key-id", "key1")):
+            shell.execute(f"wireless network lab {leaf} {value}")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        wireless = batch["wireless"][0]
+        self.assertTrue(wireless["fast_transition"])
+        self.assertTrue(wireless["fils"])
+        self.assertEqual(wireless["frequencies"], [5180])
+        self.assertEqual(wireless["eap_method"], "FAST")
+        self.assertEqual(wireless["password_keystore_ref"],
+                         "wifi-password")
+        self.assertEqual(wireless["pin"], "1234")
+        self.assertEqual(wireless["pac_file"], "/etc/wpa/pac")
+
+    def test_create_wireless_vap_parent_mode_params(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute(
+            "create wireless vap wlan1 parent ath0 mode wds "
+            "mac-address 02:00:00:00:00:02 unique-bssid true")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        wireless = batch["wireless"][0]
+        self.assertEqual(wireless["interface"], "wlan1")
+        self.assertEqual(wireless["parent_device"], "ath0")
+        self.assertEqual(wireless["mode"], "wds")
+        self.assertEqual(wireless["mac_address"], "02:00:00:00:00:02")
+        self.assertTrue(wireless["unique_bssid"])
+        self.assertEqual(batch["wireless_radios"], [{"name": "ath0"}])
+        edit = next(e for e in batch["interfaces"]
+                    if e["name"] == "wlan1")
+        self.assertEqual(edit["clone_type"], "wlan")
+
+    def test_wireless_radio_config_commands(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute("wireless radio iwlwifi0 country US")
+        shell.execute("wireless radio iwlwifi0 tx-power-max 15.5")
+        shell.execute("set wireless radio ath0 regdomain FCC")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        radios = {r["name"]: r for r in batch["wireless_radios"]}
+        self.assertEqual(radios["iwlwifi0"]["country"], "US")
+        self.assertEqual(radios["iwlwifi0"]["tx_power_max"], 15.5)
+        self.assertEqual(radios["ath0"]["regdomain"], "FCC")
+
+    def test_wireless_radio_delete_forms(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute("delete wireless radio iwlwifi0 tx-power-max")
+        shell.execute("delete wireless radio ath0")
+        shell.execute("commit")
+        batch = next(k["batch"] for m, k in client.calls
+                     if m == "apply_edit_batch")
+        radios = batch["wireless_radios"]
+        self.assertIn({"name": "iwlwifi0",
+                       "remove_fields": ["tx-power-max"]}, radios)
+        self.assertIn({"name": "ath0", "remove": True}, radios)
+
+    def test_wireless_radio_bad_values_record_nothing(self):
+        shell = config_shell(FakeClient())
+        errors = []
+        with mock.patch("shrike.shell.output.print_error",
+                        errors.append):
+            shell.execute("wireless radio iwlwifi0 tx-power-max 15.3")
+            shell.execute("wireless radio iwlwifi0 country usa")
+            shell.execute("create wireless vap wlan0 parent ath0 "
+                          "mode bogus")
+        self.assertEqual(shell.session.operations, [])
+        self.assertEqual(len(errors), 3)
+
+    def test_show_wireless_radios(self):
+        client = FullClient()
+        shell = Shell(client=client)
+        shell.mode = "enable"
+        tables = []
+        with mock.patch("shrike.shell.output.print_table",
+                        lambda title, cols, rows: tables.append(
+                            (title, cols, rows))), \
+                mock.patch("shrike.shell.output.print_line"):
+            shell.execute("show wireless radios")
+            shell.execute("show wireless radio iwlwifi0")
+        self.assertEqual(tables[0][0], "Wireless parent radios")
+        self.assertIn("iwlwifi0", str(tables[0][2]))
+        self.assertIn("wlan0", str(tables[0][2]))
+        self.assertIn("station,hostap", str(tables[0][2]))
+        self.assertEqual(tables[2][0], "Channels of iwlwifi0")
+        self.assertIn("5180 MHz", str(tables[2][2]))
+

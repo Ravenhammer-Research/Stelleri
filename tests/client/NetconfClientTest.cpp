@@ -390,3 +390,568 @@ TEST(ClientCommit, Validation)
     bad.confirmTimeout = 10;
     EXPECT_FALSE(client::validateCommitRequest(bad).has_value());
 }
+
+TEST(ClientEditBatch, BuildsOneForestAcrossDomains)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    client::EditBatch batch;
+    client::InterfaceEdit interface;
+    interface.name = "igb0";
+    interface.description = "uplink";
+    interface.enabled = true;
+    batch.interfaces.push_back(interface);
+    client::AddressEdit address;
+    address.interface = "igb0";
+    address.family = "ipv4";
+    address.ip = "192.0.2.1";
+    address.prefixLength = 24;
+    batch.addresses.push_back(address);
+    client::StaticRouteEdit route;
+    route.family = "ipv4";
+    route.destinationPrefix = "203.0.113.0/24";
+    route.gateway = "192.0.2.254";
+    batch.staticRoutes.push_back(route);
+    client::SystemEdit system;
+    system.hostname = "lab1";
+    system.timezoneName = "America/Los_Angeles";
+    client::SystemEdit::NtpServer ntp;
+    ntp.name = "192.0.2.10";
+    ntp.address = "192.0.2.10";
+    ntp.prefer = true;
+    system.ntpServers.push_back(ntp);
+    batch.system.push_back(system);
+    client::AclEdit acl;
+    acl.name = "edge";
+    acl.type = "ipv4-acl-type";
+    acl.ipfwSet = 10;
+    batch.acls.push_back(acl);
+    // A generic leaf edit in a domain the batch already touches must
+    // merge into that domain's tree, not add a second top-level tree.
+    batch.leaves.push_back({"/ietf-system:system/contact", "ops@example", "merge"});
+    batch.leaves.push_back({"/ietf-system:system/location", std::nullopt, "delete"});
+
+    client::Interface known;
+    known.name = "igb0";
+    known.type = "iana-if-type:ethernetCsmacd";
+    auto forest = client::buildEditBatchForest(schema.context(), batch, {known},
+        {{"/ietf-system:system/location", "lab"}});
+    ASSERT_TRUE(forest.has_value()) << forest.error().message;
+    // interfaces, routing, system, acls: one tree per top-level node.
+    EXPECT_EQ(forest->size(), 4u);
+    const auto valueAt = [&forest](const std::string& path) {
+        for (const auto& tree : *forest) {
+            if (auto value = leafValue(tree, path); !value.empty()) {
+                return value;
+            }
+        }
+        return std::string{};
+    };
+    EXPECT_EQ(valueAt("/ietf-interfaces:interfaces/interface[name='igb0']/description"),
+        "uplink");
+    EXPECT_EQ(valueAt("/ietf-interfaces:interfaces/interface[name='igb0']"
+                      "/ietf-ip:ipv4/address[ip='192.0.2.1']/prefix-length"),
+        "24");
+    EXPECT_EQ(valueAt("/ietf-system:system/hostname"), "lab1");
+    EXPECT_EQ(valueAt("/ietf-system:system/clock/timezone-name"), "America/Los_Angeles");
+    EXPECT_EQ(valueAt("/ietf-system:system/contact"), "ops@example");
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='edge']"
+                      "/stelleri-ipfw:ipfw-set"),
+        "10");
+    // The leaf delete carries ietf-netconf operation metadata.
+    bool sawDelete = false;
+    for (const auto& tree : *forest) {
+        auto location = tree.findPath("/ietf-system:system/location");
+        if (!location) {
+            continue;
+        }
+        for (auto meta : location->meta()) {
+            if (meta.name() == "operation" && meta.valueStr() == "delete") {
+                sawDelete = true;
+            }
+        }
+    }
+    EXPECT_TRUE(sawDelete);
+
+    // A bad domain edit fails the whole forest build (nothing sent).
+    client::EditBatch bad;
+    client::SystemEdit badSystem;
+    badSystem.timezoneName = "UTC";
+    badSystem.timezoneUtcOffset = 0;
+    bad.system.push_back(badSystem);
+    EXPECT_FALSE(client::buildEditBatchForest(schema.context(), bad).has_value());
+    EXPECT_TRUE(client::EditBatch{}.empty());
+}
+
+TEST(ClientSubscription, SubtreeFilterValidationAndRpc)
+{
+    client::SubscriptionRequest stream;
+    stream.stream = "NETCONF";
+    stream.streamSubtreeFilter = {
+        {"/ietf-interfaces:interfaces/interface[name='igb0']/enabled", std::nullopt},
+        {"/ietf-system:system/hostname", "lab1"},
+    };
+    EXPECT_TRUE(client::validateSubscriptionRequest(stream, false).has_value());
+    EXPECT_TRUE(client::validateSubscriptionRequest(stream, true).has_value());
+
+    auto both = stream;
+    both.streamXpathFilter = "/ietf-interfaces:interfaces";
+    EXPECT_FALSE(client::validateSubscriptionRequest(both, false).has_value());
+    auto wrongTarget = stream;
+    wrongTarget.stream.reset();
+    wrongTarget.datastore = "operational";
+    EXPECT_FALSE(client::validateSubscriptionRequest(wrongTarget, false).has_value());
+    auto badPath = stream;
+    badPath.streamSubtreeFilter = {{"interfaces/interface", std::nullopt}};
+    EXPECT_FALSE(client::validateSubscriptionRequest(badPath, false).has_value());
+    auto emptyValue = stream;
+    emptyValue.streamSubtreeFilter = {{"/ietf-system:system/hostname", ""}};
+    EXPECT_FALSE(client::validateSubscriptionRequest(emptyValue, false).has_value());
+
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "subscribed-notifications/yang-push not in the yang directory";
+    }
+    const auto childNamed = [](const libyang::DataNode& parent, const std::string& name) {
+        for (auto child : parent.immediateChildren()) {
+            if (child.schema().name() == name) {
+                return std::optional<libyang::DataNode>(child);
+            }
+        }
+        return std::optional<libyang::DataNode>{};
+    };
+    auto rpc = client::buildSubscriptionRpc(schema.context(),
+        "establish-subscription", std::nullopt, stream);
+    ASSERT_TRUE(rpc.has_value()) << rpc.error().message;
+    auto filter = childNamed(*rpc, "stream-subtree-filter");
+    ASSERT_TRUE(filter.has_value());
+    // The anydata carries the filter forest as data nodes: the
+    // content-match hostname leaf and the interface selection chain.
+    bool sawHostname = false;
+    bool sawInterface = false;
+    for (auto node : filter->childrenDfs()) {
+        if (node.isTerm() && node.schema().name() == "hostname"
+            && node.asTerm().valueStr() == "lab1") {
+            sawHostname = true;
+        }
+        if (node.isTerm() && node.schema().name() == "name"
+            && node.asTerm().valueStr() == "igb0") {
+            sawInterface = true;
+        }
+    }
+    EXPECT_TRUE(sawHostname);
+    EXPECT_TRUE(sawInterface);
+
+    client::SubscriptionRequest push;
+    push.datastore = "operational";
+    push.datastoreSubtreeFilter = {
+        {"/ietf-interfaces:interfaces/interface[name='igb0']", std::nullopt},
+    };
+    push.trigger.kind = client::YangPushTrigger::Kind::Periodic;
+    push.trigger.periodCentiseconds = 1000;
+    auto pushRpc = client::buildSubscriptionRpc(schema.context(),
+        "establish-subscription", std::nullopt, push);
+    ASSERT_TRUE(pushRpc.has_value()) << pushRpc.error().message;
+    EXPECT_TRUE(childNamed(*pushRpc, "datastore-subtree-filter").has_value());
+
+    // Modify carries a subtree filter too.
+    auto modify = client::buildSubscriptionRpc(schema.context(),
+        "modify-subscription", 42, stream);
+    ASSERT_TRUE(modify.has_value()) << modify.error().message;
+    EXPECT_TRUE(childNamed(*modify, "stream-subtree-filter").has_value());
+}
+
+TEST(ClientSystem, ParsesConfigAndState)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    auto tree = buildTree(schema.context(), {
+        {"/ietf-system:system/hostname", "lab1"},
+        {"/ietf-system:system/contact", "ops@example"},
+        {"/ietf-system:system/clock/timezone-name", "America/Los_Angeles"},
+        {"/ietf-system:system/ntp/enabled", "true"},
+        {"/ietf-system:system/ntp/server[name='ntp1']/udp/address", "192.0.2.10"},
+        {"/ietf-system:system/ntp/server[name='ntp1']/association-type", "server"},
+        {"/ietf-system:system/ntp/server[name='ntp1']/prefer", "true"},
+        {"/ietf-system:system/dns-resolver/search", "example.org"},
+        {"/ietf-system:system/dns-resolver/server[name='dns1']/udp-and-tcp/address",
+            "192.0.2.53"},
+        {"/ietf-system:system/dns-resolver/options/timeout", "3"},
+        {"/ietf-system:system/dns-resolver/options/attempts", "4"},
+    });
+    auto config = client::parseSystemConfig(tree);
+    EXPECT_EQ(config.hostname, "lab1");
+    EXPECT_EQ(config.contact, "ops@example");
+    EXPECT_EQ(config.timezoneName, "America/Los_Angeles");
+    ASSERT_TRUE(config.ntpEnabled.has_value());
+    EXPECT_TRUE(*config.ntpEnabled);
+    ASSERT_EQ(config.ntpServers.size(), 1u);
+    EXPECT_EQ(config.ntpServers[0].name, "ntp1");
+    EXPECT_EQ(config.ntpServers[0].address, "192.0.2.10");
+    EXPECT_EQ(config.ntpServers[0].associationType, "server");
+    ASSERT_TRUE(config.ntpServers[0].prefer.has_value());
+    EXPECT_TRUE(*config.ntpServers[0].prefer);
+    ASSERT_EQ(config.dnsSearch.size(), 1u);
+    EXPECT_EQ(config.dnsSearch[0], "example.org");
+    ASSERT_EQ(config.dnsServers.size(), 1u);
+    EXPECT_EQ(config.dnsServers[0].address, "192.0.2.53");
+    EXPECT_EQ(config.dnsTimeout, 3u);
+    EXPECT_EQ(config.dnsAttempts, 4u);
+    EXPECT_FALSE(config.entries.empty());
+
+    auto stateTree = buildTree(schema.context(), {
+        {"/ietf-system:system-state/platform/os-name", "FreeBSD"},
+        {"/ietf-system:system-state/platform/os-release", "16.0-CURRENT"},
+        {"/ietf-system:system-state/platform/machine", "amd64"},
+        {"/ietf-system:system-state/clock/current-datetime", "2026-12-27T00:00:00Z"},
+        {"/ietf-system:system-state/clock/boot-datetime", "2026-12-26T00:00:00Z"},
+    });
+    auto state = client::parseSystemState(stateTree);
+    EXPECT_TRUE(state.available);
+    EXPECT_EQ(state.osName, "FreeBSD");
+    EXPECT_EQ(state.osRelease, "16.0-CURRENT");
+    EXPECT_EQ(state.machine, "amd64");
+    EXPECT_EQ(state.currentDatetime, "2026-12-27T00:00:00Z");
+    EXPECT_EQ(state.bootDatetime, "2026-12-26T00:00:00Z");
+    EXPECT_FALSE(client::parseSystemState(tree).available);
+}
+
+
+TEST(ClientInterfaceCloneTypes, EveryDriverMapsToATypeIdentity)
+{
+    const auto types = client::interfaceCloneTypes();
+    EXPECT_EQ(types.size(), 24U);
+    EXPECT_EQ(client::cloneTypeIdentity("vlan"), "iana-if-type:l2vlan");
+    EXPECT_EQ(client::cloneTypeIdentity("bridge"), "iana-if-type:bridge");
+    EXPECT_EQ(client::cloneTypeIdentity("lagg"), "iana-if-type:ieee8023adLag");
+    EXPECT_EQ(client::cloneTypeIdentity("lo"), "iana-if-type:softwareLoopback");
+    EXPECT_EQ(client::cloneTypeIdentity("epair"), "stelleri-if-type:epair");
+    EXPECT_EQ(client::cloneTypeIdentity("tap"), "stelleri-if-type:tap");
+    EXPECT_EQ(client::cloneTypeIdentity("tun"), "stelleri-if-type:tun");
+    EXPECT_EQ(client::cloneTypeIdentity("gif"), "stelleri-if-type:gif");
+    for (const char* driver :
+        {"gre", "vxlan", "geneve", "wg", "ovpn", "me", "disc", "enc",
+            "pflog", "pfsync", "faith"}) {
+        EXPECT_EQ(client::cloneTypeIdentity(driver),
+            std::string("stelleri-if-type:") + driver)
+            << driver;
+    }
+    EXPECT_EQ(client::cloneTypeIdentity("stf"), "iana-if-type:sixToFour");
+    for (const char* driver : {"carp", "ppp", "sppp"}) {
+        EXPECT_EQ(client::cloneTypeIdentity(driver), "iana-if-type:other")
+            << driver;
+    }
+    EXPECT_EQ(client::cloneTypeIdentity("wlan"), "iana-if-type:ieee80211");
+    EXPECT_EQ(client::cloneTypeIdentity("bogus"), std::nullopt);
+}
+
+TEST(ClientInterfaceCloneTypes, ForestCarriesCloneTypeAndIdentity)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    client::EditBatch batch;
+    client::InterfaceEdit carp;
+    carp.name = "carp0";
+    carp.cloneType = "carp";
+    batch.interfaces.push_back(carp);
+    client::InterfaceEdit loopback;
+    loopback.name = "lo1";
+    loopback.cloneType = "lo";
+    batch.interfaces.push_back(loopback);
+    auto forest = client::buildEditBatchForest(schema.context(), batch);
+    ASSERT_TRUE(forest.has_value()) << forest.error().message;
+    ASSERT_EQ(forest->size(), 1U);
+    const auto carpType = leafValue((*forest)[0],
+        "/ietf-interfaces:interfaces/interface[name='carp0']/type");
+    EXPECT_NE(carpType.find("other"), std::string::npos) << carpType;
+    EXPECT_EQ(leafValue((*forest)[0],
+                  "/ietf-interfaces:interfaces/interface[name='carp0']"
+                  "/stelleri-interfaces:clone-type"),
+        "carp");
+    const auto loType = leafValue((*forest)[0],
+        "/ietf-interfaces:interfaces/interface[name='lo1']/type");
+    EXPECT_NE(loType.find("softwareLoopback"), std::string::npos) << loType;
+
+    client::EditBatch bad;
+    client::InterfaceEdit unknown;
+    unknown.name = "bogus0";
+    unknown.cloneType = "bogus";
+    bad.interfaces.push_back(unknown);
+    EXPECT_FALSE(
+        client::buildEditBatchForest(schema.context(), bad).has_value());
+}
+
+TEST(ClientKeystore, ParsesMasked)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    auto tree = buildTree(schema.context(), {
+        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']"
+         "/key-format",
+            "ietf-crypto-types:octet-string-key-format"},
+        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']"
+         "/cleartext-symmetric-key",
+            "c2VjcmV0"},
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
+         "/public-key-format",
+            "ietf-crypto-types:subject-public-key-info-format"},
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
+         "/public-key",
+            "cHVi"},
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
+         "/private-key-format",
+            "ietf-crypto-types:one-asymmetric-key-format"},
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
+         "/cleartext-private-key",
+            "cHJpdg=="},
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
+         "/certificates/certificate[name='ee']/cert-data",
+            "Y2VydA=="},
+    });
+    auto store = client::parseKeystore(tree);
+    ASSERT_EQ(store.symmetricKeys.size(), 1U);
+    EXPECT_EQ(store.symmetricKeys[0].name, "wifi");
+    EXPECT_EQ(store.symmetricKeys[0].keyType, "cleartext");
+    EXPECT_NE(store.symmetricKeys[0].keyFormat.find("octet-string"),
+        std::string::npos);
+    ASSERT_EQ(store.asymmetricKeys.size(), 1U);
+    EXPECT_EQ(store.asymmetricKeys[0].name, "host");
+    EXPECT_TRUE(store.asymmetricKeys[0].hasPublicKey);
+    EXPECT_EQ(store.asymmetricKeys[0].privateKeyType, "cleartext");
+    ASSERT_EQ(store.asymmetricKeys[0].certificates.size(), 1U);
+    EXPECT_EQ(store.asymmetricKeys[0].certificates[0], "ee");
+    // No secret material in the parsed structs (by construction:
+    // there is no field that could hold it).
+}
+
+TEST(ClientTruststore, ParsesMasked)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    auto tree = buildTree(schema.context(), {
+        {"/ietf-truststore:truststore/certificate-bags"
+         "/certificate-bag[name='ca']/description",
+            "client CA"},
+        {"/ietf-truststore:truststore/certificate-bags"
+         "/certificate-bag[name='ca']/certificate[name='root']/cert-data",
+            "Y2VydA=="},
+    });
+    auto store = client::parseTruststore(tree);
+    ASSERT_EQ(store.certificates.size(), 1U);
+    EXPECT_EQ(store.certificates[0].bag, "ca");
+    EXPECT_EQ(store.certificates[0].bagDescription, "client CA");
+    EXPECT_EQ(store.certificates[0].name, "root");
+    EXPECT_TRUE(store.certificates[0].hasCertData);
+}
+
+TEST(ClientAclEth, ParsesEthAndMixed)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    auto tree = buildTree(schema.context(), {
+        {"/ietf-access-control-list:acls/acl[name='l2']/type",
+            "ietf-access-control-list:eth-acl-type"},
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
+         "/matches/eth/source-mac-address",
+            "02:00:00:00:00:01"},
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
+         "/matches/eth/source-mac-address-mask",
+            "ff:ff:ff:00:00:00"},
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
+         "/matches/eth/ethertype",
+            "arp"},
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
+         "/actions/forwarding",
+            "ietf-access-control-list:accept"},
+        {"/ietf-access-control-list:acls/acl[name='mix']/type",
+            "ietf-access-control-list:mixed-eth-ipv4-acl-type"},
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
+         "/matches/eth/destination-mac-address",
+            "02:00:00:00:00:02"},
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
+         "/matches/ipv4/destination-ipv4-network",
+            "192.0.2.2/32"},
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
+         "/actions/forwarding",
+            "ietf-access-control-list:accept"},
+    });
+    auto acls = client::parseAcls(tree);
+    ASSERT_EQ(acls.size(), 2U);
+    ASSERT_EQ(acls[0].aceDetails.size(), 1U);
+    EXPECT_EQ(acls[0].aceDetails[0].family, "eth");
+    EXPECT_EQ(acls[0].aceDetails[0].ethSourceMac, "02:00:00:00:00:01");
+    EXPECT_EQ(acls[0].aceDetails[0].ethSourceMacMask, "ff:ff:ff:00:00:00");
+    EXPECT_EQ(acls[0].aceDetails[0].ethertype, "arp");
+    EXPECT_NE(acls[0].aceSummaries[0].find("eth 02:00:00:00:00:01/"),
+        std::string::npos);
+    ASSERT_EQ(acls[1].aceDetails.size(), 1U);
+    EXPECT_EQ(acls[1].aceDetails[0].family, "ipv4");
+    EXPECT_EQ(acls[1].aceDetails[0].ethDestinationMac, "02:00:00:00:00:02");
+    EXPECT_EQ(acls[1].aceDetails[0].destinationNetwork, "192.0.2.2/32");
+}
+
+TEST(ClientKeystoreTruststoreEth, BatchBuildsOneForest)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    client::EditBatch batch;
+    client::SymmetricKeyEdit symmetric;
+    symmetric.name = "wifi";
+    symmetric.keyFormat = "octet-string-key-format";
+    symmetric.cleartextKey = "c2VjcmV0";
+    batch.symmetricKeys.push_back(symmetric);
+    client::AsymmetricKeyEdit asymmetric;
+    asymmetric.name = "host";
+    asymmetric.publicKeyFormat = "subject-public-key-info-format";
+    asymmetric.publicKey = "cHVi";
+    asymmetric.privateKeyFormat = "one-asymmetric-key-format";
+    asymmetric.cleartextPrivateKey = "cHJpdg==";
+    asymmetric.certificates.push_back({"ee", "Y2VydA==", false});
+    batch.asymmetricKeys.push_back(asymmetric);
+    client::TruststoreCertificateEdit cert;
+    cert.bag = "ca";
+    cert.bagDescription = "client CA";
+    cert.name = "root";
+    cert.certData = "Y2VydA==";
+    batch.truststoreCertificates.push_back(cert);
+    client::AclEdit acl;
+    acl.name = "mix";
+    acl.type = "mixed-eth-ipv4-acl-type";
+    acl.ipfwSet = 20;
+    client::AceEdit ace;
+    ace.name = "web";
+    ace.family = "ipv4";
+    ace.destinationNetwork = "192.0.2.2/32";
+    ace.ethDestinationMac = "02:00:00:00:00:02";
+    ace.ethertype = "ipv4";
+    ace.forwarding = "accept";
+    acl.aces.push_back(ace);
+    client::AceEdit ethOnly;
+    ethOnly.name = "arp";
+    ethOnly.family = "eth";
+    ethOnly.ethSourceMac = "02:00:00:00:00:01";
+    ethOnly.ethertype = "arp";
+    ethOnly.forwarding = "drop";
+    acl.aces.push_back(ethOnly);
+    batch.acls.push_back(acl);
+
+    auto forest = client::buildEditBatchForest(schema.context(), batch);
+    ASSERT_TRUE(forest.has_value()) << forest.error().message;
+    // keystore, truststore, acls: one tree per top-level node.
+    EXPECT_EQ(forest->size(), 3U);
+    const auto valueAt = [&forest](const std::string& path) {
+        for (const auto& tree : *forest) {
+            if (auto value = leafValue(tree, path); !value.empty()) {
+                return value;
+            }
+        }
+        return std::string{};
+    };
+    EXPECT_EQ(valueAt("/ietf-keystore:keystore/symmetric-keys"
+                      "/symmetric-key[name='wifi']/cleartext-symmetric-key"),
+        "c2VjcmV0");
+    EXPECT_EQ(valueAt("/ietf-keystore:keystore/asymmetric-keys"
+                      "/asymmetric-key[name='host']/certificates"
+                      "/certificate[name='ee']/cert-data"),
+        "Y2VydA==");
+    EXPECT_EQ(valueAt("/ietf-truststore:truststore/certificate-bags"
+                      "/certificate-bag[name='ca']/certificate[name='root']"
+                      "/cert-data"),
+        "Y2VydA==");
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']"
+                      "/aces/ace[name='web']/matches/eth"
+                      "/destination-mac-address"),
+        "02:00:00:00:00:02");
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']"
+                      "/aces/ace[name='arp']/matches/eth/ethertype"),
+        "arp");
+
+    // Deletes build too.
+    client::EditBatch deletes;
+    client::SymmetricKeyEdit removeSymmetric;
+    removeSymmetric.name = "wifi";
+    removeSymmetric.remove = true;
+    deletes.symmetricKeys.push_back(removeSymmetric);
+    client::TruststoreCertificateEdit removeBag;
+    removeBag.bag = "ca";
+    removeBag.removeBag = true;
+    deletes.truststoreCertificates.push_back(removeBag);
+    EXPECT_TRUE(
+        client::buildEditBatchForest(schema.context(), deletes).has_value());
+}
+
+TEST(ClientKeystoreTruststoreEth, ValidationRejects)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    const auto rejects = [&schema](const client::EditBatch& batch) {
+        return !client::buildEditBatchForest(schema.context(), batch)
+                    .has_value();
+    };
+    {
+        client::EditBatch batch;
+        client::SymmetricKeyEdit edit;
+        edit.name = "wifi";
+        edit.cleartextKey = "c2VjcmV0"; // no key-format
+        batch.symmetricKeys.push_back(edit);
+        EXPECT_TRUE(rejects(batch));
+    }
+    {
+        client::EditBatch batch;
+        client::AsymmetricKeyEdit edit;
+        edit.name = "host";
+        edit.publicKey = "cHVi"; // no public-key-format
+        batch.asymmetricKeys.push_back(edit);
+        EXPECT_TRUE(rejects(batch));
+    }
+    {
+        client::EditBatch batch;
+        client::TruststoreCertificateEdit edit;
+        edit.bag = "ca";
+        edit.name = "root"; // no cert-data (mandatory)
+        batch.truststoreCertificates.push_back(edit);
+        EXPECT_TRUE(rejects(batch));
+    }
+    {
+        client::EditBatch batch;
+        client::AclEdit acl;
+        acl.name = "l2";
+        acl.type = "eth-acl-type";
+        client::AceEdit ace;
+        ace.name = "a";
+        ace.family = "eth";
+        ace.ethSourceMacMask = "ff:ff:ff:00:00:00"; // mask without address
+        acl.aces.push_back(ace);
+        batch.acls.push_back(acl);
+        EXPECT_TRUE(rejects(batch));
+    }
+    {
+        client::EditBatch batch;
+        client::AclEdit acl;
+        acl.name = "l2";
+        acl.type = "eth-acl-type";
+        client::AceEdit ace;
+        ace.name = "a";
+        ace.family = "eth";
+        ace.sourceNetwork = "192.0.2.0/24"; // IP match in eth ACE
+        acl.aces.push_back(ace);
+        batch.acls.push_back(acl);
+        EXPECT_TRUE(rejects(batch));
+    }
+}

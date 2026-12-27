@@ -22,6 +22,10 @@ struct WirelessNetwork {
     std::vector<std::uint32_t> frequencies; // MHz
     std::string eapMethod; // enterprise only
     std::string identity; // EAP identity, enterprise only
+    bool fastTransition{false};
+    bool fils{false};
+    std::string mode; // interface VAP mode (station/ibss/mesh/...)
+    std::string parentDevice; // configured parent radio, if any
 };
 
 /// One scanned BSS from operational state.
@@ -60,6 +64,9 @@ struct WirelessState {
     std::string pairwiseCipher;
     std::string groupCipher;
     std::string parentDevice;
+    std::string operatingMode;
+    std::string country; // kernel regdomain country
+    std::optional<std::uint32_t> regdomainSku;
     std::vector<WirelessScanResult> scanResults;
 };
 
@@ -90,11 +97,92 @@ struct WirelessEdit {
     std::optional<std::string> privateKey;
     std::optional<std::string> privateKeyPassphrase;
     std::optional<std::string> domainSuffixMatch;
+    std::optional<std::string> passwordKeystoreRef;
+    std::optional<std::string> pin;
+    std::optional<std::string> phase1;
+    std::optional<std::string> pacFile;
+    std::optional<std::string> keyId;
+    // Network provisioning / AKM leaves.
+    std::optional<std::string> passphraseKeystoreRef;
+    std::optional<bool> fastTransition;
+    std::optional<bool> proactiveKeyCaching;
+    std::optional<bool> fils;
+    std::optional<bool> wpsDisabled;
+    std::optional<std::string> dppConnector;
+    std::optional<std::string> dppCsign;
+    std::optional<std::string> dppNetAccessKey;
     // Interface-level wireless leaves (ssid empty edits only these).
+    // mode + parentDevice (+ macAddress/uniqueBssid) are the VAP
+    // creation parameters: setting them on a new ieee80211
+    // interface entry clones the wlan VAP on commit.
+    std::optional<std::string> mode;
+    std::optional<std::string> parentDevice;
+    std::optional<std::string> macAddress;
+    std::optional<bool> uniqueBssid;
+    std::optional<std::string> vapBssid;
+    std::optional<bool> beacons;
     std::optional<std::string> country;
     std::optional<std::string> roaming;
     std::optional<bool> powerSave;
     std::optional<bool> backgroundScan;
+    std::optional<std::uint32_t> scanIntervalSeconds;
+    std::optional<std::int32_t> bgscanThresholdDb;
+    std::optional<std::uint32_t> bgscanShortIntervalSeconds;
+    std::optional<std::uint32_t> bgscanLongIntervalSeconds;
+    std::optional<std::int32_t> relativeRssi;
+    bool remove{false};
+};
+
+/// One usable channel of a parent radio (operational).
+struct WirelessRadioChannel {
+    std::uint32_t frequency{0}; // MHz
+    std::uint32_t channel{0};
+    std::uint32_t flags{0};
+    std::string operatingFrequency; // identity suffix, e.g. FREQ_5GHZ
+    std::uint32_t widthMhz{0};
+    std::optional<double> maxTxPowerDb;
+};
+
+/// One parent wireless radio (/stelleri-wireless:wireless/radio):
+/// configured leaves plus operational state, merged. The radio is
+/// not an interface; `vaps` are the wlanN interfaces cloned from
+/// it. Absent state fields mean the radio has no VAP to read
+/// net80211 ioctls through (or the driver did not answer).
+struct WirelessRadio {
+    std::string name; // ath0, iwlwifi0, ...
+    std::string driver;
+    bool present{false};
+    std::vector<std::string> vaps;
+    std::vector<std::string> supportedModes;
+    std::vector<std::string> bands; // identity suffixes
+    std::vector<std::string> capabilities;
+    std::vector<std::string> cryptoCapabilities;
+    std::optional<std::uint32_t> driverCaps;
+    std::optional<std::uint32_t> cryptoCaps;
+    std::optional<std::uint32_t> htCaps;
+    std::optional<std::uint32_t> vhtCaps;
+    std::string country; // kernel regulatory country (state)
+    std::optional<std::uint32_t> regdomainSku;
+    std::optional<double> txPowerDb; // effective limit (state)
+    std::optional<double> txPowerMaxDb; // user cap (state)
+    bool channelsTruncated{false};
+    std::vector<WirelessRadioChannel> channels;
+    // Configured leaves (empty/unset when not configured).
+    std::string configuredCountry;
+    std::string configuredRegdomain;
+    std::optional<double> configuredTxPowerMaxDb;
+};
+
+/// A change to one parent radio's configuration. With `remove`,
+/// the radio entry is deleted; `removeFields` deletes single
+/// leaves (country/regdomain/tx-power-max). Setting a radio that
+/// is not configured yet creates its entry.
+struct WirelessRadioEdit {
+    std::string name;
+    std::optional<std::string> country;
+    std::optional<std::string> regdomain;
+    std::optional<double> txPowerMaxDb;
+    std::vector<std::string> removeFields;
     bool remove{false};
 };
 

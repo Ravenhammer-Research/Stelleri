@@ -4,6 +4,7 @@
 
 #include <libnetconf2-cpp/netconf-client.hpp>
 
+#include <cstdio>
 #include <cstdlib>
 
 namespace stelleri::client {
@@ -107,6 +108,13 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
             state.pairwiseCipher = leaf(*stateNode, "pairwise-cipher");
             state.groupCipher = leaf(*stateNode, "group-cipher");
             state.parentDevice = leaf(*stateNode, "parent-device");
+            state.operatingMode = leaf(*stateNode, "operating-mode");
+            state.country = leaf(*stateNode, "country");
+            if (auto sku = yang::value(*stateNode, "regdomain-sku",
+                    kModule)) {
+                state.regdomainSku = static_cast<std::uint32_t>(
+                    std::strtoul(sku->c_str(), nullptr, 10));
+            }
             for (auto node
                  : yang::children(*stateNode, "scan-result", kModule)) {
                 WirelessScanResult scan;
@@ -173,6 +181,13 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
                         static_cast<std::uint32_t>(
                             std::strtoul(frequency.c_str(), nullptr, 10)));
                 }
+                network.fastTransition
+                    = yang::boolean(node, "fast-transition", kModule)
+                          .value_or(false);
+                network.fils
+                    = yang::boolean(node, "fils", kModule).value_or(false);
+                network.mode = leaf(*wireless, "mode");
+                network.parentDevice = leaf(*wireless, "parent-device");
                 if (auto eap = yang::child(node, "eap", kModule)) {
                     network.eapMethod = leaf(*eap, "method");
                     network.identity = leaf(*eap, "identity");
@@ -189,8 +204,8 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
     }
 }
 
-Result<> NetconfSession::applyWirelessEdits(
-    const std::vector<WirelessEdit>& edits, bool commit)
+Result<std::vector<LeafEdit>> wirelessLeafEdits(
+    const std::vector<WirelessEdit>& edits)
 {
     std::vector<LeafEdit> leafEdits;
     const auto set = [&leafEdits](const std::string& path,
@@ -210,8 +225,55 @@ Result<> NetconfSession::applyWirelessEdits(
         }
         // The augment only exists on ieee80211 entries.
         set(base + "/type", "iana-if-type:ieee80211");
+        if (edit.mode) {
+            set(wireless + "/mode", *edit.mode);
+        }
+        if (edit.parentDevice) {
+            set(wireless + "/parent-device", *edit.parentDevice);
+            // The parent-device leafref targets the radio list;
+            // ensure the radio entry exists in configuration too
+            // (require-instance is false, but an explicit entry is
+            // where radio config leaves would go and keeps the
+            // reference resolvable in the candidate).
+            set("/stelleri-wireless:wireless/radio[name="
+                    + keyLiteral(*edit.parentDevice) + "]/name",
+                *edit.parentDevice);
+        }
+        if (edit.macAddress) {
+            set(wireless + "/mac-address", *edit.macAddress);
+        }
+        if (edit.uniqueBssid) {
+            set(wireless + "/unique-bssid",
+                *edit.uniqueBssid ? "true" : "false");
+        }
+        if (edit.vapBssid) {
+            set(wireless + "/vap-bssid", *edit.vapBssid);
+        }
+        if (edit.beacons) {
+            set(wireless + "/beacons", *edit.beacons ? "true" : "false");
+        }
         if (edit.country) {
             set(wireless + "/country", *edit.country);
+        }
+        if (edit.scanIntervalSeconds) {
+            set(wireless + "/scan-interval",
+                std::to_string(*edit.scanIntervalSeconds));
+        }
+        if (edit.bgscanThresholdDb) {
+            set(wireless + "/roam-thresholds/signal-threshold-db",
+                std::to_string(*edit.bgscanThresholdDb));
+        }
+        if (edit.bgscanShortIntervalSeconds) {
+            set(wireless + "/roam-thresholds/short-interval",
+                std::to_string(*edit.bgscanShortIntervalSeconds));
+        }
+        if (edit.bgscanLongIntervalSeconds) {
+            set(wireless + "/roam-thresholds/long-interval",
+                std::to_string(*edit.bgscanLongIntervalSeconds));
+        }
+        if (edit.relativeRssi) {
+            set(wireless + "/roam-thresholds/relative-rssi",
+                std::to_string(*edit.relativeRssi));
         }
         if (edit.roaming) {
             set(wireless + "/roaming", *edit.roaming);
@@ -256,6 +318,34 @@ Result<> NetconfSession::applyWirelessEdits(
         if (edit.passphrase) {
             set(network + "/passphrase", *edit.passphrase);
         }
+        if (edit.passphraseKeystoreRef) {
+            set(network + "/passphrase-keystore-ref",
+                *edit.passphraseKeystoreRef);
+        }
+        if (edit.fastTransition) {
+            set(network + "/fast-transition",
+                *edit.fastTransition ? "true" : "false");
+        }
+        if (edit.proactiveKeyCaching) {
+            set(network + "/proactive-key-caching",
+                *edit.proactiveKeyCaching ? "true" : "false");
+        }
+        if (edit.fils) {
+            set(network + "/fils", *edit.fils ? "true" : "false");
+        }
+        if (edit.wpsDisabled) {
+            set(network + "/wps-disabled",
+                *edit.wpsDisabled ? "true" : "false");
+        }
+        if (edit.dppConnector) {
+            set(network + "/dpp-connector", *edit.dppConnector);
+        }
+        if (edit.dppCsign) {
+            set(network + "/dpp-csign", *edit.dppCsign);
+        }
+        if (edit.dppNetAccessKey) {
+            set(network + "/dpp-netaccesskey", *edit.dppNetAccessKey);
+        }
         if (edit.managementFrameProtection) {
             set(network + "/management-frame-protection",
                 *edit.managementFrameProtection);
@@ -292,11 +382,285 @@ Result<> NetconfSession::applyWirelessEdits(
         if (edit.domainSuffixMatch) {
             set(eap + "/domain-suffix-match", *edit.domainSuffixMatch);
         }
+        if (edit.passwordKeystoreRef) {
+            set(eap + "/password-keystore-ref", *edit.passwordKeystoreRef);
+        }
+        if (edit.pin) {
+            set(eap + "/pin", *edit.pin);
+        }
+        if (edit.phase1) {
+            set(eap + "/phase1", *edit.phase1);
+        }
+        if (edit.pacFile) {
+            set(eap + "/pac-file", *edit.pacFile);
+        }
+        if (edit.keyId) {
+            set(eap + "/key-id", *edit.keyId);
+        }
     }
-    if (leafEdits.empty()) {
+    return leafEdits;
+}
+
+Result<> NetconfSession::applyWirelessEdits(
+    const std::vector<WirelessEdit>& edits, bool commit)
+{
+    auto leafEdits = wirelessLeafEdits(edits);
+    if (!leafEdits) {
+        return std::unexpected(leafEdits.error());
+    }
+    if (leafEdits->empty()) {
         return {};
     }
-    return applyLeafEdits(leafEdits, commit);
+    return applyLeafEdits(*leafEdits, commit);
+}
+
+
+Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
+{
+    try {
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
+            std::nullopt);
+        std::vector<WirelessRadio> result;
+        if (!data) {
+            return result;
+        }
+        std::optional<libyang::DataNode> container;
+        for (auto sibling : data->siblings()) {
+            if (sibling.schema().name() == "wireless"
+                && sibling.schema().module().name() == kModule) {
+                container = sibling;
+                break;
+            }
+        }
+        if (!container) {
+            return result;
+        }
+        const auto decimalLeaf = [](const libyang::DataNode& parent,
+                                     const char* name)
+            -> std::optional<double> {
+            auto text = yang::value(parent, name, kModule);
+            if (!text) {
+                return std::nullopt;
+            }
+            return std::strtod(text->c_str(), nullptr);
+        };
+        for (auto node : yang::children(*container, "radio", kModule)) {
+            WirelessRadio radio;
+            radio.name = leaf(node, "name");
+            radio.configuredCountry = leaf(node, "country");
+            radio.configuredRegdomain = leaf(node, "regdomain");
+            radio.configuredTxPowerMaxDb
+                = decimalLeaf(node, "tx-power-max");
+            if (auto stateNode = yang::child(node, "state", kModule)) {
+                radio.driver = leaf(*stateNode, "driver");
+                radio.present
+                    = yang::boolean(*stateNode, "present", kModule)
+                          .value_or(false);
+                radio.vaps = yang::values(*stateNode, "vap", kModule);
+                radio.supportedModes
+                    = yang::values(*stateNode, "supported-mode", kModule);
+                for (const auto& band
+                     : yang::values(*stateNode, "band", kModule)) {
+                    radio.bands.push_back(yang::identitySuffix(band));
+                }
+                radio.capabilities
+                    = yang::values(*stateNode, "capability", kModule);
+                radio.cryptoCapabilities = yang::values(*stateNode,
+                    "crypto-capability", kModule);
+                const auto caps = [&stateNode](const char* name)
+                    -> std::optional<std::uint32_t> {
+                    auto text = yang::value(*stateNode, name, kModule);
+                    if (!text) {
+                        return std::nullopt;
+                    }
+                    return static_cast<std::uint32_t>(
+                        std::strtoul(text->c_str(), nullptr, 10));
+                };
+                radio.driverCaps = caps("driver-caps");
+                radio.cryptoCaps = caps("crypto-caps");
+                radio.htCaps = caps("ht-caps");
+                radio.vhtCaps = caps("vht-caps");
+                radio.country = leaf(*stateNode, "country");
+                radio.regdomainSku = caps("regdomain-sku");
+                radio.txPowerDb = decimalLeaf(*stateNode, "tx-power");
+                radio.txPowerMaxDb
+                    = decimalLeaf(*stateNode, "tx-power-max");
+                radio.channelsTruncated
+                    = yang::boolean(*stateNode, "channels-truncated",
+                          kModule)
+                          .value_or(false);
+                for (auto channelNode
+                     : yang::children(*stateNode, "channel", kModule)) {
+                    WirelessRadioChannel channel;
+                    channel.frequency
+                        = unsignedLeaf(channelNode, "frequency");
+                    channel.channel
+                        = unsignedLeaf(channelNode, "channel");
+                    channel.flags = unsignedLeaf(channelNode, "flags");
+                    channel.operatingFrequency = yang::identitySuffix(
+                        leaf(channelNode, "operating-frequency"));
+                    channel.widthMhz
+                        = unsignedLeaf(channelNode, "width");
+                    channel.maxTxPowerDb
+                        = decimalLeaf(channelNode, "max-tx-power");
+                    radio.channels.push_back(std::move(channel));
+                }
+            }
+            if (!radio.name.empty()) {
+                result.push_back(std::move(radio));
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return fail(std::string("cannot read wireless radios: ")
+            + exception.what());
+    }
+}
+
+Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
+    const std::vector<WirelessRadioEdit>& edits)
+{
+    std::vector<LeafEdit> leafEdits;
+    for (const auto& edit : edits) {
+        if (edit.name.empty()) {
+            return fail("wireless radio edit requires a radio name");
+        }
+        const std::string base = "/stelleri-wireless:wireless/radio[name="
+            + keyLiteral(edit.name) + "]";
+        if (edit.remove) {
+            leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
+            continue;
+        }
+        leafEdits.push_back(LeafEdit{base + "/name", edit.name, "merge"});
+        if (edit.country) {
+            leafEdits.push_back(
+                LeafEdit{base + "/country", *edit.country, "merge"});
+        }
+        if (edit.regdomain) {
+            leafEdits.push_back(
+                LeafEdit{base + "/regdomain", *edit.regdomain, "merge"});
+        }
+        if (edit.txPowerMaxDb) {
+            char buffer[32] = {};
+            std::snprintf(buffer, sizeof(buffer), "%.1f",
+                *edit.txPowerMaxDb);
+            leafEdits.push_back(
+                LeafEdit{base + "/tx-power-max", buffer, "merge"});
+        }
+        for (const auto& field : edit.removeFields) {
+            if (field != "country" && field != "regdomain"
+                && field != "tx-power-max") {
+                return fail("cannot delete wireless radio field '"
+                    + field + "' (want country/regdomain/tx-power-max)");
+            }
+            leafEdits.push_back(
+                LeafEdit{base + "/" + field, std::nullopt, "delete"});
+        }
+    }
+    return leafEdits;
+}
+
+Result<> NetconfSession::applyWirelessRadioEdits(
+    const std::vector<WirelessRadioEdit>& edits, bool commit)
+{
+    auto leafEdits = wirelessRadioLeafEdits(edits);
+    if (!leafEdits) {
+        return std::unexpected(leafEdits.error());
+    }
+    if (leafEdits->empty()) {
+        return {};
+    }
+    return applyLeafEdits(*leafEdits, commit);
+}
+
+
+// stelleri-wireless RPCs (wireless-scan / wps-push-button / wps-pin /
+// dpp-bootstrap-qr-code): input trees are libyang data nodes built
+// by sendNetconfRpc, output read back as data nodes. No XML text.
+Result<std::vector<WirelessScanResult>> NetconfSession::wirelessScan(
+    const std::string& interface)
+{
+    if (interface.empty()) {
+        return fail("wireless-scan requires an interface");
+    }
+    auto output = sendNetconfRpc(kModule, "wireless-scan",
+        {{"interface", interface}});
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    std::vector<WirelessScanResult> result;
+    if (!*output) {
+        return result;
+    }
+    for (auto node : yang::children(**output, "scan-result", kModule)) {
+        WirelessScanResult scan;
+        scan.interface = interface;
+        scan.bssid = leaf(node, "bssid");
+        scan.ssid = leaf(node, "ssid");
+        scan.frequency = unsignedLeaf(node, "frequency");
+        scan.signalDb = signedLeaf(node, "signal-db");
+        scan.security = leaf(node, "security");
+        if (!scan.bssid.empty()) {
+            result.push_back(std::move(scan));
+        }
+    }
+    return result;
+}
+
+Result<> NetconfSession::wpsPushButton(const std::string& interface,
+    const std::optional<std::string>& bssid)
+{
+    if (interface.empty()) {
+        return fail("wps-push-button requires an interface");
+    }
+    std::vector<std::pair<std::string, std::optional<std::string>>> leaves = {
+        {"interface", interface}};
+    if (bssid) {
+        leaves.emplace_back("bssid", *bssid);
+    }
+    return sendNetconfRpcOk(kModule, "wps-push-button", leaves);
+}
+
+Result<std::string> NetconfSession::wpsPin(const std::string& interface,
+    const std::optional<std::string>& bssid,
+    const std::optional<std::string>& pin)
+{
+    if (interface.empty()) {
+        return fail("wps-pin requires an interface");
+    }
+    if (pin && (pin->empty()
+            || pin->find_first_not_of("0123456789") != std::string::npos)) {
+        return fail("wps-pin pin must be digits only (schema pattern [0-9]+)");
+    }
+    std::vector<std::pair<std::string, std::optional<std::string>>> leaves = {
+        {"interface", interface}};
+    if (bssid) {
+        leaves.emplace_back("bssid", *bssid);
+    }
+    if (pin) {
+        leaves.emplace_back("pin", *pin);
+    }
+    auto output = sendNetconfRpc(kModule, "wps-pin", leaves);
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    if (!*output) {
+        return std::string{};
+    }
+    return yang::value(**output, "pin", kModule).value_or("");
+}
+
+Result<> NetconfSession::dppBootstrapQrCode(const std::string& interface,
+    const std::string& uri)
+{
+    if (interface.empty()) {
+        return fail("dpp-bootstrap-qr-code requires an interface");
+    }
+    if (uri.empty()) {
+        return fail("dpp-bootstrap-qr-code requires a DPP: bootstrap URI");
+    }
+    return sendNetconfRpcOk(kModule, "dpp-bootstrap-qr-code",
+        {{"interface", interface}, {"uri", uri}});
 }
 
 } // namespace stelleri::client
