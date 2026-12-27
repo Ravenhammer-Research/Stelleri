@@ -254,11 +254,11 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
-    def apply_interface_edit(self, name: str, description=None, enabled=None, mtu=None) -> None:
+    def apply_interface_edit(self, name: str, description=None, enabled=None, mtu=None, remove: bool = False) -> None:
         """Apply and commit one interface change on the instance."""
         session = self._session()
         try:
-            session.apply_interface_edit(name, description, enabled, mtu)
+            session.apply_interface_edit(name, description, enabled, mtu, remove)
         except RuntimeError as error:
             try:
                 session.discard()

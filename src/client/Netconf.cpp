@@ -564,6 +564,12 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
     for (const auto& edit : edits) {
         const std::string base = "/ietf-interfaces:interfaces/interface[name='"
             + edit.name + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, base + "/name", edit.name, true); !res) {
+                return res;
+            }
+            continue;
+        }
         if (auto res = setLeaf(ctx, forest, base + "/type", typeOf(edit.name)); !res) {
             return res;
         }

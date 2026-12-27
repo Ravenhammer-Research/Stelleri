@@ -201,12 +201,13 @@ PYBIND11_MODULE(stelleri, module)
         .def("apply_interface_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> description, std::optional<bool> enabled,
-                std::optional<std::uint32_t> mtu) {
+                std::optional<std::uint32_t> mtu, bool remove) {
                 stelleri::client::InterfaceEdit edit;
                 edit.name = name;
                 edit.description = std::move(description);
                 edit.enabled = enabled;
                 edit.mtu = mtu;
+                edit.remove = remove;
                 auto result = session.applyInterfaceEdits({edit});
                 if (!result) {
                     throw std::runtime_error(result.error().message);
@@ -214,6 +215,7 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("name"), py::arg("description") = std::nullopt,
             py::arg("enabled") = std::nullopt, py::arg("mtu") = std::nullopt,
+            py::arg("remove") = false,
             "Apply and commit interface settings.")
         .def("apply_lldp_edit",
             [](stelleri::client::NetconfSession& session, std::optional<bool> enabled,

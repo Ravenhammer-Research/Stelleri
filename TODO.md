@@ -141,7 +141,7 @@
 
 ## Client library / bindings
 - [x] Expose `discard()` in the shrike Python client wrapper (C++ client `Netconf.hpp` and CPython binding already support it)
-- [ ] Add `remove` support to `InterfaceEdit`/`applyInterfaceEdits()` + binding (LLDP edits already support remove; interface edits cannot delete anything today)
+- [x] Add `remove` support to `InterfaceEdit`/`apply_interface_edit()` + binding + shrike wrapper (LLDP edits already supported remove)
 - [x] `apply_interface_edit()`/`apply_lldp_edit()` failures discard the server-side candidate (best-effort) to avoid leaving it dirty
 - [ ] Add structured edit support beyond `InterfaceEdit`/`LldpEdit` (typed helpers or safe generic data-node edit path; no XML assembly): addresses, neighbors, clone/VLAN, media/capabilities, network-instance binding/`managed`, network-instances (fib/firewall-set/root-type), static routes, ACLs/firewall
 - [ ] Expose new edit operations through CPython bindings and the shrike client wrapper; add structured reads for ACL/firewall, neighbors, LLDP neighbors

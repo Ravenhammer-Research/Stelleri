@@ -69,6 +69,7 @@ struct InterfaceEdit {
     std::optional<std::string> description;
     std::optional<bool> enabled;
     std::optional<std::uint32_t> mtu;
+    bool remove = false;
 };
 
 /// A change to the LLDP configuration. With `interfaceName` set the edit
