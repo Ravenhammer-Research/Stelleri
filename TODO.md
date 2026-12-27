@@ -63,7 +63,7 @@
 - [x] kill-session
 - [x] session limits and idle timeouts
 - [x] NACM protocol-operation (exec) enforcement (fail-closed)
-- [ ] NACM data-node read/write enforcement — **fail-open/bypass fixes**: read filtering returns unfiltered data on exception; write check allows on unparseable edit; copy-config write NACM check added at server layer (Datastore/core path still bypasses); `create`/`update`/`delete` tokens collapsed; descendant-targeted deny rules miss parent-container deletes; plain-SCTP unauthenticated username feeds system-group subject resolution. Decide/document Datastore-core vs server-only enforcement (C++ API path currently bypasses NACM)
+- [ ] NACM data-node read/write enforcement — remaining gaps: server/core enforcement boundary (Datastore C++ API path bypasses NACM), descendant-targeted deny rules miss parent-container deletes, plain-SCTP unauthenticated username feeds system-group subject resolution. (Fixed: read-filter/write-check fail closed on parse/eval errors; copy-config server-side NACM write check; create/update/delete op distinction.)
 - [ ] NACM notification filtering — verify end-to-end (live + replay delivery untested over the wire)
 - [x] Built-in wheel administrator rule-list (explicit rules still win)
 - [x] DTLS-over-SCTP transport inside libnetconf2 (mutual certs, optional PAM password auth; plain SCTP disabled in stellerid by policy)
