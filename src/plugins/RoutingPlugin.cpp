@@ -89,18 +89,25 @@ Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& fam
         }
         desired.route.destination = *destination;
 
+        if (yang::child(route, "next-hop-list", familyModule)) {
+            return fail("next-hop-list is not supported");
+        }
+        if (yang::child(route, "special-next-hop", familyModule)) {
+            return fail("special-next-hop is not supported");
+        }
         auto nextHop = yang::child(route, "next-hop", familyModule);
-        if (nextHop) {
-            if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
-                auto parsed = parseAddress(*gateway, family, false);
-                if (!parsed) {
-                    return fail("invalid next-hop-address '" + *gateway + "'");
-                }
-                desired.route.gateway = *parsed;
+        if (!nextHop) {
+            return fail("static route is missing next-hop");
+        }
+        if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
+            auto parsed = parseAddress(*gateway, family, false);
+            if (!parsed) {
+                return fail("invalid next-hop-address '" + *gateway + "'");
             }
-            if (auto iface = yang::value(*nextHop, "outgoing-interface", "ietf-routing")) {
-                desired.route.interface = *iface;
-            }
+            desired.route.gateway = *parsed;
+        }
+        if (auto iface = yang::value(*nextHop, "outgoing-interface", "ietf-routing")) {
+            desired.route.interface = *iface;
         }
         out.push_back(std::move(desired));
     }
@@ -117,6 +124,15 @@ Result<> collectRouting(const libyang::DataNode& routing,
         return {};
     }
     for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
+        auto enabled = yang::boolean(protocol, "enabled", "ietf-routing");
+        if (enabled && !*enabled) {
+            continue;
+        }
+        auto type = yang::value(protocol, "type", "ietf-routing");
+        if (type && type->find("static") == std::string::npos) {
+            return fail("unsupported control-plane-protocol type '" + *type + "' (only static is supported)");
+        }
+
         int fib = forcedFib.value_or(0);
         if (!forcedFib) {
             if (auto networkInstance = yang::value(protocol, "network-instance", "stelleri")) {

@@ -79,8 +79,8 @@
   - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`, IPv4 `netmask` leaf
   - [ ] Media/capability name tables are finite (shared+ethernet media, 18 hardcoded caps); unsupported caps silently masked — error instead; leaf removal must revert
 - [x] Routing plugin: static routes per FIB via PF_ROUTE
-  - [ ] Implement or reject-at-commit `next-hop-list` and `special-next-hop` (currently fall through to a silently gateway-less/interface-less `RTM_ADD`)
-  - [ ] Check control-plane-protocol `type`/`enabled` (currently any type with `static-routes` is applied)
+  - [x] Implement or reject-at-commit `next-hop-list` and `special-next-hop` (currently fall through to a silently gateway-less/interface-less `RTM_ADD`)
+  - [x] Check control-plane-protocol `type`/`enabled` (currently any type with `static-routes` is applied)
   - [x] Parse failures must fail the commit (currently bad destination-prefix silently skipped, bad gateway silently cleared, unknown `stelleri:network-instance` silently FIB 0 — inconsistent with InterfacesPlugin)
   - [ ] IPv6 link-local gateway `sin6_scope_id`
   - [ ] Per-FIB `RouteMonitor` (daemon currently opens FIB 0 only, so other-FIB route events never notify)
