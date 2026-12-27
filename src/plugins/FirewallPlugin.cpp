@@ -381,6 +381,13 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
         if (newIt != desired->end()) {
             for (const auto& rule : newIt->second.rules) {
                 if (auto res = socket->addRule(rule); !res) {
+                    // Best-effort rollback: restore the previous ruleset.
+                    [[maybe_unused]] auto cleared = socket->deleteSet(set);
+                    if (oldIt != previous->end()) {
+                        for (const auto& oldRule : oldIt->second.rules) {
+                            [[maybe_unused]] auto restored = socket->addRule(oldRule);
+                        }
+                    }
                     return res;
                 }
             }
