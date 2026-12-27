@@ -12,6 +12,12 @@ module stelleri-netgraph {
   import ietf-interfaces {
     prefix if;
   }
+  import ietf-keystore {
+    prefix ks;
+  }
+  import ietf-netconf-acm {
+    prefix nacm;
+  }
 
   organization "stelleri";
   description
@@ -55,11 +61,17 @@ module stelleri-netgraph {
      parameters of the common node types; a type with no typed
      container is still fully usable as a generic graph node.
      Typed containers now cover ether, iface, eiface, bridge, vlan,
-     pppoe, ppp, pptpgre, l2tp, cisco, etf, hub, socket, ksocket,
-     bpf, one2many, tee, echo, frame_relay, hole and atm (state
-     only). Every other installed type (see state/type) remains
-     generic-graph only until its header parameters are modeled;
-     that remainder is a stated gap, not silently claimed.
+     pppoe, ppp (data plane plus the bypass-daemon session),
+     pptpgre, l2tp, cisco, etf, hub, socket, ksocket, bpf,
+     one2many, tee, echo, frame_relay, hole, atm (CPCS/VCC/stats),
+     pipe, tcpmss, ether_echo and split. Every other installed
+     type (see state/type) remains generic-graph only until its
+     header parameters are modeled; that remainder is a stated
+     gap, not silently claimed. Types whose parameters belong to
+     another stelleri domain (ng_nat/ipfw vs the ipfw model,
+     ng_gif vs gif interfaces, ng_fec vs lagg) or to the PPP
+     daemon's compression hooks (deflate/vjc/mppc/pred1) are not
+     duplicated here.
 
      Coverage mapping against the standard models, per node type
      (the local leaves are only what the standard model does not
@@ -103,15 +115,23 @@ module stelleri-netgraph {
        session hooks/roles/service names and mode/enaddr, the
        ng_ppp bundle/link data-plane config (including multilink
        mrru/short-seq/round-robin), ng_pptpgre session config and
-       ng_l2tp tunnel/session config. LCP, IPCP/IPV6CP, CCP and
-       authentication are NOT ng_ppp parameters: ng_ppp(4) forwards
-       control protocols to a controlling daemon over its bypass
-       hook and links must not be enabled until negotiation and
-       authentication complete there. No leaf here pretends to
-       negotiate them or hold credentials; that needs a PPP daemon
-       integration stelleri does not have, and is a stated gap.
-       Enabling ip/ipv6/multilink below is kernel data-plane
-       enablement after negotiation, not the negotiation.
+       ng_l2tp tunnel/session config. LCP, IPCP/IPV6CP, CCP,
+       authentication and multilink negotiation are NOT ng_ppp
+       parameters: ng_ppp(4) forwards control protocols to a
+       controlling daemon over its bypass hook and links must not
+       be enabled until negotiation and authentication complete
+       there. They are modeled as desired bounds under
+       ppp/session and pushed to that daemon over its UNIX control
+       socket on commit (STELLERI-PPP/1; see the session container
+       for the protocol). stelleri manages no daemon config file
+       and does not negotiate PPP itself; the daemon is the
+       controlling entity while a session exists and applies the
+       negotiated data-plane config. Credentials are an
+       ietf-keystore reference (or NACM-protected cleartext, the
+       wireless pattern), resolved by the plugin and sent only
+       over the daemon socket. Enabling ip/ipv6/multilink in the
+       data-plane leaves is kernel enablement after negotiation,
+       not the negotiation.
      - ksocket used as a UDP tunnel endpoint: the tunnel interface
        is ietf-interfaces type iana-if-type:tunnel (the UDP
        sub-identity is iana-tunnel-type:udp, RFC 8675, an
@@ -511,9 +531,11 @@ module stelleri-netgraph {
             "One session hook and the state machine it is put into
              (NGM_PPPOE_CONNECT / NGM_PPPOE_LISTEN /
              NGM_PPPOE_OFFER with struct ngpppoe_init_data). The
-             hook itself is connected through the connection list;
-             removing the session entry disconnects nothing -- the
-             kernel session ends when its hook disconnects.";
+             hook itself is connected through the connection list.
+             The kernel session ends when its hook disconnects, so
+             removing the session entry while keeping its
+             connection is refused rather than claimed as removal;
+             remove the connection with it.";
           leaf hook {
             type hook-name;
           }
@@ -771,19 +793,30 @@ module stelleri-netgraph {
           type string;
           description "NGM_EIFACE_GET_IFNAME.";
         }
+        leaf-list link-address {
+          config false;
+          type yang:mac-address;
+          description
+            "NGM_EIFACE_GET_IFADDRS: link-level addresses on the
+             interface address list. IP addresses are ietf-ip on
+             the paired interface entry, not duplicated here.";
+        }
       }
 
       container ppp {
         when "../type = 'ppp'";
         description
-          "ng_ppp data-plane config (struct ng_ppp_node_conf).
-           Hooks: link0..link15, inet, ipv6, atalk, ipx, bypass,
-           compress/decompress, encrypt/decrypt, vjc_*. This is
-           not LCP/IPCP/auth: those are negotiated by a controlling
-           daemon over bypass (see module description) and no leaf
-           here negotiates them. Set-config is sent only when the
-           desired config differs from NGM_PPP_GET_CONFIG, so a
-           no-change commit does not reset the node.";
+          "ng_ppp data-plane config (struct ng_ppp_node_conf) plus
+           the bypass-daemon session. Hooks: link0..link15, inet,
+           ipv6, atalk, ipx, bypass, compress/decompress,
+           encrypt/decrypt, vjc_*. The data-plane leaves are not
+           LCP/IPCP/auth: those are negotiated by the controlling
+           daemon over bypass from the session leaves below.
+           Set-config is sent only when the desired config differs
+           from NGM_PPP_GET_CONFIG, so a no-change commit does not
+           reset the node; with a session configured the daemon
+           owns set-config after negotiation and stelleri does not
+           fight it (see session).";
         leaf mrru {
           type uint16;
           description "bund.mrru: multilink peer MRRU.";
@@ -868,6 +901,396 @@ module stelleri-netgraph {
         }
       }
 
+        container session {
+          description
+            "PPP session negotiation for this bundle, owned by the
+             bypass daemon. ng_ppp(4) forwards LCP, IPCP, IPV6CP,
+             CCP and authentication frames to a controlling daemon
+             over the bypass hook (4-byte link/protocol prefix;
+             bundle frames use NG_PPP_BUNDLE_LINKNUM) and links
+             must not be enabled until LCP negotiation and
+             authentication complete there; a connected but
+             disabled link passes traffic via bypass, which is the
+             authentication-phase path. These leaves are the
+             desired negotiation bounds stelleri pushes to that
+             daemon over its UNIX control socket on commit
+             (STELLERI-PPP/1 UPSERT, one request per connection,
+             percent-encoded key=value fields; DELETE on removal,
+             STATUS for operational state). There is no daemon
+             config file: stelleri never writes mpd.conf/ppp.conf
+             or any other file for the daemon, and an absent
+             socket fails the commit naming the path. The daemon
+             creates its own socket node, connects (or is
+             connected by the configured bypass connection) to
+             this node's bypass hook, runs the LCP/auth/IPCP/
+             IPV6CP/CCP/multilink state machines with their
+             timers and retransmits, and -- as controlling entity
+             for the node while the session exists -- applies the
+             negotiated data-plane config itself. Commit only
+             installs the desired session; negotiation is
+             asynchronous and its phase/outcome is the state
+             container below, read back from the daemon, never
+             invented by stelleri. The data-plane leaves above
+             remain the static config used when no session is
+             configured; with a session they are desired limits
+             the daemon must not exceed. Removing this container
+             sends DELETE and the daemon tears the session down
+             (LCP terminate, links disabled) before stelleri
+             disconnects hooks or shuts the node down.";
+          leaf enabled {
+            type boolean;
+            default "true";
+            description
+              "False keeps the session installed but administratively
+               down (daemon holds links disabled, no LCP).";
+          }
+          leaf daemon-socket {
+            type string;
+            default "/var/run/stelleri-ppp/control.sock";
+            description
+              "UNIX stream socket of the bypass daemon. The daemon
+               creates it root-only and checks peer credentials;
+               the auth secret below travels only over this socket
+               and is never reported in state or logs.";
+          }
+          leaf bypass-node {
+            type node-name;
+            description
+              "Name of the daemon's socket node connected to this
+               node's bypass hook, when the connection is modeled
+               in the connection list. The daemon registers the
+               node it actually created in session state; a
+               mismatch is reported there, not hidden.";
+          }
+          leaf role {
+            type enumeration {
+              enum client;
+              enum server;
+            }
+            default "client";
+            description
+              "Client originates LCP actively; server waits for the
+               peer (passive unless passive is false).";
+          }
+          leaf passive {
+            type boolean;
+            description
+              "Wait for the peer's Configure-Request before sending
+               ours (server default). Absent: daemon default by
+               role.";
+          }
+          leaf restart-timer {
+            type uint16 { range "1..60"; }
+            units "seconds";
+            description "LCP/NCP restart timer (RFC 1661 default 3).";
+          }
+          leaf max-configure {
+            type uint16 { range "1..100"; }
+            description "Configure-Request retransmits before giving up.";
+          }
+          leaf max-terminate {
+            type uint16 { range "1..100"; }
+            description "Terminate-Request retransmits.";
+          }
+          leaf max-failure {
+            type uint16 { range "1..100"; }
+            description "Configure-Nak retransmits before Configure-Reject.";
+          }
+          container lcp {
+            description "Link Control Protocol bounds (RFC 1661).";
+            leaf mru {
+              type uint16 { range "128..65535"; }
+              description
+                "Maximum receive unit offered to the peer. The
+                 negotiated value lands in link mru state.";
+            }
+            leaf magic-number {
+              type boolean;
+              default "true";
+              description "Negotiate the magic number (loop detection).";
+            }
+            leaf protocol-field-compression {
+              type boolean;
+              description
+                "Offer PFC; negotiated result is link
+                 protocol-compression in the data plane.";
+            }
+            leaf address-control-field-compression {
+              type boolean;
+              description
+                "Offer ACFC; negotiated result is link
+                 acf-compression in the data plane.";
+            }
+            leaf async-control-character-map {
+              type uint32;
+              description
+                "ACCM offered for async links; absent leaves the
+                 daemon default (all control characters escaped).";
+            }
+          }
+          container auth {
+            description
+              "Authentication (RFC 1661/1334/1994, MS-CHAPv2, EAP).
+               The secret is a keystore reference or, like the
+               wireless passphrase, a NACM-protected cleartext
+               leaf; exactly one form, enforced by must below and
+               resolved by the plugin from the candidate tree. An
+               unresolvable reference fails the commit; there is
+               no empty-secret fallback.";
+            leaf protocol {
+              type enumeration {
+                enum none;
+                enum pap;
+                enum chap;
+                enum ms-chap-v2;
+                enum eap;
+              }
+              default "none";
+              description
+                "Protocol offered when the peer asks us to
+                 authenticate, and required of the peer when
+                 require-peer is true.";
+            }
+            leaf require-peer {
+              type boolean;
+              default "false";
+              description
+                "Refuse the link unless the peer authenticates
+                 with protocol. Server role only in practice.";
+            }
+            leaf local-name {
+              type string;
+              description "Name presented to the peer (PAP/CHAP/EAP identity).";
+            }
+            leaf peer-name {
+              type string;
+              description
+                "Expected peer name; a different authenticated name
+                 is refused by the daemon.";
+            }
+            leaf password {
+              type string;
+              nacm:default-deny-all;
+              must "not(../password-keystore-ref)" {
+                error-message
+                  "set password or password-keystore-ref, not both";
+              }
+              description
+                "Cleartext secret. Prefer password-keystore-ref;
+                 this leaf is in the datastore like any config and
+                 NACM is what keeps it from other readers.";
+            }
+            leaf password-keystore-ref {
+              type ks:central-symmetric-key-ref;
+              description
+                "ietf-keystore symmetric key whose cleartext value
+                 is the secret bytes, instead of the password leaf.";
+            }
+          }
+          container ipcp {
+            description "IP Control Protocol (RFC 1332) bounds.";
+            leaf enabled {
+              type boolean;
+              default "true";
+              description "Negotiate IPCP; false leaves IP down on the bundle.";
+            }
+            leaf local-address {
+              type inet:ipv4-address;
+              description
+                "Address requested for this end. Absent asks the
+                 peer to assign one when accept-local is true.";
+            }
+            leaf peer-address {
+              type inet:ipv4-address;
+              description "Address offered/required for the peer end.";
+            }
+            leaf accept-local {
+              type boolean;
+              default "true";
+              description "Accept a peer-assigned local address (Configure-Nak).";
+            }
+            leaf accept-peer {
+              type boolean;
+              default "true";
+              description "Accept the peer's requested address.";
+            }
+            leaf primary-dns {
+              type inet:ipv4-address;
+              description
+                "Primary DNS offered to the peer, or requested from
+                 it in client role when request-dns is true.";
+            }
+            leaf secondary-dns {
+              type inet:ipv4-address;
+              description "Secondary DNS, as primary-dns.";
+            }
+            leaf request-dns {
+              type boolean;
+              default "false";
+              description "Ask the peer for DNS server addresses (RFC 1877).";
+            }
+          }
+          container ipv6cp {
+            description "IPv6 Control Protocol (RFC 5072) bounds.";
+            leaf enabled {
+              type boolean;
+              default "true";
+              description "Negotiate IPV6CP; false leaves IPv6 down.";
+            }
+            leaf local-interface-id {
+              type string {
+                pattern '[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){3}';
+              }
+              description
+                "64-bit interface identifier offered for this end,
+                 four hex groups. Absent: daemon generates one.";
+            }
+            leaf peer-interface-id {
+              type string {
+                pattern '[0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4}){3}';
+              }
+              description "Expected peer interface identifier.";
+            }
+            leaf accept-peer {
+              type boolean;
+              default "true";
+              description "Accept the peer's interface identifier.";
+            }
+          }
+          container ccp {
+            description
+              "Compression Control Protocol (RFC 1962) bounds. The
+               negotiated algorithm drives the compress/decompress
+               hooks and the compression data-plane leaves; VJ
+               header compression is IPCP, modeled by the
+               enable-vj-* data-plane leaves.";
+            leaf enabled {
+              type boolean;
+              default "false";
+              description "Negotiate CCP at all.";
+            }
+            leaf-list protocol {
+              type enumeration {
+                enum deflate;
+                enum bsd-compress;
+                enum mppc;
+                enum predictor;
+              }
+              description
+                "Algorithms offered, in preference order. Empty
+                 with enabled true lets the daemon offer its
+                 defaults.";
+            }
+            leaf required {
+              type boolean;
+              default "false";
+              description
+                "Refuse the link if no compression is negotiated.";
+            }
+          }
+          container multilink {
+            description
+              "Multilink negotiation (RFC 1990) bounds. mrru,
+               short-sequence and round-robin data-plane results
+               are the bundle leaves above; these are what LCP
+               negotiates to get there.";
+            leaf enabled {
+              type boolean;
+              default "false";
+              description
+                "Offer multilink in LCP. The bundle data-plane
+                 multilink leaf is the post-negotiation result.";
+            }
+            leaf endpoint-discriminator-class {
+              type uint8;
+              description
+                "RFC 1990 endpoint discriminator class (1 local,
+                 2 IP, 3 MAC, 4 magic, 5 PSTN).";
+            }
+            leaf endpoint-discriminator {
+              type string;
+              description
+                "Endpoint discriminator value (percent-encoded to
+                 the daemon; bundle joining compares it).";
+            }
+            leaf bundle-name {
+              type string;
+              description
+                "Logical bundle name links join by; absent joins by
+                 authenticated peer name / discriminator.";
+            }
+            leaf min-links {
+              type uint8 { range "1..16"; }
+              description "Links that must be up before network phase.";
+            }
+            leaf max-links {
+              type uint8 { range "1..16"; }
+              description "Most links the bundle accepts (ng_ppp max 16).";
+            }
+          }
+          container state {
+            config false;
+            description
+              "Daemon-reported session state (STATUS reply).
+               Absent when no session is configured; daemon-
+               reachable false with error when the socket cannot
+               be reached -- negotiation state is never invented.";
+            leaf daemon-reachable { type boolean; }
+            leaf error { type string; }
+            leaf bypass-node {
+              type string;
+              description "Socket node the daemon actually created.";
+            }
+            leaf phase {
+              type enumeration {
+                enum down;
+                enum lcp;
+                enum auth;
+                enum network;
+                enum open;
+                enum closing;
+                enum failed;
+              }
+              description "Overall session phase.";
+            }
+            leaf lcp-state { type string; description "Daemon LCP state name."; }
+            leaf auth-state { type string; }
+            leaf ipcp-state { type string; }
+            leaf ipv6cp-state { type string; }
+            leaf ccp-state { type string; }
+            leaf negotiated-mru { type uint16; }
+            leaf negotiated-mrru { type uint16; }
+            leaf peer-name { type string; description "Authenticated peer name."; }
+            leaf local-address { type inet:ipv4-address; }
+            leaf peer-address { type inet:ipv4-address; }
+            leaf primary-dns { type inet:ipv4-address; }
+            leaf secondary-dns { type inet:ipv4-address; }
+            leaf local-interface-id { type string; }
+            leaf peer-interface-id { type string; }
+            leaf compression { type string; description "Negotiated CCP algorithm."; }
+            leaf multilink-bundle { type string; description "Joined bundle identity."; }
+            leaf links-up { type uint8; }
+            leaf last-error { type string; }
+          }
+        }
+        list link-statistics {
+          key "index";
+          config false;
+          description
+            "NGM_PPP_GET_LINK_STATS64 for every connected link<N>
+             hook, configured or not -- a multilink bundle member
+             added by the daemon reports here even with no link
+             config entry. The bundle total is bundle-statistics.";
+          leaf index { type uint8 { range "0..15"; } }
+          leaf xmit-frames { type uint64; }
+          leaf xmit-octets { type uint64; }
+          leaf recv-frames { type uint64; }
+          leaf recv-octets { type uint64; }
+          leaf bad-protocols { type uint64; }
+          leaf runts { type uint64; }
+          leaf duplicate-fragments { type uint64; }
+          leaf dropped-fragments { type uint64; }
+        }
       container pptpgre {
         when "../type = 'pptpgre'";
         description
@@ -876,8 +1299,11 @@ module stelleri-netgraph {
            connection and call setup are a daemon's job, not this
            node's; these leaves are the GRE session parameters it
            supplies. Set-config resets a session, so it is sent
-           only on change/fresh node; removing a session entry
-           does not delete kernel state -- disconnect its hook.";
+           only on change/fresh node. Removing a session entry
+           disables the kernel session (enabled false) before its
+           hook is disconnected; removing the entry while keeping
+           its hook connection is refused, because the kernel has
+           no session delete and claiming removal would be false.";
         list session {
           key "cid";
           leaf cid { type uint16; description "cid (my call id)."; }
@@ -925,11 +1351,13 @@ module stelleri-netgraph {
            is a daemon's job over ctrl; these are the kernel tunnel
            parameters. Changing enabled to false resets sequence
            state in the kernel. Session config is applied after
-           connections (its hook must exist); removing a session
-           entry does not delete kernel state -- disconnect its
-           hook. Initial sequence numbers (NGM_L2TP_SET_SEQ) are
-           not modeled: they are only valid before enabling and
-           belong to the negotiating daemon's handoff.";
+           connections (its hook must exist). Removing a session
+           entry zeroes its peer-id before its hook is
+           disconnected; removing the entry while keeping its
+           hook connection is refused, because the kernel has no
+           session delete. Initial sequence numbers are
+           initial-sequence below (NGM_L2TP_SET_SEQ, valid only
+           before enabling -- the negotiating daemon's handoff).";
         leaf enabled { type boolean; description "enabled."; }
         leaf match-id { type boolean; description "match_id."; }
         leaf tunnel-id { type uint16; description "tunnel_id."; }
@@ -945,6 +1373,30 @@ module stelleri-netgraph {
           type uint16;
           units "seconds";
           description "rexmit_max_to.";
+        }
+        container initial-sequence {
+          description
+            "NGM_L2TP_SET_SEQ initial control sequence numbers,
+             for handing a userspace-negotiated tunnel to the
+             kernel. Only valid on a not yet enabled node:
+             applied before the tunnel is enabled on a fresh or
+             disabled node; changing it on an enabled node is
+             refused (disable first, or recreate a managed node).
+             ng_l2tp(4) requires xack = nr and ns = rack,
+             enforced here. There is no getter, so it is
+             reconciled against the previously committed value;
+             removing it cannot unset kernel sequence state and
+             takes effect on the next disable/recreate.";
+          must "not(xack) or not(nr) or xack = nr" {
+            error-message "l2tp initial-sequence xack must equal nr";
+          }
+          must "not(ns) or not(rack) or ns = rack" {
+            error-message "l2tp initial-sequence ns must equal rack";
+          }
+          leaf ns { type uint16; description "Next sequence number to send."; }
+          leaf nr { type uint16; description "Next sequence number expected."; }
+          leaf rack { type uint16; description "Last nr received."; }
+          leaf xack { type uint16; description "Last nr sent."; }
         }
         list session {
           key "session-id";
@@ -1031,6 +1483,18 @@ module stelleri-netgraph {
             description "matchhook for this ethertype.";
           }
         }
+        container statistics {
+          config false;
+          description "NGM_ETF_GET_STATUS (struct ng_etfstat).";
+          leaf packets-in {
+            type uint32;
+            description "Packets in from downstream.";
+          }
+          leaf packets-out {
+            type uint32;
+            description "Packets out towards downstream.";
+          }
+        }
       }
 
       container hub {
@@ -1070,31 +1534,263 @@ module stelleri-netgraph {
 
       container hole {
         when "../type = 'hole'";
-        presence "ng_hole node";
         description
           "ng_hole discards everything and accepts any unique hook
-           name. Per-hook discard statistics exist in the kernel
-           (NGM_HOLE_GET_STATS) but are not modeled yet; no config
-           parameters exist.";
+           name. No config parameters exist; per-hook discard
+           statistics are state below (NGM_HOLE_GET_STATS, read
+           without clearing).";
+        list hook-statistics {
+          key "hook";
+          config false;
+          description "struct ng_hole_hookstat for one connected hook.";
+          leaf hook { type hook-name; }
+          leaf frames { type uint64; }
+          leaf octets { type uint64; }
+        }
       }
 
       container atm {
         when "../type = 'atm'";
         description
-          "ng_atm state. Nodes are auto-created per natm interface
-           (named for it), persistent, and ignore shutdown, so an
-           atm entry is managed false. Hooks: input, output,
-           manage and user-named dynamic hooks. CPCS/VCC setup
-           (NGM_ATM_CPCS_INIT/TERM, GET_VCCS) is not modeled: it
-           needs the atmio traffic-parameter design, and claiming
-           it from config leaves alone would be false. State below
-           is NGM_ATM_GET_IFNAME / NGM_ATM_GET_CONFIG.";
+          "ng_atm parameters and state. Nodes are auto-created per
+           natm interface (named for it), persistent, and ignore
+           shutdown, so an atm entry is managed false. Hooks:
+           input, output, manage and user-named dynamic hooks.
+           CPCS setup on a connected dynamic hook is the cpcs
+           list (NGM_ATM_CPCS_INIT; removal is NGM_ATM_CPCS_TERM
+           before the hook disconnects); the driver VCC table and
+           statistics are state (NGM_ATM_GET_VCCS/GET_STATS).
+           Checked for a standard model: no IETF/IANA/OpenConfig
+           ATM YANG exists (ietf-interfaces atmSubInterface is an
+           identity only), so the atmio parameters are local.";
         leaf interface-name { config false; type string; }
         leaf pcr { config false; type uint32; description "Peak cell rate."; }
         leaf vpi-bits { config false; type uint32; }
         leaf vci-bits { config false; type uint32; }
         leaf max-vpcs { config false; type uint32; }
         leaf max-vccs { config false; type uint32; }
+        list cpcs {
+          key "hook";
+          description
+            "One CPCS/VCC initialized on a connected dynamic hook
+             (struct ngm_atm_cpcs_init). Applied after connections;
+             changing an entry terminates and re-initializes it;
+             removing it terminates it (NGM_ATM_CPCS_TERM).";
+          leaf hook { type hook-name; }
+          leaf vpi { type uint16; mandatory true; }
+          leaf vci { type uint16; mandatory true; }
+          leaf receive-mtu { type uint16; description "rmtu, max CPCS PDU."; }
+          leaf transmit-mtu { type uint16; description "tmtu, max CPCS PDU."; }
+          leaf aal {
+            type enumeration {
+              enum aal0;
+              enum aal34;
+              enum aal5;
+              enum raw;
+            }
+            description "ATMIO_AAL_* adaptation layer.";
+          }
+          leaf traffic {
+            type enumeration {
+              enum ubr;
+              enum cbr;
+              enum abr;
+              enum vbr;
+            }
+            description "ATMIO_TRAFFIC_* traffic class.";
+          }
+          leaf-list flags {
+            type enumeration {
+              enum aal5;
+              enum llc-snap;
+              enum pvc;
+              enum no-rx;
+              enum no-tx;
+            }
+            description
+              "ATM_PH_AAL5 / ATM_PH_LLCSNAP / ATMIO_FLAG_PVC /
+               ATM_FLAG_NORX / ATM_FLAG_NOTX.";
+          }
+          leaf pcr { type uint32; description "Peak cell rate (24-bit)."; }
+          leaf scr { type uint32; description "VBR sustainable cell rate."; }
+          leaf mbs { type uint32; description "VBR maximum burst size."; }
+          leaf mcr { type uint32; description "Minimum cell rate."; }
+          leaf icr { type uint32; description "ABR initial cell rate."; }
+          leaf tbe { type uint32; description "ABR transient buffer exposure."; }
+          leaf nrm { type uint8; description "ABR Nrm."; }
+          leaf trm { type uint8; description "ABR Trm."; }
+          leaf cdf { type uint8; description "ABR cutoff decrease factor."; }
+        }
+        list vcc {
+          key "vpi vci";
+          config false;
+          description
+            "One open VCC from the driver table
+             (NGM_ATM_GET_VCCS), including VCCs opened outside
+             netgraph; flags distinguish them (netgraph = opened
+             via this node, and only then are traffic and the
+             traffic parameters meaningful).";
+          leaf vpi { type uint16; }
+          leaf vci { type uint16; }
+          leaf-list flags {
+            type string;
+            description
+              "aal5, llc-snap, netgraph, harp, no-rx, no-tx, pvc.";
+          }
+          leaf receive-mtu { type uint16; }
+          leaf transmit-mtu { type uint16; }
+          leaf aal { type string; }
+          leaf traffic { type string; }
+          leaf pcr { type uint32; }
+          leaf scr { type uint32; }
+          leaf mbs { type uint32; }
+          leaf mcr { type uint32; }
+          leaf icr { type uint32; }
+          leaf tbe { type uint32; }
+          leaf nrm { type uint8; }
+          leaf trm { type uint8; }
+          leaf cdf { type uint8; }
+        }
+        container statistics {
+          config false;
+          description "NGM_ATM_GET_STATS (struct ngm_atm_stats).";
+          leaf in-packets { type uint64; }
+          leaf in-errors { type uint64; }
+          leaf out-packets { type uint64; }
+          leaf out-errors { type uint64; }
+        }
+      }
+
+      container pipe {
+        when "../type = 'pipe'";
+        description
+          "ng_pipe traffic manipulation (struct ng_pipe_cfg).
+           Hooks: upper, lower. Downstream is upper->lower,
+           upstream lower->upper. No standard model covers
+           bandwidth/delay/loss emulation on a graph edge
+           (checked with the module description catalog), so the
+           ng_pipe parameters are local. Config is get/merge/set:
+           hookcfg fields not modeled here keep kernel values.";
+        leaf bandwidth {
+          type uint64;
+          units "bits/second";
+          description "Both-directions bandwidth; 0 is unlimited.";
+        }
+        leaf delay {
+          type uint64;
+          units "microseconds";
+          description "Additional delay.";
+        }
+        leaf header-offset {
+          type uint32;
+          units "bytes";
+          description "Offset of the IP header in the frame.";
+        }
+        leaf overhead {
+          type uint32;
+          units "bytes";
+          description "Assumed L2 overhead.";
+        }
+        container downstream {
+          description "upper->lower hook config.";
+          leaf bandwidth { type uint64; units "bits/second"; }
+          leaf ber {
+            type uint64;
+            description "Average interval between bit errors (1/BER).";
+          }
+          leaf qin-size-limit { type uint32; }
+          leaf qout-size-limit { type uint32; }
+          leaf duplicate {
+            type uint32 { range "0..100"; }
+            units "percent";
+            description "Duplication probability.";
+          }
+          leaf fifo { type boolean; }
+          leaf drr {
+            type uint32;
+            description "Deficit round robin: 0 off, 1 = 2048 bytes, else bytes.";
+          }
+          leaf wfq { type boolean; }
+          leaf droptail { type boolean; }
+          leaf drophead { type boolean; }
+        }
+        container upstream {
+          description "lower->upper hook config; leaves as downstream.";
+          leaf bandwidth { type uint64; units "bits/second"; }
+          leaf ber { type uint64; }
+          leaf qin-size-limit { type uint32; }
+          leaf qout-size-limit { type uint32; }
+          leaf duplicate { type uint32 { range "0..100"; } units "percent"; }
+          leaf fifo { type boolean; }
+          leaf drr { type uint32; }
+          leaf wfq { type boolean; }
+          leaf droptail { type boolean; }
+          leaf drophead { type boolean; }
+        }
+        container statistics {
+          config false;
+          description "NGM_PIPE_GET_STATS per direction.";
+          container downstream {
+            leaf fwd-octets { type uint64; }
+            leaf fwd-frames { type uint64; }
+            leaf in-disc-octets { type uint64; }
+            leaf in-disc-frames { type uint64; }
+            leaf out-disc-octets { type uint64; }
+            leaf out-disc-frames { type uint64; }
+          }
+          container upstream {
+            leaf fwd-octets { type uint64; }
+            leaf fwd-frames { type uint64; }
+            leaf in-disc-octets { type uint64; }
+            leaf in-disc-frames { type uint64; }
+            leaf out-disc-octets { type uint64; }
+            leaf out-disc-frames { type uint64; }
+          }
+        }
+      }
+
+      container tcpmss {
+        when "../type = 'tcpmss'";
+        description
+          "ng_tcpmss TCP MSS clamping. Arbitrary hook names; each
+           hook entry configures packets in on in-hook to be
+           clamped to max-mss and sent out out-hook
+           (NGM_TCPMSS_CONFIG, applied after connections).
+           Removing an entry cannot unconfigure a hook in the
+           kernel; disconnecting its hooks is the removal path,
+           and removal while both hooks stay connected is
+           refused rather than claimed.";
+        list hook {
+          key "in-hook";
+          leaf in-hook { type hook-name; }
+          leaf out-hook { type hook-name; mandatory true; }
+          leaf max-mss { type uint16; mandatory true; }
+          leaf octets { config false; type uint64; }
+          leaf packets { config false; type uint64; }
+          leaf syn-packets { config false; type uint64; }
+          leaf fixed-packets { config false; type uint64; }
+          leaf max-mss-state { config false; type uint16; }
+        }
+      }
+
+      container ether-echo {
+        when "../type = 'ether_echo'";
+        presence "ng_ether_echo node";
+        description
+          "ng_ether_echo reflects Ethernet frames with source and
+           destination swapped. Only the generic control messages
+           exist; no typed parameters. (Container name uses a
+           hyphen; the kernel type is ether_echo.)";
+      }
+
+      container split {
+        when "../type = 'split'";
+        presence "ng_split node";
+        description
+          "ng_split separates incoming and outgoing traffic onto
+           different hooks. Only the generic control messages
+           exist; the hook wiring is the connection list and no
+           typed parameters are invented.";
       }
     }
 

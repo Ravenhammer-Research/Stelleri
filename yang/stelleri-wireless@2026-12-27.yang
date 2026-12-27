@@ -68,22 +68,52 @@ module stelleri-wireless {
      access-point side, but they key radios by AP slot/hostname
      under a controller-managed access point, with SSID lists
      broadcast per radio and RADIUS server-groups; they do not
-     model one FreeBSD hostap VAP plus the hostapd.conf that
-     drives it, and bundling them would assert a controller/AP
+     model one FreeBSD hostap VAP plus the hostapd that drives
+     it, and bundling them would assert a controller/AP
      structure this host does not have. Hostap therefore reuses
      this module's single desired-network entry (SSID/security/
      passphrase/keystore refs, the same vocabulary as station)
      plus a hostap container for the AP-only remainder hostapd
-     needs (channel/hw-mode/802.11n/ac/ax, RADIUS authenticator).
-     Multi-BSS hostapd is not modeled: it needs extra BSS
-     interfaces stelleri does not clone. Keystore asymmetric-key
-     references use ietf-keystore
+     needs (channel/hw-mode/802.11n/ac/ax and ht/vht_capab,
+     RADIUS or integrated-EAP-server authenticator, FT/FILS/DPP
+     AP parameters). Multi-BSS is several hostap VAPs cloned
+     from one parent radio, each with its own hostapd process
+     and control socket -- the net80211 shape, where every VAP
+     is a BSS with its own BSSID; BSSs of one radio must agree
+     on channel/hw-mode/country and a conflicting commit is
+     rejected. hostapd's Linux-style bss= list is fixed by its
+     bootstrap file at startup and cannot be added over the
+     control socket, so stelleri does not use it. Keystore
+     asymmetric-key references use ietf-keystore
      central-asymmetric-key-certificate-ref-grouping and CA
      references ietf-truststore central-certificate-bag-ref
-     (both RFC 9640) instead of inventing credential leaves;
-     resolved cleartext material is PEM-materialized to 0600
-     files under /var/run/stelleri for wpa_supplicant, never
-     sent inline over the control socket.
+     (both RFC 9640) instead of inventing credential leaves.
+
+     No daemon configuration file is generated or managed.
+     wpa_supplicant and hostapd start (service manager's job)
+     from static bootstrap configs installed with stelleri that
+     carry only ctrl_interface (hostapd also start_disabled=1,
+     so its bootstrap SSID never beacons); every desired value
+     is applied over the control socket. Station: SET blob for
+     resolved EAP credential PEM (hostap has no SET_BLOB
+     command; blob is a SET variable, SET blob <name>
+     <hexdump>, referenced as blob://<name> from ca_cert/
+     client_cert/private_key), then ADD_NETWORK/SET_NETWORK/
+     ENABLE_NETWORK. Hostap: DISABLE, SET each field, ENABLE
+     -- hostapd's SET falls through to its config-file parser,
+     so coverage is the hostapd.conf vocabulary, but SET alone
+     does not re-run driver/channel/security setup, hence the
+     DISABLE/ENABLE bracket; RELOAD is never used because it
+     re-reads the bootstrap file and would revert runtime
+     SETs. The one exception to no-files is hostapd EAP-server
+     credential PEM: hostapd has no blobs, so keystore/
+     truststore material is written to 0600 credential files
+     under /var/run/stelleri and SET by path; the EAP user
+     database (eap-user-file) is operator-managed and never
+     generated. Fields with no safe zero/unset in either
+     daemon (country, ht_capab, wpa_passphrase, auth_server_*,
+     ...) keep their running value when a leaf is removed,
+     until the daemon restarts from bootstrap.
 
      RPCs (wireless-scan, wps-push-button, wps-pin,
      dpp-bootstrap-qr-code): checked 2026-12-27, no IETF/IANA/
@@ -94,7 +124,10 @@ module stelleri-wireless {
      the same reason as the rest of the module. wireless-scan
      waits, bounded by its timeout input, for scan completion
      (CTRL-EVENT-SCAN-RESULTS from an ATTACHed control socket,
-     or kernel-cache polling without a supplicant) and returns
+     or the PF_ROUTE RTM_IEEE80211_SCAN event without a
+     supplicant -- the signal wpa_supplicant itself waits on --
+     with kernel-cache polling only if the routing socket
+     cannot be opened) and returns
      that snapshot, so a client can enable scanning briefly and
      display the AP table from one RPC. Keystore secret
      references use ietf-keystore central-symmetric-key-ref
@@ -156,9 +189,15 @@ module stelleri-wireless {
        pending, while the radio has no VAP; the radio list is
        also read schema-mounted per network instance).
        Non-UTF-8 SSIDs via ssid-octets, keystore asymmetric-key
-       and truststore CA references for EAP-TLS, hostapd config
-       generation for hostap VAPs, and a bounded scan-window
-       wireless-scan RPC with full scan-result output.";
+       and truststore CA references for EAP-TLS, and a bounded
+       scan-window wireless-scan RPC with full scan-result
+       output. No generated daemon configuration: static
+       bootstrap configs plus runtime control-socket application
+       (wpa_supplicant SET blob + ADD_NETWORK/SET_NETWORK;
+       hostapd DISABLE + SET + ENABLE), multi-BSS as several
+       hostap VAPs per radio, hostap FT/FILS/DPP, integrated
+       EAP-server certificates and ht/vht_capab, radio
+       location/ecm, and PF_ROUTE scan completion.";
   }
 
   typedef security-mode {
@@ -230,6 +269,20 @@ module stelleri-wireless {
       }
       enum wds {
         description "Wireless distribution system (IEEE80211_M_WDS).";
+      }
+      enum ahdemo {
+        description
+          "Ad-hoc demo (IEEE80211_M_AHDEMO); the ifconfig
+           wlanmode ahdemo/adhoc-demo spelling. No
+           wpa_supplicant network list; the long-tail
+           container carries its parameters.";
+      }
+      enum tdma {
+        description
+          "TDMA: an adhoc-demo VAP cloned with
+           IEEE80211_CLONE_TDMA (ifconfig wlanmode tdma;
+           net80211 has no separate TDMA opmode). Slot
+           parameters are the long-tail tdma-* leaves.";
       }
     }
     description
@@ -305,6 +358,30 @@ module stelleri-wireless {
            semantics as for country. state/regdomain reports the
            name lib80211 regdata gives the kernel SKU.";
       }
+      leaf location {
+        type enumeration {
+          enum indoor;
+          enum outdoor;
+          enum unrestricted;
+        }
+        description
+          "Desired ieee80211_regdomain location for this radio
+           (the ifconfig indoor/outdoor arguments), set with
+           the same IEEE80211_IOC_REGDOMAIN as country/
+           regdomain: regdata channels marked indoor-only or
+           outdoor-only are filtered by it during channel
+           construction, exactly as ifconfig does. Pending
+           semantics as for country; removing the leaf does
+           not unset the kernel location.";
+      }
+      leaf ecm {
+        type boolean;
+        description
+          "Desired ieee80211_regdomain ecm (extended channel
+           mode): regdata channels flagged REQ_ECM are
+           included in the constructed channel list only when
+           true. Set/pending semantics as for location.";
+      }
       leaf tx-power-max {
         type decimal64 {
           fraction-digits 1;
@@ -369,8 +446,11 @@ module stelleri-wireless {
           description
             "VAP modes the driver advertises (IEEE80211_IOC_DEVCAPS
              dc_drivercaps IEEE80211_C_STA/IBSS/HOSTAP/MONITOR/
-             MBSS/WDS bits). Cloning a mode not listed here is
-             rejected by the kernel at SIOCIFCREATE2.";
+             MBSS/WDS/AHDEMO bits; tdma has no capability bit of
+             its own -- it is ahdemo plus a clone flag, gated by
+             the kernel TDMA support option). Cloning a mode not
+             listed here is rejected by the kernel at
+             SIOCIFCREATE2.";
         }
         leaf-list band {
           type identityref {
@@ -432,11 +512,27 @@ module stelleri-wireless {
              lib80211 regdata database; absent when the database
              is unavailable or has no such SKU.";
         }
+        leaf location {
+          type enumeration {
+            enum indoor;
+            enum outdoor;
+            enum unrestricted;
+          }
+          description
+            "Kernel ieee80211_regdomain location ('I'/'O'/other).";
+        }
+        leaf ecm {
+          type boolean;
+          description
+            "Kernel ieee80211_regdomain ecm (extended channel
+             mode allowed).";
+        }
         leaf config-pending {
           type boolean;
           mandatory true;
           description
-            "True when configured country/regdomain/tx-power-max
+            "True when configured country/regdomain/location/ecm/
+             tx-power-max
              are not (yet) what the kernel has: hardware absent,
              no VAP to carry the ioctls, or values differ. False
              when nothing is configured or the kernel matches.";
@@ -526,12 +622,15 @@ module stelleri-wireless {
          via wpa_supplicant). IBSS and mesh VAPs take the same
          network list with wpa_supplicant mode=1/5. Monitor VAPs
          are cloned and left alone (no network). Hostap VAPs take
-         exactly one network plus the hostap container:
-         stelleri generates /var/run/stelleri/hostapd-<iface>.conf
-         and RELOADs a running hostapd over its control socket;
-         launch/restart are the service manager's (sparverius
-         unit template), stellerid never execs hostapd. A
-         network list on a monitor/wds interface is rejected.";
+         exactly one network plus the hostap container, applied
+         to a running hostapd over its control socket (DISABLE +
+         SET + ENABLE from the static bootstrap config; no
+         hostapd.conf is generated, and a hostap BSS with no
+         answering hostapd fails the commit). Multi-BSS is
+         several hostap VAPs on one parent radio. Launch/restart
+         of both daemons are the service manager's (sparverius
+         unit templates), stellerid never execs them. A network
+         list on a monitor/wds interface is rejected.";
 
       leaf country {
         type string {
@@ -540,17 +639,17 @@ module stelleri-wireless {
         }
         description
           "Regulatory country code (ISO 3166-1 alpha-2) handed to
-           wpa_supplicant (SET country and the generated config
-           file) or hostapd (country_code). The kernel net80211
+           wpa_supplicant (SET country) or hostapd (SET
+           country_code). The kernel net80211
            regulatory domain is set per parent radio
            (/wireless/radio country/regdomain via lib80211
            regdata), not by this leaf; state/country and
            state/regdomain report what the kernel actually has
            so a mismatch is visible, never papered over.
            Removing this leaf does not unset the running
-           supplicant's country (the control interface has no
-           unset); it takes effect on restart with the
-           regenerated config file.";
+           daemon's country (the control interface has no
+           unset); it takes effect on restart from the static
+           bootstrap config, which sets no country.";
       }
 
       leaf mode {
@@ -938,21 +1037,22 @@ module stelleri-wireless {
             description
               "ietf-truststore certificate bag whose certificates
                validate the authentication server, instead of a
-               CA path. Resolved PEM is materialized to a 0600
-               file under /var/run/stelleri. A bag holding a
-               CMS cert-data entry does not resolve and fails
-               naming the reference.";
+               CA path. Resolved PEM is sent to wpa_supplicant
+               as a configuration blob (SET blob, ca_cert=
+               blob://<name>); no credential file is written.
+               A bag holding a CMS cert-data entry does not
+               resolve and fails naming the reference.";
           }
           uses ks:central-asymmetric-key-certificate-ref-grouping {
             refine asymmetric-key {
               description
                 "ietf-keystore asymmetric key for EAP-TLS: its
                  cleartext private key and the named certificate
-                 (the grouping requires both leaves) are
-                 PEM-materialized
-                 to 0600 files under /var/run/stelleri and handed
-                 to wpa_supplicant as private_key/client_cert
-                 paths. Hidden/encrypted private keys do not
+                 (the grouping requires both leaves) are sent
+                 to wpa_supplicant as configuration blobs
+                 (SET blob, private_key/client_cert =
+                 blob://<name>); no credential file is written.
+                 Hidden/encrypted private keys do not
                  resolve and fail naming the reference. Exactly
                  one of this grouping / client-certificate +
                  private-key paths must be present for TLS
@@ -999,18 +1099,20 @@ module stelleri-wireless {
       container hostap {
         when "../mode = 'hostap'";
         description
-          "AP-only parameters for a hostap-mode VAP, rendered to
-           hostapd.conf alongside the single desired network
-           (SSID/security/passphrase/keystore refs come from
-           that network entry; exactly one enabled network is
-           required). OpenConfig's AP models key radios by
-           slot/hostname under a controller and do not model
-           one FreeBSD VAP + hostapd.conf, hence this container
-           (see module description). FT/FILS/DPP on the network
-           are rejected for hostap: FT needs mobility-domain/
-           R0KH/R1KH state that is not modeled, and hostapd
-           EAP-server certificates are not modeled either
-           (enterprise is RADIUS-backed).";
+          "AP-only parameters for a hostap-mode VAP, applied to
+           the running hostapd as SET fields alongside the
+           single desired network (SSID/security/passphrase/
+           keystore refs and the FT/FILS/DPP network leaves
+           come from that network entry; exactly one enabled
+           network is required, one BSS on this VAP --
+           multi-BSS is several hostap VAPs per radio).
+           OpenConfig's AP models key radios by slot/hostname
+           under a controller and do not model one FreeBSD
+           VAP + hostapd, hence this container (see module
+           description). Removing a leaf whose SET field has
+           no safe zero (ht-capab, bridge, radius-*, FT/FILS/
+           DPP parameters, ...) leaves the running hostapd's
+           value until it restarts from bootstrap.";
         leaf channel {
           type uint32 {
             range "0..233";
@@ -1035,10 +1137,9 @@ module stelleri-wireless {
           type boolean;
           description
             "hostapd ieee80211n. Absent defaults on except
-             hw-mode b. wmm_enabled=1 is emitted when n/ac/ax
-             is on. HT/VHT capability strings (ht_capab/
-             vht_capab) are not modeled; hostapd/driver
-             defaults apply.";
+             hw-mode b. wmm_enabled=1 is SET when n/ac/ax is
+             on. Capability flags are ht-capab/vht-capab
+             below; absent leaves hostapd/driver defaults.";
         }
         leaf ieee80211ac {
           type boolean;
@@ -1106,6 +1207,234 @@ module stelleri-wireless {
           description
             "ietf-keystore symmetric key holding the RADIUS
              shared secret bytes, instead of the inline leaf.";
+        }
+        leaf-list ht-capab {
+          type string {
+            pattern "[A-Z0-9+-]+";
+          }
+          description
+            "hostapd ht_capab flags, one per entry without
+             brackets (LDPC, HT40+, SHORT-GI-40, RX-STBC1, ...);
+             SET as ht_capab=[FLAG][FLAG]. Unknown flags fail
+             the commit naming the flag. Needs ieee80211n.";
+        }
+        leaf-list vht-capab {
+          type string {
+            pattern "[A-Z0-9+-]+";
+          }
+          description
+            "hostapd vht_capab flags, one per entry without
+             brackets (SHORT-GI-80, RXLDPC, VHT160,
+             RX-STBC-1, ...); SET as vht_capab=[FLAG][FLAG].
+             Unknown flags fail the commit naming the flag.
+             Needs ieee80211ac.";
+        }
+        leaf eap-server {
+          type boolean;
+          description
+            "Integrated hostapd EAP server (eap_server=1) for
+             enterprise security instead of an external RADIUS
+             server. Requires eap-user-file and a server
+             certificate/private key (paths below, or the
+             asymmetric-key keystore reference).";
+        }
+        leaf eap-user-file {
+          type string;
+          description
+            "hostapd eap_user_file: the EAP user database file.
+             Operator-managed; stelleri SETs the path and never
+             generates or edits this file.";
+        }
+        leaf eap-ca-certificate {
+          type string;
+          description
+            "Path to the CA certificate (PEM) the integrated
+             EAP server presents/chains from (hostapd ca_cert).
+             Or ca-certificate-truststore-ref below.";
+        }
+        leaf ca-certificate-truststore-ref {
+          type ts:central-certificate-bag-ref;
+          must "not(../eap-ca-certificate)" {
+            error-message
+              "set eap-ca-certificate or ca-certificate-truststore-ref, not both";
+          }
+          description
+            "ietf-truststore certificate bag for the EAP
+             server CA. hostapd has no configuration blobs
+             (SET blob is wpa_supplicant only), so resolved PEM
+             is materialized to a 0600 credential file under
+             /var/run/stelleri and SET by path -- the one place
+             wireless writes credential material; no hostapd
+             configuration file is generated.";
+        }
+        uses ks:central-asymmetric-key-certificate-ref-grouping {
+          refine asymmetric-key {
+            description
+              "ietf-keystore asymmetric key for the integrated
+               EAP server: cleartext private key and named
+               certificate are PEM-materialized to 0600
+               credential files under /var/run/stelleri (hostapd
+               has no blobs) and SET as private_key/server_cert
+               paths. Hidden/encrypted keys do not resolve and
+               fail naming the reference.";
+          }
+        }
+        leaf server-certificate {
+          type string;
+          description
+            "Path to the EAP server certificate (PEM, hostapd
+             server_cert). Required with eap-server unless
+             asymmetric-key resolves one.";
+        }
+        leaf private-key {
+          type string;
+          description
+            "Path to the EAP server private key (PEM, hostapd
+             private_key). Required with eap-server unless
+             asymmetric-key resolves one.";
+        }
+        leaf private-key-passphrase {
+          type string;
+          must "not(../private-key-passphrase-keystore-ref)" {
+            error-message
+              "set private-key-passphrase or its keystore ref, not both";
+          }
+          description
+            "Passphrase for the EAP server private key
+             (hostapd private_key_passwd). Secret; NACM rules
+             govern readers.";
+        }
+        leaf private-key-passphrase-keystore-ref {
+          type ks:central-symmetric-key-ref;
+          description
+            "ietf-keystore symmetric key holding the EAP
+             server private-key passphrase bytes.";
+        }
+        leaf server-id {
+          type string;
+          description
+            "EAP server identity (hostapd server_id), e.g. for
+             EAP-SIM/AKA/FAST.";
+        }
+        leaf mobility-domain {
+          type string {
+            pattern "[0-9a-fA-F]{4}";
+          }
+          description
+            "802.11r mobility domain (hostapd mobility_domain,
+             4 hex digits). The FT AKM itself is selected by
+             the network fast-transition leaf.";
+        }
+        leaf nas-identifier {
+          type string;
+          description
+            "hostapd nas_identifier (FT R0KH identity of this
+             AP); no spaces.";
+        }
+        leaf r0-key-lifetime {
+          type uint32;
+          units minutes;
+          description "hostapd r0_key_lifetime.";
+        }
+        leaf r1-key-holder {
+          type string {
+            pattern "[0-9a-fA-F]{12}";
+          }
+          description
+            "hostapd r1_key_holder (12 hex digits); absent
+             defaults to the BSSID in hostapd.";
+        }
+        leaf reassociation-deadline {
+          type uint32;
+          units milliseconds;
+          description "hostapd reassociation_deadline.";
+        }
+        leaf ft-over-ds {
+          type boolean;
+          description "hostapd ft_over_ds.";
+        }
+        leaf ft-psk-generate-local {
+          type boolean;
+          description
+            "hostapd ft_psk_generate_local (FT-PSK only; not
+             for SAE/EAP).";
+        }
+        leaf pmk-r1-push {
+          type boolean;
+          description "hostapd pmk_r1_push.";
+        }
+        list r0kh {
+          key "mac";
+          description
+            "FT R0 key holders (hostapd r0kh=<mac> <nas-id>
+             <key>). ff:ff:ff:ff:ff:ff is the wildcard MAC.";
+          leaf mac {
+            type yang:mac-address;
+            description "Peer AP MAC, or the wildcard.";
+          }
+          leaf nas-id {
+            type string;
+            description
+              "Peer NAS identifier, or * for any; no spaces.";
+          }
+          leaf key {
+            type string {
+              pattern "[0-9a-fA-F]{32}|[0-9a-fA-F]{64}";
+            }
+            description
+              "FT R0 key, 128/256-bit hex. Secret; NACM rules
+               govern readers.";
+          }
+        }
+        list r1kh {
+          key "mac";
+          description
+            "FT R1 key holders (hostapd r1kh=<mac> <r1kh-id>
+             <key>).";
+          leaf mac {
+            type yang:mac-address;
+            description "Peer AP MAC.";
+          }
+          leaf r1kh-id {
+            type yang:mac-address;
+            description "Peer R1KH identifier (a MAC).";
+          }
+          leaf key {
+            type string {
+              pattern "[0-9a-fA-F]{32}|[0-9a-fA-F]{64}";
+            }
+            description
+              "FT R1 key, 128/256-bit hex. Secret; NACM rules
+               govern readers.";
+          }
+        }
+        leaf fils-realm {
+          type string;
+          description
+            "FILS realm (hostapd fils_realm); no spaces. The
+             FILS AKM is selected by the network fils leaf
+             (enterprise only).";
+        }
+        leaf fils-cache-id {
+          type string {
+            pattern "[0-9a-fA-F]{4}";
+          }
+          description "hostapd fils_cache_id (4 hex digits).";
+        }
+        leaf fils-dh-group {
+          type uint32;
+          description "hostapd fils_dh_group.";
+        }
+        leaf dpp-configurator-connectivity {
+          type string;
+          description
+            "hostapd dpp_configurator_connectivity. The BSS
+             connector/csign/netaccesskey are the network
+             dpp-* leaves, valid for hostap as for station.";
+        }
+        leaf dpp-mud-url {
+          type string;
+          description "hostapd dpp_mud_url.";
         }
       }
 
@@ -1333,9 +1662,11 @@ module stelleri-wireless {
        for it to complete before returning the snapshot: with
        wpa_supplicant, ATTACH + SCAN (FAIL-BUSY waits on the
        scan already running) until CTRL-EVENT-SCAN-RESULTS;
-       without one, IEEE80211_IOC_SCAN_REQ plus polling the
-       kernel scan cache until it changes and stabilizes
-       (net80211 has no userspace scan-done ioctl). On timeout
+       without one, IEEE80211_IOC_SCAN_REQ plus waiting on the
+       PF_ROUTE RTM_IEEE80211_SCAN event for the interface
+       (sent on completion and cancellation; kernel-cache
+       polling only if the routing socket cannot be opened).
+       On timeout
        the best snapshot so far is returned. This is the
        scan-window a client needs to enable scanning briefly
        and display the AP table from one call; reading
@@ -1469,6 +1800,532 @@ module stelleri-wireless {
         type string;
         mandatory true;
         description "DPP: bootstrap URI.";
+      }
+    }
+  }
+
+  // ---- wlan long tail (appended 2026-12-27) ----
+  // The ifconfig(8) cloned-wireless parameters stelleri-wireless
+  // did not model, as one augment container so the existing
+  // module text is untouched. Reason no standard module covers
+  // this: the module description's 2026-12-27 check stands --
+  // no IETF/IANA/IEEE 802.11 station model exists, and the
+  // OpenConfig WiFi models are AP/controller-side with no
+  // net80211 ioctl surface (ampdu/amsdu/ht/wme/tdma/wep/mac-ACL
+  // have no OpenConfig leaves at all). Every leaf below is one
+  // SIOCS80211/SIOCG80211 request (src/kernel/WlanLongTail.cpp);
+  // absent means leave the kernel setting alone, and removing a
+  // leaf does not revert the kernel (most of these ioctls have
+  // no unset). WEP key material and app-IE data are config-only
+  // and never reported in state. The vap-mode typedef carries
+  // tdma/ahdemo clone modes (tdma = IEEE80211_M_AHDEMO +
+  // IEEE80211_CLONE_TDMA) for the tdma-* leaves below.
+  grouping wlan-long-tail-fields {
+    description
+      "Shared config/state leaves of the wlan long tail.";
+      leaf ampdu-tx {
+        type boolean;
+        description "A-MPDU transmit (IEEE80211_IOC_AMPDU bit 1). With ampdu-rx.";
+      }
+      leaf ampdu-rx {
+        type boolean;
+        description "A-MPDU receive (IEEE80211_IOC_AMPDU bit 2). With ampdu-tx.";
+      }
+      leaf amsdu-tx {
+        type boolean;
+        description "A-MSDU transmit (IEEE80211_IOC_AMSDU bit 1). With amsdu-rx.";
+      }
+      leaf amsdu-rx {
+        type boolean;
+        description "A-MSDU receive (IEEE80211_IOC_AMSDU bit 2). With amsdu-tx.";
+      }
+      leaf vht {
+        type boolean;
+        description "VHT supported (IEEE80211_IOC_VHTCONF FVHT_VHT).";
+      }
+      leaf vht40 {
+        type boolean;
+        description "Use VHT40 (FVHT_USEVHT40).";
+      }
+      leaf vht80 {
+        type boolean;
+        description "Use VHT80 (FVHT_USEVHT80).";
+      }
+      leaf vht160 {
+        type boolean;
+        description "Use VHT160 (FVHT_USEVHT160).";
+      }
+      leaf vht80p80 {
+        type boolean;
+        description "Use VHT 80+80 (FVHT_USEVHT80P80).";
+      }
+      leaf vht-stbc-tx {
+        type boolean;
+        description "VHT STBC transmit (FVHT_STBC_TX).";
+      }
+      leaf vht-stbc-rx {
+        type boolean;
+        description "VHT STBC receive (FVHT_STBC_RX).";
+      }
+      leaf ht-compat {
+        type boolean;
+        description "Pre-802.11n HT compatibility IEs (IEEE80211_IOC_HTCOMPAT).";
+      }
+      leaf short-gi {
+        type boolean;
+        description "Short guard interval (IEEE80211_IOC_SHORTGI).";
+      }
+      leaf rifs {
+        type boolean;
+        description "Reduced interframe spacing (IEEE80211_IOC_RIFS).";
+      }
+      leaf greenfield {
+        type boolean;
+        description "HT greenfield (IEEE80211_IOC_GREENFIELD).";
+      }
+      leaf stbc {
+        type boolean;
+        description "STBC (IEEE80211_IOC_STBC).";
+      }
+      leaf ldpc {
+        type boolean;
+        description "LDPC (IEEE80211_IOC_LDPC).";
+      }
+      leaf uapsd {
+        type boolean;
+        description "U-APSD (IEEE80211_IOC_UAPSD).";
+      }
+      leaf pure-g {
+        type boolean;
+        description "Pure 802.11g AP, no 11b stations (IEEE80211_IOC_PUREG).";
+      }
+      leaf pure-n {
+        type boolean;
+        description "Pure 802.11n AP, no legacy stations (IEEE80211_IOC_PUREN).";
+      }
+      leaf ap-bridge {
+        type boolean;
+        description "AP inter-station bridging (IEEE80211_IOC_APBRIDGE).";
+      }
+      leaf hide-ssid {
+        type boolean;
+        description "Hide SSID in beacons/probe responses (IEEE80211_IOC_HIDESSID).";
+      }
+      leaf inactivity {
+        type boolean;
+        description "AP station inactivity processing (IEEE80211_IOC_INACTIVITY).";
+      }
+      leaf tsn {
+        type boolean;
+        description "Transitional security network: legacy WEP stations on a WPA AP (IEEE80211_IOC_TSN).";
+      }
+      leaf dwds {
+        type boolean;
+        description "Dynamic WDS 4-address handling (IEEE80211_IOC_DWDS).";
+      }
+      leaf burst {
+        type boolean;
+        description "Packet bursting (IEEE80211_IOC_BURST).";
+      }
+      leaf fast-frames {
+        type boolean;
+        description "Atheros fast frames (IEEE80211_IOC_FF).";
+      }
+      leaf dynamic-turbo {
+        type boolean;
+        description "Atheros dynamic turbo (IEEE80211_IOC_TURBOP).";
+      }
+      leaf dfs {
+        type boolean;
+        description "Dynamic frequency selection (IEEE80211_IOC_DFS).";
+      }
+      leaf dotd {
+        type boolean;
+        description "802.11d country advertisement/adoption (IEEE80211_IOC_DOTD).";
+      }
+      leaf doth {
+        type boolean;
+        description "802.11h spectrum management (IEEE80211_IOC_DOTH).";
+      }
+      leaf wps {
+        type boolean;
+        description "WPS operation enabled in net80211 (IEEE80211_IOC_WPS); enrolment is the wps RPCs.";
+      }
+      leaf quiet {
+        type boolean;
+        description "802.11h quiet IE (IEEE80211_IOC_QUIET).";
+      }
+      leaf mesh-peering {
+        type boolean;
+        description "Accept mesh peerings (IEEE80211_IOC_MESH_AP).";
+      }
+      leaf mesh-forward {
+        type boolean;
+        description "Forward mesh frames (IEEE80211_IOC_MESH_FWRD).";
+      }
+      leaf mesh-gate {
+        type boolean;
+        description "Announce as mesh gate (IEEE80211_IOC_MESH_GATE).";
+      }
+      leaf wme {
+        type boolean;
+        description "WME/WMM support (IEEE80211_IOC_WME).";
+      }
+      leaf ampdu-density {
+        type decimal64 { fraction-digits 2; };
+        units microseconds;
+        description "Minimum MPDU start spacing (IEEE80211_IOC_AMPDU_DENSITY): 0, 0.25, 0.5, 1, 2, 4, 8 or 16.";
+      }
+      leaf ampdu-limit {
+        type uint32;
+        units bytes;
+        description "Receive A-MPDU length limit (IEEE80211_IOC_AMPDU_LIMIT): 8192, 16384, 32768 or 65536.";
+      }
+      leaf amsdu-limit {
+        type uint32;
+        units bytes;
+        description "A-MSDU length limit (IEEE80211_IOC_AMSDU_LIMIT): 3839 or 7935.";
+      }
+      leaf ht-conf {
+        type enumeration {
+          enum off;
+          enum ht20;
+          enum ht40;
+        }
+        description "HT configuration (IEEE80211_IOC_HTCONF); ht40 implies ht20.";
+      }
+      leaf smps {
+        type enumeration {
+          enum off;
+          enum static;
+          enum dynamic;
+        }
+        description "Spatial multiplexing power save (IEEE80211_IOC_SMPS).";
+      }
+      leaf ht-prot-mode {
+        type enumeration {
+          enum off;
+          enum rts;
+        }
+        description "HT protection technique (IEEE80211_IOC_HTPROTMODE).";
+      }
+      leaf prot-mode {
+        type enumeration {
+          enum off;
+          enum cts;
+          enum rtscts;
+        }
+        description "802.11g protection technique (IEEE80211_IOC_PROTMODE).";
+      }
+      leaf auth-mode {
+        type enumeration {
+          enum none;
+          enum open;
+          enum shared;
+          enum ieee8021x;
+          enum wpa;
+        }
+        description "Authentication mode (IEEE80211_IOC_AUTHMODE).";
+      }
+      leaf station-name {
+        type string { length "0..32"; };
+        description "Station name (IEEE80211_IOC_STATIONNAME).";
+      }
+      container desired-channel {
+        description
+          "Desired channel (IEEE80211_IOC_CURCHAN), resolved
+           against the kernel channel table by frequency and/or
+           IEEE channel number, width and mode; a channel the
+           radio does not offer fails the commit, no nearest
+           channel is substituted. In state this is the current
+           channel the kernel reports.";
+        leaf frequency { type uint32; units MHz; }
+        leaf channel { type uint32 { range "1..255"; } }
+        leaf width { type uint32; units MHz;
+          description "5, 10, 20, 40, 80 or 160; absent = any."; }
+        leaf mode {
+          type enumeration {
+            enum a; enum b; enum g; enum n; enum vht;
+            enum turbo; enum sturbo; enum half; enum quarter;
+          }
+          description "Channel mode attribute, as ifconfig 6:ht/40.";
+        }
+      }
+      leaf-list chan-list {
+        type uint32 { range "1..255"; }
+        description
+          "Active scan channel list (IEEE80211_IOC_CHANLIST).
+           Must not be empty (that would disable scanning).";
+      }
+      leaf beacon-interval {
+        type uint32 { range "1..65535"; };
+        units TU;
+        description "Beacon interval (IEEE80211_IOC_BEACON_INTERVAL).";
+      }
+      leaf dtim-period {
+        type uint32 { range "1..15"; };
+        description "DTIM period in beacon intervals (IEEE80211_IOC_DTIM_PERIOD).";
+      }
+      leaf bmiss-threshold {
+        type uint32 { range "1..255"; };
+        description "Missed-beacon roam threshold (IEEE80211_IOC_BMISSTHRESHOLD).";
+      }
+      leaf bgscan-idle {
+        type uint32 { range "100..65535"; };
+        units milliseconds;
+        description "Idle time before background scan (IEEE80211_IOC_BGSCAN_IDLE).";
+      }
+      leaf bgscan-interval {
+        type uint32 { range "15..65535"; };
+        units seconds;
+        description "Background scan interval (IEEE80211_IOC_BGSCAN_INTERVAL).";
+      }
+      leaf scan-valid {
+        type uint32 { range "10..65535"; };
+        units seconds;
+        description "Scan cache validity (IEEE80211_IOC_SCANVALID).";
+      }
+      leaf frag-threshold {
+        type uint32 { range "256..2346"; };
+        units bytes;
+        description "Fragmentation threshold; 2346 disables (IEEE80211_IOC_FRAGTHRESHOLD).";
+      }
+      leaf rts-threshold {
+        type uint32 { range "1..2346"; };
+        units bytes;
+        description "RTS threshold; 2346 disables (IEEE80211_IOC_RTSTHRESHOLD).";
+      }
+      leaf powersave-sleep {
+        type uint32 { range "0..65535"; };
+        units TU;
+        description "Max power-save sleep (IEEE80211_IOC_POWERSAVESLEEP).";
+      }
+      leaf quiet-period {
+        type uint32 { range "0..255"; };
+        description "Quiet period in beacon intervals (IEEE80211_IOC_QUIET_PERIOD).";
+      }
+      leaf quiet-count {
+        type uint32 { range "1..255"; };
+        description "Quiet count in TBTTs (IEEE80211_IOC_QUIET_COUNT).";
+      }
+      leaf quiet-offset {
+        type uint32 { range "0..65535"; };
+        units TU;
+        description "Quiet offset (IEEE80211_IOC_QUIET_OFFSET).";
+      }
+      leaf quiet-duration {
+        type uint32 { range "0..65535"; };
+        units TU;
+        description "Quiet duration (IEEE80211_IOC_QUIET_DUR).";
+      }
+      leaf mesh-ttl {
+        type uint32 { range "0..255"; };
+        description "Mesh forwarded-packet TTL (IEEE80211_IOC_MESH_TTL).";
+      }
+      leaf hwmp-max-hops {
+        type uint32 { range "0..255"; };
+        description "HWMP max hops (IEEE80211_IOC_HWMP_MAXHOPS).";
+      }
+      leaf hwmp-ttl {
+        type uint32 { range "0..255"; };
+        description "HWMP TTL (IEEE80211_IOC_HWMP_TTL).";
+      }
+      leaf tdma-slot {
+        type uint32 { range "0..7"; };
+        description "TDMA slot; 0 is the master (IEEE80211_IOC_TDMA_SLOT).";
+      }
+      leaf tdma-slot-count {
+        type uint32 { range "1..8"; };
+        description "TDMA slots in the BSS (IEEE80211_IOC_TDMA_SLOTCNT).";
+      }
+      leaf tdma-slot-length {
+        type uint32 { range "150..65000"; };
+        units microseconds;
+        description "TDMA slot length (IEEE80211_IOC_TDMA_SLOTLEN).";
+      }
+      leaf tdma-beacon-interval {
+        type uint32 { range "1..65535"; };
+        description "TDMA beacon interval in superframes (IEEE80211_IOC_TDMA_BINTERVAL).";
+      }
+      leaf wep-tx-key {
+        type uint32 { range "0..16"; };
+        description "Default WEP transmit key, 1-based; 0 clears (IEEE80211_IOC_WEPTXKEY).";
+      }
+      leaf tx-power {
+        type decimal64 { fraction-digits 1; };
+        units dBm;
+        description "Per-VAP transmit power cap (IEEE80211_IOC_TXPOWER), 0.5 dBm steps. Distinct from the radio tx-power-max.";
+      }
+      leaf wep-mode {
+        type enumeration {
+          enum off;
+          enum on;
+          enum mixed;
+        }
+        description "WEP mode (IEEE80211_IOC_WEP). Legacy; modeled for ifconfig completeness.";
+      }
+      leaf mesh-id {
+        type string { length "0..32"; };
+        description "Mesh identifier (IEEE80211_IOC_MESH_ID).";
+      }
+      leaf mesh-metric {
+        type string { length "1..11"; };
+        description "Mesh link metric protocol, e.g. AIRTIME (IEEE80211_IOC_MESH_PR_METRIC).";
+      }
+      leaf mesh-path {
+        type string { length "1..11"; };
+        description "Mesh path selection protocol, e.g. HWMP (IEEE80211_IOC_MESH_PR_PATH).";
+      }
+      leaf hwmp-root-mode {
+        type enumeration {
+          enum disabled;
+          enum normal;
+          enum proactive;
+          enum rann;
+        }
+        description "HWMP root mode (IEEE80211_IOC_HWMP_ROOTMODE).";
+      }
+      leaf mac-acl-policy {
+        type enumeration {
+          enum open;
+          enum allow;
+          enum deny;
+          enum radius;
+          enum detach;
+        }
+        description "MAC ACL policy (IEEE80211_IOC_MACCMD, wlan_acl(4)).";
+      }
+      leaf-list mac-acl-entry {
+        type yang:mac-address;
+        description
+          "MAC ACL database entry. In configuration this is the
+           complete desired database, reconciled against the
+           kernel list (add/delete); in state it is the kernel
+           list. Absent in configuration = unmanaged.";
+      }
+      list tx-params {
+        key "mode";
+        description
+          "Per-phy-mode transmit parameters (mode names are
+           the IEEE80211_MODE_* names with an ieee prefix,
+           YANG identifiers cannot start with a digit)
+           (IEEE80211_IOC_TXPARAMS). Rates in 0.5 Mb/s steps,
+           0 = automatic; unicast-mcs instead of a rate for
+           MCS. Unlisted modes/fields keep kernel values.";
+        leaf mode {
+          type enumeration {
+            enum ieee11a; enum ieee11b; enum ieee11g; enum ieee11na; enum ieee11ng;
+            enum turboA; enum turboG; enum sturbo; enum half;
+            enum quarter; enum ieee11acg; enum ieee11ac;
+          }
+        }
+        leaf unicast-rate { type decimal64 { fraction-digits 1; } units Mbps; }
+        leaf unicast-mcs { type uint32 { range "0..127"; } }
+        leaf multicast-rate { type decimal64 { fraction-digits 1; } units Mbps; }
+        leaf management-rate { type decimal64 { fraction-digits 1; } units Mbps; }
+        leaf max-retry { type uint32 { range "0..255"; } }
+      }
+      list roam-params {
+        key "mode";
+        description
+          "Per-phy-mode roaming thresholds (IEEE80211_IOC_ROAM):
+           roam is considered below the RSSI or transmit-rate
+           threshold. Unlisted modes/fields keep kernel values.";
+        leaf mode {
+          type enumeration {
+            enum ieee11a; enum ieee11b; enum ieee11g; enum ieee11na; enum ieee11ng;
+            enum turboA; enum turboG; enum sturbo; enum half;
+            enum quarter; enum ieee11acg; enum ieee11ac;
+          }
+        }
+        leaf rssi { type decimal64 { fraction-digits 1; } units dBm; }
+        leaf rate { type decimal64 { fraction-digits 1; } units Mbps; }
+        leaf rate-mcs { type uint32 { range "0..127"; } }
+      }
+      list wme-ac {
+        key "ac";
+        description
+          "Per-access-category WME parameters
+           (IEEE80211_IOC_WME_*; AC and the BSS flag travel in
+           i_len). bss-* are advertised to stations (hostap);
+           the rest are this station's channel parameters and
+           are read-only from the AP on a station.";
+        leaf ac {
+          type enumeration { enum BE; enum BK; enum VI; enum VO; }
+        }
+        leaf ack-policy { type boolean; }
+        leaf acm { type boolean;
+          description "Admission control mandatory (not supported by net80211 today; readback only in practice)."; }
+        leaf aifs { type uint32 { range "0..255"; } }
+        leaf cwmin { type uint32 { range "0..15"; }
+          description "CWmin as log2 (ECWmin)."; }
+        leaf cwmax { type uint32 { range "0..15"; }
+          description "CWmax as log2 (ECWmax)."; }
+        leaf txop-limit { type uint32; units milliseconds; }
+        leaf bss-aifs { type uint32 { range "0..255"; } }
+        leaf bss-cwmin { type uint32 { range "0..15"; } }
+        leaf bss-cwmax { type uint32 { range "0..15"; } }
+        leaf bss-txop-limit { type uint32; units milliseconds; }
+      }
+  }
+
+  augment "/if:interfaces/if:interface/st-wifi:wireless" {
+    container long-tail {
+      description
+        "The wlan long tail: ifconfig(8) cloned-wireless
+         parameters beyond the station/hostap model above,
+         applied through net80211 ioctls
+         (src/kernel/WlanLongTail.cpp). Absent leaves leave
+         the kernel alone; removing a leaf does not revert
+         the kernel (no unset ioctl).";
+      uses wlan-long-tail-fields;
+      list wep-key {
+        key "index";
+        nacm:default-deny-all;
+        description
+          "WEP key slot (IEEE80211_IOC_WEPKEY). Config only,
+           never reported in state. Empty key clears the slot.";
+        leaf index { type uint32 { range "1..16"; } }
+        leaf key {
+          type binary;
+          description "5 or 13 raw key bytes (40/104-bit).";
+        }
+      }
+      list app-ie {
+        key "frame-type";
+        description
+          "Application information elements appended to
+           management frames (IEEE80211_IOC_APPIE). Empty data
+           removes them. wpa_supplicant/hostapd also use this
+           mechanism; configuring it on a supplicant-managed
+           VAP fights them.";
+        leaf frame-type { type uint32 { range "0..255"; }
+          description "802.11 FC0 type/subtype byte mask."; }
+        leaf data { type binary; }
+      }
+      container state {
+        config false;
+        description
+          "Long-tail readback, best-effort per ioctl: a leaf
+           the driver does not support is absent, never
+           fabricated. WEP keys and app-IEs are not read back.";
+        uses wlan-long-tail-fields;
+        leaf num-wep-keys {
+          type uint32;
+          description "WEP key slots (IEEE80211_IOC_NUMWEPKEYS).";
+        }
+        list mesh-route {
+          key "destination";
+          description "HWMP routing table (IEEE80211_IOC_MESH_RTCMD list).";
+          leaf destination { type yang:mac-address; }
+          leaf next-hop { type yang:mac-address; }
+          leaf hops { type uint32; }
+          leaf metric { type uint32; }
+          leaf lifetime { type uint32; units seconds; }
+          leaf valid { type boolean; }
+          leaf gate { type boolean; }
+          leaf proxy { type boolean; }
+        }
       }
     }
   }

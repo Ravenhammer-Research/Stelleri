@@ -6,6 +6,12 @@ module stelleri-vnet {
   import ietf-interfaces {
     prefix if;
   }
+  import ietf-yang-schema-mount {
+    prefix yangmnt;
+  }
+  import stelleri-jail {
+    prefix st-jail;
+  }
 
   organization "stelleri";
   description
@@ -32,18 +38,23 @@ module stelleri-vnet {
      same forwarding-instance concept. None of them can name a
      jail, or the fact that an interface left the host. Augmenting ietf-network-instance with a jail binding
      was rejected for the same reason stelleri-network-instance
-     only adds fib-root/fib: a vnet jail is not a FIB, root-type is
-     mandatory there, and a vnet-root schema-mount case would
-     advertise per-jail mounted interfaces/routing/ACL trees that
-     the plugins cannot yet apply inside the jail (they run in the
-     host stack; applying mounted config host-side would configure
-     the wrong stack). Until there is a per-jail execution context
-     (a forked jail_attach worker), the per-vnet operational tree
-     is the jail-state container below: kernel jail parameters,
-     the interfaces actually present inside the jail, and where
-     each assigned interface currently is. In-jail addresses,
-     routes and firewall rules are deliberately not modeled yet
-     rather than modeled and applied to the host.
+     only adds fib-root/fib: a vnet jail is not a FIB and
+     root-type is mandatory there. The per-jail mounted tree is
+     instead the vnet-root schema-mount point this module
+     augments onto the stelleri-jail jail list (below): the
+     mounted schema is the same ietf-interfaces / ietf-ip /
+     ietf-routing / ietf-access-control-list schema as the host
+     tree, and it is applied inside the jail by a forked
+     jail_attach worker (kernel::applyInJail) after interfaces
+     are loaned in -- never host-side, which would configure
+     the wrong stack. Mounted configuration the worker cannot
+     apply (anything beyond interface enabled/MTU, IPv4/IPv6
+     addresses and static routes today, including ACLs) is
+     rejected at commit by name rather than modeled and
+     dropped; see the augment description. The jail-state
+     container below remains the per-vnet operational summary:
+     kernel jail parameters, the interfaces actually present
+     inside the jail, and where each assigned interface is.
 
      epair(4) is the FreeBSD analog of a Linux veth pair: creating
      epair<N> creates epair<N>a and epair<N>b wired to each other.
@@ -71,31 +82,35 @@ module stelleri-vnet {
 
   container vnet {
     description
-      "Bindings to existing VNET jails, and epair pairs owned by
-       stelleri. Jail lifecycle is NOT stelleri's: sparverius
-       supervises jails, and who creates/starts/stops them is
-       undecided, so stelleri does not create, update or remove
-       jails at all. A jail entry here binds by name to a jail
-       that must already exist with its own network stack
-       (vnet=new); reconcile loans the assigned interfaces into
-       it, and on removal or enabled=false reclaims them to the
-       host. The jail itself is never touched. A configured jail
-       with assigned interfaces that does not exist, or exists
-       without a vnet, is a plain commit error naming that
-       boundary, never a reason to create or convert one; a
-       binding with no assignments may name a jail that does not
-       exist yet (pre-provisioning), and its jail-state is then
-       absent.";
+      "Bindings to VNET jails, and epair pairs owned by
+       stelleri. Ownership split (decided 2026-12-27):
+       sparverius supervises jails (prison create/start/stop
+       over the IPC in docs/sparverius-ipc.md, configured
+       through stelleri-jail); stelleri owns configuration and
+       networking, so interface loan/reclaim, epair pairs and
+       the mounted per-jail tree are applied by stelleri
+       itself. A jail entry here binds by name to a jail that
+       must exist with its own network stack (vnet=new) by the
+       time this plugin reconciles -- in a single commit the
+       jail plugin runs first, so defining the jail in
+       stelleri-jail and binding it here in one candidate
+       works; binding a jail nothing creates is still a plain
+       commit error when interfaces are assigned, never a
+       reason for stelleri to create one directly. On removal
+       or enabled=false the assigned interfaces are reclaimed
+       to the host; the jail itself is not touched by this
+       plugin. A binding with no assignments may name a jail
+       that does not exist yet (pre-provisioning), and its
+       jail-state is then absent.";
 
     list jail {
       key "name";
       description
-        "A binding to one existing VNET jail (a prison with
-         vnet=new), by name. Creating the jail, its path,
-         hostname, persistence and processes are sparverius's
-         side of the boundary and are not modeled here; path
-         and hostname appear in jail-state only, as reported by
-         the kernel.";
+        "A binding to one VNET jail (a prison with vnet=new),
+         by name. The jail definition (path, hostname,
+         persistence, processes) is stelleri-jail; sparverius
+         supervises it. Path and hostname also appear in
+         jail-state, as reported by the kernel.";
       leaf name {
         type string {
           length "1..64";
@@ -114,8 +129,8 @@ module stelleri-vnet {
         description
           "false reclaims the assigned interfaces to the host
            while keeping the binding configuration, like
-           ietf-network-instance enabled. The jail itself is
-           never removed or stopped by stelleri.";
+           ietf-network-instance enabled. This does not stop
+           the jail; that is stelleri-jail enabled.";
       }
       leaf-list interfaces {
         type leafref {
@@ -161,9 +176,10 @@ module stelleri-vnet {
           type boolean;
           description
             "The jail 'persist' parameter, as reported by the
-             kernel. stelleri neither sets nor clears it; a
-             non-persistent jail vanishes with its last process,
-             after which assignments to it fail plainly.";
+             kernel. It is configured in stelleri-jail and set
+             by sparverius; a non-persistent jail vanishes with
+             its last process, after which assignments to it
+             fail plainly.";
         }
         leaf path {
           type string;
@@ -315,6 +331,58 @@ module stelleri-vnet {
          back at a different interface, is rejected at commit.
          The kernel-reported peer is also in
          stelleri-interfaces kernel-state/epair-peer.";
+    }
+  }
+
+  augment "/st-jail:jails/st-jail:jail" {
+    description
+      "The per-jail mounted tree. vnet-root is an RFC 8528
+       schema-mount point (shared schema: the same modules as
+       the host tree) whose data is the jail's own network
+       configuration: /vnet-root/ietf-interfaces:interfaces,
+       /vnet-root/ietf-routing:routing and
+       /vnet-root/ietf-access-control-list:acls below it are
+       that jail's stack, not the host's.
+
+       Application, stated plainly: the vnet plugin reconciles
+       last, after the jail plugin has had sparverius create
+       the prison and after assigned interfaces are loaned in.
+       It extracts the mounted desired state and applies it in
+       a forked child that jail_attach-es to the prison
+       (kernel::applyInJail; the daemon itself never attaches),
+       using the same kernel interface/route wrappers as the
+       host plugins, which then operate on the jail's stack.
+       Applied today: interface enabled and MTU, IPv4/IPv6
+       addresses (ietf-ip), and static routes (ietf-routing
+       static-routes, single next-hop or special-next-hop
+       blackhole/unreachable/prohibit). Anything else present
+       in the mounted tree -- ACLs, other routing protocols,
+       bridge/lagg/vlan/wireless containers, neighbor entries,
+       next-hop lists -- is rejected at commit naming the
+       node, rather than accepted and silently not applied.
+       Removing mounted configuration removes the corresponding
+       in-jail addresses/routes on the next commit (the worker
+       diffs candidate against running); disabling the jail or
+       its vnet binding reclaims interfaces first, so mounted
+       state dies with the loan and is reapplied if re-enabled.
+
+       A jail with vnet-root data must be vnet=new in
+       stelleri-jail (or an existing vnet jail bound here) and
+       every mounted interface entry must name an interface
+       assigned to this jail (or its lo0); both are commit
+       errors otherwise, because the worker could not see the
+       interface inside the prison.";
+    container vnet-root {
+      description
+        "Container for the vnet-root mount point.";
+      yangmnt:mount-point "vnet-root" {
+        description
+          "Root for one vnet jail's mounted network schema.
+           Shared-schema mount point, like the
+           ietf-network-instance roots; the mounted yang-library
+           is provisioned into operational data by the
+           datastore.";
+      }
     }
   }
 }

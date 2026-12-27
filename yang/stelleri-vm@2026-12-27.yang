@@ -1,0 +1,340 @@
+module stelleri-vm {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-vm";
+  prefix st-vm;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+  import ietf-yang-types {
+    prefix yang;
+  }
+  import stelleri-zfs {
+    prefix st-zfs;
+  }
+
+  organization "stelleri";
+  description
+    "bhyve(8) virtual machines: guest configuration stelleri
+     owns as data (vCPUs, memory, firmware, disks, network
+     devices, console, framebuffer, PCI passthrough) and the
+     desired running state.
+
+     Ownership split, stated plainly (decided 2026-12-27):
+     sparverius (PID 1) owns process supervision -- it creates
+     and destroys the VM instance (/dev/vmm/<name>), execs
+     bhyve(8) with an argv built from this configuration (never
+     a shell), owns the console/framebuffer endpoints, and
+     restarts or reaps the bhyve process. stelleri owns the
+     configuration and the datastore: a commit translates the
+     desired VM set into sparverius IPC requests
+     (docs/sparverius-ipc.md, SPARVERIUS/2 VM_ENSURE / VM_REMOVE
+     / VM_STATUS) and fails plainly when sparverius is absent
+     or refuses; stellerid never execs bhyve itself. Host-side
+     network devices a guest attaches to (tap/epair/bridge
+     interfaces) stay ordinary ietf-interfaces /
+     stelleri-vnet configuration reconciled by stelleri; the
+     VM only names them.
+
+     Why a new local module, checked 2026-12-27: the
+     YangModels/yang standard/ietf (RFC and DRAFT) and
+     standard/iana listings, the RFC index, openconfig/public
+     and the IEEE 802 models contain no virtual-machine,
+     hypervisor or guest module. Candidates checked and why
+     they do not cover this data: ietf-logical-network-element
+     (RFC 8530) is a schema-mount point for logical devices
+     with no guest CPU/memory/disk/device model or lifecycle;
+     ietf-network-instance (RFC 8529) is a forwarding instance,
+     not a guest; ietf-hardware (RFC 8348, implemented for
+     inventory) and openconfig-platform are physical component
+     inventory, with no guest definition; ietf-system
+     (RFC 7317) models the host. ETSI NFV / TOSCA guest
+     descriptors are not YANG modules in any of the checked
+     catalogs and model orchestration, not a single bhyve
+     host. The leaves below therefore mirror bhyve(8) device
+     parameters.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision: bhyve guest definitions, desired state
+       and supervisor state.";
+  }
+
+  container virtual-machines {
+    description
+      "Guests stelleri configures and sparverius supervises.
+       enabled=true means the bhyve process must be running;
+       enabled=false keeps the definition and stops the guest.
+       Deleting the entry stops the guest, destroys the VM
+       instance and forgets the definition; disk images/zvols
+       are never deleted by entry removal.";
+    list virtual-machine {
+      key "name";
+      leaf name {
+        type string {
+          length "1..64";
+          pattern "[^./ \t'\"]+";
+        }
+        description
+          "VM name; also the /dev/vmm/<name> instance name.
+           Same character rules as jail names.";
+      }
+      leaf enabled {
+        type boolean;
+        default true;
+        description
+          "Desired running state, reconciled at commit through
+           sparverius IPC. A commit that needs sparverius while
+           its socket is absent fails plainly.";
+      }
+      leaf cpus {
+        type uint16 {
+          range "1..256";
+        }
+        default 1;
+        description "Guest vCPUs (bhyve -c).";
+      }
+      leaf memory-mib {
+        type uint64 {
+          range "64..1048576";
+        }
+        mandatory true;
+        description "Guest memory in MiB (bhyve -m).";
+      }
+      leaf firmware {
+        type enumeration {
+          enum uefi;
+          enum bios;
+        }
+        default uefi;
+        description
+          "Boot firmware: uefi uses bootrom (default
+           /usr/local/share/uefi-firmware/BHYVE_UEFI.fd as
+           sparverius resolves it when bootrom is absent);
+           bios is the legacy bhyveload path sparverius owns.";
+      }
+      leaf bootrom {
+        type string {
+          length "1..1024";
+          pattern "/.*";
+        }
+        description "UEFI bootrom path (bhyve -l bootrom,<path>).";
+      }
+      leaf uuid {
+        type yang:uuid;
+        description
+          "Guest SMBIOS UUID (bhyve -U); absent = bhyve
+           generates one, reported in state when sparverius
+           knows it.";
+      }
+      leaf restart-policy {
+        type enumeration {
+          enum never;
+          enum on-failure;
+          enum always;
+        }
+        default never;
+        description
+          "What sparverius does when the bhyve process exits
+           while enabled=true (guest reboot exits bhyve with a
+           distinct status sparverius interprets).";
+      }
+      leaf-list depends {
+        type leafref {
+          path "../../virtual-machine/name";
+          require-instance false;
+        }
+        description
+          "VMs sparverius must start before this one. Cycles are
+           rejected at commit.";
+      }
+      list disk {
+        key "name";
+        description "One guest block device (virtio-blk).";
+        leaf name {
+          type string {
+            length "1..64";
+            pattern "[^./ \t'\"]+";
+          }
+        }
+        leaf source {
+          type enumeration {
+            enum file;
+            enum zvol;
+            enum device;
+          }
+          mandatory true;
+          description
+            "file: disk image path. zvol: ZFS volume named by
+             dataset. device: host block device path.";
+        }
+        leaf path {
+          type string {
+            length "1..1024";
+            pattern "/.*";
+          }
+          description
+            "Image or device path; required for source file and
+             device, rejected for zvol (the plugin checks this
+             rather than letting sparverius guess).";
+        }
+        leaf dataset {
+          type leafref {
+            path "/st-zfs:zfs/st-zfs:pool/st-zfs:dataset/st-zfs:name";
+            require-instance false;
+          }
+          description
+            "ZFS volume dataset for source=zvol, e.g.
+             tank/vm/web-disk0; sparverius opens
+             /dev/zvol/<dataset>. The dataset must be type
+             volume when it is configured in stelleri-zfs; the
+             plugin checks that in the same candidate.";
+        }
+        leaf format {
+          type enumeration {
+            enum raw;
+            enum qcow2;
+            enum vmdk;
+          }
+          default raw;
+          description
+            "Image format for source=file. zvol/device are
+             always raw; a non-raw format there is rejected.";
+        }
+        leaf readonly {
+          type boolean;
+          default false;
+        }
+        leaf boot {
+          type boolean;
+          default false;
+          description
+            "Boot device hint for sparverius firmware ordering;
+             at most one disk may set it (plugin-checked).";
+        }
+      }
+      list network {
+        key "name";
+        description "One guest network device.";
+        leaf name {
+          type string {
+            length "1..64";
+            pattern "[^./ \t'\"]+";
+          }
+        }
+        leaf model {
+          type enumeration {
+            enum virtio-net;
+            enum e1000;
+          }
+          default virtio-net;
+        }
+        leaf host-interface {
+          type leafref {
+            path "/if:interfaces/if:interface/if:name";
+            require-instance false;
+          }
+          mandatory true;
+          description
+            "Host interface the guest attaches to (tap, epair
+             end, bridge member). require-instance is false: a
+             tap created outside stelleri needs no managed
+             entry. stelleri reconciles the interface itself
+             through the interfaces/vnet plugins, which run
+             before the VM plugin, so a same-commit tap/epair
+             exists before sparverius starts the guest.";
+        }
+        leaf mac-address {
+          type yang:mac-address;
+          description
+            "Guest MAC; absent = bhyve generates one. The
+             plugin rejects a MAC another configured VM or jail
+             network device already claims in the candidate.";
+        }
+      }
+      leaf console {
+        type enumeration {
+          enum none;
+          enum nmdm;
+          enum stdio;
+        }
+        default nmdm;
+        description
+          "Guest serial console endpoint sparverius provides:
+           nmdm null-modem pair (reported in state), stdio
+           captured to sparverius's log, or none.";
+      }
+      leaf framebuffer {
+        type boolean;
+        default false;
+        description
+          "bhyve fbuf device; sparverius owns the VNC endpoint
+           and reports it in state. No VNC password leaf: a
+           cleartext password in the datastore is not modeled;
+           sparverius binds fbuf to loopback unless its own
+           configuration says otherwise.";
+      }
+      leaf framebuffer-resolution {
+        type string {
+          pattern "[0-9]+x[0-9]+";
+        }
+        description "fbuf resolution, e.g. 1280x720.";
+      }
+      leaf-list passthrough {
+        type string {
+          pattern "[0-9]+/[0-9]+/[0-9]+";
+        }
+        description
+          "PCI passthrough devices as bus/slot/function
+           (bhyve -s <slot>,passthrough,<bus>/<slot>/<func>
+           addressing is sparverius's to assign).";
+      }
+
+      container state {
+        config false;
+        description
+          "Supervisor state for this guest. Present for every
+           configured VM; supervisor=unavailable (with error)
+           when sparverius cannot be reached.";
+        leaf supervisor {
+          type enumeration {
+            enum running;
+            enum stopped;
+            enum absent;
+            enum failed;
+            enum unavailable;
+          }
+        }
+        leaf pid {
+          type uint32;
+          description "bhyve process ID, when running.";
+        }
+        leaf console-device {
+          type string;
+          description
+            "nmdm device the console is reachable on, when
+             console=nmdm and the guest is running.";
+        }
+        leaf framebuffer-endpoint {
+          type string;
+          description
+            "VNC endpoint sparverius bound for fbuf, when
+             enabled and running.";
+        }
+        leaf uptime-seconds {
+          type uint64;
+        }
+        leaf last-exit {
+          type string;
+          description
+            "How the bhyve process last exited, as sparverius
+             reports it (exit status / signal / guest reboot /
+             guest poweroff).";
+        }
+        leaf error {
+          type string;
+        }
+      }
+    }
+  }
+}

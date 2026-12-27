@@ -1,0 +1,371 @@
+module stelleri-jail {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-jail";
+  prefix st-jail;
+
+  import ietf-inet-types {
+    prefix inet;
+  }
+  import stelleri-zfs {
+    prefix st-zfs;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD jail(8) definitions and lifecycle: the prison
+     parameters stelleri owns as configuration (path, hostname,
+     persist, vnet, ip4/ip6 addresses, allow-* flags, mounts,
+     rctl limits, exec argv) and the desired running state.
+
+     Ownership split, stated plainly (decided 2026-12-27, was
+     undecided in TODO): sparverius (PID 1) owns process
+     supervision -- it creates/updates/removes the prison
+     (jail_set/jail_remove), runs exec-start/exec-stop argv
+     directly (never a shell), performs mounts and applies rctl
+     rules, and restarts or reaps jail processes. stelleri owns
+     the configuration and the datastore: a commit translates the
+     desired jail set into sparverius IPC requests
+     (docs/sparverius-ipc.md, SPARVERIUS/2 JAIL_ENSURE /
+     JAIL_REMOVE / JAIL_STATUS) and fails plainly when sparverius
+     is absent or refuses; stellerid never calls jail_set itself
+     and never forks a jail command. Network assignment into a
+     vnet jail (interface loan/reclaim, epair pairs, the mounted
+     per-jail tree) is stelleri-vnet, applied by stelleri after
+     sparverius has created the prison.
+
+     Why a new local module, checked 2026-12-27: the
+     YangModels/yang standard/ietf (RFC and DRAFT) and
+     standard/iana listings, the RFC index, openconfig/public
+     and the IEEE 802 models contain no jail, container or
+     prison module. Candidates checked and why they do not cover
+     this data: ietf-network-instance (RFC 8529) is a forwarding
+     instance inside one stack, with no prison identity, path,
+     hostname, allow-* parameters or process lifecycle;
+     ietf-logical-network-element (RFC 8530) is a schema-mount
+     point for logical devices, again with no jail identity or
+     lifecycle; ietf-system (RFC 7317, implemented here for
+     hostname/timezone/DNS/NTP) models the host, not subordinate
+     prisons; openconfig-platform and ietf-hardware (RFC 8348,
+     implemented for inventory) are component inventory only;
+     ietf-network-topology is abstract multi-node topology that
+     nothing here populates. No standard module can name a jail,
+     so the prison parameters are local leaves mirroring jail(8)
+     parameter names.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision: jail definitions, desired state and
+       supervisor/kernel state.";
+  }
+
+  typedef jail-name {
+    type string {
+      length "1..64";
+      pattern "[^./ \t'\"]+";
+    }
+    description
+      "Top-level jail name. No dot (hierarchical child-jail
+       name), slash or whitespace (kernel/jls do not accept
+       them), no quotes (list key in data paths). Same pattern
+       as stelleri-vnet jail binding names, so a jail and its
+       vnet binding always share the name.";
+  }
+
+  container jails {
+    description
+      "Jails stelleri configures and sparverius supervises.
+       enabled=true means the prison must exist and its
+       exec-start command (if any) must be running under
+       sparverius; enabled=false means the definition is kept
+       but the prison is stopped and removed. Deleting the entry
+       stops and removes the prison and forgets the definition;
+       the jail root filesystem (path/dataset) is never deleted
+       by stelleri or sparverius on entry removal.";
+    list jail {
+      key "name";
+      leaf name {
+        type jail-name;
+      }
+      leaf enabled {
+        type boolean;
+        default true;
+        description
+          "Desired running state, reconciled at commit through
+           sparverius IPC. A commit that needs sparverius while
+           its socket is absent fails plainly; the definition is
+           not silently stored as if applied.";
+      }
+      leaf path {
+        type string {
+          length "1..1024";
+          pattern "/.*";
+        }
+        description
+          "Jail root directory (jail 'path' parameter). Required
+           by the plugin when enabled=true, unless dataset names
+           a ZFS dataset whose mountpoint is the root (then path
+           may be omitted and sparverius resolves the mountpoint
+           after the dataset is mounted).";
+      }
+      leaf dataset {
+        type leafref {
+          path "/st-zfs:zfs/st-zfs:pool/st-zfs:dataset/st-zfs:name";
+          require-instance false;
+        }
+        description
+          "ZFS dataset backing the jail root, e.g.
+           tank/jails/web. require-instance is false so a jail
+           can be pre-provisioned against a dataset another
+           commit creates; when both are in one candidate the
+           ZFS plugin reconciles first (plugin order), so the
+           dataset exists before sparverius is asked to start
+           the jail.";
+      }
+      leaf hostname {
+        type inet:host;
+        description "host.hostname prison parameter.";
+      }
+      leaf persist {
+        type boolean;
+        default true;
+        description
+          "persist prison parameter. Default true: the prison
+           must survive its exec-start process exiting so
+           stelleri can loan interfaces into its vnet and
+           sparverius can report state; a non-persistent jail
+           vanishes with its last process.";
+      }
+      leaf vnet {
+        type enumeration {
+          enum new;
+          enum inherit;
+        }
+        default inherit;
+        description
+          "vnet prison parameter: 'new' gives the jail its own
+           virtual network stack (required for stelleri-vnet
+           interface assignment and the vnet-root mounted tree);
+           'inherit' shares the host stack. Changing this on an
+           existing prison requires sparverius to recreate it;
+           the IPC ensure request says so explicitly and
+           sparverius refuses rather than silently keeping the
+           old stack when recreation would kill processes it
+           cannot restart.";
+      }
+      leaf-list ip4-address {
+        type inet:ipv4-address;
+        description
+          "ip4.addr prison parameters (only meaningful with
+           vnet=inherit; a vnet=new jail gets addresses through
+           its mounted ietf-interfaces tree instead, and the
+           plugin rejects ip4/ip6-address together with
+           vnet=new rather than configuring the wrong stack).";
+      }
+      leaf-list ip6-address {
+        type inet:ipv6-address;
+        description "ip6.addr prison parameters; see ip4-address.";
+      }
+      leaf allow-raw-sockets {
+        type boolean;
+        default false;
+        description "allow.raw_sockets prison parameter.";
+      }
+      leaf allow-sysvipc {
+        type boolean;
+        default false;
+        description "allow.sysvipc prison parameter.";
+      }
+      leaf allow-chflags {
+        type boolean;
+        default false;
+        description "allow.chflags prison parameter.";
+      }
+      leaf allow-mount {
+        type boolean;
+        default false;
+        description "allow.mount prison parameter.";
+      }
+      leaf allow-quotas {
+        type boolean;
+        default false;
+        description "allow.quotas prison parameter.";
+      }
+      leaf allow-socket-af {
+        type boolean;
+        default false;
+        description "allow.socket_af prison parameter.";
+      }
+      leaf children-max {
+        type uint32;
+        default 0;
+        description
+          "children.max prison parameter (0 = no child jails).";
+      }
+      leaf enforce-statfs {
+        type uint8 {
+          range "0..2";
+        }
+        default 2;
+        description "enforce_statfs prison parameter.";
+      }
+      leaf devfs-ruleset {
+        type uint32;
+        description
+          "devfs_ruleset prison parameter; absent = no devfs
+           mount is requested from sparverius.";
+      }
+      leaf-list exec-start {
+        type string;
+        description
+          "Argv sparverius execs inside the jail on start, one
+           leaf per argument, in order. Never a shell string:
+           sparverius execve()s argv[0] directly. Absent = a
+           persistent prison with no supervised process.";
+      }
+      leaf-list exec-stop {
+        type string;
+        description
+          "Argv sparverius execs inside the jail on stop before
+           removing the prison. Absent = sparverius terminates
+           the jail's processes itself.";
+      }
+      leaf restart-policy {
+        type enumeration {
+          enum never;
+          enum on-failure;
+          enum always;
+        }
+        default never;
+        description
+          "What sparverius does when the exec-start process
+           exits while enabled=true. Supervision policy lives
+           with the supervisor; stelleri only records it.";
+      }
+      leaf-list depends {
+        type leafref {
+          path "../../jail/name";
+          require-instance false;
+        }
+        description
+          "Jails sparverius must start before this one (and stop
+           after it). Cycles are rejected at commit.";
+      }
+      list mount {
+        key "destination";
+        description
+          "One filesystem sparverius mounts for the jail before
+           starting it and unmounts after stopping it. Mounting
+           is supervisor work (it sequences with jail start/stop
+           and pool import), so it goes over the same IPC ensure
+           request; stellerid never calls nmount(2) for a jail.";
+        leaf destination {
+          type string {
+            length "1..1024";
+            pattern "/.*";
+          }
+          description
+            "Mount point inside the jail root, absolute as seen
+             from the host jail path join sparverius performs.";
+        }
+        leaf source {
+          type string {
+            length "1..1024";
+          }
+          mandatory true;
+          description "Device or directory to mount (nullfs source).";
+        }
+        leaf fstype {
+          type string {
+            length "1..32";
+            pattern "[a-z0-9_]+";
+          }
+          default "nullfs";
+          description "Filesystem type name for nmount(2).";
+        }
+        leaf-list option {
+          type string;
+          description
+            "Mount options as nmount key or key=value strings
+             (e.g. ro, nosuid). Passed through verbatim to
+             sparverius; unknown options are its error to report,
+             surfaced at commit.";
+        }
+      }
+      list rctl {
+        key "resource";
+        description
+          "One rctl(8) resource limit sparverius applies to the
+           jail (rctl_add_rule via the kernel rctl interface,
+           never the rctl command).";
+        leaf resource {
+          type string {
+            length "1..64";
+            pattern "[a-z0-9_]+";
+          }
+          description
+            "Resource name, e.g. maxproc, memoryuse, pcpu,
+             readbps, writeiops.";
+        }
+        leaf limit {
+          type string {
+            length "1..64";
+            pattern "[0-9]+[KMGT]?";
+          }
+          mandatory true;
+          description
+            "Limit value with optional K/M/G/T suffix, as rctl
+             accepts; action is always deny (the only action
+             that enforces; log/sig* actions are not modeled
+             rather than modeled and dropped).";
+        }
+      }
+
+      container state {
+        config false;
+        description
+          "Supervisor and kernel state for this jail. Present
+           for every configured jail; supervisor=unavailable
+           (with error) when sparverius cannot be reached, which
+           is reported, never hidden as stopped.";
+        leaf supervisor {
+          type enumeration {
+            enum running;
+            enum stopped;
+            enum absent;
+            enum failed;
+            enum unavailable;
+          }
+          description
+            "running: prison exists and sparverius supervises
+             it. stopped: definition known to sparverius, prison
+             removed. absent: sparverius has no such jail.
+             failed: sparverius tried and reported an error.
+             unavailable: IPC socket absent/refused/timed out.";
+        }
+        leaf jid {
+          type int32;
+          description
+            "Kernel jail ID from jail_get, when the prison
+             exists. Read by stelleri directly (read-only kernel
+             state, like stelleri-vnet jail-state); lifecycle
+             writes still go through sparverius.";
+        }
+        leaf present {
+          type boolean;
+          description "True when jail_get finds the prison.";
+        }
+        leaf process-count {
+          type uint32;
+          description
+            "Processes in the jail as sparverius reports them;
+             absent when sparverius does not report a count.";
+        }
+        leaf error {
+          type string;
+          description
+            "Last supervisor/IPC error for this jail, when any.";
+        }
+      }
+    }
+  }
+}

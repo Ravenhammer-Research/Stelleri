@@ -1,0 +1,409 @@
+module stelleri-zfs {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-zfs";
+  prefix st-zfs;
+
+  import ietf-yang-types {
+    prefix yang;
+  }
+
+  organization "stelleri";
+  description
+    "ZFS pools, datasets (filesystems and volumes) and
+     snapshots: desired storage configuration stelleri owns as
+     data, reconciled through sparverius.
+
+     Applier design, stated plainly (decided 2026-12-27): the
+     applier is the sparverius IPC, not libzfs linked into
+     stellerid and never the zpool/zfs commands. Reasons: pool
+     import/export and dataset mounting sequence with boot,
+     jail roots and VM disks, which PID 1 already owns;
+     libzfs is a private, unstable API whose error and
+     nvlist conventions would have to be wrapped and kept in
+     lockstep with the base system from inside the NETCONF
+     daemon; and one supervisor channel keeps jail/VM/ZFS
+     ordering (dataset before jail root before interface loan)
+     in one place. stelleri owns the configuration, validation
+     and datastore: a commit translates the desired pool/
+     dataset/snapshot set into SPARVERIUS/2 ZFS_* ensure/remove
+     requests (docs/sparverius-ipc.md) and fails plainly when
+     sparverius is absent or refuses. sparverius performs the
+     operations through libzfs/kernel interfaces on its side.
+     Readback (health, sizes, snapshot creation times) comes
+     from ZFS_STATUS replies; stellerid does not open
+     /dev/zfs.
+
+     Destructive operations are explicit, never implied:
+     creating a pool requires create=true plus a vdev layout;
+     destroying a pool/dataset/snapshot on entry removal
+     requires destroy-on-remove=true in the configuration being
+     removed; otherwise removing an entry only forgets it
+     (pool exported only when enabled=false, dataset/snapshot
+     left in place). Rollback is the one-shot
+     rollback-snapshot leaf, sent only when its value changes.
+
+     Why a new local module, checked 2026-12-27: the
+     YangModels/yang standard/ietf (RFC and DRAFT) and
+     standard/iana listings, the RFC index, openconfig/public
+     and the IEEE 802 models contain no ZFS, pool, dataset or
+     snapshot module, and no general storage-volume module.
+     Candidates checked and why they do not cover this data:
+     ietf-hardware (RFC 8348, implemented for inventory) and
+     openconfig-platform are component inventory (a disk is a
+     component; a pool/dataset/snapshot is not modeled);
+     ietf-system (RFC 7317) has no storage tree;
+     ietf-network-instance / ietf-logical-network-element are
+     forwarding/logical-device models. SNIA Swordfish/Redfish
+     storage schemas are not YANG and are not in the checked
+     catalogs. The leaves below therefore mirror zpool(8)/
+     zfs(8) property names.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision: pools with vdev layout, datasets,
+       snapshots, scrub and state.";
+  }
+
+  typedef dataset-name {
+    type string {
+      length "1..256";
+      pattern "[A-Za-z0-9_][A-Za-z0-9_./:-]*";
+    }
+    description
+      "Full dataset name including pool, e.g. tank/jails/web.
+       Snapshot names append @<snap> and are modeled as the
+       snapshot list key under the pool, not here.";
+  }
+
+  container zfs {
+    list pool {
+      key "name";
+      description
+        "One ZFS pool. enabled=true means imported (and its
+         datasets mounted per their mountpoints);
+         enabled=false means exported but defined. Deleting
+         the entry forgets it; the pool is destroyed only when
+         destroy-on-remove was true in the removed entry.";
+      leaf name {
+        type string {
+          length "1..64";
+          pattern "[A-Za-z][A-Za-z0-9_.-]*";
+        }
+      }
+      leaf enabled {
+        type boolean;
+        default true;
+      }
+      leaf create {
+        type boolean;
+        default false;
+        description
+          "Create the pool from the vdev layout when it does
+           not exist. Without it, an absent pool is a plain
+           commit error (import of a nonexistent pool is never
+           silently turned into creation over whatever disks
+           the vdev leaves name).";
+      }
+      leaf destroy-on-remove {
+        type boolean;
+        default false;
+        description
+          "Destroy the pool (all data) when this entry is
+           deleted. Read from the running configuration at
+           removal time, so setting it and deleting in one
+           commit does not destroy: the flag must already be
+           committed before the deleting commit.";
+      }
+      leaf altroot {
+        type string {
+          pattern "/.*";
+        }
+        description "Import altroot (zpool import -R).";
+      }
+      leaf cachefile {
+        type string {
+          pattern "/.*";
+        }
+        description "cachefile pool property.";
+      }
+      leaf scrub {
+        type enumeration {
+          enum idle;
+          enum scrubbing;
+        }
+        default idle;
+        description
+          "Desired scrub state: scrubbing starts (or keeps) a
+           scrub, idle stops one. Progress is state.";
+      }
+      list vdev {
+        key "name";
+        description
+          "One top-level vdev in the creation layout. Only
+           consulted when create=true and the pool is absent;
+           changing the layout of an existing pool is rejected
+           at commit (pool topology changes are zpool add/
+           attach operations, not modeled as silent edits).";
+        leaf name {
+          type string {
+            length "1..64";
+            pattern "[^./ \t'\"]+";
+          }
+        }
+        leaf type {
+          type enumeration {
+            enum stripe;
+            enum mirror;
+            enum raidz1;
+            enum raidz2;
+            enum raidz3;
+            enum log;
+            enum cache;
+            enum spare;
+          }
+          mandatory true;
+        }
+        leaf-list device {
+          type string {
+            length "1..256";
+          }
+          description
+            "Member devices (GEOM names or /dev paths) in
+             order. Minimum counts are plugin-checked per type
+             (mirror >= 2, raidz1 >= 2, raidz2 >= 3,
+             raidz3 >= 4, others >= 1).";
+        }
+      }
+      list dataset {
+        key "name";
+        description
+          "One filesystem or volume in this pool. The name is
+           the full dataset name and must start with the pool
+           name (plugin-checked). Deleting the entry forgets
+           it unless destroy-on-remove was committed true.";
+        leaf name {
+          type dataset-name;
+        }
+        leaf type {
+          type enumeration {
+            enum filesystem;
+            enum volume;
+          }
+          default filesystem;
+        }
+        leaf destroy-on-remove {
+          type boolean;
+          default false;
+        }
+        leaf mountpoint {
+          type string {
+            pattern "(/.*|none|legacy)";
+          }
+          description
+            "mountpoint property (filesystems only; rejected
+             on volumes). Absent = inherited/default.";
+        }
+        leaf quota-mib {
+          type uint64;
+          description "quota property in MiB; 0 clears (none).";
+        }
+        leaf reservation-mib {
+          type uint64;
+          description "reservation property in MiB; 0 clears.";
+        }
+        leaf compression {
+          type enumeration {
+            enum off;
+            enum on;
+            enum lz4;
+            enum gzip;
+            enum zstd;
+          }
+        }
+        leaf atime {
+          type boolean;
+        }
+        leaf readonly {
+          type boolean;
+        }
+        leaf exec {
+          type boolean;
+          description "exec property (filesystems only).";
+        }
+        leaf setuid {
+          type boolean;
+          description "setuid property (filesystems only).";
+        }
+        leaf snapdir {
+          type enumeration {
+            enum hidden;
+            enum visible;
+          }
+        }
+        leaf recordsize-kib {
+          type uint32 {
+            range "4..16384";
+          }
+          description
+            "recordsize in KiB (filesystems only; must be a
+             power of two, plugin-checked).";
+        }
+        leaf volsize-mib {
+          type uint64;
+          description
+            "volsize in MiB (volumes only, required when a
+             volume is created; growing is allowed, shrinking
+             is sparverius's error to report).";
+        }
+        leaf refreservation-mib {
+          type uint64;
+          description "refreservation in MiB (volumes).";
+        }
+        leaf rollback-snapshot {
+          type string {
+            length "1..128";
+            pattern "[A-Za-z0-9_][A-Za-z0-9_.:-]*";
+          }
+          description
+            "One-shot rollback: when this leaf's value changes
+             in a commit, sparverius rolls the dataset back to
+             the named snapshot (destroying newer snapshots,
+             as zfs rollback -r does; there is no non-recursive
+             variant modeled). Unchanged across commits it does
+             nothing. Remove the leaf after use so a later
+             identical value is a change again.";
+        }
+        container state {
+          config false;
+          leaf present {
+            type boolean;
+          }
+          leaf used-bytes {
+            type uint64;
+          }
+          leaf available-bytes {
+            type uint64;
+          }
+          leaf referenced-bytes {
+            type uint64;
+          }
+          leaf mounted {
+            type boolean;
+          }
+          leaf error {
+            type string;
+          }
+        }
+      }
+      list snapshot {
+        key "name";
+        description
+          "One desired snapshot, keyed by full name
+           pool/dataset@snap. Creating the entry creates the
+           snapshot (recursive when set); deleting it forgets
+           it unless destroy-on-remove was committed true.
+           Snapshots that exist but are not configured are
+           reported in pool state count only, never adopted or
+           destroyed.";
+        leaf name {
+          type string {
+            length "3..320";
+            pattern "[A-Za-z0-9_][A-Za-z0-9_./:-]*@[A-Za-z0-9_][A-Za-z0-9_.:-]*";
+          }
+        }
+        leaf recursive {
+          type boolean;
+          default false;
+          description "Snapshot child datasets too (zfs snapshot -r).";
+        }
+        leaf hold {
+          type boolean;
+          default false;
+          description
+            "Hold the snapshot against destruction (zfs hold
+             stelleri). Releasing is hold=false in a commit.";
+        }
+        leaf destroy-on-remove {
+          type boolean;
+          default false;
+        }
+        container state {
+          config false;
+          leaf present {
+            type boolean;
+          }
+          leaf creation {
+            type yang:date-and-time;
+          }
+          leaf used-bytes {
+            type uint64;
+          }
+          leaf error {
+            type string;
+          }
+        }
+      }
+      container state {
+        config false;
+        description
+          "Pool state from sparverius ZFS_STATUS. Present for
+           every configured pool; supervisor=unavailable (with
+           error) when sparverius cannot be reached.";
+        leaf supervisor {
+          type enumeration {
+            enum imported;
+            enum exported;
+            enum absent;
+            enum failed;
+            enum unavailable;
+          }
+        }
+        leaf health {
+          type enumeration {
+            enum online;
+            enum degraded;
+            enum faulted;
+            enum offline;
+            enum unavailable;
+            enum removed;
+          }
+        }
+        leaf size-bytes {
+          type uint64;
+        }
+        leaf allocated-bytes {
+          type uint64;
+        }
+        leaf free-bytes {
+          type uint64;
+        }
+        leaf fragmentation-percent {
+          type uint8 {
+            range "0..100";
+          }
+        }
+        leaf scrub-state {
+          type enumeration {
+            enum idle;
+            enum scrubbing;
+            enum finished;
+            enum canceled;
+          }
+        }
+        leaf scrub-percent {
+          type uint8 {
+            range "0..100";
+          }
+        }
+        leaf snapshot-count {
+          type uint64;
+          description
+            "All snapshots in the pool, configured or not.";
+        }
+        leaf error {
+          type string;
+        }
+      }
+    }
+  }
+}

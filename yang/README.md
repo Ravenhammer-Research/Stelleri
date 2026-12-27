@@ -421,39 +421,101 @@ config entry is only needed for radio config leaves).
   and the rest of that module would be mostly unpopulated here,
   so the leaf is defined locally with the draft's name and
   semantics and can migrate if the draft is published; the
-  draft module is not bundled. Schema-mount was evaluated and
-  deliberately not used: a `vnet-root` case would advertise
-  mounted per-jail interfaces/routing/ACL trees, but every
-  plugin applies configuration in the host stack and there is
-  no per-jail execution context (e.g. a forked `jail_attach`
-  worker) to apply mounted config inside a jail, so advertising
-  it would configure the wrong stack. The per-vnet operational
-  tree is therefore `jail-state`, not a mounted tree. Boundary:
-  sparverius supervises jails and the jail/VM/ZFS model split is
-  undecided, so stelleri binds to an existing jail by name and
-  never creates, starts, stops or removes one; `path`,
-  `hostname` and `persist` are operational state only. A
-  binding with assigned interfaces fails the commit plainly if
-  the jail is absent or has no vnet; a binding without
-  assignments may name a not-yet-created jail (pre-provisioning,
-  state reports it absent). Gaps, stated plainly: in-jail
-  addresses, routes, firewall and interface flags are not
-  modeled or applied; an assigned interface must have no managed
-  `ietf-interfaces` entry and no host addresses, `bind-ni-name`
-  or wireless config (the move strips host config, and the
-  interfaces plugin would try to configure an absent interface);
-  a reclaimed interface returns unconfigured and host-side
-  configuration for it applies from the next commit, because the
-  vnet plugin reconciles last; an epair pair already in the
-  previous config with neither end host-visible is not
-  recreated automatically (both ends loaned, or destroyed
-  externally -- pair-state reports absent rather than recreating
-  under a running jail); foreign (unconfigured) jails are not
-  listed, only configured bindings are reported. Interface
+  draft module is not bundled. The per-jail mounted tree is
+  the `vnet-root` schema-mount point this module augments onto
+  the `stelleri-jail` jail list: shared schema (the same
+  ietf-interfaces/ietf-ip/ietf-routing/ietf-access-control-list
+  modules as the host tree), applied inside the prison by a
+  forked `jail_attach` worker after interfaces are loaned in
+  (interface enabled/MTU, IPv4/IPv6 addresses, static routes;
+  mounted ACLs and anything else beyond that are rejected at
+  commit naming the node, never dropped or applied host-side).
+  Boundary (split decided 2026-12-27): sparverius supervises
+  jails (prison lifecycle over the IPC in
+  `docs/sparverius-ipc.md`, configured through `stelleri-jail`);
+  stelleri owns configuration and networking, so this plugin
+  loans/reclaims interfaces, owns epair pairs and applies the
+  mounted tree, and never creates a prison itself. A binding
+  with assigned interfaces fails the commit plainly if the jail
+  is absent or has no vnet; a binding without assignments may
+  name a not-yet-created jail (pre-provisioning, state reports
+  it absent). Gaps, stated plainly: mounted ACLs, non-static
+  routing, bridge/lagg/vlan/wireless and neighbor configuration
+  inside a jail are rejected, not applied; an assigned
+  interface must have no managed `ietf-interfaces` entry and no
+  host addresses, `bind-ni-name` or wireless config (the move
+  strips host config, and the interfaces plugin would try to
+  configure an absent interface); a reclaimed interface returns
+  unconfigured and host-side configuration for it applies from
+  the next commit, because the vnet plugin reconciles after
+  the host plugins; an epair pair already in the previous
+  config with neither end host-visible is not recreated
+  automatically (both ends loaned, or destroyed externally --
+  pair-state reports absent rather than recreating under a
+  running jail); foreign (unconfigured) jails are not listed,
+  only configured bindings are reported. Interface
   loan/reclaim is `SIOCSIFVNET`/`SIOCSIFRVNET` with the jail
-  resolved name-to-jid via `jail_get`; listing interfaces inside
-  a jail forks a child that `jail_attach`es there -- the daemon
-  itself never attaches.
+  resolved name-to-jid via `jail_get`; listing interfaces
+  inside a jail and applying the mounted tree fork a child
+  that `jail_attach`es there -- the daemon itself never
+  attaches.
+
+- `stelleri-jail@2026-12-27.yang` - jail definitions and
+  desired running state: path/dataset root, hostname, persist,
+  vnet, ip4/ip6 prison addresses, allow-* flags, children-max,
+  enforce-statfs, devfs-ruleset, exec-start/exec-stop argv
+  (never a shell string), restart policy, depends, mounts,
+  rctl limits, supervisor/kernel state. Reason: checked
+  2026-12-27 against the YangModels/yang catalog
+  (`standard/ietf/RFC`, `standard/ietf/DRAFT`, `standard/iana`),
+  the RFC index, openconfig/public and the IEEE 802 models --
+  no jail/container/prison module exists.
+  `ietf-network-instance` (RFC 8529) is a forwarding instance
+  with no prison identity or lifecycle;
+  `ietf-logical-network-element` (RFC 8530) is a schema-mount
+  point with no jail parameters; `ietf-system` (RFC 7317,
+  implemented) models the host; `ietf-hardware` (RFC 8348,
+  implemented) and openconfig-platform are component
+  inventory. Boundary: sparverius owns supervision (prison
+  create/start/stop, mounts, rctl over `SPARVERIUS/2`
+  JAIL_ENSURE/JAIL_REMOVE/JAIL_STATUS); stelleri owns the
+  configuration and fails the commit plainly when sparverius
+  is absent or refuses. The sparverius side of the IPC is
+  specified in `docs/sparverius-ipc.md` and not yet implemented
+  there, so lifecycle commits currently fail with its
+  unsupported/absent refusal rather than being emulated.
+
+- `stelleri-vm@2026-12-27.yang` - bhyve guests: cpus,
+  memory-mib, firmware/bootrom, uuid, restart policy, depends,
+  disks (file/zvol/device, format, readonly, boot), network
+  devices (model, host-interface, mac-address), console,
+  framebuffer, PCI passthrough, supervisor state. Reason:
+  same 2026-12-27 check -- no virtual-machine/hypervisor/guest
+  module in IETF/IANA/OpenConfig/IEEE catalogs;
+  `ietf-logical-network-element` has no guest CPU/memory/disk
+  model, `ietf-hardware`/openconfig-platform are physical
+  inventory, `ietf-system` is the host. Boundary: sparverius
+  owns the bhyve process and VM instance (VM_ENSURE/VM_REMOVE/
+  VM_STATUS); stelleri owns the configuration and reconciles
+  host interfaces guests attach to. No VNC password leaf (no
+  cleartext secrets in the datastore).
+
+- `stelleri-zfs@2026-12-27.yang` - pools (enabled/imported,
+  create + vdev layout, altroot, cachefile, scrub), datasets
+  (filesystem/volume, mountpoint, quota/reservation,
+  compression, atime/readonly/exec/setuid/snapdir, recordsize,
+  volsize/refreservation, one-shot rollback-snapshot),
+  snapshots (recursive, hold), supervisor state. Reason: same
+  2026-12-27 check -- no ZFS/pool/dataset/snapshot or general
+  storage-volume YANG module in the catalogs; `ietf-hardware`/
+  openconfig-platform model a disk as a component, not a pool.
+  Applier: the sparverius IPC (ZFS_POOL_ENSURE/ZFS_*_REMOVE/
+  ZFS_POOL_STATUS), not libzfs in stellerid (private unstable
+  API; pool import/mount sequencing belongs with PID 1) and
+  never the zpool/zfs commands. Destructive operations are
+  explicit: pool creation needs create=true plus a vdev
+  layout, destroy-on-remove must already be committed before
+  the deleting commit, otherwise removal only forgets.
 
 - `stelleri-system@2026-12-27.yang` - augments `ietf-system`
   (RFC 7317, which covers hostname/timezone/NTP/DNS and is used

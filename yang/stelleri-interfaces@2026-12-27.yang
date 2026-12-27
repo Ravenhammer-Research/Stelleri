@@ -52,10 +52,25 @@ module stelleri-interfaces {
      MAC labels or IFCAP2 capabilities (checked 2026-12-27), so the
      wg, pfsync and ovpn containers and the maclabel leaf are local.
      PPP/SPPP/PPPoE have no if_clone cloner on FreeBSD: they are
-     netgraph (ng_iface/ng_pppoe, see stelleri-netgraph) plus an
-     mpd/ppp daemon for LCP/IPCP/authentication/multilink, and are
-     rejected as clone types here. wlan VAPs are cloned from
-     a parent radio and configured by stelleri-wireless, not here.";
+     netgraph (ng_ppp/ng_pppoe/ng_iface, see stelleri-netgraph),
+     with LCP/IPCP/IPV6CP/CCP/authentication/multilink negotiation
+     in the bypass daemon stelleri configures over its control
+     socket from the ppp/session leaves there, and are rejected as
+     clone types here. The resulting ngN interface is an ordinary
+     ietf-interfaces entry (addresses under ietf-ip) referenced
+     from the netgraph node. wlan VAPs are cloned from
+     a parent radio and configured by stelleri-wireless, not here.
+
+     ietf-ip enabled/forwarding/mtu operational leaves are
+     populated from the only sources FreeBSD has: IPv4 enabled is
+     always true (no per-interface IPv4 disable exists, and
+     enabled=false config is rejected), IPv6 enabled is
+     ND6_IFF_IFDISABLED inverted, MTU is the interface MTU, and
+     forwarding is the global router-mode sysctl
+     (net.inet.ip.forwarding / net.inet6.ip6.forwarding), effective
+     on every interface. A configured forwarding value differing
+     from the global state is rejected on commit, since no
+     per-interface switch can make it true.";
 
   revision 2026-12-27 {
     description
@@ -146,9 +161,11 @@ module stelleri-interfaces {
          existing interface, see the carp list) and wlan VAPs are
          created by stelleri-wireless; both are rejected here. ppp,
          sppp and pppoe have no if_clone cloner either: they are
-         netgraph interfaces (ng_iface/ng_pppoe, stelleri-netgraph)
-         driven by an mpd/ppp daemon, and are rejected here pointing
-         there. Removing the interface entry destroys a clone
+         netgraph nodes (ng_ppp/ng_pppoe plus ng_iface,
+         stelleri-netgraph) whose PPP session is configured under
+         ppp/session there and negotiated by the bypass daemon, and
+         are rejected here pointing there. Removing the interface
+         entry destroys a clone
          stelleri created.";
     }
 
@@ -166,7 +183,11 @@ module stelleri-interfaces {
          must match clone-type) and then renamed, so the final name
          need not carry the driver prefix. Removing the leaf does not
          rename the interface back (the kernel keeps no record of the
-         old name), matching ether-address-random.";
+         old name), matching ether-address-random. Operational
+         driver-gated state containers (vlan/bridge/lagg/tunnel/
+         vxlan/geneve/pfsync/wg state) follow the driver named by
+         clone-type/rename-from/type, not the final name's prefix,
+         so a renamed interface still reports its state.";
     }
 
     // ---- generic ifconfig(8) parameters, any interface ----
@@ -264,8 +285,9 @@ module stelleri-interfaces {
         "Mandatory Access Control label in mac_text(3) form
          (SIOCSIFMAC, ifconfig 'maclabel'), e.g. 'mls/2'. The current
          label is reported as kernel-state/maclabel. Removing the
-         leaf sets the empty label; if the kernel/MAC policy refuses
-         an empty label that error is surfaced, not hidden. Needs a
+         leaf sets the empty label and verifies by reading it back;
+         if the kernel/MAC policy refuses the empty label or retains
+         the old one, that error is surfaced, not hidden. Needs a
          kernel with options MAC and a policy that labels interfaces;
          otherwise the ioctl fails and apply reports it.";
     }

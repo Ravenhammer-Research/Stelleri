@@ -156,8 +156,9 @@ module stelleri-sctp-server {
              serves bootstrap certificate material configured
              outside YANG (daemon flags), and is rejected at
              commit time when no such bootstrap material exists.
-             All sctp-dtls endpoints of a server must share one
-             certificate/PAM parameter set.";
+             Endpoints may carry differing certificate, PAM and
+             cert-to-name parameters; each listener serves its
+             own.";
           uses tlss:tls-server-grouping {
             refine "client-authentication" {
               must 'ca-certs or ee-certs';
