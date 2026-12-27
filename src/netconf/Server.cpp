@@ -440,6 +440,13 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     }
 
     if (module == "stelleri-notifications" && name == "create-subscription") {
+        if (m_subscriptions.contains(sessionId)) {
+            return errorReply(ctx, "session already has an active subscription", NC_ERR_OP_FAILED);
+        }
+        const auto stream = yang::value(rpc, "stream").value_or("NETCONF");
+        if (stream != "NETCONF") {
+            return errorReply(ctx, "stream '" + stream + "' is not supported", NC_ERR_INVALID_VALUE);
+        }
         auto filter = netconf::parseFilter(m_schema.context(), rpc);
         if (filter.subtree) {
             // The RPC tree is freed after this callback; own the filter.
@@ -467,9 +474,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             }
             subscription.stopTime = *parsedTime;
         }
-        if (!m_subscriptions.contains(sessionId)) {
-            nc_session_inc_notif_status(session);
-        }
+        nc_session_inc_notif_status(session);
         m_subscriptions[sessionId] = subscription;
         if (auto res = replaySubscription(sessionId, subscription); !res) {
             return errorReply(ctx, res.error().message);
