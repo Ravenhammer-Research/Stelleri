@@ -460,14 +460,12 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
     const auto mediaOptions = yang::values(iface, "media-options", "stelleri");
-    if (auto media = yang::value(iface, "media", "stelleri");
-        media || !mediaOptions.empty()) {
-      auto currentMedia = handle.getMedia();
-      if (!currentMedia) {
-        return fail("interface " + *name + ": " + currentMedia.error().message);
-      }
+    const auto media = yang::value(iface, "media", "stelleri");
+    if (auto currentMedia = handle.getMedia()) {
+      const auto desiredSubtype = media ? media : std::optional<std::string>("autoselect");
+      const auto desiredOptions = (!media && mediaOptions.empty()) ? std::vector<std::string>{} : mediaOptions;
       auto desired =
-          kernel::composeMedia(currentMedia->current, media, mediaOptions);
+          kernel::composeMedia(currentMedia->current, desiredSubtype, desiredOptions);
       if (!desired) {
         return fail("interface " + *name + ": " + desired.error().message);
       }
@@ -482,7 +480,12 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         }
         if (wasUp) {
           if (auto res = handle.setEnabled(true); !res) {
-            return res;
+            return fail("interface " + *name +
+                        " came up after a media change but its address " +
+                        "family no longer has a link-local: " +
+                        res.error().message +
+                        " (SLAAC/DAD may not recover until manually "
+                        "toggled)");
           }
         }
         state = kernel::Interface::get(*name);
