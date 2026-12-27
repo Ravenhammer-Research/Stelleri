@@ -150,6 +150,9 @@ class Shell:
             if tokens == ["no", "shutdown"]:
                 self.record_interface("enabled", "true")
                 return
+            if tokens[0] == "no" and len(tokens) == 2:
+                self.record_interface(tokens[1], None)
+                return
             context = ["interfaces", "interface", self.context["interface"]]
         key = tokens[0]
         value = " ".join(tokens[1:]) if len(tokens) > 1 else None
@@ -432,12 +435,13 @@ class Shell:
             verb = "delete" if delete else "set"
             output.print_error(f"unknown command: {verb} {' '.join(rest)}")
 
-    def record_interface(self, setting: str, value: str) -> None:
+    def record_interface(self, setting: str, value: str | None) -> None:
         name = self.context.get("interface", "")
         self.session.add(ConfigOperation(("interfaces", "interface", name, setting), value))
-        output.print_line(
-            f"candidate+ interfaces interface {name} {setting} = {value}"
-        )
+        if value is None:
+            output.print_line(f"candidate- interfaces interface {name} {setting}")
+        else:
+            output.print_line(f"candidate+ interfaces interface {name} {setting} = {value}")
 
     def record_lldp(self, tail: tuple[str, ...], value: str) -> None:
         path = ("protocols", "lldp", *tail)
