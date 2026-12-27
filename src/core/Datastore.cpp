@@ -1858,4 +1858,57 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
         to == DatastoreType::Running);
 }
 
+Result<> Datastore::deleteConfig(SessionId session, DatastoreType type)
+{
+    // RFC 6241 section 7.4: "The running configuration datastore
+    // cannot be deleted." The ietf-netconf YANG only models startup
+    // (and url, whose feature is not advertised) as a delete-config
+    // target; candidate is accepted here for the core API and for a
+    // handler that ever receives it, operational never is.
+    if (type == DatastoreType::Running) {
+        return fail("delete-config: the running datastore cannot be deleted");
+    }
+    if (type == DatastoreType::Operational) {
+        return fail("delete-config: the operational datastore is not a configuration datastore");
+    }
+    Transaction transaction;
+    std::optional<libyang::DataNode> before;
+    {
+        std::lock_guard lock(m_mutex);
+        if (auto ready = checkMigrationLocked(); !ready) {
+            return ready;
+        }
+        if (auto locked = checkLockedBy(session, type); !locked) {
+            return locked;
+        }
+        before = duplicateTree(tree(type));
+        std::vector<PreparedChange> changes;
+        auto change = prepareChangeLocked(type, before, std::nullopt);
+        if (!change) {
+            return std::unexpected(change.error());
+        }
+        changes.push_back(std::move(*change));
+        transaction = makeTransactionLocked(std::move(changes));
+    }
+    // No plugin reconcile: neither target is the applied
+    // configuration. A startup deletion is observed at the next
+    // loadStartup/copy-config from startup; a candidate deletion is
+    // observed at the next commit.
+    return runTransaction(std::move(transaction), session, {type},
+        [this, type, &before]() -> Result<> {
+            tree(type).reset();
+            if (type == DatastoreType::Startup) {
+                std::error_code error;
+                std::filesystem::remove(m_startupPath, error);
+                if (error) {
+                    tree(type) = before;
+                    return fail("delete-config: cannot remove the startup datastore file "
+                        + m_startupPath.string() + ": " + error.message());
+                }
+            }
+            return {};
+        },
+        false);
+}
+
 } // namespace stelleri

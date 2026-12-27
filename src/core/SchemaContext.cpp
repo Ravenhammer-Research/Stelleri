@@ -24,6 +24,21 @@ constexpr std::array kModules{
     "ietf-netconf-nmda",
     "ietf-netconf-notifications",
     "ietf-netconf-with-defaults",
+    // Keystore/truststore stack (RFC 9640/9641/9642, RFC 9645)
+    // before every dependent: stelleri-wireless leafrefs into the
+    // central keystore, and stelleri-sctp-server augments
+    // ietf-netconf-server using the ietf-tls-server groupings,
+    // whose inline-or-keystore/truststore choices only exist when
+    // these modules and features are registered here. Loading
+    // ietf-netconf-server also pulls its tcp/ssh imports in as
+    // import-only modules; no ssh/tls listen feature is enabled
+    // (SSH and plain TLS endpoints are never served).
+    "ietf-crypto-types",
+    "ietf-keystore",
+    "ietf-truststore",
+    "ietf-tls-common",
+    "ietf-tls-server",
+    "ietf-netconf-server",
     "ietf-interfaces",
     "ietf-ip",
     "ietf-routing",
@@ -34,6 +49,8 @@ constexpr std::array kModules{
     "ietf-yang-schema-mount",
     "ietf-access-control-list",
     "ietf-system",
+    "ietf-hardware",
+    "iana-hardware",
     "iana-if-type",
     "iana-routing-types",
     "openconfig-lldp",
@@ -44,11 +61,13 @@ constexpr std::array kModules{
     "stelleri-routing",
     "stelleri-network-instance",
     "stelleri-ipfw",
+    "stelleri-vnet",
     "ietf-subscribed-notifications",
     "ietf-yang-push",
     "ietf-system-capabilities",
     "ietf-notification-capabilities",
     "stelleri-sctp-server",
+    "stelleri-netgraph",
 };
 
 std::vector<std::string> featuresFor(std::string_view module)
@@ -59,6 +78,57 @@ std::vector<std::string> featuresFor(std::string_view module)
     if (module == "ietf-netconf-nmda") {
         return {"origin", "with-defaults"};
     }
+    if (module == "ietf-crypto-types") {
+        // Only cleartext key material is resolved (wireless
+        // symmetric secrets, DTLS private keys). Hidden/encrypted
+        // keys, encrypted/cleartext passwords, CSR generation and
+        // certificate-expiration notifications are not implemented
+        // and must not be advertised. one-asymmetric-key-format
+        // (PKCS#8) private keys materialize to PEM; the
+        // one-symmetric-key-format (OneSymmetricKey) identity is
+        // not unwrapped -- wireless secrets are raw octet strings.
+        return {"cleartext-symmetric-keys", "cleartext-private-keys",
+            "one-asymmetric-key-format"};
+    }
+    if (module == "ietf-keystore") {
+        // Central keystore with both key kinds, plus the inline
+        // definitions the ietf-tls-server groupings offer for the
+        // DTLS server identity. Encrypted keys inside it are
+        // gated by the ietf-crypto-types features above.
+        return {"central-keystore-supported",
+            "inline-definitions-supported", "asymmetric-keys",
+            "symmetric-keys"};
+    }
+    if (module == "ietf-truststore") {
+        // Central truststore certificate bags (DTLS client CA /
+        // pinned EE certificates), plus inline definitions.
+        // public-keys is not advertised: raw-public-key client
+        // authentication is not resolved.
+        return {"central-truststore-supported",
+            "inline-definitions-supported", "certificates"};
+    }
+    if (module == "ietf-tls-common") {
+        // DTLS 1.2 is the floor the libnetconf2 delta enforces.
+        // hello-params (cipher suites, versions) is not passed to
+        // the listener, so it is not advertised: configuring it
+        // must fail validation, not be silently ignored.
+        return {"tls12"};
+    }
+    if (module == "ietf-tls-server") {
+        // X.509 server identity + mandatory X.509 client
+        // authentication, exactly the DTLS-over-SCTP transport.
+        // Raw public keys, TLS 1.2/1.3 PSK identities and
+        // keepalives are not implemented.
+        return {"server-ident-x509-cert", "client-auth-supported",
+            "client-auth-x509-cert"};
+    }
+    if (module == "ietf-netconf-server") {
+        // The central container exists so the stelleri-sctp-server
+        // augment has somewhere to land. ssh-listen/tls-listen and
+        // both call-home features stay off: those transports are
+        // never served.
+        return {"central-netconf-server-supported"};
+    }
     if (module == "ietf-interfaces") {
         return {"if-mib"};
     }
@@ -67,7 +137,10 @@ std::vector<std::string> featuresFor(std::string_view module)
     }
     if (module == "ietf-access-control-list") {
         return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
-            "match-on-tcp", "match-on-udp", "match-on-icmp", "acl-aggregate-stats", "interface-attachment"};
+            "match-on-tcp", "match-on-udp", "match-on-icmp",
+            "match-on-eth", "eth", "mixed-eth-ipv4", "mixed-eth-ipv6",
+            "mixed-eth-ipv4-ipv6",
+            "acl-aggregate-stats", "interface-attachment"};
     }
     if (module == "ietf-system") {
         // Hostname/timezone/DNS/NTP are implemented by SystemPlugin.
@@ -76,6 +149,13 @@ std::vector<std::string> featuresFor(std::string_view module)
         // ntp-udp-port/dns-udp-tcp-port neither: ntp.conf and
         // resolv.conf have no per-server port.
         return {"timezone-name", "ntp"};
+    }
+    if (module == "ietf-hardware") {
+        // HardwarePlugin populates the component list from devinfo
+        // and hw.* sysctls. entity-mib, hardware-state and
+        // hardware-sensor are not advertised: no ENTITY-MIB, and no
+        // admin/oper state or sensor readings are derivable.
+        return {};
     }
     if (module == "ietf-subscribed-notifications") {
         // Dynamic subscriptions only: no configured subscriptions,
@@ -127,8 +207,16 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     // and operational trees must exist before any data trees do.
     for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-push",
              "ietf-system-capabilities", "ietf-notification-capabilities",
-             "ietf-system", "stelleri-sctp-server",
-             "openconfig-wifi-types", "stelleri-wireless"}) {
+             "ietf-system", "ietf-hardware", "iana-hardware",
+             // Keystore/truststore/tls/netconf-server before the
+             // modules that leafref/augment into them, so the
+             // central containers and the sctp-dtls transport case
+             // exist in data trees.
+             "ietf-crypto-types", "ietf-keystore", "ietf-truststore",
+             "ietf-tls-common", "ietf-tls-server", "ietf-netconf-server",
+             "stelleri-sctp-server",
+             "openconfig-wifi-types", "stelleri-wireless",
+             "stelleri-netgraph", "stelleri-vnet"}) {
         if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
             module->setImplemented();
         }

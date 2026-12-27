@@ -1,11 +1,23 @@
 #include "core/SchemaContext.hpp"
 #include "core/YangLibrary.hpp"
+#include "netconf/Keystore.hpp"
 
 #include <gtest/gtest.h>
+#include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
+#include <libyang-cpp/Enum.hpp>
+#include <libyang-cpp/Module.hpp>
+
+#include <unistd.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace stelleri;
 
@@ -37,4 +49,281 @@ TEST(YangLibrary, GeneratesSupportedDatastores)
         EXPECT_TRUE(yangLibrary->findPath(path).has_value()) << datastore;
     }
     EXPECT_TRUE(yangLibrary->findPath("/ietf-yang-library:yang-library/content-id").has_value());
+}
+
+namespace {
+
+// Synthetic DER fixtures (not real certificates/keys):
+// cert  = SEQUENCE { SEQUENCE { INTEGER 1 } }
+// cert2 = SEQUENCE { SEQUENCE { INTEGER 2 } }
+// cms   = degenerate SignedData holding cert + cert2
+// key   = SEQUENCE { INTEGER 0 }
+constexpr const char* kCertB64 = "MAUwAwIBAQ==";
+constexpr const char* kCmsB64
+    = "MDMGCSqGSIb3DQEHAqAmMCQCAQExADALBgkqhkiG9w0BBwGgDjAFMAMCAQEwBTADAgECMQA=";
+constexpr const char* kKeyB64 = "MAMCAQA=";
+
+std::optional<libyang::DataNode> buildForest(SchemaContext& schema,
+    const std::vector<std::pair<std::string, std::string>>& leaves)
+{
+    std::optional<libyang::DataNode> root;
+    for (const auto& [path, value] : leaves) {
+        if (!root) {
+            root = schema.context().newPath(path, value);
+        } else {
+            root->newPath(path, value, libyang::CreationOptions::Update);
+        }
+    }
+    if (root) {
+        root = root->firstSibling();
+    }
+    return root;
+}
+
+std::string readFile(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+std::size_t countOccurrences(const std::string& text, const std::string& needle)
+{
+    std::size_t count = 0;
+    for (std::size_t pos = text.find(needle); pos != std::string::npos;
+         pos = text.find(needle, pos + needle.size())) {
+        ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+TEST(Keystore, ModulesRegisteredImplementedBeforeDependents)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const auto& loaded = schema.loadedModules();
+    auto indexOf = [&loaded](const std::string& name) {
+        return std::find(loaded.begin(), loaded.end(), name) - loaded.begin();
+    };
+    for (const char* name : {"ietf-crypto-types", "ietf-keystore",
+             "ietf-truststore", "ietf-tls-common", "ietf-tls-server",
+             "ietf-netconf-server"}) {
+        auto module = schema.context().getModuleLatest(name);
+        ASSERT_TRUE(module.has_value()) << name;
+        EXPECT_TRUE(module->implemented()) << name;
+        EXPECT_LT(indexOf(name), indexOf("stelleri-wireless")) << name;
+        EXPECT_LT(indexOf(name), indexOf("stelleri-sctp-server")) << name;
+    }
+    EXPECT_LT(indexOf("ietf-crypto-types"), indexOf("ietf-keystore"));
+    EXPECT_LT(indexOf("ietf-keystore"), indexOf("ietf-tls-server"));
+    EXPECT_LT(indexOf("ietf-truststore"), indexOf("ietf-tls-server"));
+    EXPECT_LT(indexOf("ietf-tls-server"), indexOf("ietf-netconf-server"));
+}
+
+TEST(Keystore, CertificatePemFromCmsAndRawDer)
+{
+    // Raw DER certificate.
+    const std::string certDer("\x30\x05\x30\x03\x02\x01\x01", 7);
+    auto raw = netconf::certificatePemFromCertData(certDer);
+    ASSERT_TRUE(raw.has_value()) << raw.error().message;
+    EXPECT_EQ(countOccurrences(*raw, "-----BEGIN CERTIFICATE-----"), 1U);
+    EXPECT_NE(raw->find("MAUwAwIBAQ=="), std::string::npos);
+
+    // CMS degenerate SignedData holding two certificates: both
+    // are extracted, in order.
+    std::string cmsDer;
+    {
+        // Decode the base64 fixture by hand via the PEM body of a
+        // wrapped value is overkill; embed the DER bytes directly.
+        static constexpr unsigned char bytes[] = {
+            0x30, 0x33, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
+            0x01, 0x07, 0x02, 0xa0, 0x26, 0x30, 0x24, 0x02, 0x01, 0x01,
+            0x31, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
+            0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x0e, 0x30, 0x05, 0x30,
+            0x03, 0x02, 0x01, 0x01, 0x30, 0x05, 0x30, 0x03, 0x02, 0x01,
+            0x02, 0x31, 0x00};
+        cmsDer.assign(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    }
+    auto cms = netconf::certificatePemFromCertData(cmsDer);
+    ASSERT_TRUE(cms.has_value()) << cms.error().message;
+    EXPECT_EQ(countOccurrences(*cms, "-----BEGIN CERTIFICATE-----"), 2U);
+    EXPECT_LT(cms->find("MAUwAwIBAQ=="), cms->find("MAUwAwIBAg=="));
+
+    EXPECT_FALSE(netconf::certificatePemFromCertData("not der").has_value());
+    EXPECT_FALSE(netconf::certificatePemFromCertData("").has_value());
+}
+
+TEST(Keystore, PrivateKeyPemLabels)
+{
+    const std::string keyDer("\x30\x03\x02\x01\x00", 5);
+    auto rsa = netconf::privateKeyPem(keyDer,
+        "ietf-crypto-types:rsa-private-key-format");
+    ASSERT_TRUE(rsa.has_value());
+    EXPECT_NE(rsa->find("-----BEGIN RSA PRIVATE KEY-----"),
+        std::string::npos);
+    auto ec = netconf::privateKeyPem(keyDer, "ec-private-key-format");
+    ASSERT_TRUE(ec.has_value());
+    EXPECT_NE(ec->find("-----BEGIN EC PRIVATE KEY-----"),
+        std::string::npos);
+    auto pkcs8 = netconf::privateKeyPem(keyDer,
+        "ietf-crypto-types:one-asymmetric-key-format");
+    ASSERT_TRUE(pkcs8.has_value());
+    EXPECT_NE(pkcs8->find("-----BEGIN PRIVATE KEY-----"),
+        std::string::npos);
+    EXPECT_FALSE(netconf::privateKeyPem(keyDer, "ssh-public-key-format")
+                     .has_value());
+    EXPECT_FALSE(netconf::privateKeyPem("junk",
+                     "ietf-crypto-types:rsa-private-key-format")
+                     .has_value());
+}
+
+TEST(Keystore, DtlsMaterialFromKeystoreAndTruststore)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string asym
+        = "/ietf-keystore:keystore/asymmetric-keys"
+          "/asymmetric-key[name='dtls-key']";
+    const std::string bag
+        = "/ietf-truststore:truststore/certificate-bags"
+          "/certificate-bag[name='clients']";
+    const std::string endpoint
+        = "/ietf-netconf-server:netconf-server/listen/endpoints"
+          "/endpoint[name='dtls']";
+    const std::string sctp = endpoint + "/stelleri-sctp-server:sctp";
+    auto tree = buildForest(schema, {
+        {asym + "/name", "dtls-key"},
+        {asym + "/public-key-format",
+            "ietf-crypto-types:subject-public-key-info-format"},
+        {asym + "/public-key", kKeyB64},
+        {asym + "/private-key-format",
+            "ietf-crypto-types:one-asymmetric-key-format"},
+        {asym + "/cleartext-private-key", kKeyB64},
+        {asym + "/certificates/certificate[name='server']/name", "server"},
+        {asym + "/certificates/certificate[name='server']/cert-data",
+            kCmsB64},
+        {bag + "/name", "clients"},
+        {bag + "/certificate[name='ca']/name", "ca"},
+        {bag + "/certificate[name='ca']/cert-data", kCertB64},
+        {endpoint + "/name", "dtls"},
+        {sctp + "/sctp-server-parameters/local-bind"
+                "[local-address='::']/local-address",
+            "::"},
+        {sctp + "/tls-server-parameters/server-identity/certificate"
+                "/central-keystore-reference/asymmetric-key",
+            "dtls-key"},
+        {sctp + "/tls-server-parameters/server-identity/certificate"
+                "/central-keystore-reference/certificate",
+            "server"},
+        {sctp + "/tls-server-parameters/client-authentication/ca-certs"
+                "/central-truststore-reference",
+            "clients"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    // The whole forest validates: keystore/truststore leafrefs,
+    // the sctp-dtls augment and the tls-server groupings resolve.
+    EXPECT_NO_THROW(libyang::validateAll(tree,
+        libyang::ValidationOptions::NoState));
+
+    auto tlsParams = tree->findPath(sctp + "/tls-server-parameters");
+    ASSERT_TRUE(tlsParams.has_value());
+    const auto dir = std::filesystem::temp_directory_path()
+        / ("stelleri-keystore-test-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    auto material = netconf::materializeDtlsMaterial(tree, *tlsParams,
+        dir, "dtls");
+    ASSERT_TRUE(material.has_value()) << material.error().message;
+    // Server cert-data was CMS holding two certificates.
+    EXPECT_EQ(countOccurrences(readFile(material->certPath),
+                  "-----BEGIN CERTIFICATE-----"),
+        2U);
+    EXPECT_NE(readFile(material->keyPath).find("BEGIN PRIVATE KEY"),
+        std::string::npos);
+    EXPECT_EQ(countOccurrences(readFile(material->caPath),
+                  "-----BEGIN CERTIFICATE-----"),
+        1U);
+    EXPECT_FALSE(material->digest.empty());
+    // Key file is owner-only, material directory too.
+    EXPECT_EQ(std::filesystem::status(material->keyPath).permissions(),
+        std::filesystem::perms::owner_read
+            | std::filesystem::perms::owner_write);
+    EXPECT_EQ(std::filesystem::status(dir).permissions(),
+        std::filesystem::perms::owner_all);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(Keystore, DtlsMaterialInlineAndUnresolvable)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string endpoint
+        = "/ietf-netconf-server:netconf-server/listen/endpoints"
+          "/endpoint[name='dtls']";
+    const std::string sctp = endpoint + "/stelleri-sctp-server:sctp";
+    const std::string identity
+        = sctp + "/tls-server-parameters/server-identity/certificate"
+                 "/inline-definition";
+    auto tree = buildForest(schema, {
+        {endpoint + "/name", "dtls"},
+        {sctp + "/sctp-server-parameters/local-bind"
+                "[local-address='::']/local-address",
+            "::"},
+        {identity + "/public-key-format",
+            "ietf-crypto-types:subject-public-key-info-format"},
+        {identity + "/public-key", kKeyB64},
+        {identity + "/private-key-format",
+            "ietf-crypto-types:rsa-private-key-format"},
+        {identity + "/cleartext-private-key", kKeyB64},
+        {identity + "/cert-data", kCertB64},
+        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
+                "/inline-definition/certificate[name='pinned']/name",
+            "pinned"},
+        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
+                "/inline-definition/certificate[name='pinned']/cert-data",
+            kCertB64},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_NO_THROW(libyang::validateAll(tree,
+        libyang::ValidationOptions::NoState));
+    auto tlsParams = tree->findPath(sctp + "/tls-server-parameters");
+    ASSERT_TRUE(tlsParams.has_value());
+    const auto dir = std::filesystem::temp_directory_path()
+        / ("stelleri-keystore-inline-test-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    auto material = netconf::materializeDtlsMaterial(tree, *tlsParams,
+        dir, "dtls");
+    ASSERT_TRUE(material.has_value()) << material.error().message;
+    EXPECT_NE(readFile(material->keyPath).find("BEGIN RSA PRIVATE KEY"),
+        std::string::npos);
+    std::filesystem::remove_all(dir);
+
+    // A central reference to a missing key is an error naming it,
+    // never substituted material. (Validation rejects the
+    // dangling leafref too; resolution must fail closed on its
+    // own for unvalidated trees.)
+    auto dangling = buildForest(schema, {
+        {endpoint + "/name", "dtls"},
+        {sctp + "/tls-server-parameters/server-identity/certificate"
+                "/central-keystore-reference/asymmetric-key",
+            "no-such-key"},
+        {sctp + "/tls-server-parameters/server-identity/certificate"
+                "/central-keystore-reference/certificate",
+            "server"},
+        {sctp + "/tls-server-parameters/client-authentication/ca-certs"
+                "/central-truststore-reference",
+            "clients"},
+    });
+    ASSERT_TRUE(dangling.has_value());
+    EXPECT_THROW(libyang::validateAll(dangling,
+                     libyang::ValidationOptions::NoState),
+        std::exception);
+    auto danglingParams = dangling->findPath(
+        sctp + "/tls-server-parameters");
+    ASSERT_TRUE(danglingParams.has_value());
+    auto failed = netconf::materializeDtlsMaterial(dangling,
+        *danglingParams, dir, "dtls");
+    ASSERT_FALSE(failed.has_value());
+    EXPECT_NE(failed.error().message.find("no-such-key"),
+        std::string::npos);
+    std::filesystem::remove_all(dir);
 }

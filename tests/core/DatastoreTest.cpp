@@ -1076,4 +1076,92 @@ TEST_F(DatastoreTest, LoadOperationalMalformedFileFailsAndKeepsPrevious)
     EXPECT_EQ(leaf->asTerm().valueStr(), "5");
 }
 
+
+TEST_F(DatastoreTest, DeleteConfigStartupRemovesTreeAndFileAndNotifies)
+{
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Running, DatastoreType::Startup).has_value());
+    ASSERT_TRUE(std::filesystem::exists(startupPath));
+
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Startup,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo& info) -> Result<> {
+            EXPECT_EQ(info.datastore(), DatastoreType::Startup);
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    // The startup lock is honored.
+    ASSERT_TRUE(datastore.lock(2, DatastoreType::Startup).has_value());
+    EXPECT_FALSE(datastore.deleteConfig(1, DatastoreType::Startup).has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_TRUE(datastore.unlock(2, DatastoreType::Startup).has_value());
+
+    ASSERT_TRUE(datastore.deleteConfig(1, DatastoreType::Startup).has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    EXPECT_FALSE(std::filesystem::exists(startupPath));
+    // Running and candidate are untouched: deletion takes effect at
+    // the next boot/copy from startup, not immediately.
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
+
+    // Deleting an already empty startup succeeds.
+    EXPECT_TRUE(datastore.deleteConfig(1, DatastoreType::Startup).has_value());
+}
+
+TEST_F(DatastoreTest, DeleteConfigCandidateEmptiesAndRunningIsRejected)
+{
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+
+    // RFC 6241: the running datastore cannot be deleted, and the
+    // operational datastore is not a configuration datastore.
+    EXPECT_FALSE(datastore.deleteConfig(1, DatastoreType::Running).has_value());
+    EXPECT_FALSE(datastore.deleteConfig(1, DatastoreType::Operational).has_value());
+
+    ASSERT_TRUE(datastore.lock(2, DatastoreType::Candidate).has_value());
+    EXPECT_FALSE(datastore.deleteConfig(1, DatastoreType::Candidate).has_value());
+    ASSERT_TRUE(datastore.unlock(2, DatastoreType::Candidate).has_value());
+
+    ASSERT_TRUE(datastore.deleteConfig(1, DatastoreType::Candidate).has_value());
+    // Empty, not reset to running (that is discard).
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, DeleteConfigSubscriberCanVeto)
+{
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Candidate, DatastoreType::Startup).has_value());
+
+    bool veto = true;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Startup,
+        std::nullopt, 0, {},
+        [&veto](ChangeEvent event, const ModInfo&) -> Result<> {
+            if (veto && event == ChangeEvent::Change) {
+                return fail("vetoed");
+            }
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    EXPECT_FALSE(datastore.deleteConfig(1, DatastoreType::Startup).has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    EXPECT_TRUE(std::filesystem::exists(startupPath));
+
+    veto = false;
+    EXPECT_TRUE(datastore.deleteConfig(1, DatastoreType::Startup).has_value());
+    EXPECT_FALSE(std::filesystem::exists(startupPath));
+}
+
 } // namespace

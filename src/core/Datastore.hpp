@@ -101,9 +101,10 @@ public:
     std::optional<SessionId> lockOwner(DatastoreType type) const;
 
     /// Subscribe to changes of `module` in one datastore, optionally filtered
-    /// by `xpath`. All four datastores fire: candidate on edit-config and
-    /// discard, operational on edit-data, startup on copy-config to startup
-    /// and on commit/rollback persistence, running on commit and rollback.
+    /// by `xpath`. All four datastores fire: candidate on edit-config,
+    /// discard and delete-config, operational on edit-data, startup on
+    /// copy-config/delete-config to startup and on commit/rollback
+    /// persistence, running on commit and rollback.
     /// Subscriptions with a higher priority are called first. Returns the
     /// subscription id (sysrepo's sr_module_change_subscribe).
     Result<std::uint32_t> subscribeModuleChange(const std::string& module,
@@ -179,6 +180,23 @@ public:
     /// target is split and persisted, with the previous content restored
     /// when persisting fails.
     Result<> copyConfig(SessionId session, DatastoreType from, DatastoreType to);
+
+    /// Delete a configuration datastore (NETCONF <delete-config>,
+    /// RFC 6241 section 7.4): the target tree becomes empty. Only the
+    /// startup and candidate datastores can be deleted; the running
+    /// datastore cannot (RFC 6241) and the operational datastore is
+    /// not a configuration datastore, so both are errors. Deleting
+    /// startup also removes the persisted startup file (an absent
+    /// file is the empty startup configuration at load), with the
+    /// previous tree restored when removal fails; running and
+    /// candidate are untouched, so the deletion takes effect at the
+    /// next boot or copy-config from startup, not immediately.
+    /// Deleting candidate empties it (unlike discard, which resets
+    /// it to running); committing afterwards reconciles the empty
+    /// configuration. The target lock is honored and target
+    /// subscribers may veto, like copyConfig. Deleting an already
+    /// empty datastore succeeds (the datastore exists, it is empty).
+    Result<> deleteConfig(SessionId session, DatastoreType type);
 
     /// Validate a datastore tree against the schema (configuration only).
     Result<> validate(DatastoreType type);
