@@ -876,6 +876,7 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
       }
     }
     const auto& counters = state.counters;
+    add("/ietf-interfaces:statistics/discontinuity-time", formatTime(counters.discontinuityTime));
     add("/ietf-interfaces:statistics/in-octets", std::to_string(counters.inOctets));
     add("/ietf-interfaces:statistics/out-octets", std::to_string(counters.outOctets));
     add("/ietf-interfaces:statistics/in-unicast-pkts", std::to_string(counters.inPackets));
@@ -884,6 +885,7 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     add("/ietf-interfaces:statistics/out-errors", std::to_string(counters.outErrors));
     add("/ietf-interfaces:statistics/in-discards", std::to_string(counters.inDrops));
     add("/ietf-interfaces:statistics/out-discards", std::to_string(counters.outDrops));
+    add("/ietf-interfaces:statistics/in-unknown-protos", std::to_string(counters.unknownProtocols));
     add("/ietf-interfaces:statistics/in-multicast-pkts", std::to_string(counters.inMulticast));
     add("/ietf-interfaces:statistics/out-multicast-pkts", std::to_string(counters.outMulticast));
     for (const auto& address : state.addresses) {
