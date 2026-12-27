@@ -771,6 +771,37 @@ Result<> NetconfSession::applyLldpEdits(const std::vector<LldpEdit>& edits)
     return forest.empty() ? Result<>{} : applyEditForest(forest);
 }
 
+Result<> NetconfSession::applyNeighborEdits(const std::vector<NeighborEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    for (const auto& edit : edits) {
+        if (edit.interface.empty() || edit.ip.empty() || (edit.family != "ipv4" && edit.family != "ipv6")) {
+            return fail("neighbor edit requires interface, ip, and family ipv4/ipv6");
+        }
+        const std::string base = "/ietf-interfaces:interfaces/interface[name='"
+            + edit.interface + "']/ietf-ip:" + edit.family + "/neighbor[ip='" + edit.ip + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, base + "/ip", edit.ip, true); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (auto res = setLeaf(ctx, forest, base + "/ip", edit.ip); !res) {
+            return res;
+        }
+        if (edit.linkLayerAddress) {
+            if (auto res = setLeaf(ctx, forest, base + "/link-layer-address", *edit.linkLayerAddress); !res) {
+                return res;
+            }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
 Result<> NetconfSession::discard()
 {
     try {

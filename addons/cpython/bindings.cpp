@@ -279,6 +279,24 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("interface_name") = std::nullopt,
             py::arg("interface_enabled") = std::nullopt, py::arg("remove") = false,
             "Apply and commit LLDP configuration.")
+        .def("apply_neighbor_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& interface,
+                const std::string& family, const std::string& ip,
+                std::optional<std::string> link_layer_address, bool remove) {
+                stelleri::client::NeighborEdit edit;
+                edit.interface = interface;
+                edit.family = family;
+                edit.ip = ip;
+                edit.linkLayerAddress = std::move(link_layer_address);
+                edit.remove = remove;
+                auto result = session.applyNeighborEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("interface"), py::arg("family"), py::arg("ip"),
+            py::arg("link_layer_address") = std::nullopt, py::arg("remove") = false,
+            "Apply and commit a neighbor entry change.")
         .def("discard",
             [](stelleri::client::NetconfSession& session) {
                 auto result = session.discard();

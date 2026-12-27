@@ -320,3 +320,16 @@ class StelleriClient:
             except RuntimeError:
                 pass
             raise ClientError(str(error)) from error
+
+    def apply_neighbor_edit(self, interface: str, family: str, ip: str,
+                            link_layer_address=None, remove: bool = False) -> None:
+        """Apply and commit one neighbor entry change on the instance."""
+        session = self._session()
+        try:
+            session.apply_neighbor_edit(interface, family, ip, link_layer_address, remove)
+        except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
+            raise ClientError(str(error)) from error

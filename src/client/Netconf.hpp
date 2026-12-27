@@ -95,6 +95,15 @@ struct LldpEdit {
     bool remove{false};
 };
 
+/// A change to one neighbor entry.
+struct NeighborEdit {
+    std::string interface;
+    std::string family; // "ipv4" or "ipv6"
+    std::string ip;
+    std::optional<std::string> linkLayerAddress;
+    bool remove{false};
+};
+
 /// Per-interface LLDP operational state.
 struct LldpInterfaceState {
     std::string name;
@@ -178,6 +187,8 @@ public:
     /// Applies LLDP configuration changes through the candidate datastore
     /// and commits them.
     Result<> applyLldpEdits(const std::vector<LldpEdit>& edits);
+    /// Applies neighbor changes through the candidate datastore and commits them.
+    Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits);
     /// Discards uncommitted candidate changes.
     Result<> discard();
 
