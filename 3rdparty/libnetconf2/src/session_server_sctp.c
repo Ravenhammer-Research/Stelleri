@@ -311,33 +311,6 @@ nc_sctp_pam_authenticate(struct nc_session *session, const char *username, const
 }
 #endif /* HAVE_LIBPAM */
 
-int
-nc_accept_sctp_session(struct nc_session *session, int sock)
-{
-    char *username = NULL;
-    int ret;
-
-    assert(sock > -1);
-    ret = nc_sctp_read_line(session, sock, 0, &username);
-    if (ret != 1) {
-        close(sock);
-        free(username);
-        return -1;
-    }
-    if (!username || !*username) {
-        ERR(session, "Empty username requested by an SCTP client, disconnecting.");
-        free(username);
-        close(sock);
-        return -1;
-    }
-
-    /* no transport security or credentials on the plain SCTP path; the
-     * username only feeds NACM authorization. */
-    session->username = username;
-    session->ti_type = NC_TI_SCTP;
-    session->ti.sctp.sock = sock;
-    return 1;
-}
 
 #ifdef NC_ENABLED_SSH_TLS
 int

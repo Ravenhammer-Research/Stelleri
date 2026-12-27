@@ -164,7 +164,7 @@ int nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, 
  *
  * @param[in] address IP address to listen on.
  * @param[in] port Port to listen on.
- * @param[in] ti NC_TI_SCTP or NC_TI_SCTP_DTLS.
+ * @param[in] ti Transport implementation (NC_TI_SCTP_DTLS).
  * @param[in] endpt_name Name of an existing configured endpoint.
  * @return 0 on success, 1 on error.
  */

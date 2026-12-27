@@ -87,7 +87,6 @@ typedef enum {
     NC_TI_FD,         /**< file descriptors - use standard input/output, transport protocol is implemented
                            outside the current application */
     NC_TI_UNIX,       /**< unix socket */
-    NC_TI_SCTP,        /**< SCTP - plain NETCONF over an SCTP association (no transport security) */
 #ifdef NC_ENABLED_SSH_TLS
     NC_TI_SSH,        /**< SSH - use libssh library, only for NETCONF over SSH transport */
 

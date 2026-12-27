@@ -3265,9 +3265,6 @@ nc_client_monitoring_get_session_fd(struct nc_session *session)
     case NC_TI_UNIX:
         fd = session->ti.unixsock.sock;
         break;
-    case NC_TI_SCTP:
-        fd = session->ti.sctp.sock;
-        break;
 #ifdef NC_ENABLED_SSH_TLS
     case NC_TI_SSH:
         fd = ssh_get_fd(session->ti.libssh.session);

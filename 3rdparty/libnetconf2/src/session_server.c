@@ -1201,13 +1201,13 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
         }
         if (u == LYA_COUNT(config->endpts)) {
 #ifdef NC_ENABLED_SSH_TLS
-            if ((server_opts.binds[i].ti != NC_TI_SCTP) && (server_opts.binds[i].ti != NC_TI_SCTP_DTLS)) {
+            if (server_opts.binds[i].ti != NC_TI_SCTP_DTLS) {
 #endif
             /* we would have no endpoint to serve a connection accepted here with, do not poll it */
             continue;
 #ifdef NC_ENABLED_SSH_TLS
             }
-            /* SCTP/DTLS listeners bypass the YANG endpoint configuration */
+            /* DTLS-over-SCTP listeners bypass the YANG endpoint configuration */
 #endif
         }
         endpt_map[pollfd_count] = u;
@@ -2915,9 +2915,7 @@ nc_ps_poll_session_io(struct nc_session *session, time_t now_mono, char *msg)
 #endif /* NC_ENABLED_SSH_TLS */
     case NC_TI_FD:
     case NC_TI_UNIX:
-    case NC_TI_SCTP:
-        pfd.fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in :
-                (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
+        pfd.fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in : session->ti.unixsock.sock;
         pfd.events = POLLIN;
         pfd.revents = 0;
         r = nc_poll(&pfd, 1, 0);
@@ -3259,11 +3257,7 @@ nc_server_bind_and_listen(const struct nc_endpt *endpt, const char *address, uin
         NC_CHECK_RET(*sock == -1, 1);
         VRB(NULL, "Listening on %s:%" PRIu16 " for TLS connections.", address, port);
         break;
-    case NC_TI_SCTP:
-        *sock = nc_sock_listen_sctp(address, port);
-        NC_CHECK_RET(*sock == -1, 1);
-        VRB(NULL, "Listening on %s:%" PRIu16 " for SCTP connections.", address, port);
-        break;
+
     case NC_TI_SCTP_DTLS:
         *sock = nc_sock_listen_sctp(address, port);
         NC_CHECK_RET(*sock == -1, 1);
@@ -3811,12 +3805,8 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
         }
 
 #ifdef NC_ENABLED_SSH_TLS
-        /* SCTP/DTLS listeners bypass the YANG endpoint configuration */
-        if ((acc_ti == NC_TI_SCTP)
-#ifdef NC_ENABLED_SSH_TLS
-                || (acc_ti == NC_TI_SCTP_DTLS)
-#endif
-                ) {
+        /* DTLS-over-SCTP listeners bypass the YANG endpoint configuration */
+        if (acc_ti == NC_TI_SCTP_DTLS) {
             *session = nc_new_session(NC_SERVER, 0);
             NC_CHECK_ERRMEM_GOTO(!(*session), msgtype = NC_MSG_ERROR, cleanup);
             NC_SESSION_STATUS_SET(*session, NC_STATUS_STARTING);
@@ -3825,14 +3815,7 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
             (*session)->host = host;
             host = NULL;
             (*session)->port = port;
-#ifdef NC_ENABLED_SSH_TLS
-            if (acc_ti == NC_TI_SCTP_DTLS) {
-                ret = nc_accept_dtls_session(*session, sock);
-            } else
-#endif
-            {
-                ret = nc_accept_sctp_session(*session, sock);
-            }
+            ret = nc_accept_dtls_session(*session, sock);
             sock = -1;
             if (ret < 0) {
                 msgtype = NC_MSG_ERROR;

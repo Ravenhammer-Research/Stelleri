@@ -1090,9 +1090,6 @@ struct nc_session {
         struct {
             int sock;            /**< socket file descriptor */
         } unixsock;              /**< NC_TI_UNIX transport implementation structure */
-        struct {
-            int sock;            /**< socket file descriptor */
-        } sctp;                  /**< NC_TI_SCTP transport implementation structure */
 #ifdef NC_ENABLED_SSH_TLS
         struct {
             ssh_channel channel;
@@ -1690,9 +1687,6 @@ int nc_sock_listen_inet(const char *address, uint16_t port);
 
 /** @brief Create a listening SCTP socket. Returns -1 on error. */
 int nc_sock_listen_sctp(const char *address, uint16_t port);
-
-/** @brief Accept a plain-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
-int nc_accept_sctp_session(struct nc_session *session, int sock);
 
 #ifdef NC_ENABLED_SSH_TLS
 /** @brief Accept a DTLS-over-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */

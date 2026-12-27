@@ -104,9 +104,7 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
 
         case NC_TI_FD:
         case NC_TI_UNIX:
-        case NC_TI_SCTP:
-            fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in :
-                    (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
+            fd = (session->ti_type == NC_TI_FD) ? session->ti.fd.in : session->ti.unixsock.sock;
             /* read via standard file descriptor */
             r = read(fd, buf + readd, count - readd);
             if (r < 0) {
@@ -489,13 +487,10 @@ nc_read_poll(struct nc_session *session, int io_timeout)
     /* fallthrough */
     case NC_TI_FD:
     case NC_TI_UNIX:
-    case NC_TI_SCTP:
         if (session->ti_type == NC_TI_FD) {
             fds.fd = session->ti.fd.in;
-        } else if (session->ti_type == NC_TI_UNIX) {
+        } else {
             fds.fd = session->ti.unixsock.sock;
-        } else if (session->ti_type == NC_TI_SCTP) {
-            fds.fd = session->ti.sctp.sock;
         }
 
         fds.events = POLLIN;
@@ -605,9 +600,6 @@ nc_session_is_connected(const struct nc_session *session)
     case NC_TI_UNIX:
         fds.fd = session->ti.unixsock.sock;
         break;
-    case NC_TI_SCTP:
-        fds.fd = session->ti.sctp.sock;
-        break;
 #ifdef NC_ENABLED_SSH_TLS
     case NC_TI_SSH:
         fds.fd = ssh_get_fd(session->ti.libssh.session);
@@ -674,9 +666,7 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
         switch (session->ti_type) {
         case NC_TI_FD:
         case NC_TI_UNIX:
-        case NC_TI_SCTP:
-            fd = session->ti_type == NC_TI_FD ? session->ti.fd.out :
-                    (session->ti_type == NC_TI_SCTP) ? session->ti.sctp.sock : session->ti.unixsock.sock;
+            fd = session->ti_type == NC_TI_FD ? session->ti.fd.out : session->ti.unixsock.sock;
             c = write(fd, (char *)buf + written, count - written);
             if ((c < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK))) {
                 c = 0;

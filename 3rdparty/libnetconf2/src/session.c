@@ -969,10 +969,6 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         sock = session->ti.unixsock.sock;
         break;
 
-    case NC_TI_SCTP:
-        sock = session->ti.sctp.sock;
-        break;
-
 #ifdef NC_ENABLED_SSH_TLS
     case NC_TI_SSH: {
         int r;
