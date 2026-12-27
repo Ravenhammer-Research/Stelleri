@@ -21,6 +21,62 @@ void advertise(const std::string& name, const std::string& description,
     }
 }
 
+stelleri::client::SubscriptionRequest subscriptionRequestFromKwargs(const py::kwargs& kwargs)
+{
+    stelleri::client::SubscriptionRequest request;
+    auto text = [&kwargs](const char* name) -> std::optional<std::string> {
+        if (!kwargs.contains(name) || kwargs[name].is_none()) {
+            return std::nullopt;
+        }
+        return py::cast<std::string>(kwargs[name]);
+    };
+    auto number32 = [&kwargs](const char* name) -> std::optional<std::uint32_t> {
+        if (!kwargs.contains(name) || kwargs[name].is_none()) {
+            return std::nullopt;
+        }
+        return py::cast<std::uint32_t>(kwargs[name]);
+    };
+    auto number8 = [&kwargs](const char* name) -> std::optional<std::uint8_t> {
+        if (!kwargs.contains(name) || kwargs[name].is_none()) {
+            return std::nullopt;
+        }
+        return py::cast<std::uint8_t>(kwargs[name]);
+    };
+    request.stream = text("stream");
+    request.replayStartTime = text("replay_start_time");
+    request.streamFilterName = text("stream_filter_name");
+    request.streamXpathFilter = text("stream_xpath_filter");
+    request.datastore = text("datastore");
+    request.selectionFilterRef = text("selection_filter_ref");
+    request.datastoreXpathFilter = text("datastore_xpath_filter");
+    request.stopTime = text("stop_time");
+    request.encoding = text("encoding");
+    request.dscp = number8("dscp");
+    request.weighting = number8("weighting");
+    request.dependency = number32("dependency");
+    const auto trigger = text("trigger");
+    if (trigger) {
+        if (*trigger == "periodic") {
+            request.trigger.kind = stelleri::client::YangPushTrigger::Kind::Periodic;
+        } else if (*trigger == "on-change") {
+            request.trigger.kind = stelleri::client::YangPushTrigger::Kind::OnChange;
+        } else {
+            throw std::runtime_error("trigger must be 'periodic' or 'on-change'");
+        }
+    }
+    request.trigger.periodCentiseconds = number32("period_centiseconds");
+    request.trigger.anchorTime = text("anchor_time");
+    request.trigger.dampeningPeriodCentiseconds = number32("dampening_period_centiseconds");
+    if (kwargs.contains("sync_on_start") && !kwargs["sync_on_start"].is_none()) {
+        request.trigger.syncOnStart = py::cast<bool>(kwargs["sync_on_start"]);
+    }
+    if (kwargs.contains("excluded_changes") && !kwargs["excluded_changes"].is_none()) {
+        request.trigger.excludedChanges
+            = py::cast<std::vector<std::string>>(kwargs["excluded_changes"]);
+    }
+    return request;
+}
+
 } // namespace
 
 PYBIND11_MODULE(stelleri, module)
@@ -87,17 +143,31 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("out_drops", &stelleri::client::Interface::outDrops);
 
     py::class_<stelleri::client::Route>(module, "Route")
+        .def(py::init<>())
         .def_readonly("fib", &stelleri::client::Route::fib)
         .def_readonly("family", &stelleri::client::Route::family)
         .def_readonly("destination", &stelleri::client::Route::destination)
         .def_readonly("prefix_length", &stelleri::client::Route::prefixLength)
+        .def_readonly("destination_prefix", &stelleri::client::Route::destinationPrefix)
         .def_readonly("gateway", &stelleri::client::Route::gateway)
         .def_readonly("interface", &stelleri::client::Route::interface)
-        .def_readonly("flags", &stelleri::client::Route::flags);
+        .def_readonly("flags", &stelleri::client::Route::flags)
+        .def_readonly("network_instance", &stelleri::client::Route::networkInstance)
+        .def_readonly("rib", &stelleri::client::Route::rib)
+        .def_readonly("address_family", &stelleri::client::Route::addressFamily)
+        .def_readonly("source_protocol", &stelleri::client::Route::sourceProtocol)
+        .def_readonly("route_preference", &stelleri::client::Route::routePreference)
+        .def_readonly("special_next_hop", &stelleri::client::Route::specialNextHop)
+        .def_readonly("next_hops", &stelleri::client::Route::nextHops);
 
     py::class_<stelleri::client::NetworkInstance>(module, "NetworkInstance")
+        .def(py::init<>())
         .def_readonly("name", &stelleri::client::NetworkInstance::name)
-        .def_readonly("fib", &stelleri::client::NetworkInstance::fib);
+        .def_readonly("fib", &stelleri::client::NetworkInstance::fib)
+        .def_readonly("enabled", &stelleri::client::NetworkInstance::enabled)
+        .def_readonly("description", &stelleri::client::NetworkInstance::description)
+        .def_readonly("root_type", &stelleri::client::NetworkInstance::rootType)
+        .def_readonly("firewall_set", &stelleri::client::NetworkInstance::firewallSet);
 
     py::class_<stelleri::client::Neighbor>(module, "Neighbor")
         .def_readonly("interface", &stelleri::client::Neighbor::interface)
@@ -109,7 +179,8 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("name", &stelleri::client::Acl::name)
         .def_readonly("type", &stelleri::client::Acl::type)
         .def_readonly("ipfw_set", &stelleri::client::Acl::ipfwSet)
-        .def_readonly("aces", &stelleri::client::Acl::aces);
+        .def_readonly("aces", &stelleri::client::Acl::aces)
+        .def_readonly("ace_summaries", &stelleri::client::Acl::aceSummaries);
 
     py::class_<stelleri::client::LldpInterfaceState>(module, "LldpInterfaceState")
         .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
@@ -139,6 +210,50 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("path", &stelleri::client::ConfigEntry::path)
         .def_readonly("value", &stelleri::client::ConfigEntry::value);
 
+    py::class_<stelleri::client::SubscriptionEstablished>(module, "SubscriptionEstablished")
+        .def_readonly("id", &stelleri::client::SubscriptionEstablished::id)
+        .def_readonly("replay_start_time_revision",
+            &stelleri::client::SubscriptionEstablished::replayStartTimeRevision);
+
+    py::class_<stelleri::client::SubscriptionInfo>(module, "SubscriptionInfo")
+        .def_readonly("id", &stelleri::client::SubscriptionInfo::id)
+        .def_readonly("stream", &stelleri::client::SubscriptionInfo::stream)
+        .def_readonly("datastore", &stelleri::client::SubscriptionInfo::datastore)
+        .def_readonly("stream_xpath_filter",
+            &stelleri::client::SubscriptionInfo::streamXpathFilter)
+        .def_readonly("datastore_xpath_filter",
+            &stelleri::client::SubscriptionInfo::datastoreXpathFilter)
+        .def_readonly("stop_time", &stelleri::client::SubscriptionInfo::stopTime)
+        .def_readonly("encoding", &stelleri::client::SubscriptionInfo::encoding)
+        .def_readonly("entries", &stelleri::client::SubscriptionInfo::entries);
+
+    py::class_<stelleri::client::NotificationChange>(module, "NotificationChange")
+        .def_readonly("edit_id", &stelleri::client::NotificationChange::editId)
+        .def_readonly("operation", &stelleri::client::NotificationChange::operation)
+        .def_readonly("target", &stelleri::client::NotificationChange::target)
+        .def_readonly("entries", &stelleri::client::NotificationChange::entries);
+
+    py::class_<stelleri::client::Notification>(module, "Notification")
+        .def_readonly("module", &stelleri::client::Notification::module)
+        .def_readonly("name", &stelleri::client::Notification::name)
+        .def_readonly("event_time", &stelleri::client::Notification::eventTime)
+        .def_readonly("subscription_id", &stelleri::client::Notification::subscriptionId)
+        .def_readonly("reason", &stelleri::client::Notification::reason)
+        .def_readonly("incomplete_update", &stelleri::client::Notification::incompleteUpdate)
+        .def_readonly("entries", &stelleri::client::Notification::entries)
+        .def_readonly("changes", &stelleri::client::Notification::changes);
+
+    module.def(
+        "parse_host_port",
+        [](const std::string& target) {
+            auto parsed = stelleri::client::NetconfSession::parseHostPort(target);
+            if (!parsed) {
+                throw std::runtime_error(parsed.error().message);
+            }
+            return *parsed;
+        },
+        py::arg("target"), "Parse a host:port (or [ipv6]:port) target.");
+
     py::class_<stelleri::client::NetconfSession>(module, "NetconfSession")
         .def_static(
             "connect_unix",
@@ -163,7 +278,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return std::make_unique<stelleri::client::NetconfSession>(std::move(*session));
             },
-            py::arg("host"), py::arg("port") = 830, py::arg("cert_path"), py::arg("key_path"),
+            py::arg("host"), py::arg("port"), py::arg("cert_path"), py::arg("key_path"),
             py::arg("ca_path"), py::arg("yang_dir") = std::string{},
             py::arg("username") = std::string{}, py::arg("password") = std::string{},
             "Connect to a Stelleri instance over DTLS-on-SCTP.")
@@ -184,7 +299,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *routes;
             },
-            "Kernel routes from the operational datastore.")
+            "Routes from the operational ietf-routing RIBs.")
         .def("network_instances",
             [](stelleri::client::NetconfSession& session) {
                 auto instances = session.networkInstances();
@@ -193,7 +308,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *instances;
             },
-            "Network instances and their FIBs from the running configuration.")
+            "Network instances from the operational datastore.")
         .def("neighbors",
             [](stelleri::client::NetconfSession& session) {
                 auto neighbors = session.neighbors();
@@ -239,15 +354,6 @@ PYBIND11_MODULE(stelleri, module)
                 return *entries;
             },
             "The running configuration as flattened leaf entries.")
-        .def("running_config_xml",
-            [](stelleri::client::NetconfSession& session) {
-                auto xml = session.runningConfigXml();
-                if (!xml) {
-                    throw std::runtime_error(xml.error().message);
-                }
-                return *xml;
-            },
-            "The running configuration serialized as XML.")
         .def("apply_interface_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> description, std::optional<bool> enabled,
@@ -258,7 +364,10 @@ PYBIND11_MODULE(stelleri, module)
                 std::optional<bool> managed, std::optional<std::string> type,
                 std::optional<std::string> clone_type,
                 std::optional<std::string> parent_interface,
-                std::optional<std::uint32_t> vlan_id, bool remove) {
+                std::optional<std::uint32_t> vlan_id, bool remove,
+                std::vector<std::string> remove_fields,
+                std::vector<std::string> remove_media_options,
+                std::vector<std::string> remove_capabilities) {
                 stelleri::client::InterfaceEdit edit;
                 edit.name = name;
                 edit.type = std::move(type);
@@ -273,6 +382,9 @@ PYBIND11_MODULE(stelleri, module)
                 edit.cloneType = std::move(clone_type);
                 edit.parentInterface = std::move(parent_interface);
                 edit.vlanId = vlan_id;
+                edit.removeFields = std::move(remove_fields);
+                edit.removeMediaOptions = std::move(remove_media_options);
+                edit.removeCapabilities = std::move(remove_capabilities);
                 edit.remove = remove;
                 auto result = session.applyInterfaceEdits({edit});
                 if (!result) {
@@ -287,6 +399,9 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("type") = std::nullopt, py::arg("clone_type") = std::nullopt,
             py::arg("parent_interface") = std::nullopt, py::arg("vlan_id") = std::nullopt,
             py::arg("remove") = false,
+            py::arg("remove_fields") = std::vector<std::string>{},
+            py::arg("remove_media_options") = std::vector<std::string>{},
+            py::arg("remove_capabilities") = std::vector<std::string>{},
             "Apply and commit interface settings.")
         .def("apply_lldp_edit",
             [](stelleri::client::NetconfSession& session, std::optional<bool> enabled,
@@ -356,7 +471,8 @@ PYBIND11_MODULE(stelleri, module)
                 const std::string& family, const std::string& destination_prefix,
                 std::optional<std::string> gateway,
                 std::optional<std::string> outgoing_interface,
-                std::optional<std::string> special_next_hop, bool remove) {
+                std::optional<std::string> special_next_hop, bool remove,
+                std::optional<std::string> network_instance) {
                 stelleri::client::StaticRouteEdit edit;
                 edit.protocolName = protocol_name;
                 edit.family = family;
@@ -364,6 +480,7 @@ PYBIND11_MODULE(stelleri, module)
                 edit.gateway = std::move(gateway);
                 edit.outgoingInterface = std::move(outgoing_interface);
                 edit.specialNextHop = std::move(special_next_hop);
+                edit.networkInstance = std::move(network_instance);
                 edit.remove = remove;
                 auto result = session.applyStaticRouteEdits({edit});
                 if (!result) {
@@ -374,18 +491,21 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("gateway") = std::nullopt,
             py::arg("outgoing_interface") = std::nullopt,
             py::arg("special_next_hop") = std::nullopt, py::arg("remove") = false,
+            py::arg("network_instance") = std::nullopt,
             "Apply and commit a static route change.")
         .def("apply_network_instance_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::uint32_t> fib,
                 std::optional<std::uint16_t> firewall_set,
-                std::optional<bool> enabled, const std::string& root_type, bool remove) {
+                std::optional<bool> enabled, const std::string& root_type, bool remove,
+                std::vector<std::string> remove_fields) {
                 stelleri::client::NetworkInstanceEdit edit;
                 edit.name = name;
                 edit.fib = fib;
                 edit.firewallSet = firewall_set;
                 edit.enabled = enabled;
                 edit.rootType = root_type;
+                edit.removeFields = std::move(remove_fields);
                 edit.remove = remove;
                 auto result = session.applyNetworkInstanceEdits({edit});
                 if (!result) {
@@ -395,6 +515,7 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("name"), py::arg("fib") = std::nullopt,
             py::arg("firewall_set") = std::nullopt, py::arg("enabled") = std::nullopt,
             py::arg("root_type") = "fib-root", py::arg("remove") = false,
+            py::arg("remove_fields") = std::vector<std::string>{},
             "Apply and commit a network-instance change.")
         .def("apply_acl_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
@@ -407,9 +528,10 @@ PYBIND11_MODULE(stelleri, module)
                 edit.remove = remove;
                 for (const auto& item : aces) {
                     auto tuple = py::cast<py::tuple>(item);
-                    if (tuple.size() != 6) {
+                    if (tuple.size() != 6 && tuple.size() != 10) {
                         throw std::runtime_error(
-                            "ace must be (name, family, protocol, source, destination, forwarding)");
+                            "ace must be (name, family, protocol, source, destination, "
+                            "forwarding[, remove, nat_instance, pipe, queue])");
                     }
                     stelleri::client::AceEdit ace;
                     ace.name = py::cast<std::string>(tuple[0]);
@@ -418,6 +540,12 @@ PYBIND11_MODULE(stelleri, module)
                     if (!tuple[3].is_none()) ace.sourceNetwork = py::cast<std::string>(tuple[3]);
                     if (!tuple[4].is_none()) ace.destinationNetwork = py::cast<std::string>(tuple[4]);
                     if (!tuple[5].is_none()) ace.forwarding = py::cast<std::string>(tuple[5]);
+                    if (tuple.size() == 10) {
+                        ace.remove = py::cast<bool>(tuple[6]);
+                        if (!tuple[7].is_none()) ace.natInstance = py::cast<std::uint16_t>(tuple[7]);
+                        if (!tuple[8].is_none()) ace.pipe = py::cast<std::uint16_t>(tuple[8]);
+                        if (!tuple[9].is_none()) ace.queue = py::cast<std::uint16_t>(tuple[9]);
+                    }
                     edit.aces.push_back(std::move(ace));
                 }
                 auto result = session.applyAclEdits({edit});
@@ -429,7 +557,68 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("ipfw_set") = std::nullopt, py::arg("aces") = py::list{},
             py::arg("remove") = false,
             "Apply and commit an ACL change. Each ACE is "
-            "(name, family, protocol, source_network, destination_network, forwarding).")
+            "(name, family, protocol, source_network, destination_network, forwarding"
+            "[, remove, nat_instance, pipe, queue]).")
+        .def("establish_subscription",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto request = subscriptionRequestFromKwargs(kwargs);
+                auto result = session.establishSubscription(request);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+                return *result;
+            },
+            "Establish an RFC 8639 subscription. Keyword arguments: stream, "
+            "replay_start_time, stream_filter_name, stream_xpath_filter, datastore, "
+            "selection_filter_ref, datastore_xpath_filter, trigger "
+            "(periodic/on-change), period_centiseconds, anchor_time, "
+            "dampening_period_centiseconds, sync_on_start, excluded_changes, "
+            "stop_time, encoding, dscp, weighting, dependency.")
+        .def("modify_subscription",
+            [](stelleri::client::NetconfSession& session, std::uint32_t id,
+                py::kwargs kwargs) {
+                auto request = subscriptionRequestFromKwargs(kwargs);
+                auto result = session.modifySubscription(id, request);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("id"), "Modify an RFC 8639 subscription (same keywords as establish).")
+        .def("delete_subscription",
+            [](stelleri::client::NetconfSession& session, std::uint32_t id) {
+                auto result = session.deleteSubscription(id);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("id"), "Delete an RFC 8639 subscription.")
+        .def("resync_subscription",
+            [](stelleri::client::NetconfSession& session, std::uint32_t id) {
+                auto result = session.resyncSubscription(id);
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("id"), "Resync an on-change yang-push subscription.")
+        .def("subscriptions",
+            [](stelleri::client::NetconfSession& session) {
+                auto subscriptions = session.subscriptions();
+                if (!subscriptions) {
+                    throw std::runtime_error(subscriptions.error().message);
+                }
+                return *subscriptions;
+            },
+            "Active subscriptions from the operational datastore.")
+        .def("poll_notification",
+            [](stelleri::client::NetconfSession& session, int timeout_ms) {
+                auto notification = session.pollNotification(timeout_ms);
+                if (!notification) {
+                    throw std::runtime_error(notification.error().message);
+                }
+                return *notification;
+            },
+            py::arg("timeout_ms") = 0,
+            "Wait for one notification; None on timeout.")
         .def("discard",
             [](stelleri::client::NetconfSession& session) {
                 auto result = session.discard();

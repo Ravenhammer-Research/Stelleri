@@ -15,6 +15,8 @@ namespace libnetconf::client {
 class Session;
 }
 
+struct nc_session;
+
 namespace stelleri::client {
 
 /// Interface state as reported by the instance.
@@ -46,21 +48,38 @@ struct Interface {
     std::uint64_t outDrops{0};
 };
 
-/// One kernel route from the instance's operational data.
+/// One route from the operational ietf-routing RIBs
+/// (/ietf-routing:routing/ribs/rib/routes/route, including RIBs mounted
+/// below a network-instance root). `fib` is stelleri-routing:fib on the
+/// RIB (or the owning network instance's fib), `flags` is
+/// stelleri-routing:flags on the route.
 struct Route {
     std::uint32_t fib{0};
-    std::string family;
+    std::string family; // "ipv4" or "ipv6"
     std::string destination;
     std::uint8_t prefixLength{0};
-    std::string gateway;
-    std::string interface;
+    std::string destinationPrefix; // "destination/prefix-length"
+    std::string gateway; // first next-hop address, when present
+    std::string interface; // first outgoing interface, when present
     std::uint32_t flags{0};
+    std::string networkInstance; // owning instance, empty for the global RIBs
+    std::string rib;
+    std::string addressFamily; // identity, e.g. "ietf-ipv4-unicast-routing:ipv4-unicast"
+    std::string sourceProtocol;
+    std::optional<std::uint32_t> routePreference;
+    std::string specialNextHop; // blackhole/unreachable/prohibit/receive, when present
+    std::vector<std::string> nextHops; // every next-hop address / interface
 };
 
-/// A network instance from the running configuration.
+/// A network instance from the operational datastore
+/// (/ietf-network-instance:network-instances/network-instance).
 struct NetworkInstance {
     std::string name;
-    std::uint32_t fib{0};
+    std::uint32_t fib{0}; // stelleri-network-instance:fib
+    bool enabled{true};
+    std::string description;
+    std::string rootType; // fib-root/vrf-root/vsi-root/vv-root, when present
+    std::optional<std::uint16_t> firewallSet; // stelleri-ipfw:firewall-set
 };
 
 /// A neighbor entry from interface operational/config data.
@@ -75,8 +94,11 @@ struct Neighbor {
 struct Acl {
     std::string name;
     std::string type;
-    std::optional<std::uint16_t> ipfwSet;
-    std::vector<std::string> aces;
+    std::optional<std::uint16_t> ipfwSet; // stelleri-ipfw:ipfw-set
+    std::vector<std::string> aces; // ACE names, in list order
+    // One flattened "name family protocol source destination forwarding"
+    // summary per ACE (absent fields are "-").
+    std::vector<std::string> aceSummaries;
 };
 
 /// A change to one interface in the running configuration.
@@ -94,6 +116,12 @@ struct InterfaceEdit {
     std::optional<std::string> cloneType; // FreeBSD clone driver, e.g. "vlan"
     std::optional<std::string> parentInterface; // required for vlan clones
     std::optional<std::uint32_t> vlanId; // required for vlan clones, 1..4094
+    // Leaf names to delete instead of set: description, enabled, mtu,
+    // media, network-instance, managed, clone-type, parent-interface,
+    // vlan-id. Whole-entry deletion is `remove`.
+    std::vector<std::string> removeFields;
+    std::vector<std::string> removeMediaOptions;
+    std::vector<std::string> removeCapabilities;
     bool remove = false;
 };
 
@@ -131,6 +159,7 @@ struct StaticRouteEdit {
     std::optional<std::string> gateway;
     std::optional<std::string> outgoingInterface;
     std::optional<std::string> specialNextHop;
+    std::optional<std::string> networkInstance; // stelleri-routing:network-instance
     bool remove{false};
 };
 
@@ -144,6 +173,8 @@ struct NetworkInstanceEdit {
     std::optional<std::uint16_t> firewallSet;
     std::optional<bool> enabled;
     std::string rootType{"fib-root"};
+    // Leaf names to delete instead of set: fib, firewall-set, enabled.
+    std::vector<std::string> removeFields;
     bool remove{false};
 };
 
@@ -164,6 +195,12 @@ struct AceEdit {
     std::optional<std::string> sourceNetwork;
     std::optional<std::string> destinationNetwork;
     std::optional<std::string> forwarding;
+    // stelleri-ipfw action leaves, mutually exclusive with each other in
+    // the schema choice; at most one may be set.
+    std::optional<std::uint16_t> natInstance;
+    std::optional<std::uint16_t> pipe;
+    std::optional<std::uint16_t> queue;
+    bool remove{false}; // delete this ACE entry
 };
 
 /// A change to one ACL (global, under /ietf-access-control-list:acls).
@@ -213,6 +250,116 @@ struct ConfigEntry {
     std::string value;
 };
 
+/// DTLS-over-SCTP client options. Plain SCTP does not exist: the
+/// certificate, key and CA paths are mandatory and validated before any
+/// connection attempt. There is no SSH transport. `host` is verified
+/// against the server certificate (SAN/CN), the client certificate must
+/// name `username`, and the preamble inside the tunnel is always a
+/// username line followed by a password line (empty when none).
+struct DtlsSctpOptions {
+    std::string host;
+    std::uint16_t port{0};
+    std::string certPath;
+    std::string keyPath;
+    std::string caPath;
+    std::string yangDir;
+    std::string username; // defaults to the current user
+    std::string password; // optional, sent inside the DTLS tunnel (PAM)
+};
+
+/// Yang-push update trigger (ietf-yang-push). Periods are centiseconds,
+/// as in the schema.
+struct YangPushTrigger {
+    enum class Kind { None, Periodic, OnChange };
+    Kind kind{Kind::None};
+    std::optional<std::uint32_t> periodCentiseconds; // periodic, mandatory there
+    std::optional<std::string> anchorTime; // periodic
+    std::optional<std::uint32_t> dampeningPeriodCentiseconds; // on-change
+    std::optional<bool> syncOnStart; // on-change, establish only
+    std::vector<std::string> excludedChanges; // on-change, establish only
+};
+
+/// One RFC 8639 establish/modify-subscription request, with the RFC 8641
+/// yang-push datastore target. Exactly one of `stream` / `datastore` is
+/// set. Subtree filters are anydata in the schema and are deliberately
+/// not offered here: use an XPath filter or a named filter, never an
+/// XML string.
+struct SubscriptionRequest {
+    std::optional<std::string> stream; // stream target, e.g. "NETCONF"
+    std::optional<std::string> replayStartTime; // stream target, establish only
+    std::optional<std::string> streamFilterName;
+    std::optional<std::string> streamXpathFilter;
+    std::optional<std::string> datastore; // identity, e.g. "operational"
+    std::optional<std::string> selectionFilterRef;
+    std::optional<std::string> datastoreXpathFilter;
+    YangPushTrigger trigger; // datastore target only
+    std::optional<std::string> stopTime;
+    std::optional<std::string> encoding; // establish only, e.g. "encode-xml"
+    std::optional<std::uint8_t> dscp; // establish only
+    std::optional<std::uint8_t> weighting; // establish only
+    std::optional<std::uint32_t> dependency; // establish only
+};
+
+/// Result of a successful establish-subscription.
+struct SubscriptionEstablished {
+    std::uint32_t id{0};
+    std::string replayStartTimeRevision;
+};
+
+/// One active subscription from the operational
+/// /ietf-subscribed-notifications:subscriptions list.
+struct SubscriptionInfo {
+    std::uint32_t id{0};
+    std::string stream;
+    std::string datastore;
+    std::string streamXpathFilter;
+    std::string datastoreXpathFilter;
+    std::string stopTime;
+    std::string encoding;
+    std::vector<ConfigEntry> entries; // every leaf of the entry, flattened
+};
+
+/// One yang-patch edit inside a push-change-update notification.
+struct NotificationChange {
+    std::string editId;
+    std::string operation; // create/delete/insert/move/replace
+    std::string target;
+    std::vector<ConfigEntry> entries; // flattened leaves of the value anydata
+};
+
+/// One received notification as structured data. `entries` flattens every
+/// term leaf (including anydata datastore-contents); `changes` carries
+/// the structured yang-patch edits of a push-change-update.
+struct Notification {
+    std::string module;
+    std::string name;
+    std::string eventTime;
+    std::optional<std::uint32_t> subscriptionId;
+    std::string reason; // subscription-terminated/suspended identity
+    bool incompleteUpdate{false};
+    std::vector<ConfigEntry> entries;
+    std::vector<NotificationChange> changes;
+};
+
+/// Client-side validation of a subscription request (no session needed).
+/// `modify` rejects the establish-only fields the schema does not carry
+/// on modify-subscription.
+Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool modify);
+
+/// Builds the establish/modify/delete-subscription RPC input as libyang
+/// data nodes (never XML text). `id` is set for modify/delete.
+Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
+    const std::string& rpcName, std::optional<std::uint32_t> id,
+    const SubscriptionRequest& request);
+
+/// Parses operational ietf-routing RIBs (global and network-instance
+/// mounted) out of a data tree forest.
+std::vector<Route> parseRoutes(const libyang::DataNode& data);
+/// Parses operational network instances out of a data tree forest.
+std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data);
+/// Parses one notification data tree into structured form.
+Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime = {});
+
 /// NETCONF client session to a Stelleri instance over its UNIX socket.
 class NetconfSession {
 public:
@@ -228,8 +375,9 @@ public:
         const std::string& yangDir = {});
 
     /// Connects to a Stelleri instance over DTLS-over-SCTP with mutual
-    /// certificates. `password` (optional) is sent inside the DTLS tunnel
-    /// and verified with PAM when the server configures a PAM service.
+    /// certificates. Plain SCTP is not supported and SSH never exists:
+    /// missing certificate material is an error, not a fallback.
+    static Result<NetconfSession> connectSctpDtls(const DtlsSctpOptions& options);
     static Result<NetconfSession> connectSctpDtls(const std::string& host, std::uint16_t port,
         const std::string& certPath, const std::string& keyPath, const std::string& caPath,
         const std::string& yangDir = {}, const std::string& username = {}, const std::string& password = {});
@@ -239,9 +387,9 @@ public:
 
     /// Interfaces from the operational datastore.
     Result<std::vector<Interface>> interfaces();
-    /// Kernel routes from the operational datastore.
+    /// Routes from the operational ietf-routing RIBs.
     Result<std::vector<Route>> routes();
-    /// Network instances and their FIBs from the running configuration.
+    /// Network instances from the operational datastore.
     Result<std::vector<NetworkInstance>> networkInstances();
     /// Neighbor entries from interface data.
     Result<std::vector<Neighbor>> neighbors();
@@ -253,8 +401,6 @@ public:
     Result<std::vector<LldpNeighbor>> lldpNeighbors();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
-    /// The running configuration serialized as XML.
-    Result<std::string> runningConfigXml();
     /// Applies interface changes (description, enabled, mtu) through the
     /// candidate datastore and commits them.
     Result<> applyInterfaceEdits(const std::vector<InterfaceEdit>& edits);
@@ -275,10 +421,30 @@ public:
     Result<> copyConfig(const std::string& source, const std::string& target);
     /// Discards uncommitted candidate changes.
     Result<> discard();
+    /// RFC 8639 establish-subscription (stream or yang-push datastore).
+    Result<SubscriptionEstablished> establishSubscription(const SubscriptionRequest& request);
+    /// RFC 8639 modify-subscription.
+    Result<> modifySubscription(std::uint32_t id, const SubscriptionRequest& request);
+    /// RFC 8639 delete-subscription.
+    Result<> deleteSubscription(std::uint32_t id);
+    /// RFC 8641 resync-subscription (on-change subscriptions).
+    Result<> resyncSubscription(std::uint32_t id);
+    /// Active subscriptions from the operational datastore.
+    Result<std::vector<SubscriptionInfo>> subscriptions();
+    /// Waits up to `timeoutMs` for one notification (yang-push updates,
+    /// subscription state, stream events). Empty result on timeout.
+    Result<std::optional<Notification>> pollNotification(int timeoutMs);
 
 private:
     explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
-        std::optional<libyang::Context> context = std::nullopt);
+        std::optional<libyang::Context> context = std::nullopt,
+        nc_session* rawSession = nullptr);
+
+    /// Sends one generic RPC data tree and returns the reply output tree
+    /// (empty when the reply carries no output). libnetconf2-cpp binds
+    /// only the fixed NETCONF operations, so generic RPCs and
+    /// notification reception use the C API in this one wrapper.
+    Result<std::optional<libyang::DataNode>> sendRpc(const libyang::DataNode& rpc);
 
     /// Sends one edit forest to the candidate datastore and commits it.
     Result<> applyEditForest(const std::vector<libyang::DataNode>& trees);
@@ -287,6 +453,11 @@ private:
     // keeps a raw ly_ctx pointer into this context.
     std::optional<libyang::Context> context_;
     std::unique_ptr<libnetconf::client::Session> session_;
+    // Non-owning: session_ owns the nc_session. Kept for the generic-RPC
+    // and notification C-API wrapper above.
+    nc_session* rawSession_{nullptr};
+    // Notifications received while waiting for an RPC reply.
+    std::vector<Notification> pendingNotifications_;
 };
 
 } // namespace stelleri::client

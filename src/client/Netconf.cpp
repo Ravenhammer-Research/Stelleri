@@ -174,6 +174,35 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             }
         }
         context->setSearchDir(directory);
+        // Preload the modules the client builds RPC/edit trees for, with
+        // the features it uses, before any data tree exists (implementing
+        // a module afterwards invalidates schema pointers). Best-effort:
+        // an older yang directory without a module still connects, and
+        // the operation that needs the module reports it missing.
+        const struct {
+            const char* name;
+            std::vector<std::string> features;
+        } preload[] = {
+            {"ietf-subscribed-notifications", {"encode-xml", "replay", "subtree", "xpath"}},
+            {"ietf-yang-push", {"on-change"}},
+            {"stelleri-interfaces", {}},
+            {"stelleri-routing", {}},
+            {"stelleri-network-instance", {}},
+            {"stelleri-ipfw", {"ipfw-nat", "ipfw-dummynet"}},
+            {"stelleri-if-type", {}},
+            {"stelleri-sctp-server", {"sctp-listen"}},
+        };
+        for (const auto& module : preload) {
+            try {
+                context->loadModule(module.name, std::nullopt, module.features);
+                if (auto loaded = context->getModuleLatest(module.name);
+                    loaded && !loaded->implemented()) {
+                    loaded->setImplemented();
+                }
+            } catch (const std::exception&) {
+                // Reported by the operation that needs the module.
+            }
+        }
     }
     return context;
 }
@@ -184,18 +213,225 @@ std::string currentUsername()
     return pw != nullptr ? pw->pw_name : "";
 }
 
+
+std::string anyLeaf(const libyang::DataNode& parent, std::string_view name)
+{
+    return yang::value(parent, name).value_or("");
+}
+
+std::vector<ConfigEntry> flattenEntries(const libyang::DataNode& node)
+{
+    std::vector<ConfigEntry> entries;
+    if (node.isTerm()) {
+        entries.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
+    }
+    for (auto child : node.childrenDfs()) {
+        if (child.isTerm() && child.path() != node.path()) {
+            entries.push_back(ConfigEntry{child.path(), child.asTerm().valueStr()});
+        }
+    }
+    return entries;
+}
+
+std::string qualifyIdentity(const std::string& value, const char* module)
+{
+    return value.find(':') != std::string::npos ? value
+                                                : std::string(module) + ":" + value;
+}
+
 } // namespace
 
+std::vector<Route> parseRoutes(const libyang::DataNode& data)
+{
+    std::vector<Route> result;
+    // Walk every top-level tree: RIBs live under the global
+    // /ietf-routing:routing and, for mounted instances, below
+    // /ietf-network-instance:network-instances/network-instance/<root>.
+    for (auto top : data.siblings()) {
+        for (auto node : top.childrenDfs()) {
+            if (node.schema().name() != "rib"
+                || node.schema().module().name() != "ietf-routing") {
+                continue;
+            }
+            auto parent = node.parent();
+            if (!parent || parent->schema().name() != "ribs") {
+                continue;
+            }
+            std::string instanceName;
+            std::uint32_t instanceFib = 0;
+            for (auto ancestor = node.parent(); ancestor; ancestor = ancestor->parent()) {
+                if (ancestor->schema().name() == "network-instance"
+                    && ancestor->schema().module().name() == "ietf-network-instance") {
+                    instanceName = leaf(*ancestor, "name", "ietf-network-instance");
+                    instanceFib = number(*ancestor, "fib", "stelleri-network-instance");
+                    break;
+                }
+            }
+            const std::string ribName = leaf(node, "name", "ietf-routing");
+            const std::string addressFamily = leaf(node, "address-family", "ietf-routing");
+            const auto ribFib = yang::value(node, "fib", "stelleri-routing");
+            auto routes = yang::child(node, "routes", "ietf-routing");
+            if (!routes) {
+                continue;
+            }
+            for (auto entry : yang::children(*routes, "route", "ietf-routing")) {
+                Route route;
+                route.rib = ribName;
+                route.addressFamily = addressFamily;
+                route.networkInstance = instanceName;
+                route.fib = ribFib
+                    ? static_cast<std::uint32_t>(std::strtoul(ribFib->c_str(), nullptr, 10))
+                    : instanceFib;
+                route.destinationPrefix = anyLeaf(entry, "destination-prefix");
+                const auto slash = route.destinationPrefix.rfind('/');
+                if (slash != std::string::npos) {
+                    route.destination = route.destinationPrefix.substr(0, slash);
+                    route.prefixLength = static_cast<std::uint8_t>(
+                        std::strtoul(route.destinationPrefix.c_str() + slash + 1, nullptr, 10));
+                } else {
+                    route.destination = route.destinationPrefix;
+                    route.prefixLength
+                        = route.destination.find(':') != std::string::npos ? 128 : 32;
+                    if (!route.destination.empty()) {
+                        route.destinationPrefix = route.destination + "/"
+                            + std::to_string(route.prefixLength);
+                    }
+                }
+                if (addressFamily.find("ipv6") != std::string::npos
+                    || route.destination.find(':') != std::string::npos) {
+                    route.family = "ipv6";
+                } else if (!route.destination.empty()) {
+                    route.family = "ipv4";
+                }
+                route.sourceProtocol = leaf(entry, "source-protocol", "ietf-routing");
+                if (auto preference = yang::value(entry, "route-preference", "ietf-routing")) {
+                    route.routePreference = static_cast<std::uint32_t>(
+                        std::strtoul(preference->c_str(), nullptr, 10));
+                }
+                route.flags = number(entry, "flags", "stelleri-routing");
+                if (auto nextHop = yang::child(entry, "next-hop", "ietf-routing")) {
+                    route.specialNextHop = leaf(*nextHop, "special-next-hop", "ietf-routing");
+                    const std::string address = anyLeaf(*nextHop, "next-hop-address");
+                    const std::string outgoing
+                        = leaf(*nextHop, "outgoing-interface", "ietf-routing");
+                    if (!address.empty()) {
+                        route.gateway = address;
+                        route.nextHops.push_back(address);
+                    }
+                    if (!outgoing.empty()) {
+                        route.interface = outgoing;
+                        route.nextHops.push_back(outgoing);
+                    }
+                    if (auto list = yang::child(*nextHop, "next-hop-list", "ietf-routing")) {
+                        for (auto hop : yang::children(*list, "next-hop", "ietf-routing")) {
+                            std::string hopAddress = anyLeaf(hop, "address");
+                            if (hopAddress.empty()) {
+                                hopAddress = anyLeaf(hop, "next-hop-address");
+                            }
+                            const std::string hopInterface
+                                = leaf(hop, "outgoing-interface", "ietf-routing");
+                            if (!hopAddress.empty()) {
+                                if (route.gateway.empty()) {
+                                    route.gateway = hopAddress;
+                                }
+                                route.nextHops.push_back(hopAddress);
+                            }
+                            if (!hopInterface.empty()) {
+                                if (route.interface.empty()) {
+                                    route.interface = hopInterface;
+                                }
+                                route.nextHops.push_back(hopInterface);
+                            }
+                        }
+                    }
+                }
+                if (route.destination.empty()) {
+                    continue;
+                }
+                bool duplicate = false;
+                for (const auto& seen : result) {
+                    if (seen.networkInstance == route.networkInstance
+                        && seen.rib == route.rib
+                        && seen.destinationPrefix == route.destinationPrefix
+                        && seen.gateway == route.gateway
+                        && seen.interface == route.interface
+                        && seen.specialNextHop == route.specialNextHop) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    result.push_back(std::move(route));
+                }
+            }
+        }
+    }
+    return result;
+}
+
+std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data)
+{
+    std::vector<NetworkInstance> result;
+    auto instances = findTopLevel(data, "network-instances", "ietf-network-instance");
+    if (!instances) {
+        return result;
+    }
+    for (auto node : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+        NetworkInstance instance;
+        instance.name = leaf(node, "name", "ietf-network-instance");
+        instance.fib = number(node, "fib", "stelleri-network-instance");
+        instance.description = leaf(node, "description", "ietf-network-instance");
+        if (auto enabled = yang::boolean(node, "enabled", "ietf-network-instance")) {
+            instance.enabled = *enabled;
+        }
+        if (auto set = yang::value(node, "firewall-set", "stelleri-ipfw")) {
+            instance.firewallSet
+                = static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
+        }
+        for (const auto* root : {"fib-root", "vrf-root", "vsi-root", "vv-root"}) {
+            for (auto child : node.immediateChildren()) {
+                if (child.schema().name() == root) {
+                    instance.rootType = root;
+                }
+            }
+        }
+        if (!instance.name.empty()) {
+            result.push_back(std::move(instance));
+        }
+    }
+    return result;
+}
+
 NetconfSession::NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
-    std::optional<libyang::Context> context)
+    std::optional<libyang::Context> context, nc_session* rawSession)
     : context_(std::move(context))
     , session_(std::move(session))
+    , rawSession_(rawSession)
 {
 }
 
 NetconfSession::~NetconfSession() = default;
-NetconfSession::NetconfSession(NetconfSession&& other) noexcept = default;
-NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept = default;
+
+NetconfSession::NetconfSession(NetconfSession&& other) noexcept
+    : context_(std::move(other.context_))
+    , session_(std::move(other.session_))
+    , rawSession_(other.rawSession_)
+    , pendingNotifications_(std::move(other.pendingNotifications_))
+{
+    other.rawSession_ = nullptr;
+}
+
+NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept
+{
+    if (this != &other) {
+        session_ = std::move(other.session_);
+        context_ = std::move(other.context_);
+        rawSession_ = other.rawSession_;
+        other.rawSession_ = nullptr;
+        pendingNotifications_ = std::move(other.pendingNotifications_);
+    }
+    return *this;
+}
 
 Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
     const std::string& yangDir)
@@ -227,18 +463,14 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
         // the loop never ends. Suppress logging while connecting and
         // restore the caller's options afterwards.
         const uint32_t previousLogOptions = ly_log_options(0);
-        std::unique_ptr<libnetconf::client::Session> session;
-        try {
-            session = libnetconf::client::Session::connectSocket(path, context);
-        } catch (...) {
-            ly_log_options(previousLogOptions);
-            throw;
-        }
+        nc_session* raw = nc_connect_unix(path.c_str(),
+            context ? retrieveContext(*context) : nullptr);
         ly_log_options(previousLogOptions);
-        if (!session) {
+        if (!raw) {
             return fail("cannot connect to NETCONF socket '" + path + "'");
         }
-        return NetconfSession(std::move(session), std::move(context));
+        auto session = std::make_unique<libnetconf::client::Session>(raw);
+        return NetconfSession(std::move(session), std::move(context), raw);
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap("cannot connect to NETCONF socket '" + path + "'", exception));
@@ -257,15 +489,15 @@ Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(cons
         }
         const auto host = target.substr(1, close - 1);
         const auto portText = target.substr(close + 2);
-        try {
-            const auto port = std::stoul(portText);
-            if (port == 0 || port > 65535) {
-                return fail("invalid port in '" + target + "'");
-            }
-            return std::pair{host, static_cast<std::uint16_t>(port)};
-        } catch (...) {
+        if (host.empty() || portText.empty()
+            || portText.find_first_not_of("0123456789") != std::string::npos) {
             return fail("invalid port in '" + target + "'");
         }
+        const auto port = std::stoul(portText);
+        if (port == 0 || port > 65535) {
+            return fail("invalid port in '" + target + "'");
+        }
+        return std::pair{host, static_cast<std::uint16_t>(port)};
     }
 
     const auto pos = target.rfind(':');
@@ -277,14 +509,67 @@ Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(cons
     if (host.find(':') != std::string::npos) {
         return fail("IPv6 address must be bracketed as [addr]:port");
     }
-    try {
-        const auto port = std::stoul(portText);
-        if (port == 0 || port > 65535) {
-            return fail("invalid port in '" + target + "'");
-        }
-        return std::pair{host, static_cast<std::uint16_t>(port)};
-    } catch (...) {
+    if (portText.find_first_not_of("0123456789") != std::string::npos) {
         return fail("invalid port in '" + target + "'");
+    }
+    const auto port = std::stoul(portText);
+    if (port == 0 || port > 65535) {
+        return fail("invalid port in '" + target + "'");
+    }
+    return std::pair{host, static_cast<std::uint16_t>(port)};
+}
+
+Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& options)
+{
+    // Plain SCTP does not exist and SSH never will: refuse to connect
+    // without DTLS certificate material instead of falling back.
+    if (options.host.empty() || options.port == 0) {
+        return fail("DTLS/SCTP connect requires a host and a nonzero port");
+    }
+    for (const auto& [label, path] : {std::pair{"certificate", options.certPath},
+             std::pair{"key", options.keyPath}, std::pair{"CA", options.caPath}}) {
+        if (path.empty()) {
+            return fail(std::string("DTLS/SCTP connect requires a ") + label
+                + " path (plain SCTP is not supported)");
+        }
+        if (!std::filesystem::exists(path)) {
+            return fail(std::string("DTLS/SCTP ") + label + " file does not exist: " + path);
+        }
+    }
+    if (options.host.find_first_of(" \t\r\n") != std::string::npos) {
+        return fail("DTLS/SCTP host must be a hostname or IP address naming "
+                    "the server certificate");
+    }
+    try {
+        const std::string user = options.username.empty() ? currentUsername() : options.username;
+        if (user.empty() || user.size() > 64
+            || user.find_first_of("\r\n") != std::string::npos) {
+            return fail("DTLS/SCTP username must be 1..64 characters on one line "
+                        "(the client certificate must name it)");
+        }
+        if (options.password.find_first_of("\r\n") != std::string::npos) {
+            return fail("DTLS/SCTP password must be a single line");
+        }
+        auto contextResult = makeClientContext(options.yangDir);
+        if (!contextResult) {
+            return std::unexpected(contextResult.error());
+        }
+        auto context = std::move(*contextResult);
+
+        const uint32_t previousLogOptions = ly_log_options(0);
+        nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
+            options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(),
+            user.c_str(), options.password.empty() ? nullptr : options.password.c_str(),
+            context ? retrieveContext(*context) : nullptr);
+        ly_log_options(previousLogOptions);
+        if (!raw) {
+            return fail("cannot connect over DTLS/SCTP to '" + options.host + "'");
+        }
+        auto session = std::make_unique<libnetconf::client::Session>(raw);
+        return NetconfSession(std::move(session), std::move(context), raw);
+    } catch (const std::exception& exception) {
+        return std::unexpected(
+            wrap("cannot connect over DTLS/SCTP to '" + options.host + "'", exception));
     }
 }
 
@@ -292,30 +577,16 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, 
     const std::string& certPath, const std::string& keyPath, const std::string& caPath,
     const std::string& yangDir, const std::string& username, const std::string& password)
 {
-    try {
-        const std::string user = username.empty() ? currentUsername() : username;
-        if (user.empty()) {
-            return fail("cannot determine the user name");
-        }
-        auto contextResult = makeClientContext(yangDir);
-        if (!contextResult) {
-            return std::unexpected(contextResult.error());
-        }
-        auto context = std::move(*contextResult);
-
-        const uint32_t previousLogOptions = ly_log_options(0);
-        nc_session* raw = nc_connect_sctp_dtls(host.c_str(), port, certPath.c_str(), keyPath.c_str(),
-            caPath.c_str(), user.c_str(), password.empty() ? nullptr : password.c_str(),
-            context ? retrieveContext(*context) : nullptr);
-        ly_log_options(previousLogOptions);
-        if (!raw) {
-            return fail("cannot connect over DTLS/SCTP to '" + host + "'");
-        }
-        auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context));
-    } catch (const std::exception& exception) {
-        return std::unexpected(wrap("cannot connect over DTLS/SCTP to '" + host + "'", exception));
-    }
+    DtlsSctpOptions options;
+    options.host = host;
+    options.port = port;
+    options.certPath = certPath;
+    options.keyPath = keyPath;
+    options.caPath = caPath;
+    options.yangDir = yangDir;
+    options.username = username;
+    options.password = password;
+    return connectSctpDtls(options);
 }
 
 Result<std::vector<Interface>> NetconfSession::interfaces()
@@ -338,19 +609,19 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");
             interface.speed = std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
-            interface.media = leaf(node, "media-state", "stelleri");
+            interface.media = leaf(node, "media-state", "stelleri-interfaces");
             interface.networkInstance = leaf(node, "bind-ni-name", "ietf-network-instance");
-            if (auto mediaState = yang::child(node, "media-state", "stelleri")) {
-                interface.media = yang::value(*mediaState, "current", "stelleri").value_or("");
+            if (auto mediaState = yang::child(node, "media-state", "stelleri-interfaces")) {
+                interface.media = yang::value(*mediaState, "current", "stelleri-interfaces").value_or("");
                 interface.mediaActive
-                    = yang::value(*mediaState, "active", "stelleri").value_or("");
-                interface.mediaSupported = leafList(*mediaState, "supported", "stelleri");
+                    = yang::value(*mediaState, "active", "stelleri-interfaces").value_or("");
+                interface.mediaSupported = leafList(*mediaState, "supported", "stelleri-interfaces");
             }
-            if (auto capabilityState = yang::child(node, "capability-state", "stelleri")) {
+            if (auto capabilityState = yang::child(node, "capability-state", "stelleri-interfaces")) {
                 interface.capabilitiesEnabled
-                    = leafList(*capabilityState, "enabled", "stelleri");
+                    = leafList(*capabilityState, "enabled", "stelleri-interfaces");
                 interface.capabilitiesSupported
-                    = leafList(*capabilityState, "supported", "stelleri");
+                    = leafList(*capabilityState, "supported", "stelleri-interfaces");
             }
             if (auto statistics = yang::child(node, "statistics", "ietf-interfaces")) {
                 interface.inOctets = number64(*statistics, "in-octets", "ietf-interfaces");
@@ -368,7 +639,7 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
                 interface.inDrops = number64(*statistics, "in-discards", "ietf-interfaces");
                 interface.outDrops = number64(*statistics, "out-discards", "ietf-interfaces");
             }
-            const auto managed = yang::value(node, "managed", "stelleri");
+            const auto managed = yang::value(node, "managed", "stelleri-interfaces");
             interface.managed = !managed || *managed != "false";
             for (const auto* family : {"ipv4", "ipv6"}) {
                 auto addresses = yang::child(node, family, "ietf-ip");
@@ -399,26 +670,10 @@ Result<std::vector<Route>> NetconfSession::routes()
 {
     try {
         auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
-        std::vector<Route> result;
         if (!data) {
-            return result;
+            return std::vector<Route>{};
         }
-        auto routes = findTopLevel(*data, "kernel-routes", "stelleri");
-        if (!routes) {
-            return result;
-        }
-        for (auto node : yang::children(*routes, "route", "stelleri")) {
-            Route route;
-            route.fib = number(node, "fib", "stelleri");
-            route.family = leaf(node, "family", "stelleri");
-            route.destination = leaf(node, "destination", "stelleri");
-            route.prefixLength = static_cast<std::uint8_t>(number(node, "prefix-length", "stelleri"));
-            route.gateway = leaf(node, "gateway", "stelleri");
-            route.interface = leaf(node, "interface", "stelleri");
-            route.flags = number(node, "flags", "stelleri");
-            result.push_back(std::move(route));
-        }
-        return result;
+        return parseRoutes(*data);
     } catch (const std::exception& exception) {
         return std::unexpected(wrap("cannot read routes", exception));
     }
@@ -427,24 +682,11 @@ Result<std::vector<Route>> NetconfSession::routes()
 Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
 {
     try {
-        auto data = session_->get();
-        std::vector<NetworkInstance> result;
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
-            return result;
+            return std::vector<NetworkInstance>{};
         }
-        auto instances = findTopLevel(*data, "network-instances", "ietf-network-instance");
-        if (!instances) {
-            return result;
-        }
-        for (auto node : yang::children(*instances, "network-instance", "ietf-network-instance")) {
-            NetworkInstance instance;
-            instance.name = leaf(node, "name", "ietf-network-instance");
-            instance.fib = number(node, "fib", "stelleri");
-            if (!instance.name.empty()) {
-                result.push_back(std::move(instance));
-            }
-        }
-        return result;
+        return parseNetworkInstances(*data);
     } catch (const std::exception& exception) {
         return std::unexpected(wrap("cannot read network instances", exception));
     }
@@ -501,16 +743,54 @@ Result<std::vector<Acl>> NetconfSession::acls()
             Acl acl;
             acl.name = leaf(node, "name", "ietf-access-control-list");
             acl.type = leaf(node, "type", "ietf-access-control-list");
-            const auto setText = leaf(node, "ipfw-set", "stelleri");
+            const auto setText = leaf(node, "ipfw-set", "stelleri-ipfw");
             if (!setText.empty()) {
                 acl.ipfwSet = static_cast<std::uint16_t>(std::strtoul(setText.c_str(), nullptr, 10));
             }
             if (auto aces = yang::child(node, "aces", "ietf-access-control-list")) {
                 for (auto ace : yang::children(*aces, "ace", "ietf-access-control-list")) {
                     auto aceName = leaf(ace, "name", "ietf-access-control-list");
-                    if (!aceName.empty()) {
-                        acl.aces.push_back(std::move(aceName));
+                    if (aceName.empty()) {
+                        continue;
                     }
+                    acl.aces.push_back(aceName);
+                    std::string summary = aceName;
+                    std::string family = "-";
+                    std::string protocol = "-";
+                    std::string source = "-";
+                    std::string destination = "-";
+                    if (auto matches = yang::child(ace, "matches", "ietf-access-control-list")) {
+                        for (const auto* fam : {"ipv4", "ipv6"}) {
+                            if (auto match = yang::child(*matches, fam,
+                                    "ietf-access-control-list")) {
+                                family = fam;
+                                protocol = leaf(*match, "protocol",
+                                    "ietf-access-control-list");
+                                source = leaf(*match,
+                                    std::string("source-") + fam + "-network",
+                                    "ietf-access-control-list");
+                                destination = leaf(*match,
+                                    std::string("destination-") + fam + "-network",
+                                    "ietf-access-control-list");
+                            }
+                        }
+                    }
+                    std::string forwarding = "-";
+                    if (auto actions = yang::child(ace, "actions", "ietf-access-control-list")) {
+                        forwarding = leaf(*actions, "forwarding", "ietf-access-control-list");
+                        if (forwarding.empty()) {
+                            for (const auto* action : {"nat-instance", "pipe", "queue"}) {
+                                if (auto value = yang::value(*actions, action, "stelleri-ipfw")) {
+                                    forwarding = std::string(action) + "=" + *value;
+                                }
+                            }
+                        }
+                    }
+                    summary += " " + family + " " + (protocol.empty() ? "-" : protocol) + " "
+                        + (source.empty() ? "-" : source) + " "
+                        + (destination.empty() ? "-" : destination) + " "
+                        + (forwarding.empty() ? "-" : forwarding);
+                    acl.aceSummaries.push_back(std::move(summary));
                 }
             }
             if (!acl.name.empty()) {
@@ -639,21 +919,6 @@ Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
     }
 }
 
-Result<std::string> NetconfSession::runningConfigXml()
-{
-    try {
-        auto data = session_->get();
-        if (!data) {
-            return std::string{};
-        }
-        return data->printStr(libyang::DataFormat::XML,
-                   libyang::PrintFlags::Siblings | libyang::PrintFlags::WithDefaultsAll)
-            .value_or(std::string{});
-    } catch (const std::exception& exception) {
-        return std::unexpected(wrap("cannot read the running configuration", exception));
-    }
-}
-
 Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& trees)
 {
     try {
@@ -679,6 +944,13 @@ Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& t
         session_->commit();
         return {};
     } catch (const std::exception& exception) {
+        // Never leave the candidate dirty after a failed edit/commit:
+        // the next apply would otherwise commit these changes too.
+        try {
+            session_->discard();
+        } catch (const std::exception&) {
+            // Best effort; the original error is the one reported.
+        }
         return std::unexpected(wrap("cannot apply the configuration", exception));
     }
 }
@@ -726,6 +998,11 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             desiredType = "iana-if-type:bridge";
         } else if (edit.cloneType == "lagg") {
             desiredType = "iana-if-type:ieee8023adLag";
+        } else if (edit.cloneType == "epair" || edit.cloneType == "tap"
+            || edit.cloneType == "tun" || edit.cloneType == "gif") {
+            // FreeBSD-only kinds have stelleri-if-type identities; the
+            // standard ietf-interfaces:type leaf carries them.
+            desiredType = "stelleri-if-type:" + *edit.cloneType;
         } else {
             desiredType = typeOf(edit.name);
         }
@@ -755,17 +1032,17 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             }
         }
         if (edit.media) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:media", *edit.media); !res) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:media", *edit.media); !res) {
                 return res;
             }
         }
         for (const auto& option : edit.mediaOptions) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:media-options", option); !res) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:media-options", option); !res) {
                 return res;
             }
         }
         for (const auto& capability : edit.capabilities) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:capabilities", capability); !res) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:capabilities", capability); !res) {
                 return res;
             }
         }
@@ -776,13 +1053,13 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             }
         }
         if (edit.managed) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:managed",
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:managed",
                     *edit.managed ? "true" : "false"); !res) {
                 return res;
             }
         }
         if (edit.cloneType) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:clone-type",
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:clone-type",
                     *edit.cloneType); !res) {
                 return res;
             }
@@ -793,17 +1070,62 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
                 if (*edit.vlanId < 1 || *edit.vlanId > 4094) {
                     return fail("vlan-id out of range (1..4094)");
                 }
-                if (auto res = setLeaf(ctx, forest, base + "/stelleri:parent-interface",
+                if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:parent-interface",
                         *edit.parentInterface); !res) {
                     return res;
                 }
-                if (auto res = setLeaf(ctx, forest, base + "/stelleri:vlan-id",
+                if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:vlan-id",
                         std::to_string(*edit.vlanId)); !res) {
                     return res;
                 }
             }
         } else if (edit.parentInterface || edit.vlanId) {
             return fail("parent-interface/vlan-id require clone-type vlan");
+        }
+        for (const auto& option : edit.removeMediaOptions) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:media-options",
+                    option, true);
+                !res) {
+                return res;
+            }
+        }
+        for (const auto& capability : edit.removeCapabilities) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-interfaces:capabilities",
+                    capability, true);
+                !res) {
+                return res;
+            }
+        }
+        for (const auto& field : edit.removeFields) {
+            // The placeholder value only has to parse; the delete
+            // operation metadata is what the server acts on.
+            const std::pair<std::string, std::string> targets[] = {
+                {"description", base + "/description|"},
+                {"enabled", base + "/enabled|false"},
+                {"mtu", base + "/ietf-ip:ipv4/mtu|0"},
+                {"media", base + "/stelleri-interfaces:media|autoselect"},
+                {"network-instance", base + "/ietf-network-instance:bind-ni-name|default"},
+                {"managed", base + "/stelleri-interfaces:managed|true"},
+                {"clone-type", base + "/stelleri-interfaces:clone-type|vlan"},
+                {"parent-interface", base + "/stelleri-interfaces:parent-interface|lo0"},
+                {"vlan-id", base + "/stelleri-interfaces:vlan-id|1"},
+            };
+            bool known = false;
+            for (const auto& [name, spec] : targets) {
+                if (name != field) {
+                    continue;
+                }
+                known = true;
+                const auto bar = spec.rfind('|');
+                if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
+                        spec.substr(bar + 1), true);
+                    !res) {
+                    return res;
+                }
+            }
+            if (!known) {
+                return fail("unknown interface field to remove: " + field);
+            }
         }
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest);
@@ -900,6 +1222,13 @@ Result<> NetconfSession::applyStaticRouteEdits(const std::vector<StaticRouteEdit
         if (auto res = setLeaf(ctx, forest, protoBase + "/name", edit.protocolName); !res) {
             return res;
         }
+        if (edit.networkInstance) {
+            if (auto res = setLeaf(ctx, forest,
+                    protoBase + "/stelleri-routing:network-instance", *edit.networkInstance);
+                !res) {
+                return res;
+            }
+        }
         if (auto res = setLeaf(ctx, forest, routeBase + "/destination-prefix",
                 edit.destinationPrefix); !res) {
             return res;
@@ -956,7 +1285,7 @@ Result<> NetconfSession::applyNetworkInstanceEdits(const std::vector<NetworkInst
         }
         std::string container;
         if (edit.rootType == "fib-root") {
-            container = base + "/stelleri:fib-root";
+            container = base + "/stelleri-network-instance:fib-root";
         } else if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
             || edit.rootType == "vv-root") {
             container = base + "/ietf-network-instance:" + edit.rootType;
@@ -979,13 +1308,13 @@ Result<> NetconfSession::applyNetworkInstanceEdits(const std::vector<NetworkInst
             return fail("cannot create root-type container for network instance " + edit.name);
         }
         if (edit.fib) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:fib",
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-network-instance:fib",
                     std::to_string(*edit.fib)); !res) {
                 return res;
             }
         }
         if (edit.firewallSet) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:firewall-set",
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-ipfw:firewall-set",
                     std::to_string(*edit.firewallSet)); !res) {
                 return res;
             }
@@ -994,6 +1323,29 @@ Result<> NetconfSession::applyNetworkInstanceEdits(const std::vector<NetworkInst
             if (auto res = setLeaf(ctx, forest, base + "/enabled",
                     *edit.enabled ? "true" : "false"); !res) {
                 return res;
+            }
+        }
+        for (const auto& field : edit.removeFields) {
+            const std::pair<std::string, std::string> targets[] = {
+                {"fib", base + "/stelleri-network-instance:fib|0"},
+                {"firewall-set", base + "/stelleri-ipfw:firewall-set|0"},
+                {"enabled", base + "/enabled|true"},
+            };
+            bool known = false;
+            for (const auto& [name, spec] : targets) {
+                if (name != field) {
+                    continue;
+                }
+                known = true;
+                const auto bar = spec.rfind('|');
+                if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
+                        spec.substr(bar + 1), true);
+                    !res) {
+                    return res;
+                }
+            }
+            if (!known) {
+                return fail("unknown network-instance field to remove: " + field);
             }
         }
     }
@@ -1160,7 +1512,7 @@ Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits)
             }
         }
         if (edit.ipfwSet) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:ipfw-set",
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri-ipfw:ipfw-set",
                     std::to_string(*edit.ipfwSet)); !res) {
                 return res;
             }
@@ -1170,6 +1522,12 @@ Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits)
                 return fail("ACE edit requires a name and family ipv4/ipv6");
             }
             const std::string aceBase = base + "/aces/ace[name='" + ace.name + "']";
+            if (ace.remove) {
+                if (auto res = setLeaf(ctx, forest, aceBase + "/name", ace.name, true); !res) {
+                    return res;
+                }
+                continue;
+            }
             if (auto res = setLeaf(ctx, forest, aceBase + "/name", ace.name); !res) {
                 return res;
             }
@@ -1201,6 +1559,30 @@ Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits)
                 }
                 if (auto res = setLeaf(ctx, forest, aceBase + "/actions/forwarding",
                         qualified(*ace.forwarding, "ietf-access-control-list")); !res) {
+                    return res;
+                }
+            }
+            const int ipfwActions = (ace.natInstance ? 1 : 0) + (ace.pipe ? 1 : 0)
+                + (ace.queue ? 1 : 0);
+            if (ipfwActions > 1) {
+                return fail("ACE edit sets more than one of nat-instance/pipe/queue");
+            }
+            if (ace.natInstance) {
+                if (auto res = setLeaf(ctx, forest,
+                        aceBase + "/actions/stelleri-ipfw:nat-instance",
+                        std::to_string(*ace.natInstance)); !res) {
+                    return res;
+                }
+            }
+            if (ace.pipe) {
+                if (auto res = setLeaf(ctx, forest, aceBase + "/actions/stelleri-ipfw:pipe",
+                        std::to_string(*ace.pipe)); !res) {
+                    return res;
+                }
+            }
+            if (ace.queue) {
+                if (auto res = setLeaf(ctx, forest, aceBase + "/actions/stelleri-ipfw:queue",
+                        std::to_string(*ace.queue)); !res) {
                     return res;
                 }
             }
@@ -1244,6 +1626,456 @@ Result<> NetconfSession::discard()
     } catch (const std::exception& exception) {
         return std::unexpected(wrap("cannot discard the candidate configuration", exception));
     }
+}
+
+Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool modify)
+{
+    if (request.stream.has_value() == request.datastore.has_value()) {
+        return fail("subscription requires exactly one of a stream or datastore target");
+    }
+    if (request.stream) {
+        if (request.stream->empty()) {
+            return fail("subscription stream name must not be empty");
+        }
+        if (request.datastoreXpathFilter || request.selectionFilterRef
+            || request.trigger.kind != YangPushTrigger::Kind::None) {
+            return fail("datastore filters and yang-push triggers need a datastore target");
+        }
+        if (request.streamFilterName && request.streamXpathFilter) {
+            return fail("stream-filter-name and stream-xpath-filter are alternatives");
+        }
+    }
+    if (request.datastore) {
+        if (request.datastore->empty()) {
+            return fail("subscription datastore must not be empty");
+        }
+        if (request.replayStartTime || request.streamFilterName || request.streamXpathFilter) {
+            return fail("stream filters and replay need a stream target");
+        }
+        if (request.selectionFilterRef && request.datastoreXpathFilter) {
+            return fail("selection-filter-ref and datastore-xpath-filter are alternatives");
+        }
+        const auto& trigger = request.trigger;
+        if (trigger.kind == YangPushTrigger::Kind::Periodic) {
+            if (!trigger.periodCentiseconds || *trigger.periodCentiseconds == 0) {
+                return fail("periodic yang-push requires a nonzero period (centiseconds)");
+            }
+            if (trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
+                || !trigger.excludedChanges.empty()) {
+                return fail("dampening/sync/excluded-change are on-change parameters");
+            }
+        } else if (trigger.kind == YangPushTrigger::Kind::OnChange) {
+            if (trigger.periodCentiseconds || trigger.anchorTime) {
+                return fail("period/anchor-time are periodic parameters");
+            }
+            for (const auto& change : trigger.excludedChanges) {
+                if (change != "create" && change != "delete" && change != "insert"
+                    && change != "move" && change != "replace") {
+                    return fail("unknown excluded-change '" + change + "'");
+                }
+            }
+        } else if (trigger.periodCentiseconds || trigger.anchorTime
+            || trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
+            || !trigger.excludedChanges.empty()) {
+            return fail("yang-push trigger parameters require a periodic or on-change trigger");
+        }
+    }
+    if (modify) {
+        // modify-subscription carries neither encoding/qos nor the
+        // establish-only on-change sync parameters in the schema.
+        if (request.encoding || request.dscp || request.weighting || request.dependency
+            || request.replayStartTime) {
+            return fail("encoding/dscp/weighting/dependency/replay-start-time "
+                        "cannot be modified; delete and re-establish instead");
+        }
+        if (request.trigger.syncOnStart || !request.trigger.excludedChanges.empty()) {
+            return fail("sync-on-start/excluded-change cannot be modified; "
+                        "delete and re-establish instead");
+        }
+    }
+    return {};
+}
+
+Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
+    const std::string& rpcName, std::optional<std::uint32_t> id,
+    const SubscriptionRequest& request)
+{
+    const bool modify = rpcName == "modify-subscription";
+    const bool idOnly = rpcName == "delete-subscription" || rpcName == "resync-subscription";
+    if (!idOnly && rpcName != "establish-subscription" && !modify) {
+        return fail("unknown subscription RPC '" + rpcName + "'");
+    }
+    if ((modify || idOnly) && !id) {
+        return fail(rpcName + " requires a subscription id");
+    }
+    if (!idOnly) {
+        if (auto valid = validateSubscriptionRequest(request, modify); !valid) {
+            return std::unexpected(valid.error());
+        }
+    }
+    const char* module = rpcName == "resync-subscription" ? "ietf-yang-push"
+                                                          : "ietf-subscribed-notifications";
+    if (!context.getModuleLatest(module)) {
+        return fail(std::string("the ") + module
+            + " module is not loaded in the client context (check the yang directory)");
+    }
+    if (request.datastore && !context.getModuleLatest("ietf-yang-push")) {
+        return fail("the ietf-yang-push module is not loaded in the client context "
+                    "(check the yang directory)");
+    }
+    const std::string base = "/" + std::string(module) + ":" + rpcName;
+    std::vector<std::pair<std::string, std::string>> leaves;
+    if (id) {
+        leaves.emplace_back(base + "/id", std::to_string(*id));
+    }
+    if (!idOnly) {
+        if (request.stream) {
+            leaves.emplace_back(base + "/stream", *request.stream);
+            if (request.replayStartTime) {
+                leaves.emplace_back(base + "/replay-start-time", *request.replayStartTime);
+            }
+            if (request.streamFilterName) {
+                leaves.emplace_back(base + "/stream-filter-name", *request.streamFilterName);
+            }
+            if (request.streamXpathFilter) {
+                leaves.emplace_back(base + "/stream-xpath-filter", *request.streamXpathFilter);
+            }
+        }
+        if (request.datastore) {
+            leaves.emplace_back(base + "/ietf-yang-push:datastore",
+                qualifyIdentity(*request.datastore, "ietf-datastores"));
+            if (request.selectionFilterRef) {
+                leaves.emplace_back(base + "/ietf-yang-push:selection-filter-ref",
+                    *request.selectionFilterRef);
+            }
+            if (request.datastoreXpathFilter) {
+                leaves.emplace_back(base + "/ietf-yang-push:datastore-xpath-filter",
+                    *request.datastoreXpathFilter);
+            }
+            const auto& trigger = request.trigger;
+            if (trigger.kind == YangPushTrigger::Kind::Periodic) {
+                leaves.emplace_back(base + "/ietf-yang-push:periodic/period",
+                    std::to_string(*trigger.periodCentiseconds));
+                if (trigger.anchorTime) {
+                    leaves.emplace_back(base + "/ietf-yang-push:periodic/anchor-time",
+                        *trigger.anchorTime);
+                }
+            } else if (trigger.kind == YangPushTrigger::Kind::OnChange) {
+                // The on-change container must exist even when every
+                // parameter is defaulted; dampening-period carries it.
+                leaves.emplace_back(base + "/ietf-yang-push:on-change/dampening-period",
+                    std::to_string(trigger.dampeningPeriodCentiseconds.value_or(0)));
+                if (trigger.syncOnStart) {
+                    leaves.emplace_back(base + "/ietf-yang-push:on-change/sync-on-start",
+                        *trigger.syncOnStart ? "true" : "false");
+                }
+                for (const auto& change : trigger.excludedChanges) {
+                    leaves.emplace_back(base + "/ietf-yang-push:on-change/excluded-change",
+                        change);
+                }
+            }
+        }
+        if (request.stopTime) {
+            leaves.emplace_back(base + "/stop-time", *request.stopTime);
+        }
+        if (!modify) {
+            if (request.encoding) {
+                leaves.emplace_back(base + "/encoding",
+                    qualifyIdentity(*request.encoding, "ietf-subscribed-notifications"));
+            }
+            if (request.dscp) {
+                leaves.emplace_back(base + "/dscp", std::to_string(*request.dscp));
+            }
+            if (request.weighting) {
+                leaves.emplace_back(base + "/weighting", std::to_string(*request.weighting));
+            }
+            if (request.dependency) {
+                leaves.emplace_back(base + "/dependency", std::to_string(*request.dependency));
+            }
+        }
+    }
+    try {
+        std::optional<libyang::DataNode> root;
+        for (const auto& [path, value] : leaves) {
+            if (!root) {
+                root = treeRoot(context.newPath(path, value));
+            } else if (!root->newPath(path, value, libyang::CreationOptions::Update)) {
+                return fail("cannot build the " + rpcName + " RPC input for " + path);
+            }
+        }
+        if (!root) {
+            return fail("cannot build the " + rpcName + " RPC input");
+        }
+        return *root;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot build the " + rpcName + " RPC input", exception));
+    }
+}
+
+Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime)
+{
+    Notification notification;
+    notification.module = data.schema().module().name();
+    notification.name = data.schema().name();
+    notification.eventTime = eventTime;
+    notification.entries = flattenEntries(data);
+    if (auto id = yang::value(data, "id")) {
+        notification.subscriptionId
+            = static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
+    }
+    notification.reason = anyLeaf(data, "reason");
+    notification.incompleteUpdate = yang::child(data, "incomplete-update").has_value();
+    if (auto changes = yang::child(data, "datastore-changes", "ietf-yang-push")) {
+        // datastore-changes uses the ietf-yang-patch grouping: an edit
+        // list with edit-id/operation/target and a value anydata.
+        for (auto edit : yang::children(*changes, "edit", "ietf-yang-patch")) {
+            NotificationChange change;
+            change.editId = leaf(edit, "edit-id", "ietf-yang-patch");
+            change.operation = leaf(edit, "operation", "ietf-yang-patch");
+            change.target = leaf(edit, "target", "ietf-yang-patch");
+            if (auto value = yang::child(edit, "value", "ietf-yang-patch")) {
+                change.entries = flattenEntries(*value);
+            }
+            notification.changes.push_back(std::move(change));
+        }
+    }
+    return notification;
+}
+
+Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::DataNode& rpc)
+{
+    if (!rawSession_) {
+        return fail("the session has no raw NETCONF handle for generic RPCs");
+    }
+    // libnetconf2-cpp binds only the fixed NETCONF operations; generic
+    // RPCs (establish/modify/delete-subscription, resync) go through the
+    // C API here, isolated to this wrapper. The RPC input is a libyang
+    // data tree built by the caller, never XML text.
+    nc_rpc* rpcObject = nc_rpc_act_generic(getRawNode(rpc), NC_PARAMTYPE_DUP);
+    if (!rpcObject) {
+        return fail("cannot create the RPC object");
+    }
+    struct RpcGuard {
+        nc_rpc* rpc;
+        ~RpcGuard() { nc_rpc_free(rpc); }
+    } guard{rpcObject};
+
+    uint64_t messageId = 0;
+    if (nc_send_rpc(rawSession_, rpcObject, 10000, &messageId) != NC_MSG_RPC) {
+        return fail("cannot send the RPC");
+    }
+    for (;;) {
+        lyd_node* envelope = nullptr;
+        lyd_node* output = nullptr;
+        const NC_MSG_TYPE type
+            = nc_recv_reply(rawSession_, rpcObject, messageId, 10000, &envelope, &output);
+        if (type == NC_MSG_REPLY) {
+            std::optional<libyang::DataNode> result;
+            if (output) {
+                result = libyang::wrapRawNode(output);
+            }
+            if (envelope) {
+                lyd_free_all(envelope);
+            }
+            return result;
+        }
+        if (type == NC_MSG_NOTIF && output) {
+            // A notification arrived while waiting for the reply; queue
+            // it for pollNotification() instead of dropping it.
+            std::string eventTime;
+            if (envelope) {
+                auto envelopeNode = libyang::wrapRawNode(envelope);
+                eventTime = anyLeaf(envelopeNode, "eventTime");
+            }
+            pendingNotifications_.push_back(
+                parseNotification(libyang::wrapRawNode(output), eventTime));
+            continue;
+        }
+        std::string detail;
+        if (envelope) {
+            auto envelopeNode = libyang::wrapRawNode(envelope);
+            for (const auto& entry : flattenEntries(envelopeNode)) {
+                if (entry.path.find("rpc-error") != std::string::npos) {
+                    detail += (detail.empty() ? "" : "; ") + entry.path + "=" + entry.value;
+                }
+            }
+        }
+        if (output) {
+            lyd_free_all(output);
+        }
+        return fail("the RPC failed" + (detail.empty() ? "" : ": " + detail));
+    }
+}
+
+namespace {
+
+std::string subscriptionError(const std::optional<libyang::DataNode>& output,
+    const std::string& rpcName)
+{
+    if (!output) {
+        return "";
+    }
+    for (auto child : output->immediateChildren()) {
+        if (child.schema().name().find("error-info") != std::string::npos
+            || child.schema().name().find("error") != std::string::npos) {
+            std::string detail;
+            for (const auto& entry : flattenEntries(child)) {
+                detail += (detail.empty() ? "" : "; ") + entry.path + "=" + entry.value;
+            }
+            return rpcName + " rejected by the server"
+                + (detail.empty() ? "" : ": " + detail);
+        }
+    }
+    return "";
+}
+
+} // namespace
+
+Result<SubscriptionEstablished> NetconfSession::establishSubscription(
+    const SubscriptionRequest& request)
+{
+    auto context = session_->libyangContext();
+    auto rpc = buildSubscriptionRpc(context, "establish-subscription", std::nullopt, request);
+    if (!rpc) {
+        return std::unexpected(rpc.error());
+    }
+    auto output = sendRpc(*rpc);
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    if (auto error = subscriptionError(*output, "establish-subscription"); !error.empty()) {
+        return fail(error);
+    }
+    SubscriptionEstablished established;
+    if (*output) {
+        if (auto id = yang::value(**output, "id", "ietf-subscribed-notifications")) {
+            established.id = static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
+        }
+        established.replayStartTimeRevision
+            = leaf(**output, "replay-start-time-revision", "ietf-subscribed-notifications");
+    }
+    if (established.id == 0) {
+        return fail("establish-subscription reply carried no subscription id");
+    }
+    return established;
+}
+
+Result<> NetconfSession::modifySubscription(std::uint32_t id,
+    const SubscriptionRequest& request)
+{
+    auto context = session_->libyangContext();
+    auto rpc = buildSubscriptionRpc(context, "modify-subscription", id, request);
+    if (!rpc) {
+        return std::unexpected(rpc.error());
+    }
+    auto output = sendRpc(*rpc);
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    if (auto error = subscriptionError(*output, "modify-subscription"); !error.empty()) {
+        return fail(error);
+    }
+    return {};
+}
+
+Result<> NetconfSession::deleteSubscription(std::uint32_t id)
+{
+    auto context = session_->libyangContext();
+    auto rpc = buildSubscriptionRpc(context, "delete-subscription", id, {});
+    if (!rpc) {
+        return std::unexpected(rpc.error());
+    }
+    auto output = sendRpc(*rpc);
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    if (auto error = subscriptionError(*output, "delete-subscription"); !error.empty()) {
+        return fail(error);
+    }
+    return {};
+}
+
+Result<> NetconfSession::resyncSubscription(std::uint32_t id)
+{
+    auto context = session_->libyangContext();
+    auto rpc = buildSubscriptionRpc(context, "resync-subscription", id, {});
+    if (!rpc) {
+        return std::unexpected(rpc.error());
+    }
+    auto output = sendRpc(*rpc);
+    if (!output) {
+        return std::unexpected(output.error());
+    }
+    if (auto error = subscriptionError(*output, "resync-subscription"); !error.empty()) {
+        return fail(error);
+    }
+    return {};
+}
+
+Result<std::vector<SubscriptionInfo>> NetconfSession::subscriptions()
+{
+    try {
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        std::vector<SubscriptionInfo> result;
+        if (!data) {
+            return result;
+        }
+        auto subscriptions
+            = findTopLevel(*data, "subscriptions", "ietf-subscribed-notifications");
+        if (!subscriptions) {
+            return result;
+        }
+        for (auto node : yang::children(*subscriptions, "subscription",
+                 "ietf-subscribed-notifications")) {
+            SubscriptionInfo info;
+            info.id = number(node, "id", "ietf-subscribed-notifications");
+            info.stream = leaf(node, "stream", "ietf-subscribed-notifications");
+            info.datastore = leaf(node, "datastore", "ietf-yang-push");
+            info.streamXpathFilter
+                = leaf(node, "stream-xpath-filter", "ietf-subscribed-notifications");
+            info.datastoreXpathFilter = leaf(node, "datastore-xpath-filter", "ietf-yang-push");
+            info.stopTime = leaf(node, "stop-time", "ietf-subscribed-notifications");
+            info.encoding = leaf(node, "encoding", "ietf-subscribed-notifications");
+            info.entries = flattenEntries(node);
+            result.push_back(std::move(info));
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read subscriptions", exception));
+    }
+}
+
+Result<std::optional<Notification>> NetconfSession::pollNotification(int timeoutMs)
+{
+    if (!pendingNotifications_.empty()) {
+        auto notification = std::move(pendingNotifications_.front());
+        pendingNotifications_.erase(pendingNotifications_.begin());
+        return notification;
+    }
+    if (!rawSession_) {
+        return fail("the session has no raw NETCONF handle for notifications");
+    }
+    lyd_node* notification = nullptr;
+    lyd_node* envelope = nullptr;
+    const NC_MSG_TYPE type = nc_recv_notif(rawSession_, timeoutMs, &notification, &envelope);
+    if (type == NC_MSG_WOULDBLOCK) {
+        return std::optional<Notification>{};
+    }
+    if (type != NC_MSG_NOTIF || !notification) {
+        if (envelope) {
+            lyd_free_all(envelope);
+        }
+        if (notification) {
+            lyd_free_all(notification);
+        }
+        return fail("cannot receive a notification");
+    }
+    std::string eventTime;
+    if (envelope) {
+        auto envelopeNode = libyang::wrapRawNode(envelope);
+        eventTime = anyLeaf(envelopeNode, "eventTime");
+    }
+    return parseNotification(libyang::wrapRawNode(notification), eventTime);
 }
 
 } // namespace stelleri::client

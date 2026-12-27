@@ -1,9 +1,9 @@
 """Adapter for Stelleri instances, local or remote.
 
-Sessions go over NETCONF on the instance's UNIX socket (the CPython bindings
-of the Stelleri client library) and return structured data - the XML never
-leaves the C++ layer. LLDP discovery is exposed as well. Both are optional so
-the shell still works as a plain UNIX shell when they are not installed.
+Sessions go over NETCONF on the instance's UNIX socket, or DTLS-over-SCTP
+when STELLERI_SCTP_DTLS is set (plain SCTP does not exist; SSH never will).
+Everything returns structured data from the CPython bindings of the
+Stelleri client library; shrike never parses XML and never shells out.
 """
 
 from __future__ import annotations
@@ -64,9 +64,17 @@ class StelleriClient:
         text = value.strip()
         if text.startswith("["):
             close = text.find("]")
-            return text[1:close], int(text[close + 2:])
-        host, _, port = text.rpartition(":")
-        return host, int(port)
+            if close < 0 or close + 2 > len(text) or text[close + 1] != ":":
+                raise ClientError(f"invalid DTLS/SCTP target '{value}' (want [host]:port)")
+            host, port_text = text[1:close], text[close + 2:]
+        else:
+            host, _, port_text = text.rpartition(":")
+            if ":" in host:
+                raise ClientError(
+                    f"invalid DTLS/SCTP target '{value}' (bracket IPv6 as [addr]:port)")
+        if not host or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            raise ClientError(f"invalid DTLS/SCTP target '{value}' (want host:port)")
+        return host, int(port_text)
 
     def _session(self):
         if self._session_cache is not None:
@@ -74,17 +82,25 @@ class StelleriClient:
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
-            # Transports, in order: DTLS/SCTP (STELLERI_SCTP_DTLS or
-            # STELLERI_SCTP = host:port plus STELLERI_DTLS_CERT/KEY/CA),
-            # else the instance UNIX socket.
-            dtls = os.environ.get("STELLERI_SCTP_DTLS") or os.environ.get("STELLERI_SCTP")
+            # Transports, in order: DTLS/SCTP (STELLERI_SCTP_DTLS =
+            # host:port plus STELLERI_DTLS_CERT/KEY/CA; plain SCTP is
+            # not supported and there is no SSH), else the UNIX socket.
+            if os.environ.get("STELLERI_SCTP"):
+                raise ClientError(
+                    "STELLERI_SCTP is not supported (plain SCTP does not exist); "
+                    "use STELLERI_SCTP_DTLS with STELLERI_DTLS_CERT/KEY/CA")
+            dtls = os.environ.get("STELLERI_SCTP_DTLS")
             if dtls:
                 host, port = self._parse_host_port(dtls)
+                cert = os.environ.get("STELLERI_DTLS_CERT", "")
+                key = os.environ.get("STELLERI_DTLS_KEY", "")
+                ca = os.environ.get("STELLERI_DTLS_CA", "")
+                if not cert or not key or not ca:
+                    raise ClientError(
+                        "DTLS/SCTP requires STELLERI_DTLS_CERT, STELLERI_DTLS_KEY "
+                        "and STELLERI_DTLS_CA (plain SCTP is not supported)")
                 self._session_cache = self._bindings.NetconfSession.connect_sctp_dtls(
-                    host, port,
-                    os.environ.get("STELLERI_DTLS_CERT", ""),
-                    os.environ.get("STELLERI_DTLS_KEY", ""),
-                    os.environ.get("STELLERI_DTLS_CA", ""),
+                    host, port, cert, key, ca,
                     self.yang_dir,
                     os.environ.get("STELLERI_USERNAME", ""),
                     os.environ.get("STELLERI_PASSWORD", ""),
@@ -93,6 +109,8 @@ class StelleriClient:
                 self._session_cache = self._bindings.NetconfSession.connect_unix(
                     self.socket, self.yang_dir
                 )
+        except ClientError:
+            raise
         except RuntimeError as error:
             raise ClientError(str(error)) from error
         return self._session_cache
@@ -102,7 +120,13 @@ class StelleriClient:
         self._session_cache = None
 
     def discard(self) -> None:
-        """Discard candidate changes on the server."""
+        """Discard candidate changes on the server.
+
+        A no-op when no session was ever established: candidate edits
+        only exist on a session, so there is nothing to discard.
+        """
+        if self._session_cache is None:
+            return
         session = self._session()
         try:
             session.discard()
@@ -151,6 +175,17 @@ class StelleriClient:
         # instance explicitly: it is reachable over the UNIX socket.
         local = self.local_instance()
         return [local, *neighbors]
+
+    def advertise_instance(self, name: str, description: str = "",
+                           management_pattern: str = "") -> None:
+        """Advertise this host as a Stelleri instance through LLDP."""
+        if self._bindings is None:
+            raise ClientError("the stelleri python bindings are not installed")
+        try:
+            self._bindings.advertise_instance(
+                name, description or f"Stelleri instance {name}", management_pattern)
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
 
     def lldp_state(self) -> dict:
         """LLDP operational state as structured data."""
@@ -224,6 +259,7 @@ class StelleriClient:
                 "type": acl.type,
                 "ipfw_set": acl.ipfw_set,
                 "aces": list(acl.aces),
+                "ace_summaries": list(getattr(acl, "ace_summaries", [])),
             }
             for acl in acls
         ]
@@ -265,7 +301,7 @@ class StelleriClient:
             raise ClientError(str(error)) from error
 
     def routes(self) -> list[dict]:
-        """Kernel routes from the instance's operational data."""
+        """Routes from the operational ietf-routing RIBs."""
         session = self._session()
         try:
             return [
@@ -274,9 +310,17 @@ class StelleriClient:
                     "family": route.family,
                     "destination": route.destination,
                     "prefix_length": route.prefix_length,
+                    "destination_prefix": getattr(route, "destination_prefix", ""),
                     "gateway": route.gateway,
                     "interface": route.interface,
                     "flags": route.flags,
+                    "network_instance": getattr(route, "network_instance", ""),
+                    "rib": getattr(route, "rib", ""),
+                    "address_family": getattr(route, "address_family", ""),
+                    "source_protocol": getattr(route, "source_protocol", ""),
+                    "route_preference": getattr(route, "route_preference", None),
+                    "special_next_hop": getattr(route, "special_next_hop", ""),
+                    "next_hops": list(getattr(route, "next_hops", [])),
                 }
                 for route in session.routes()
             ]
@@ -284,11 +328,18 @@ class StelleriClient:
             raise ClientError(str(error)) from error
 
     def network_instances(self) -> list[dict]:
-        """Network instances and their FIBs from the running configuration."""
+        """Network instances from the operational datastore."""
         session = self._session()
         try:
             return [
-                {"name": instance.name, "fib": instance.fib}
+                {
+                    "name": instance.name,
+                    "fib": instance.fib,
+                    "enabled": getattr(instance, "enabled", True),
+                    "description": getattr(instance, "description", ""),
+                    "root_type": getattr(instance, "root_type", ""),
+                    "firewall_set": getattr(instance, "firewall_set", None),
+                }
                 for instance in session.network_instances()
             ]
         except RuntimeError as error:
@@ -302,26 +353,21 @@ class StelleriClient:
         except RuntimeError as error:
             raise ClientError(str(error)) from error
 
-    def running_config_xml(self) -> str:
-        """The running configuration as XML text (rendered by the client)."""
-        session = self._session()
-        try:
-            return session.running_config_xml()
-        except RuntimeError as error:
-            raise ClientError(str(error)) from error
-
     def apply_interface_edit(self, name: str, description=None, enabled=None, mtu=None,
                              media=None, media_options=None, capabilities=None,
                              network_instance=None, managed=None,
                              type=None, clone_type=None, parent_interface=None, vlan_id=None,
-                             remove: bool = False) -> None:
+                             remove: bool = False, remove_fields=None,
+                             remove_media_options=None, remove_capabilities=None) -> None:
         """Apply and commit one interface change on the instance."""
         session = self._session()
         try:
             session.apply_interface_edit(
                 name, description, enabled, mtu, media,
                 list(media_options or []), list(capabilities or []),
-                network_instance, managed, type, clone_type, parent_interface, vlan_id, remove)
+                network_instance, managed, type, clone_type, parent_interface, vlan_id, remove,
+                list(remove_fields or []), list(remove_media_options or []),
+                list(remove_capabilities or []))
         except RuntimeError as error:
             try:
                 session.discard()
@@ -361,13 +407,13 @@ class StelleriClient:
     def apply_static_route_edit(self, protocol_name: str, family: str,
                                 destination_prefix: str, gateway=None,
                                 outgoing_interface=None, special_next_hop=None,
-                                remove: bool = False) -> None:
+                                remove: bool = False, network_instance=None) -> None:
         """Apply and commit one static route change on the instance."""
         session = self._session()
         try:
             session.apply_static_route_edit(
                 protocol_name, family, destination_prefix, gateway,
-                outgoing_interface, special_next_hop, remove)
+                outgoing_interface, special_next_hop, remove, network_instance)
         except RuntimeError as error:
             try:
                 session.discard()
@@ -377,12 +423,13 @@ class StelleriClient:
 
     def apply_network_instance_edit(self, name: str, fib=None, firewall_set=None,
                                     enabled=None, root_type: str = "fib-root",
-                                    remove: bool = False) -> None:
+                                    remove: bool = False, remove_fields=None) -> None:
         """Apply and commit one network-instance change on the instance."""
         session = self._session()
         try:
             session.apply_network_instance_edit(
-                name, fib, firewall_set, enabled, root_type, remove)
+                name, fib, firewall_set, enabled, root_type, remove,
+                list(remove_fields or []))
         except RuntimeError as error:
             try:
                 session.discard()
@@ -420,3 +467,87 @@ class StelleriClient:
             except RuntimeError:
                 pass
             raise ClientError(str(error)) from error
+
+
+    # -- RFC 8639 subscriptions / RFC 8641 yang-push --------------------
+    def establish_subscription(self, **kwargs) -> dict:
+        """Establish a subscription; returns {"id": ..., ...}."""
+        session = self._session()
+        try:
+            established = session.establish_subscription(**kwargs)
+        except (RuntimeError, AttributeError, TypeError) as error:
+            raise ClientError(str(error)) from error
+        return {
+            "id": int(established.id),
+            "replay_start_time_revision": getattr(
+                established, "replay_start_time_revision", ""),
+        }
+
+    def modify_subscription(self, subscription_id: int, **kwargs) -> None:
+        session = self._session()
+        try:
+            session.modify_subscription(subscription_id, **kwargs)
+        except (RuntimeError, AttributeError, TypeError) as error:
+            raise ClientError(str(error)) from error
+
+    def delete_subscription(self, subscription_id: int) -> None:
+        session = self._session()
+        try:
+            session.delete_subscription(subscription_id)
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+
+    def resync_subscription(self, subscription_id: int) -> None:
+        session = self._session()
+        try:
+            session.resync_subscription(subscription_id)
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+
+    def subscriptions(self) -> list[dict]:
+        """Active subscriptions from the operational datastore."""
+        session = self._session()
+        try:
+            return [
+                {
+                    "id": int(info.id),
+                    "stream": info.stream,
+                    "datastore": info.datastore,
+                    "stream_xpath_filter": info.stream_xpath_filter,
+                    "datastore_xpath_filter": info.datastore_xpath_filter,
+                    "stop_time": info.stop_time,
+                    "encoding": info.encoding,
+                    "entries": [(entry.path, entry.value) for entry in info.entries],
+                }
+                for info in session.subscriptions()
+            ]
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+
+    def poll_notification(self, timeout_ms: int = 0) -> dict | None:
+        """One notification as structured data, or None on timeout."""
+        session = self._session()
+        try:
+            notification = session.poll_notification(timeout_ms)
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        if notification is None:
+            return None
+        return {
+            "module": notification.module,
+            "name": notification.name,
+            "event_time": notification.event_time,
+            "subscription_id": notification.subscription_id,
+            "reason": notification.reason,
+            "incomplete_update": bool(notification.incomplete_update),
+            "entries": [(entry.path, entry.value) for entry in notification.entries],
+            "changes": [
+                {
+                    "edit_id": change.edit_id,
+                    "operation": change.operation,
+                    "target": change.target,
+                    "entries": [(entry.path, entry.value) for entry in change.entries],
+                }
+                for change in notification.changes
+            ],
+        }
