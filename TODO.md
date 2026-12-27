@@ -36,7 +36,7 @@
   - [x] Public per-module API is dead: `getModuleData()`/`setModuleData()`/`operationalModules()` have no callers and `setModuleData()` bypasses validation/migration/generation; implement properly or remove
   - [x] Load operational modules by parsed tree module, not filename stem
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
-  - [ ] Propagate shared-context creation failures (currently `createSharedMountContexts()` always succeeds; ext-data callback errors swallowed, libyang result cast to void)
+  - [x] Propagate shared-context creation failures (currently `createSharedMountContexts()` always succeeds; ext-data callback errors swallowed, libyang result cast to void)
   - [ ] Generic inline fallback via `generateYangLibrary()` (currently raw `ly_ctx_get_yanglib_data`)
 - [x] Full context upgrade with data migration (deferred to between RPCs, happy path)
   - [ ] Make migration failure-safe: currently all trees/contexts are dropped before reparse succeeds, losing in-memory state and the pending record; retain/retry and reconcile after migration; do not starve confirmed-commit expiry in that tick; fix stale "not ported yet" comment
