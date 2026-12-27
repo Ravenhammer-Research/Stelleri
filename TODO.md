@@ -143,8 +143,9 @@
 - [x] Expose `discard()` in the shrike Python client wrapper (C++ client `Netconf.hpp` and CPython binding already support it)
 - [x] Add `remove` support to `InterfaceEdit`/`apply_interface_edit()` + binding + shrike wrapper (LLDP edits already supported remove)
 - [x] `apply_interface_edit()`/`apply_lldp_edit()` failures discard the server-side candidate (best-effort) to avoid leaving it dirty
-- [ ] Add structured edit support beyond `InterfaceEdit`/`LldpEdit` (typed helpers or safe generic data-node edit path; no XML assembly): addresses, neighbors, clone/VLAN, media/capabilities, network-instance binding/`managed`, network-instances (fib/firewall-set/root-type), static routes, ACLs/firewall
-- [ ] Expose new edit operations through CPython bindings and the shrike client wrapper; add structured reads for ACL/firewall, neighbors, LLDP neighbors
+- [ ] Add structured edit support beyond `InterfaceEdit`/`LldpEdit`/`NeighborEdit`/`AclEdit` (typed helpers or safe generic data-node edit path; no XML assembly): addresses, clone/VLAN, media/capabilities, network-instance binding/`managed`, network-instances (fib/firewall-set/root-type), static routes (neighbors and ACLs/firewall now have typed edits)
+- [x] Expose new edit operations through CPython bindings and the shrike client wrapper; add structured reads for ACL/firewall, neighbors, LLDP neighbors
+- [ ] Remove hand-written XML payload strings from existing tests (`tests/netconf/*E2ETest.cpp`, privileged plugin tests) and replace with libyang data-node construction / structured client edits, per AGENTS.md "no XML strings at all" (new code/tests must not add XML strings; `examples/*.xml` payload files remain a separate decision)
 
 ## CLI (shrike)
 - [x] Modes, completion, help topics and examples; no shell-out for unknown commands (in config modes unknown lines are silently recorded — see below)

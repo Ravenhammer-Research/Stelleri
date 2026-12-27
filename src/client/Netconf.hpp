@@ -71,6 +71,14 @@ struct Neighbor {
     std::string linkLayerAddress;
 };
 
+/// An ACL summary from the running configuration.
+struct Acl {
+    std::string name;
+    std::string type;
+    std::optional<std::uint16_t> ipfwSet;
+    std::vector<std::string> aces;
+};
+
 /// A change to one interface in the running configuration.
 struct InterfaceEdit {
     std::string name;
@@ -101,6 +109,26 @@ struct NeighborEdit {
     std::string family; // "ipv4" or "ipv6"
     std::string ip;
     std::optional<std::string> linkLayerAddress;
+    bool remove{false};
+};
+
+/// One ACE in an ACL edit. `forwarding` is "accept", "drop", or "reject".
+struct AceEdit {
+    std::string name;
+    std::string family{"ipv4"}; // "ipv4" or "ipv6"
+    std::optional<std::uint16_t> protocol;
+    std::optional<std::string> sourceNetwork;
+    std::optional<std::string> destinationNetwork;
+    std::optional<std::string> forwarding;
+};
+
+/// A change to one ACL (global, under /ietf-access-control-list:acls).
+/// With `remove`, the ACL entry is deleted instead of set.
+struct AclEdit {
+    std::string name;
+    std::optional<std::string> type; // e.g. "ipv4-acl-type"
+    std::optional<std::uint16_t> ipfwSet;
+    std::vector<AceEdit> aces;
     bool remove{false};
 };
 
@@ -173,6 +201,8 @@ public:
     Result<std::vector<NetworkInstance>> networkInstances();
     /// Neighbor entries from interface data.
     Result<std::vector<Neighbor>> neighbors();
+    /// ACLs from the running configuration.
+    Result<std::vector<Acl>> acls();
     /// LLDP operational state from the operational datastore.
     Result<LldpState> lldpState();
     /// LLDP neighbors from the operational datastore.
@@ -189,6 +219,8 @@ public:
     Result<> applyLldpEdits(const std::vector<LldpEdit>& edits);
     /// Applies neighbor changes through the candidate datastore and commits them.
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits);
+    /// Applies ACL changes through the candidate datastore and commits them.
+    Result<> applyAclEdits(const std::vector<AclEdit>& edits);
     /// Discards uncommitted candidate changes.
     Result<> discard();
 

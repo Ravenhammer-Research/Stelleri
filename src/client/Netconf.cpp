@@ -469,6 +469,44 @@ Result<std::vector<Neighbor>> NetconfSession::neighbors()
     }
 }
 
+Result<std::vector<Acl>> NetconfSession::acls()
+{
+    try {
+        auto data = session_->get();
+        std::vector<Acl> result;
+        if (!data) {
+            return result;
+        }
+        auto aclsNode = findTopLevel(*data, "acls", "ietf-access-control-list");
+        if (!aclsNode) {
+            return result;
+        }
+        for (auto node : yang::children(*aclsNode, "acl", "ietf-access-control-list")) {
+            Acl acl;
+            acl.name = leaf(node, "name", "ietf-access-control-list");
+            acl.type = leaf(node, "type", "ietf-access-control-list");
+            const auto setText = leaf(node, "ipfw-set", "stelleri");
+            if (!setText.empty()) {
+                acl.ipfwSet = static_cast<std::uint16_t>(std::strtoul(setText.c_str(), nullptr, 10));
+            }
+            if (auto aces = yang::child(node, "aces", "ietf-access-control-list")) {
+                for (auto ace : yang::children(*aces, "ace", "ietf-access-control-list")) {
+                    auto aceName = leaf(ace, "name", "ietf-access-control-list");
+                    if (!aceName.empty()) {
+                        acl.aces.push_back(std::move(aceName));
+                    }
+                }
+            }
+            if (!acl.name.empty()) {
+                result.push_back(std::move(acl));
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read ACLs", exception));
+    }
+}
+
 Result<LldpState> NetconfSession::lldpState()
 {
     try {
@@ -796,6 +834,89 @@ Result<> NetconfSession::applyNeighborEdits(const std::vector<NeighborEdit>& edi
         if (edit.linkLayerAddress) {
             if (auto res = setLeaf(ctx, forest, base + "/link-layer-address", *edit.linkLayerAddress); !res) {
                 return res;
+            }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
+Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    auto qualified = [](const std::string& value, const char* module) {
+        return value.find(':') != std::string::npos
+            ? value
+            : std::string(module) + ":" + value;
+    };
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    for (const auto& edit : edits) {
+        if (edit.name.empty()) {
+            return fail("ACL edit requires a name");
+        }
+        const std::string base = "/ietf-access-control-list:acls/acl[name='"
+            + edit.name + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, base + "/name", edit.name, true); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (auto res = setLeaf(ctx, forest, base + "/name", edit.name); !res) {
+            return res;
+        }
+        if (edit.type) {
+            if (auto res = setLeaf(ctx, forest, base + "/type",
+                    qualified(*edit.type, "ietf-access-control-list")); !res) {
+                return res;
+            }
+        }
+        if (edit.ipfwSet) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:ipfw-set",
+                    std::to_string(*edit.ipfwSet)); !res) {
+                return res;
+            }
+        }
+        for (const auto& ace : edit.aces) {
+            if (ace.name.empty() || (ace.family != "ipv4" && ace.family != "ipv6")) {
+                return fail("ACE edit requires a name and family ipv4/ipv6");
+            }
+            const std::string aceBase = base + "/aces/ace[name='" + ace.name + "']";
+            if (auto res = setLeaf(ctx, forest, aceBase + "/name", ace.name); !res) {
+                return res;
+            }
+            const std::string matchBase = aceBase + "/matches/" + ace.family;
+            if (ace.protocol) {
+                if (auto res = setLeaf(ctx, forest, matchBase + "/protocol",
+                        std::to_string(*ace.protocol)); !res) {
+                    return res;
+                }
+            }
+            if (ace.sourceNetwork) {
+                if (auto res = setLeaf(ctx, forest,
+                        matchBase + "/source-" + ace.family + "-network",
+                        *ace.sourceNetwork); !res) {
+                    return res;
+                }
+            }
+            if (ace.destinationNetwork) {
+                if (auto res = setLeaf(ctx, forest,
+                        matchBase + "/destination-" + ace.family + "-network",
+                        *ace.destinationNetwork); !res) {
+                    return res;
+                }
+            }
+            if (ace.forwarding) {
+                if (*ace.forwarding != "accept" && *ace.forwarding != "drop"
+                    && *ace.forwarding != "reject") {
+                    return fail("unsupported forwarding action '" + *ace.forwarding + "'");
+                }
+                if (auto res = setLeaf(ctx, forest, aceBase + "/actions/forwarding",
+                        qualified(*ace.forwarding, "ietf-access-control-list")); !res) {
+                    return res;
+                }
             }
         }
     }

@@ -211,6 +211,23 @@ class StelleriClient:
             for n in neighbors
         ]
 
+    def acls(self) -> list[dict]:
+        """ACL summaries as structured data."""
+        session = self._session()
+        try:
+            acls = session.acls()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": acl.name,
+                "type": acl.type,
+                "ipfw_set": acl.ipfw_set,
+                "aces": list(acl.aces),
+            }
+            for acl in acls
+        ]
+
     def interfaces(self) -> list[dict]:
         """Interfaces from the instance's operational data."""
         session = self._session()
@@ -314,6 +331,24 @@ class StelleriClient:
             session.apply_lldp_edit(enabled, system_name, system_description,
                                     hello_timer, ttl, interface_name,
                                     interface_enabled, remove)
+        except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
+            raise ClientError(str(error)) from error
+
+    def apply_acl_edit(self, name: str, acl_type=None, ipfw_set=None,
+                       aces=None, remove: bool = False) -> None:
+        """Apply and commit one ACL change on the instance.
+
+        `aces` is a list of (name, family, protocol, source_network,
+        destination_network, forwarding) tuples; use None for absent fields.
+        """
+        session = self._session()
+        try:
+            session.apply_acl_edit(
+                name, acl_type, ipfw_set, list(aces or []), remove)
         except RuntimeError as error:
             try:
                 session.discard()

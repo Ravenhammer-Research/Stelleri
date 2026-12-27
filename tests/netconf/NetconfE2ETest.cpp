@@ -251,6 +251,43 @@ TEST_F(NetconfE2ETest, ApplyLldpEdits)
     EXPECT_EQ(xml->find("lab1"), std::string::npos);
 }
 
+TEST_F(NetconfE2ETest, AclEditAndReadViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::AclEdit edit;
+    edit.name = "edge";
+    edit.type = "ipv4-acl-type";
+    edit.ipfwSet = 28;
+    edit.aces = {
+        {"allow-tcp", "ipv4", 6, std::nullopt, std::nullopt, "accept"},
+        {"deny-rest", "ipv4", std::nullopt, std::nullopt, std::nullopt, "drop"},
+    };
+    auto applied = client->applyAclEdits({edit});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto acls = client->acls();
+    ASSERT_TRUE(acls.has_value()) << acls.error().message;
+    ASSERT_EQ(acls->size(), 1u);
+    EXPECT_EQ(acls->front().name, "edge");
+    EXPECT_NE(acls->front().type.find("ipv4"), std::string::npos);
+    ASSERT_TRUE(acls->front().ipfwSet.has_value());
+    EXPECT_EQ(*acls->front().ipfwSet, 28);
+    ASSERT_EQ(acls->front().aces.size(), 2u);
+    EXPECT_EQ(acls->front().aces.at(0), "allow-tcp");
+    EXPECT_EQ(acls->front().aces.at(1), "deny-rest");
+
+    edit.remove = true;
+    edit.aces.clear();
+    applied = client->applyAclEdits({edit});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    acls = client->acls();
+    ASSERT_TRUE(acls.has_value()) << acls.error().message;
+    EXPECT_TRUE(acls->empty());
+}
+
 TEST_F(NetconfE2ETest, DiscardChanges)
 {
     auto session = connect();

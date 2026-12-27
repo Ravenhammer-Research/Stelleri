@@ -105,6 +105,12 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("ip", &stelleri::client::Neighbor::ip)
         .def_readonly("link_layer_address", &stelleri::client::Neighbor::linkLayerAddress);
 
+    py::class_<stelleri::client::Acl>(module, "Acl")
+        .def_readonly("name", &stelleri::client::Acl::name)
+        .def_readonly("type", &stelleri::client::Acl::type)
+        .def_readonly("ipfw_set", &stelleri::client::Acl::ipfwSet)
+        .def_readonly("aces", &stelleri::client::Acl::aces);
+
     py::class_<stelleri::client::LldpInterfaceState>(module, "LldpInterfaceState")
         .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
         .def_readonly("enabled", &stelleri::client::LldpInterfaceState::enabled);
@@ -197,6 +203,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *neighbors;
             },
             "Neighbor entries from interface data.")
+        .def("acls",
+            [](stelleri::client::NetconfSession& session) {
+                auto acls = session.acls();
+                if (!acls) {
+                    throw std::runtime_error(acls.error().message);
+                }
+                return *acls;
+            },
+            "ACLs from the running configuration.")
         .def("lldp_state",
             [](stelleri::client::NetconfSession& session) {
                 auto state = session.lldpState();
@@ -297,6 +312,40 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("interface"), py::arg("family"), py::arg("ip"),
             py::arg("link_layer_address") = std::nullopt, py::arg("remove") = false,
             "Apply and commit a neighbor entry change.")
+        .def("apply_acl_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& name,
+                std::optional<std::string> type, std::optional<std::uint16_t> ipfw_set,
+                py::list aces, bool remove) {
+                stelleri::client::AclEdit edit;
+                edit.name = name;
+                edit.type = std::move(type);
+                edit.ipfwSet = ipfw_set;
+                edit.remove = remove;
+                for (const auto& item : aces) {
+                    auto tuple = py::cast<py::tuple>(item);
+                    if (tuple.size() != 6) {
+                        throw std::runtime_error(
+                            "ace must be (name, family, protocol, source, destination, forwarding)");
+                    }
+                    stelleri::client::AceEdit ace;
+                    ace.name = py::cast<std::string>(tuple[0]);
+                    ace.family = py::cast<std::string>(tuple[1]);
+                    if (!tuple[2].is_none()) ace.protocol = py::cast<std::uint16_t>(tuple[2]);
+                    if (!tuple[3].is_none()) ace.sourceNetwork = py::cast<std::string>(tuple[3]);
+                    if (!tuple[4].is_none()) ace.destinationNetwork = py::cast<std::string>(tuple[4]);
+                    if (!tuple[5].is_none()) ace.forwarding = py::cast<std::string>(tuple[5]);
+                    edit.aces.push_back(std::move(ace));
+                }
+                auto result = session.applyAclEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("name"), py::arg("type") = std::nullopt,
+            py::arg("ipfw_set") = std::nullopt, py::arg("aces") = py::list{},
+            py::arg("remove") = false,
+            "Apply and commit an ACL change. Each ACE is "
+            "(name, family, protocol, source_network, destination_network, forwarding).")
         .def("discard",
             [](stelleri::client::NetconfSession& session) {
                 auto result = session.discard();
