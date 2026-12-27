@@ -171,183 +171,325 @@ temporary datastore:
 stellerid --no-netconf --startup /tmp/stelleri.json
 ```
 
-## Configuring
+## Using shrike
 
-Everything is configured over NETCONF (or through the C++ `Datastore` API).
+shrike is the configuration CLI. It speaks NETCONF to stellerid; the
+one exception is LLDP discovery of peer stelleri instances
+(`show instances`), which queries the local lldpd directly. Unknown
+input is an error; shrike never shells out to UNIX commands.
 
-### Interfaces
+### Connecting
 
-```xml
-<edit-config>
-  <target><candidate/></target>
-  <config>
-    <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-      <interface>
-        <name>em0</name>
-        <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-        <enabled>true</enabled>
-        <description>uplink</description>
-        <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ip">
-          <address><ip>192.0.2.10</ip><prefix-length>24</prefix-length></address>
-        </ipv4>
-      </interface>
-    </interfaces>
-  </config>
-</edit-config>
+```sh
+shrike                                      # UNIX socket, default path
+shrike --socket /var/run/stelleri/netconf.sock
+shrike -c "show interfaces"                 # run one command and exit
+STELLERI_SCTP_DTLS=host.example:830 \
+STELLERI_DTLS_CERT=client.pem \
+STELLERI_DTLS_KEY=client-key.pem \
+STELLERI_DTLS_CA=ca.pem \
+STELLERI_USERNAME=paige shrike              # DTLS-over-SCTP
 ```
 
-Interfaces that do not exist can be created from clone drivers with
-`stelleri-interfaces:clone-type` (for example `vlan` or `epair`); VLANs also take
-`stelleri-interfaces:parent-interface` and `stelleri-interfaces:vlan-id`.
+The client certificate must name the username it logs in as.
+`STELLERI_PASSWORD` adds the PAM password when the daemon was started
+with `--sctp-pam`. Plain SCTP does not exist and SSH endpoints will
+never be implemented.
 
-`stelleri-interfaces:managed` (default `true`) controls whether stelleri owns an
-interface. Addresses removed from the YANG tree are removed from the kernel
-only if they were present in the previously committed configuration.
+Find peer instances on the local network, and advertise this one:
 
-Physical media and capabilities use ifconfig(8) notation:
-
-```xml
-<interface>
-  <name>em0</name>
-  ...
-  <media xmlns="urn:stelleri:params:xml:ns:yang:stelleri-interfaces">1000baseT</media>
-  <media-options xmlns="urn:stelleri:params:xml:ns:yang:stelleri-interfaces">full-duplex</media-options>
-  <capabilities xmlns="urn:stelleri:params:xml:ns:yang:stelleri-interfaces">rxcsum</capabilities>
-  <capabilities xmlns="urn:stelleri:params:xml:ns:yang:stelleri-interfaces">-tso4</capabilities>
-</interface>
+```
+> show instances
+# shrike settings advertise lab1
 ```
 
-`media` and `media-options` map to `SIOCSIFMEDIA` (a leading `-` clears an
-option); the interface is briefly disabled when the media changes because the
-kernel only accepts it while down. `capabilities` maps to `SIOCSIFCAP`, where a
-leading `-` disables a capability. The operational datastore reports the
-kernel's view in `stelleri-interfaces:media-state` and `stelleri-interfaces:capability-state`.
+### Modes and dialects
 
-### Network instances and routing
+shrike has exec (`>`), enable (`#`) and configuration
+(`(config)#`, `(config-if)#`, `(config-router)#`) modes. `enable`
+enters privileged mode, `configure terminal` (or `configure`) enters
+configuration mode, `exit` leaves a mode, `end` returns to privileged
+mode.
 
-```xml
-<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
-  <network-instance>
-    <name>red</name>
-    <fib-root xmlns="urn:stelleri:params:xml:ns:yang:stelleri-network-instance"/>
-    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri-network-instance">10</fib>
-  </network-instance>
-</network-instances>
+Command dialects — Cisco IOS, Junos and FRR spellings of the same
+operations — are all accepted by default. Restrict to one with
+`--dialect cisco|junos|frr|all`, the `SHRIKE_DIALECT` environment
+variable, or in the shell:
+
+```
+# shrike settings dialect junos
 ```
 
-`vrf-root` schema mount works in the plugins; `vsi-root`/`vv-root` are
-registered in core but not implemented end-to-end by the plugins.
-`stelleri-network-instance:fib-root` is stelleri's own case that declares
-a FIB-backed instance without mounting anything. Mount mode (inline or shared-schema) comes from
-`ietf-yang-schema-mount` operational data, exactly as in sysrepo; for shared
-mounts the operational data must also contain the `ietf-yang-library` subtree
-below the mount point. stelleri creates shared contexts from that data before
-parsing configuration. Mounted routing and interface
-data below `vrf-root` is applied to that instance's FIB; mounted ACLs use the
-`stelleri-ipfw:firewall-set` of the network instance. Interface binding also works globally via the standard
-`ietf-network-instance:bind-ni-name` leaf under `ietf-interfaces:interface`.
+`help` shows the commands available in the current mode and dialect.
+Completion and history work in the interactive shell; `~/.shrikerc`
+is executed at startup.
 
-Static routes live below `ietf-routing:routing/control-plane-protocols`.
-`stelleri-routing:network-instance` on a control-plane protocol selects the FIB from
-the matching network instance (default FIB 0):
+### Showing state
 
-```xml
-<routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
-  <control-plane-protocols>
-    <control-plane-protocol>
-      <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
-      <name>static</name>
-      <network-instance xmlns="urn:stelleri:params:xml:ns:yang:stelleri-routing">red</network-instance>
-      <static-routes>
-        <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
-          <route>
-            <destination-prefix>198.51.100.0/24</destination-prefix>
-            <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
-          </route>
-        </ipv4>
-      </static-routes>
-    </control-plane-protocol>
-  </control-plane-protocols>
-</routing>
+```
+> show interfaces
+> show interfaces em0
+> show interfaces ethernet
+> show interfaces wireless
+> show interfaces loopback
+> show interfaces vlan
+> show interfaces bridge
+> show interfaces lagg
+> show interfaces tunnel
+> show ip interface brief
+> show routes
+> show route instance red
+> show neighbors
+> show access-lists
+> show lldp neighbors
+> show wireless radios
+> show wireless radio iwlwifi0
+> show netgraph nodes
+> show netgraph hooks
+> show netgraph types
+> show vnet
+> show system
+> show keystore
+> show truststore
+> show netconf-server
+> show datastore candidate
+> show datastore operational
+> show running-config
+> show candidate-config
 ```
 
-### Firewall
+`show interfaces <type>` prints a table with columns for that type:
+ethernet (media, speed/duplex), wireless (parent radio, mode, SSID,
+channel, signal), vlan (parent, tag), bridge and lagg (members),
+tunnel (endpoints). `show keystore` and `show truststore` mask secret
+material; cleartext keys are never printed.
 
-ACLs are mapped to ipfw rule sets. A global ACL needs
-`stelleri-ipfw:ipfw-set`; ACLs mounted below a `vrf-root` instead inherit
-the network instance's `stelleri-ipfw:firewall-set` when they do not carry
-their own. stelleri owns the set either way: it is flushed and rebuilt on
-every relevant commit. Do not point it at a set that contains rules
-managed by anything else, and never point two ACLs at one set.
+### Configuration workflow
 
-```xml
-<acls xmlns="urn:ietf:params:xml:ns:yang:ietf-access-control-list">
-  <acl>
-    <name>wan-in</name>
-    <type xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:ipv4-acl-type</type>
-    <ipfw-set xmlns="urn:stelleri:params:xml:ns:yang:stelleri-ipfw">10</ipfw-set>
-    <aces>
-      <ace>
-        <name>allow-ssh</name>
-        <matches>
-          <l3><ipv4>
-            <protocol>6</protocol>
-            <destination-ipv4-network>192.0.2.10/32</destination-ipv4-network>
-          </ipv4></l3>
-          <l4><tcp>
-            <destination-port><port>22</port></destination-port>
-          </tcp></l4>
-        </matches>
-        <actions>
-          <forwarding xmlns:acl="urn:ietf:params:xml:ns:yang:ietf-access-control-list">acl:accept</forwarding>
-        </actions>
-      </ace>
-    </aces>
-  </acl>
-</acls>
+Configuration commands record candidate operations; nothing touches
+the kernel until `commit`. Commit pre-validates every recorded
+operation and sends them as one edit-config plus one commit, so a
+failed commit applies nothing and the recorded operations are kept
+for fixing and retrying. `rollback` discards the recorded candidate.
+
+```
+# configure terminal
+(config)# interface em0
+(config-if)# description uplink
+(config-if)# ip address 192.0.2.10/24
+(config-if)# enabled true
+(config-if)# exit
+(config)# commit check
+(config)# commit
 ```
 
-Supported ACE fields: IPv4/IPv6 protocol, source/destination prefix, TCP/UDP
-source/destination port ranges (or `operator eq` with a single port), and the
-`accept`/`drop`/`reject` forwarding actions plus logging. Other match fields
-are ignored for now.
+Confirmed commit, with automatic rollback unless confirmed:
 
-`ietf-access-control-list:acls/attachment-points` binds an ACL to an
-interface and direction (requires the `interface-attachment` feature):
-each attachment carries an `interface-id`, an ACL listed under `ingress`
-gets `in` rules matching that interface, one under `egress` gets `out`
-rules matching it, and an ACL attached to both (or to several
-interfaces) is emitted once per attachment. Unattached ACLs are applied
-without a direction or interface match, as before. The attachment is
-resolved from the same configuration tree as the ACL, including mounted
-ACLs below `vrf-root`.
+```
+(config)# commit confirmed 60
+(config)# commit persist-id <persist-id>
+# cancel-commit
+```
 
-## Notifications and subscriptions
+Junos-style `set`/`delete` forms record the same operations:
 
-Subscriptions are RFC 8639 subscribed-notifications
-(`ietf-subscribed-notifications`: `establish-subscription`,
-`modify-subscription`, `delete-subscription`) with RFC 8641 yang-push
-datastore subscriptions (periodic and on-change). There is no RFC 5277
-`create-subscription` and no local notification module. Subtree and
-XPath filters are supported and validated at subscribe time; NACM
-notification rules are enforced per subscriber.
+```
+(config)# set interfaces interface em0 description uplink
+(config)# set interfaces interface em0 mtu 9000
+(config)# delete interfaces interface em0 mtu
+(config)# commit
+```
+
+Datastore operations are also available directly: `lock <datastore>`,
+`unlock <datastore>`, `validate <datastore>`,
+`copy-config <source> <target>`, `delete-config startup`.
+
+### Creating interfaces
+
+`create interface <name> <clone-type> [param value]...` creates a
+cloned interface with its parameters in one line. Clone types:
+`vlan`, `bridge`, `lagg`, `lo`, `epair`, `tap`, `tun`, `gif`, `gre`,
+`vxlan`, `geneve`, `wg`, `stf`, `ovpn`, `me`, `carp`, `disc`, `enc`,
+`pflog`, `pfsync`, `faith`, `ppp`, `sppp`, `wlan`. Parameters are
+the interface leaves (`mtu`, `media`, `enabled`, `network-instance`,
+`tunnel-source`, `tunnel-destination`, `tunnel-network-instance`,
+capabilities, media options, groups, bridge members, addresses,
+neighbors, per-type container leaves); `description <text...>` goes
+last.
+
+```
+(config)# create interface vlan10 vlan parent-interface igb0 vlan-id 10 address 192.0.2.1/24 description lab vlan
+(config)# create interface bridge0 bridge member igb1 member epair0a
+(config)# create interface lagg0 lagg lagg-protocol lacp member igb2 member igb3
+(config)# create interface gif0 gif tunnel-source 192.0.2.10 tunnel-destination 198.51.100.1 tunnel-network-instance red
+(config)# create interface lo1 lo address 127.0.0.2/32
+(config)# delete interface vlan10
+(config)# commit
+```
+
+`tunnel-network-instance` is the tunnelfib binding: the network
+instance whose FIB the tunnel's outer traffic uses. Existing
+interfaces take the same parameters in `(config-if)#` mode:
+`description`, `enabled`, `mtu`, `media`, `capability`, `managed`,
+`network-instance`, `shutdown`, `ip address`, `ipv6 address`,
+`neighbor`.
+
+### Wireless
+
+FreeBSD WiFi adapters are parent radios; usable interfaces are wlan
+VAPs cloned from a parent with a mode. Show the parents, then create
+a VAP:
+
+```
+> show wireless radios
+(config)# create wireless vap wlan0 parent iwlwifi0 mode station
+(config)# wireless interface wlan0 network home-net security WPA2_PERSONAL
+(config)# wireless interface wlan0 network home-net passphrase <passphrase>
+(config)# wireless interface wlan0 network home-net enabled true
+(config)# wireless radio iwlwifi0 country US
+(config)# commit
+> show interfaces wireless
+# wireless scan wlan0
+> show wireless scan
+```
+
+Modes: `station`, `adhoc`, `ibss`, `mesh`, `monitor`, `hostap`,
+`wds`. Network security values include `OPEN`, `WPA2_PERSONAL`,
+`WPA3_SAE`, `WPA3_2_SAE_TRANSITION`, `WPA2_ENTERPRISE`; enterprise
+networks take `eap-method`, `identity` and `password` leaves.
+WPS and DPP enrolment: `wireless wps-push-button wlan0`,
+`wireless wps-pin wlan0`, `wireless dpp-bootstrap wlan0 <uri>`.
+Passphrases can reference ietf-keystore symmetric keys instead of
+cleartext (see Keystore).
+
+### Network instances and routes
+
+A network instance with `fib-root` is backed by a FreeBSD FIB;
+interfaces bind to it with `network-instance`, and static routes
+select it by name:
+
+```
+(config)# network-instance red fib 10
+(config)# interface vlan10
+(config-if)# network-instance red
+(config-if)# exit
+(config)# router static
+(config-router)# route 198.51.100.0/24 192.0.2.1
+(config-router)# exit
+(config)# commit
+> show routes
+> show route instance red
+```
+
+`ip route <prefix> <nexthop>` and `ipv6 route <prefix> <nexthop>`
+record the same static routes from `(config)#`. Special next hops
+(`blackhole`, `unreachable`, `prohibit`) and per-route
+`network-instance` are supported in the hierarchical form.
+
+### Firewall (ACLs)
+
+ACLs map to ipfw rule sets. stelleri owns the set named by
+`ipfw-set`: it is flushed and rebuilt on every relevant commit. Do
+not point it at a set containing rules managed by anything else, and
+never point two ACLs at one set.
+
+```
+(config)# access-list wan-in ipfw-set 10
+(config)# access-list wan-in permit 6 0.0.0.0/0 192.0.2.10/32
+(config)# acl-attachment igb0 ingress wan-in
+(config)# commit
+> show access-lists
+```
+
+Ethernet matches (source/destination MAC, ethertype) use the
+hierarchical form, and enable `net.link.ether.ipfw` while L2 rules
+are present:
+
+```
+(config)# set firewall acl wan-in ace block-bad eth-source-mac aa:bb:cc:dd:ee:ff
+(config)# set firewall acl wan-in ace block-bad ethertype 0x0806
+```
+
+### Netgraph
+
+Netgraph state is YANG data in the datastore, reconciled by the
+netgraph plugin through the kernel control socket on commit. shrike
+only speaks NETCONF.
+
+```
+(config)# netgraph node bridge0 type bridge
+(config)# netgraph node eiface0 type eiface
+(config)# netgraph connection bridge0 link0 eiface0 ether
+(config)# commit
+> show netgraph nodes
+> show netgraph hooks
+> show netgraph node bridge0
+```
+
+Typed per-node parameters exist for common node types (ether, iface,
+bridge, vlan, pppoe, socket, ksocket, one2many, bpf); deleting a
+managed node shuts it down.
+
+### VNET and epair
+
+VNET support binds interfaces to existing vnet jails; jail lifecycle
+is not stelleri's (that is sparverius territory, undecided). epair
+pairs are created as `epair<N>a`/`epair<N>b` peers:
+
+```
+(config)# vnet epair epair0
+(config)# vnet jail web interface epair0b
+(config)# commit
+> show vnet
+> show epair
+```
+
+Deleting the binding reclaims the interface to the host; the jail
+itself is not touched.
+
+### Keystore and truststore
+
+Keys and certificates live in ietf-keystore / ietf-truststore and
+are referenced by wireless networks and DTLS endpoints instead of
+ad-hoc file paths:
+
+```
+(config)# set keystore symmetric-key home-psk cleartext-key <base64>
+(config)# set truststore certificate-bag ca certificate root cert-data <base64>
+(config)# commit
+> show keystore
+> show truststore
+```
+
+Secret values are masked in candidate and show output and never
+echoed.
+
+### System
+
+```
+(config)# hostname threadripper
+(config)# ntp server 192.0.2.123
+(config)# ip name-server 192.0.2.53
+(config)# commit
+> show system
+```
+
+### Subscriptions
+
+RFC 8639 subscriptions and RFC 8641 yang-push, from the shell:
+
+```
+# subscription establish datastore operational on-change subtree /ietf-interfaces:interfaces
+# subscription establish stream NETCONF
+> show subscriptions
+> show notifications 5000
+# subscription delete <id>
+```
 
 Kernel routes are operational data under
-`/ietf-routing:routing/ribs/rib/routes` (one RIB per FIB and address
-family, with `stelleri-routing:fib` naming the FIB); route changes are
-observed by yang-push subscription to that data. There is no local
-kernel-routes container and no route-change notification. The daemon
-still listens on a `PF_ROUTE` socket (needs root) to keep the
-operational RIBs current.
-
-Committed configuration changes are also announced as
-`ietf-netconf-notifications:netconf-config-change` notifications, generated
-from the datastore diff before the `done` event of the commit, like sysrepo
-does. Inside the daemon, `Datastore::subscribeModuleChange()` delivers
-sysrepo-style module change events (`Update`, `Change`, `Done`, `Abort`) with
-the `ModInfo` of the operation: subscriptions are per module and datastore,
-can be filtered by XPath and are ordered by priority, and a `Change` callback
-may veto the transaction. Callbacks run outside the datastore lock.
+`/ietf-routing:routing/ribs/rib/routes`; subscribe to that subtree
+with yang-push to observe route changes. There is no RFC 5277
+`create-subscription`.
 
 ## YANG modules
 
@@ -365,8 +507,12 @@ standard module models: `stelleri-if-type` (clone-driver interface type
 identities), `stelleri-interfaces` (clone/media/capabilities),
 `stelleri-routing` (network-instance binding, RIB FIB, route flags),
 `stelleri-network-instance` (`fib-root`, `fib`), `stelleri-ipfw`
-(`ipfw-set`/`firewall-set`, feature-gated NAT/dummynet actions) and
-`stelleri-sctp-server` (the DTLS-over-SCTP endpoint transport). There is
+(`ipfw-set`/`firewall-set`, feature-gated NAT/dummynet actions),
+`stelleri-sctp-server` (the DTLS-over-SCTP endpoint transport),
+`stelleri-wireless` (parent radios, wlan VAPs, station networks),
+`stelleri-netgraph` (nodes, hooks, connections) and `stelleri-vnet`
+(vnet jail bindings, epair pairs), plus `ietf-keystore`/
+`ietf-truststore`/`ietf-crypto-types` for keys and certificates. There is
 no single `stelleri` module and no local notifications module. The daemon never reads
 modules from the host: it disables libyang's default search paths and searches
 only the bundled directories.
