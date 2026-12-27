@@ -35,16 +35,26 @@ module stelleri-interfaces {
      populate most of it; openconfig-interfaces has no aggregation
      (lagg) configuration and duplicates ietf-interfaces for the rest;
      openconfig-vlan-types is typedefs and TPID identities only, with
-     no interface VLAN configuration and no PCP; ietf-vrrp models VRRP,
-     not carp(4). What remains here is the FreeBSD clone-driver, media
-     (SIOCSIFMEDIA), capability (SIOCSIFCAP), flag, bridge, lagg, gif,
-     gre, vxlan, geneve, carp and pfsync mechanism. No IETF, IANA,
-     OpenConfig or IEEE module models geneve(4) interface
-     configuration (checked 2026-12-27; openconfig-if-tunnel covers
-     generic tunnel endpoints, not GENEVE VNI/mode/ftable/DF/TTL
-     inheritance), so the geneve container below is local, mirroring
-     the vxlan container and the FreeBSD netlink attributes
-     (net/if_geneve.h). wlan VAPs are cloned from
+     no interface VLAN configuration and no PCP; ietf-vrrp models VRRP
+     instances, not carp(4) vhids (advbase/advskew/pass/peer are
+     carp-specific; only carpver 3 speaks VRRPv3), so the carp list
+     below is local. What remains here is the FreeBSD clone-driver,
+     media (SIOCSIFMEDIA), capability (SIOCSIFCAP/SIOCSIFCAPNV), flag,
+     bridge, lagg, gif, gre, vxlan, geneve, carp, pfsync, wg and ovpn
+     mechanism, plus maclabel (SIOCSIFMAC) and rename (SIOCSIFNAME).
+     No IETF, IANA, OpenConfig or IEEE module models geneve(4)
+     interface configuration (checked 2026-12-27; openconfig-if-tunnel
+     covers generic tunnel endpoints, not GENEVE
+     VNI/mode/ftable/DF/TTL inheritance), so the geneve container
+     below is local, mirroring the vxlan container and the FreeBSD
+     netlink attributes (net/if_geneve.h). Likewise no standard module
+     models WireGuard keys/peers, pfsync(4), the if_ovpn DCO ifmode,
+     MAC labels or IFCAP2 capabilities (checked 2026-12-27), so the
+     wg, pfsync and ovpn containers and the maclabel leaf are local.
+     PPP/SPPP/PPPoE have no if_clone cloner on FreeBSD: they are
+     netgraph (ng_iface/ng_pppoe, see stelleri-netgraph) plus an
+     mpd/ppp daemon for LCP/IPCP/authentication/multilink, and are
+     rejected as clone types here. wlan VAPs are cloned from
      a parent radio and configured by stelleri-wireless, not here.";
 
   revision 2026-12-27 {
@@ -52,7 +62,13 @@ module stelleri-interfaces {
       "Initial revision, split out of the former stelleri module.
        Extended the same day to cover every supported parameter of
        every FreeBSD clone/interface type; the lagg-protocol 'fec'
-       enum was removed because FreeBSD removed that protocol.";
+       enum was removed because FreeBSD removed that protocol.
+       Extended again the same day: carp peer/peer6/version/VRRP
+       parameters (generic netlink), pfsync IPv6 syncpeer and
+       protocol version (SIOCSETPFSYNCNV; sync-peer widened from
+       inet:ipv4-address to inet:ip-address), wg keys/peers
+       (SIOCSWG), ovpn ifmode and statistics, IFCAP2 capabilities
+       (SIOCSIFCAPNV), maclabel and rename-from.";
   }
 
   grouping bridge-member-flags {
@@ -128,8 +144,29 @@ module stelleri-interfaces {
          of the form epair<N>[ab] and are created as epair<N>, which
          creates both ends. carp is not a clone type (vhids live on an
          existing interface, see the carp list) and wlan VAPs are
-         created by stelleri-wireless; both are rejected here. Removing
-         the interface entry destroys a clone stelleri created.";
+         created by stelleri-wireless; both are rejected here. ppp,
+         sppp and pppoe have no if_clone cloner either: they are
+         netgraph interfaces (ng_iface/ng_pppoe, stelleri-netgraph)
+         driven by an mpd/ppp daemon, and are rejected here pointing
+         there. Removing the interface entry destroys a clone
+         stelleri created.";
+    }
+
+    leaf rename-from {
+      type string;
+      description
+        "Existing kernel interface name to rename to this entry's name
+         (SIOCSIFNAME, ifconfig 'name') before configuring it. The
+         entry name is always the final name; member and leafref
+         references use it. If the entry name already exists and
+         rename-from does not, the rename is taken as already done.
+         If both exist, or neither exists, apply fails. With
+         clone-type, a missing rename-from interface is first created
+         as a clone under the rename-from name (whose driver prefix
+         must match clone-type) and then renamed, so the final name
+         need not carry the driver prefix. Removing the leaf does not
+         rename the interface back (the kernel keeps no record of the
+         old name), matching ether-address-random.";
     }
 
     // ---- generic ifconfig(8) parameters, any interface ----
@@ -219,6 +256,18 @@ module stelleri-interfaces {
          is reported in phys-address; removing the leaf does not
          restore the previous address (the kernel keeps no record of
          it), matching ifconfig.";
+    }
+
+    leaf maclabel {
+      type string;
+      description
+        "Mandatory Access Control label in mac_text(3) form
+         (SIOCSIFMAC, ifconfig 'maclabel'), e.g. 'mls/2'. The current
+         label is reported as kernel-state/maclabel. Removing the
+         leaf sets the empty label; if the kernel/MAC policy refuses
+         an empty label that error is surfaced, not hidden. Needs a
+         kernel with options MAC and a policy that labels interfaces;
+         otherwise the ioctl fails and apply reports it.";
     }
 
     leaf-list groups {
@@ -865,12 +914,15 @@ module stelleri-interfaces {
     list carp {
       key "vhid";
       description
-        "carp(4) virtual hosts on this interface (SIOCSVH). carp is
-         not a clone interface: addresses attach to a vhid through the
-         vhid leaf augmented onto ietf-ip address entries, and removing
-         the last address of a vhid removes the vhid. Peer address,
-         carp version and VRRP parameters are netlink-only in the
-         kernel and are not modeled yet.";
+        "carp(4) virtual hosts on this interface, configured over the
+         generic-netlink carp family (CARP_NL_CMD_SET,
+         netinet/ip_carp_nl.h) because peer, version and VRRP
+         parameters exist only there; SIOCSVH is the fallback when the
+         netlink family is unavailable and no netlink-only leaf is
+         set. carp is not a clone interface: addresses attach to a
+         vhid through the vhid leaf augmented onto ietf-ip address
+         entries, and removing the last address of a vhid removes the
+         vhid.";
       leaf vhid {
         type uint8 {
           range "1..255";
@@ -891,11 +943,15 @@ module stelleri-interfaces {
         description "ifconfig 'advskew': advertisement skew.";
       }
       leaf password {
-        type string;
+        type string {
+          length "0..20";
+        }
         description
-          "ifconfig 'pass': carp authentication passphrase. Plain text
-           for now, matching the kernel's carpr_key; a keystore
-           reference can replace it later.";
+          "ifconfig 'pass': carp authentication passphrase (kernel
+           CARP_KEY_LEN is 20). Plain text for now, matching the
+           kernel's carpr_key; a keystore reference can replace it
+           later. Absent or empty = no authentication key. Never
+           reported in carp-state.";
       }
       leaf state {
         type enumeration {
@@ -907,16 +963,59 @@ module stelleri-interfaces {
           "Force carp state (ifconfig 'state'). Absent = leave the
            kernel's election alone.";
       }
+      leaf peer {
+        type inet:ipv4-address;
+        description
+          "ifconfig 'peer': unicast IPv4 advertisement destination.
+           Absent = multicast group 224.0.0.18 (ifconfig 'mcast').
+           With a unicast peer the kernel does not verify the
+           advertisement TTL.";
+      }
+      leaf peer6 {
+        type inet:ipv6-address;
+        description
+          "ifconfig 'peer6': unicast IPv6 advertisement destination.
+           Absent = multicast group ff02::12 (ifconfig 'mcast6').";
+      }
+      leaf version {
+        type enumeration {
+          enum carp;
+          enum vrrpv3;
+        }
+        default carp;
+        description
+          "ifconfig 'carpver': 'carp' is CARP version 2, 'vrrpv3' is
+           version 3 (VRRPv3, RFC 5798).";
+      }
+      leaf vrrp-priority {
+        type uint8 {
+          range "1..255";
+        }
+        description
+          "ifconfig 'vrrpprio': VRRPv3 priority. Only valid with
+           version 'vrrpv3'. Absent = keep the kernel's current
+           value (no documented default is assumed).";
+      }
+      leaf vrrp-interval {
+        type uint16 {
+          range "0..4095";
+        }
+        description
+          "ifconfig 'vrrpinterval': VRRPv3 advertisement interval in
+           centiseconds (12-bit kernel field). Only valid with
+           version 'vrrpv3'. Absent = keep the kernel's current
+           value.";
+      }
     }
 
     // ---- pfsync(4) ----
 
     container pfsync {
       description
-        "pfsync(4) parameters (SIOCSETPFSYNC). Only valid on a pfsync
-         interface. The IPv6 syncpeer and protocol version need the
-         SIOCSETPFSYNCNV nvlist interface (libnv) and are not modeled
-         yet.";
+        "pfsync(4) parameters over the nvlist interface
+         (SIOCGETPFSYNCNV/SIOCSETPFSYNCNV, net/if_pfsync.h), which
+         carries the IPv6 syncpeer and protocol version the legacy
+         SIOCSETPFSYNC cannot. Only valid on a pfsync interface.";
       leaf sync-device {
         type leafref {
           path "/if:interfaces/if:interface/if:name";
@@ -925,10 +1024,11 @@ module stelleri-interfaces {
         description "ifconfig 'syncdev': interface to synchronize over.";
       }
       leaf sync-peer {
-        type inet:ipv4-address;
+        type inet:ip-address;
         description
-          "ifconfig 'syncpeer': IPv4 peer address. Absent = multicast
-           group 224.0.0.240.";
+          "ifconfig 'syncpeer': peer address, IPv4 or IPv6. Absent =
+           multicast (224.0.0.240 for IPv4; for IPv6 multicast set
+           sync-peer to ff12::f0 with a sync-device, per pfsync(4)).";
       }
       leaf max-updates {
         type uint8;
@@ -942,6 +1042,126 @@ module stelleri-interfaces {
           "ifconfig 'defer': defer state installation until the peer
            acknowledges.";
       }
+      leaf version {
+        type uint16 {
+          range "1301 | 1400 | 1500";
+        }
+        description
+          "ifconfig 'version': pfsync protocol version (1301 =
+           FreeBSD 13.x, 1400 = 14.0, 1500 = 15.0 and the current
+           kernel default). Absent = keep the kernel's current
+           version; removing the leaf restores the kernel default.";
+      }
+    }
+
+    // ---- wg(4) WireGuard ----
+
+    container wg {
+      description
+        "wg(4) WireGuard parameters over the wg(8) protocol ioctls
+         (SIOCGWG/SIOCSWG, dev/wg/if_wg.h; payload is a packed
+         nvlist). Only valid on a wg interface. Keys are 32-byte
+         Curve25519/preshared keys as YANG binary (base64 on the
+         wire, as wg(8) prints them). Private and preshared keys are
+         configuration only and are never reported in wg-state.
+         Removing the container clears all peers, the private key,
+         the listen port and the fwmark.";
+      leaf private-key {
+        type binary {
+          length "32";
+        }
+        description
+          "Interface private key. Absent = no private key (an all-zero
+           key is sent to clear it, as wg(8) does for an empty key
+           file). The corresponding public key is reported as
+           wg-state/public-key.";
+      }
+      leaf listen-port {
+        type inet:port-number;
+        description
+          "UDP listen port. Absent or 0 = random port chosen when the
+           interface comes up.";
+      }
+      leaf fwmark {
+        type uint32;
+        description
+          "wg(8) FwMark (kernel 'user-cookie'): FIB the encrypted
+           traffic is sent from. Absent or 0 = off.";
+      }
+      list peer {
+        key "public-key";
+        description
+          "One WireGuard peer, identified by its public key. Removing
+           a peer entry removes the peer from the kernel. The
+           allowed-ips set is replaced as a whole on every apply.";
+        leaf public-key {
+          type binary {
+            length "32";
+          }
+        }
+        leaf preshared-key {
+          type binary {
+            length "32";
+          }
+          description
+            "Preshared key. Absent = no preshared key (cleared with
+             an all-zero key). Never reported in wg-state.";
+        }
+        leaf endpoint-address {
+          type inet:ip-address;
+          description
+            "Peer endpoint address; must be a literal IP address
+             (stelleri does not resolve hostnames here) and must be
+             set together with endpoint-port. An endpoint cannot be
+             cleared in the wg protocol: removing these leaves from
+             an existing peer is an explicit error; remove the peer
+             instead.";
+        }
+        leaf endpoint-port {
+          type inet:port-number;
+          description "Peer endpoint UDP port; see endpoint-address.";
+        }
+        leaf persistent-keepalive {
+          type uint16;
+          description
+            "Persistent keepalive interval in seconds. Absent or 0 =
+             off.";
+        }
+        leaf-list allowed-ips {
+          type inet:ip-prefix;
+          description
+            "Allowed IP prefixes for this peer (cryptokey routing).
+             Absent = no allowed IPs.";
+        }
+      }
+    }
+
+    // ---- ovpn(4) OpenVPN DCO ----
+
+    container ovpn {
+      description
+        "if_ovpn OpenVPN data-channel-offload parameters that are not
+         owned by the OpenVPN daemon. Only valid on an ovpn
+         interface. Peers, keys and the UDP socket are negotiated and
+         installed by the daemon (OVPN_NEW_PEER/OVPN_NEW_KEY need its
+         socket and key material), so they are deliberately not
+         modeled: stelleri can pre-create the interface and set its
+         mode, the daemon adopts it. Statistics are in ovpn-state.";
+      leaf ifmode {
+        type enumeration {
+          enum pointopoint;
+          enum broadcast;
+        }
+        description
+          "Interface mode (OVPN_SET_IFMODE): 'pointopoint' for tun
+           mode, 'broadcast' for tap mode; multicast is always set,
+           matching OpenVPN's dco_set_ifmode. The kernel refuses the
+           change while the interface is up (EBUSY), which apply
+           surfaces. Removing the leaf does not revert the mode (the
+           kernel has no recorded default). The generic
+           pointopoint/broadcast/multicast flag leaves do not work
+           for this: ovpn's SIOCSIFFLAGS is a no-op in the kernel.";
+      }
     }
 
     // ---- media / capabilities ----
@@ -950,9 +1170,11 @@ module stelleri-interfaces {
       type string;
       description
         "Requested media in ifconfig(8) notation, e.g. 'autoselect' or
-         '1000baseT'. Applied with SIOCSIFMEDIA; the interface is briefly
-         disabled when the media changes because the kernel only accepts
-         the change on a down interface.";
+         '1000baseT'. Names and aliases come from the net/if_media.h
+         description tables (ethernet, ieee80211, tokenring, fddi,
+         atm and shared subtypes). Applied with SIOCSIFMEDIA; the
+         interface is briefly disabled when the media changes because
+         the kernel only accepts the change on a down interface.";
     }
 
     leaf media-instance {
@@ -971,14 +1193,21 @@ module stelleri-interfaces {
       type string;
       description
         "Media options in ifconfig(8) notation, e.g. 'full-duplex' or
-         'flowcontrol'. A leading '-' clears the option instead.";
+         'flowcontrol', from the net/if_media.h shared and per-type
+         (ethernet, ieee80211 incl. modes, tokenring, fddi, atm)
+         option tables. A leading '-' clears the option instead.";
     }
 
     leaf-list capabilities {
       type string;
       description
         "Interface capabilities to change, e.g. 'rxcsum' or 'tso4'.
-         A leading '-' disables the capability instead.";
+         A leading '-' disables the capability instead. Low-32 IFCAP
+         bits go through SIOCSIFCAP; IFCAP2 capabilities (rxtls4,
+         rxtls6, rxtls for both, ipsec_offload, genevehwcsum,
+         genevehwtso) go through the nvlist interface
+         SIOCSIFCAPNV and need an interface with IFCAP_NV.
+         capability-state reports both sets by these names.";
     }
 
     // ---- operational state (config false) ----
@@ -1015,6 +1244,13 @@ module stelleri-interfaces {
       leaf epair-peer {
         type string;
         description "Other end of an epair pair.";
+      }
+      leaf maclabel {
+        type string;
+        description
+          "MAC label from the kernel (SIOCGIFMAC), mac_text(3) form.
+           Absent when the interface has no label or MAC is not
+           available.";
       }
     }
 
@@ -1347,7 +1583,9 @@ module stelleri-interfaces {
     list carp-state {
       config false;
       key "vhid";
-      description "carp(4) vhids from the kernel (password never reported).";
+      description
+        "carp(4) vhids from the kernel over generic netlink
+         (password never reported).";
       leaf vhid {
         type uint8;
       }
@@ -1361,16 +1599,35 @@ module stelleri-interfaces {
         type string;
         description "'init', 'backup' or 'master'.";
       }
+      leaf peer {
+        type inet:ipv4-address;
+        description "Advertisement destination (224.0.0.18 = multicast).";
+      }
+      leaf peer6 {
+        type inet:ipv6-address;
+        description "IPv6 advertisement destination (ff02::12 = multicast).";
+      }
+      leaf version {
+        type string;
+        description "'carp' (version 2) or 'vrrpv3' (version 3).";
+      }
+      leaf vrrp-priority {
+        type uint8;
+      }
+      leaf vrrp-interval {
+        type uint16;
+        description "VRRPv3 advertisement interval, centiseconds.";
+      }
     }
 
     container pfsync-state {
       config false;
-      description "pfsync(4) configuration from the kernel.";
+      description "pfsync(4) configuration from the kernel (nvlist).";
       leaf sync-device {
         type string;
       }
       leaf sync-peer {
-        type inet:ipv4-address;
+        type inet:ip-address;
         description "Absent when using the multicast group.";
       }
       leaf max-updates {
@@ -1379,9 +1636,98 @@ module stelleri-interfaces {
       leaf defer {
         type boolean;
       }
+      leaf version {
+        type uint16;
+        description "pfsync protocol version (1301/1400/1500).";
+      }
       leaf sync-ok {
         type boolean;
         description "PFSYNCF_OK: peer is in sync.";
+      }
+    }
+
+    container wg-state {
+      config false;
+      description
+        "wg(4) configuration and peer statistics from the kernel
+         (SIOCGWG). Private and preshared keys are never reported.";
+      leaf public-key {
+        type binary;
+        description "Absent when no private key is set.";
+      }
+      leaf listen-port {
+        type inet:port-number;
+      }
+      leaf fwmark {
+        type uint32;
+      }
+      list peer {
+        key "public-key";
+        leaf public-key {
+          type binary;
+        }
+        leaf endpoint-address {
+          type inet:ip-address;
+        }
+        leaf endpoint-port {
+          type inet:port-number;
+        }
+        leaf persistent-keepalive {
+          type uint16;
+          description "Seconds; 0 = off.";
+        }
+        leaf-list allowed-ips {
+          type inet:ip-prefix;
+        }
+        leaf rx-bytes {
+          type uint64;
+        }
+        leaf tx-bytes {
+          type uint64;
+        }
+        leaf last-handshake-time {
+          type yang:date-and-time;
+          description "Absent when the peer never completed a handshake.";
+        }
+      }
+    }
+
+    container ovpn-state {
+      config false;
+      description
+        "if_ovpn mode and counters from the kernel
+         (OVPN_GET_STATS/OVPN_GET_PEER_STATS). Peers and keys are
+         daemon-owned; only their counters are reported.";
+      leaf ifmode {
+        type string;
+        description "'pointopoint' or 'broadcast', from the flags word.";
+      }
+      container counters {
+        description "Global DCO counters, in/out pairs as the kernel reports them.";
+        leaf lost-ctrl-in { type uint64; }
+        leaf lost-ctrl-out { type uint64; }
+        leaf lost-data-in { type uint64; }
+        leaf lost-data-out { type uint64; }
+        leaf nomem-data-in { type uint64; }
+        leaf nomem-data-out { type uint64; }
+        leaf data-in { type uint64; description "Received data packets."; }
+        leaf data-out { type uint64; description "Sent data packets."; }
+        leaf ctrl-in { type uint64; description "Received control packets."; }
+        leaf ctrl-out { type uint64; description "Sent control packets."; }
+        leaf tunnel-in { type uint64; description "Tunnel bytes received."; }
+        leaf tunnel-out { type uint64; description "Tunnel bytes sent."; }
+        leaf transport-in { type uint64; description "Transport bytes received."; }
+        leaf transport-out { type uint64; description "Transport bytes sent."; }
+      }
+      list peer {
+        key "peer-id";
+        leaf peer-id {
+          type uint32;
+        }
+        leaf packets-in { type uint64; }
+        leaf packets-out { type uint64; }
+        leaf bytes-in { type uint64; }
+        leaf bytes-out { type uint64; }
       }
     }
 
@@ -1420,7 +1766,10 @@ module stelleri-interfaces {
     container capability-state {
       config false;
       description
-        "Interface capabilities as reported by the kernel.";
+        "Interface capabilities as reported by the kernel: low-32
+         IFCAP bits (SIOCGIFCAP) plus IFCAP2 capabilities
+         (SIOCGIFCAPNV) when the interface has IFCAP_NV, all by the
+         names the capabilities leaf-list accepts.";
       leaf-list enabled {
         type string;
       }

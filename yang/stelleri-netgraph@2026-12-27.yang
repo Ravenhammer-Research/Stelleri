@@ -53,8 +53,13 @@ module stelleri-netgraph {
      hooks; removing a connection disconnects the hooks
      (NGM_RMHOOK). Typed containers carry the per-type control
      parameters of the common node types; a type with no typed
-     container (echo, and every other kernel type) is still fully
-     usable as a generic graph node.
+     container is still fully usable as a generic graph node.
+     Typed containers now cover ether, iface, eiface, bridge, vlan,
+     pppoe, ppp, pptpgre, l2tp, cisco, etf, hub, socket, ksocket,
+     bpf, one2many, tee, echo, frame_relay, hole and atm (state
+     only). Every other installed type (see state/type) remains
+     generic-graph only until its header parameters are modeled;
+     that remainder is a stated gap, not silently claimed.
 
      Coverage mapping against the standard models, per node type
      (the local leaves are only what the standard model does not
@@ -95,10 +100,18 @@ module stelleri-netgraph {
        expired in 2018 unadopted; iana-if-type contributes the ppp
        and pppMultilinkBundle identities for the resulting
        interface, whose addresses are ietf-ip. Local: the ng_pppoe
-       session hooks/roles/service names and mode/enaddr. PPP
-       itself (LCP/IPCP/authentication, multilink) is not modeled
-       here; that is mpd/ppp daemon configuration, not graph
-       structure.
+       session hooks/roles/service names and mode/enaddr, the
+       ng_ppp bundle/link data-plane config (including multilink
+       mrru/short-seq/round-robin), ng_pptpgre session config and
+       ng_l2tp tunnel/session config. LCP, IPCP/IPV6CP, CCP and
+       authentication are NOT ng_ppp parameters: ng_ppp(4) forwards
+       control protocols to a controlling daemon over its bypass
+       hook and links must not be enabled until negotiation and
+       authentication complete there. No leaf here pretends to
+       negotiate them or hold credentials; that needs a PPP daemon
+       integration stelleri does not have, and is a stated gap.
+       Enabling ip/ipv6/multilink below is kernel data-plane
+       enablement after negotiation, not the negotiation.
      - ksocket used as a UDP tunnel endpoint: the tunnel interface
        is ietf-interfaces type iana-if-type:tunnel (the UDP
        sub-identity is iana-tunnel-type:udp, RFC 8675, an
@@ -293,10 +306,15 @@ module stelleri-netgraph {
           type yang:mac-address;
           description
             "Multicast addresses joined with NGM_ETHER_ADD_MULTI and
-             left with NGM_ETHER_DEL_MULTI when removed. The kernel
-             offers no way to list current memberships, so this list
-             is reconciled against the previously committed list, not
-             against kernel state.";
+             left with NGM_ETHER_DEL_MULTI when removed. Write-only:
+             checked 2026-12-27, ng_ether has add/delete only (no
+             get/list command), and no interface ioctl or PF_ROUTE
+             report enumerates link-layer memberships with ownership
+             attributable to ng_ether (memberships are refcounted
+             across the IP stack and other consumers), so there is
+             no faithful kernel state to report. This list is
+             reconciled against the previously committed list, not
+             against kernel state, and no state leaf is invented.";
         }
         leaf interface-name {
           config false;
@@ -732,6 +750,351 @@ module stelleri-netgraph {
           leaf out-octets { type uint64; }
           leaf out-frames { type uint64; }
         }
+      }
+
+      container eiface {
+        when "../type = 'eiface'";
+        description
+          "ng_eiface parameters. Single hook: ether. The node is
+           also an Ethernet interface (ietf-interfaces owns its
+           addresses/MTU/enabled); local is only the ng_eiface
+           set-enaddr and interface name.";
+        leaf ethernet-address {
+          type yang:mac-address;
+          description
+            "NGM_EIFACE_SET link-level address. No getter on the
+             node (the address is interface state in
+             ietf-interfaces), so applied on change/fresh node.";
+        }
+        leaf interface-name {
+          config false;
+          type string;
+          description "NGM_EIFACE_GET_IFNAME.";
+        }
+      }
+
+      container ppp {
+        when "../type = 'ppp'";
+        description
+          "ng_ppp data-plane config (struct ng_ppp_node_conf).
+           Hooks: link0..link15, inet, ipv6, atalk, ipx, bypass,
+           compress/decompress, encrypt/decrypt, vjc_*. This is
+           not LCP/IPCP/auth: those are negotiated by a controlling
+           daemon over bypass (see module description) and no leaf
+           here negotiates them. Set-config is sent only when the
+           desired config differs from NGM_PPP_GET_CONFIG, so a
+           no-change commit does not reset the node.";
+        leaf mrru {
+          type uint16;
+          description "bund.mrru: multilink peer MRRU.";
+        }
+        leaf multilink {
+          type boolean;
+          description "bund.enableMultilink (data plane, post-LCP).";
+        }
+        leaf recv-short-seq { type boolean; description "bund.recvShortSeq."; }
+        leaf xmit-short-seq { type boolean; description "bund.xmitShortSeq."; }
+        leaf round-robin {
+          type boolean;
+          description "bund.enableRoundRobin multilink distribution.";
+        }
+        leaf enable-ip { type boolean; description "bund.enableIP."; }
+        leaf enable-ipv6 { type boolean; description "bund.enableIPv6."; }
+        leaf enable-atalk { type boolean; description "bund.enableAtalk."; }
+        leaf enable-ipx { type boolean; description "bund.enableIPX."; }
+        leaf compression {
+          type enumeration { enum none; enum simple; enum full; }
+          description
+            "bund.enableCompression: NG_PPP_COMPRESS_NONE/SIMPLE/FULL.
+             CCP negotiation itself is the daemon's, over bypass.";
+        }
+        leaf decompression {
+          type enumeration { enum none; enum simple; enum full; }
+          description "bund.enableDecompression: NG_PPP_DECOMPRESS_* .";
+        }
+        leaf enable-encryption { type boolean; description "bund.enableEncryption."; }
+        leaf enable-decryption { type boolean; description "bund.enableDecryption."; }
+        leaf enable-vj-compression {
+          type boolean;
+          description "bund.enableVJCompression.";
+        }
+        leaf enable-vj-decompression {
+          type boolean;
+          description "bund.enableVJDecompression.";
+        }
+        list link {
+          key "index";
+          description "Per-link config, links[index] (link<index> hook).";
+          leaf index {
+            type uint8 { range "0..15"; }
+          }
+          leaf enabled { type boolean; description "enableLink."; }
+          leaf protocol-compression {
+            type boolean;
+            description "enableProtoComp.";
+          }
+          leaf acf-compression { type boolean; description "enableACFComp."; }
+          leaf mru { type uint16; description "Peer MRU."; }
+          leaf latency {
+            type uint32 { range "0..1000"; }
+            units "milliseconds";
+            description "latency (NG_PPP_MAX_LATENCY).";
+          }
+          leaf bandwidth {
+            type uint32 { range "0..125000"; }
+            description "bandwidth, bytes/sec/10 (NG_PPP_MAX_BANDWIDTH).";
+          }
+          leaf xmit-frames { config false; type uint64; }
+          leaf xmit-octets { config false; type uint64; }
+          leaf recv-frames { config false; type uint64; }
+          leaf recv-octets { config false; type uint64; }
+          leaf bad-protocols { config false; type uint64; }
+          leaf runts { config false; type uint64; }
+          leaf duplicate-fragments { config false; type uint64; }
+          leaf dropped-fragments { config false; type uint64; }
+        }
+        container bundle-statistics {
+          config false;
+          description
+            "NGM_PPP_GET_LINK_STATS64 for NG_PPP_BUNDLE_LINKNUM.";
+          leaf xmit-frames { type uint64; }
+          leaf xmit-octets { type uint64; }
+          leaf recv-frames { type uint64; }
+          leaf recv-octets { type uint64; }
+          leaf bad-protocols { type uint64; }
+          leaf runts { type uint64; }
+          leaf duplicate-fragments { type uint64; }
+          leaf dropped-fragments { type uint64; }
+        }
+      }
+
+      container pptpgre {
+        when "../type = 'pptpgre'";
+        description
+          "ng_pptpgre session config. Hooks: lower, upper (legacy
+           single session), session_<cid %04x>. The PPTP TCP control
+           connection and call setup are a daemon's job, not this
+           node's; these leaves are the GRE session parameters it
+           supplies. Set-config resets a session, so it is sent
+           only on change/fresh node; removing a session entry
+           does not delete kernel state -- disconnect its hook.";
+        list session {
+          key "cid";
+          leaf cid { type uint16; description "cid (my call id)."; }
+          leaf enabled { type boolean; description "enabled."; }
+          leaf delayed-ack { type boolean; description "enableDelayedAck."; }
+          leaf always-ack { type boolean; description "enableAlwaysAck."; }
+          leaf windowing { type boolean; description "enableWindowing."; }
+          leaf peer-cid { type uint16; description "peerCid."; }
+          leaf recv-window { type uint16; description "recvWin."; }
+          leaf peer-ppd {
+            type uint16;
+            units "0.1 seconds";
+            description "peerPpd: peer packet processing delay.";
+          }
+        }
+        container statistics {
+          config false;
+          description "NGM_PPTPGRE_GET_STATS (node-wide).";
+          leaf xmit-packets { type uint32; }
+          leaf xmit-octets { type uint32; }
+          leaf xmit-lone-acks { type uint32; }
+          leaf xmit-drops { type uint32; }
+          leaf xmit-too-big { type uint32; }
+          leaf recv-packets { type uint32; }
+          leaf recv-octets { type uint32; }
+          leaf recv-runts { type uint32; }
+          leaf recv-bad-gre { type uint32; }
+          leaf recv-bad-acks { type uint32; }
+          leaf recv-bad-cid { type uint32; }
+          leaf recv-out-of-order { type uint32; }
+          leaf recv-duplicates { type uint32; }
+          leaf recv-lone-acks { type uint32; }
+          leaf recv-ack-timeouts { type uint32; }
+          leaf memory-failures { type uint32; }
+          leaf recv-reorder-overflow { type uint32; }
+          leaf recv-reorder-timeouts { type uint32; }
+        }
+      }
+
+      container l2tp {
+        when "../type = 'l2tp'";
+        description
+          "ng_l2tp tunnel/session config. Hooks: lower, ctrl,
+           session_<id %04x>. L2TP control-connection negotiation
+           is a daemon's job over ctrl; these are the kernel tunnel
+           parameters. Changing enabled to false resets sequence
+           state in the kernel. Session config is applied after
+           connections (its hook must exist); removing a session
+           entry does not delete kernel state -- disconnect its
+           hook. Initial sequence numbers (NGM_L2TP_SET_SEQ) are
+           not modeled: they are only valid before enabling and
+           belong to the negotiating daemon's handoff.";
+        leaf enabled { type boolean; description "enabled."; }
+        leaf match-id { type boolean; description "match_id."; }
+        leaf tunnel-id { type uint16; description "tunnel_id."; }
+        leaf peer-id { type uint16; description "peer_id."; }
+        leaf peer-window {
+          type uint16 { range "1..65535"; }
+          description
+            "peer_win; kernel default 1, zero invalid, and it may
+             not be decreased while enabled.";
+        }
+        leaf rexmit-max { type uint16; description "rexmit_max."; }
+        leaf rexmit-max-timeout {
+          type uint16;
+          units "seconds";
+          description "rexmit_max_to.";
+        }
+        list session {
+          key "session-id";
+          leaf session-id { type uint16; description "session_id."; }
+          leaf peer-id { type uint16; description "peer_id."; }
+          leaf control-dseq { type boolean; description "control_dseq."; }
+          leaf enable-dseq { type boolean; description "enable_dseq."; }
+          leaf include-length { type boolean; description "include_length."; }
+          leaf xmit-packets { config false; type uint64; }
+          leaf xmit-octets { config false; type uint64; }
+          leaf recv-packets { config false; type uint64; }
+          leaf recv-octets { config false; type uint64; }
+        }
+        container statistics {
+          config false;
+          description "NGM_L2TP_GET_STATS (tunnel).";
+          leaf xmit-packets { type uint32; }
+          leaf xmit-octets { type uint32; }
+          leaf xmit-zlbs { type uint32; }
+          leaf xmit-drops { type uint32; }
+          leaf xmit-too-big { type uint32; }
+          leaf xmit-invalid { type uint32; }
+          leaf xmit-data-too-big { type uint32; }
+          leaf xmit-retransmits { type uint32; }
+          leaf recv-packets { type uint32; }
+          leaf recv-octets { type uint32; }
+          leaf recv-runts { type uint32; }
+          leaf recv-invalid { type uint32; }
+          leaf recv-wrong-tunnel { type uint32; }
+          leaf recv-unknown-sid { type uint32; }
+          leaf recv-bad-acks { type uint32; }
+          leaf recv-out-of-order { type uint32; }
+          leaf recv-duplicates { type uint32; }
+          leaf recv-data-drops { type uint32; }
+          leaf recv-zlbs { type uint32; }
+          leaf memory-failures { type uint32; }
+        }
+      }
+
+      container cisco {
+        when "../type = 'cisco'";
+        description
+          "ng_cisco parameters. Hooks: downstream, inet, inet6,
+           atalk, ipx. The address/netmask are the node's cached
+           values for HDLC inquire/keepalive, not interface
+           addressing (that is ietf-ip on the paired interface).";
+        leaf address {
+          type inet:ipv4-address;
+          description "NGM_CISCO_SET_IPADDR ipaddr.";
+        }
+        leaf netmask {
+          type inet:ipv4-address;
+          description "NGM_CISCO_SET_IPADDR netmask.";
+        }
+        leaf seq-retries {
+          config false;
+          type uint32;
+          description "NGM_CISCO_GET_STATUS seqRetries.";
+        }
+        leaf keepalive-period {
+          config false;
+          type uint32;
+          units "seconds";
+          description "NGM_CISCO_GET_STATUS keepAlivePeriod.";
+        }
+      }
+
+      container etf {
+        when "../type = 'etf'";
+        description
+          "ng_etf ethertype filtering. Hooks: downstream, nomatch,
+           and one match hook per filter. The kernel has
+           NGM_ETF_SET_FILTER only: no getter and no delete, so
+           filters are reconciled against the previously committed
+           list, and removing/changing a filter on a managed node
+           recreates the node (the only way to clear it); on an
+           unmanaged node removal is refused rather than claimed.";
+        list filter {
+          key "ethertype";
+          leaf ethertype { type uint16; }
+          leaf hook {
+            type hook-name;
+            mandatory true;
+            description "matchhook for this ethertype.";
+          }
+        }
+      }
+
+      container hub {
+        when "../type = 'hub'";
+        description
+          "ng_hub parameters: packets on any hook go to all other
+           hooks; any unique hook name is accepted.";
+        leaf persistent {
+          type boolean;
+          description
+            "True sends NGM_HUB_SET_PERSISTENT (no auto-shutdown on
+             last disconnect). One-way: the kernel has no getter
+             and no unset, so false is not applied to a live node;
+             clearing it requires recreating a managed node.";
+        }
+      }
+
+      container echo {
+        when "../type = 'echo'";
+        presence "ng_echo node";
+        description
+          "ng_echo reflects data and control messages and accepts
+           any unique hook name. It has no typed parameters beyond
+           the generic control messages; this container documents
+           that rather than inventing leaves.";
+      }
+
+      container frame-relay {
+        when "../type = 'frame_relay'";
+        presence "ng_frame_relay node";
+        description
+          "ng_frame_relay hooks: downstream, dlci0..dlci1023, debug.
+           Only the generic control messages exist; there are no
+           typed parameters to model. (Container name uses a hyphen;
+           the kernel type is frame_relay.)";
+      }
+
+      container hole {
+        when "../type = 'hole'";
+        presence "ng_hole node";
+        description
+          "ng_hole discards everything and accepts any unique hook
+           name. Per-hook discard statistics exist in the kernel
+           (NGM_HOLE_GET_STATS) but are not modeled yet; no config
+           parameters exist.";
+      }
+
+      container atm {
+        when "../type = 'atm'";
+        description
+          "ng_atm state. Nodes are auto-created per natm interface
+           (named for it), persistent, and ignore shutdown, so an
+           atm entry is managed false. Hooks: input, output,
+           manage and user-named dynamic hooks. CPCS/VCC setup
+           (NGM_ATM_CPCS_INIT/TERM, GET_VCCS) is not modeled: it
+           needs the atmio traffic-parameter design, and claiming
+           it from config leaves alone would be false. State below
+           is NGM_ATM_GET_IFNAME / NGM_ATM_GET_CONFIG.";
+        leaf interface-name { config false; type string; }
+        leaf pcr { config false; type uint32; description "Peak cell rate."; }
+        leaf vpi-bits { config false; type uint32; }
+        leaf vci-bits { config false; type uint32; }
+        leaf max-vpcs { config false; type uint32; }
+        leaf max-vccs { config false; type uint32; }
       }
     }
 

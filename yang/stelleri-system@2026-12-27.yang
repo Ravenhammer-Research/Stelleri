@@ -1,0 +1,146 @@
+module stelleri-system {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-system";
+  prefix st-system;
+
+  import ietf-system {
+    prefix sys;
+  }
+  import ietf-yang-types {
+    prefix yang;
+  }
+
+  organization "stelleri";
+  description
+    "GPS/GNSS receiver state and gpsd device pool for this host,
+     augmenting ietf-system. NTP and DNS resolver configuration
+     stay in ietf-system (RFC 7317) and are applied to chronyd /
+     unbound over their control sockets by SystemPlugin; this
+     module adds only what no standard module models.
+
+     Why a new local module, checked 2026-12-27: the
+     YangModels/yang standard/ietf (RFC) and standard/iana
+     listings, the RFC index, openconfig/public and the IEEE 802
+     models were checked for GPS/GNSS/location coverage.
+     ietf-geo-location (RFC 9179) is a grouping only -- it defines
+     no top-level container, no receiver/device list and no fix
+     state, so there is nothing to populate without a local
+     augment to use it in, and its reference-frame/cartesian
+     machinery is far beyond a gpsd TPV report. ietf-system
+     location is an administrative string, not a measured fix.
+     ietf-ntp (RFC 9249) and openconfig-system cover NTP/DNS
+     servers (already modeled by the bundled ietf-system; see
+     yang/README.md) and contain no GNSS data. No OpenConfig or
+     IEEE module models a host GNSS receiver, its device pool or
+     its current fix. The leaves below therefore mirror the gpsd
+     TPV report (mode/lat/lon/altHAE/speed/track/time) and the
+     gpsd control-socket device list, with WGS-84 ellipsoid
+     height as gpsd reports it.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision: gpsd device pool configuration and
+       current-fix operational state.";
+  }
+
+  augment "/sys:system" {
+    container gps {
+      description
+        "gpsd device pool. Each device is added to gpsd over its
+         control socket (+<path>) on commit and removed (-<path>)
+         when the entry goes away. gpsd itself is started by the
+         service manager with a control socket and no devices;
+         stelleri does not manage a gpsd configuration file
+         (gpsd has none).";
+      list device {
+        key "name";
+        description
+          "One gpsd source.";
+        leaf name {
+          type string;
+          description
+            "Operator-chosen name for this source.";
+        }
+        leaf path {
+          type string;
+          mandatory true;
+          description
+            "gpsd source name: a device path (/dev/cuaU0) or a
+             gpsd source URL (tcp://, udp://, ntrip://,
+             dgpsip://, gpsd://). Whitespace is refused: the
+             control socket is one command per line.";
+        }
+      }
+    }
+  }
+
+  augment "/sys:system-state" {
+    container gps {
+      config false;
+      description
+        "Current gpsd fix (latest TPV report), absent when gpsd
+         is not running or has sent no report.";
+      leaf fix-mode {
+        type uint8 {
+          range "0..3";
+        }
+        description
+          "gpsd TPV mode: 0 no mode yet, 1 no fix, 2 2D, 3 3D.";
+      }
+      leaf device {
+        type string;
+        description
+          "gpsd source the report came from.";
+      }
+      leaf timestamp {
+        type yang:date-and-time;
+        description
+          "Fix time as gpsd reported it (UTC).";
+      }
+      leaf latitude {
+        type decimal64 {
+          fraction-digits 9;
+          range "-90..90";
+        }
+        units "degrees";
+        description
+          "Latitude, WGS-84, north positive.";
+      }
+      leaf longitude {
+        type decimal64 {
+          fraction-digits 9;
+          range "-180..180";
+        }
+        units "degrees";
+        description
+          "Longitude, WGS-84, east positive.";
+      }
+      leaf height {
+        type decimal64 {
+          fraction-digits 3;
+        }
+        units "metres";
+        description
+          "Height above the WGS-84 ellipsoid (gpsd altHAE;
+           altMSL when the receiver reports only that).";
+      }
+      leaf speed {
+        type decimal64 {
+          fraction-digits 3;
+        }
+        units "metres/second";
+        description
+          "Speed over ground.";
+      }
+      leaf track {
+        type decimal64 {
+          fraction-digits 3;
+          range "0..360";
+        }
+        units "degrees";
+        description
+          "Course over ground, degrees true.";
+      }
+    }
+  }
+}

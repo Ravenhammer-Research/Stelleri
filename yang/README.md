@@ -276,8 +276,10 @@ identities are the values of the band/client-state leaves below.
 
 - `stelleri-netgraph@2026-12-27.yang` - the FreeBSD netgraph(4)
   graph: nodes (name/type/managed), connections (hook-to-hook
-  edges), typed parameters for ether/iface/bridge/vlan/pppoe/
-  socket/ksocket/bpf/one2many/tee, and operational topology
+  edges), typed parameters for ether/iface/eiface/bridge/vlan/
+  pppoe/ppp/pptpgre/l2tp/cisco/etf/hub/socket/ksocket/bpf/
+  one2many/tee/echo/frame_relay/hole and atm state, and
+  operational topology
   (every kernel node incl. unnamed, its hooks and far ends, and
   installed types). Reason: checked 2026-12-27 against the
   YangModels/yang catalog (`standard/ietf/RFC`,
@@ -318,7 +320,18 @@ identities are the values of the band/client-state leaves below.
   `iana-if-type` gives the `ppp`/`pppMultilinkBundle` identities
   for the resulting interface and `ietf-ip` its addresses;
   local is ng_pppoe session hooks/roles/service names, mode and
-  enaddr (PPP LCP/IPCP/auth is daemon config, not graph).
+  enaddr, ng_ppp bundle/link data-plane config (multilink
+  mrru/short-seq/round-robin included), ng_pptpgre session and
+  ng_l2tp tunnel/session config. LCP/IPCP/IPV6CP/CCP/auth are
+  not ng_ppp parameters -- ng_ppp forwards control protocols to
+  a daemon over bypass -- so no leaf negotiates them or holds
+  credentials; that daemon integration is a stated gap. Ether
+  multicast membership is write-only: ng_ether has add/delete
+  only and no ioctl/PF_ROUTE report attributes refcounted
+  memberships to ng_ether, so no state is invented. Mounted
+  netgraph containers under network instances merge into the
+  one global kernel graph; duplicate node names/hook endpoints
+  across mounts are commit errors.
   ksocket as a UDP tunnel endpoint -> the tunnel interface is
   `ietf-interfaces` type `tunnel` (UDP sub-identity
   `iana-tunnel-type:udp`, RFC 8675, identity-only and not
@@ -441,6 +454,16 @@ config entry is only needed for radio config leaves).
   resolved name-to-jid via `jail_get`; listing interfaces inside
   a jail forks a child that `jail_attach`es there -- the daemon
   itself never attaches.
+
+- `stelleri-system@2026-12-27.yang` - augments `ietf-system`
+  (RFC 7317, which covers hostname/timezone/NTP/DNS and is used
+  for those) with GPS device config and fix state. Reason:
+  checked 2026-12-27; `ietf-geo-location` (RFC 9179) is
+  grouping-only with no container/device/fix state,
+  `ietf-system` location is an admin string, and no
+  OpenConfig/IEEE GNSS model exists. NTP/DNS are applied over
+  the chronyd command socket / unbound control socket;
+  stellerid manages no daemon config files.
 
 The daemon never reads modules from the host: `SchemaContext` disables the
 default search dirs and current-working-directory search, and only searches

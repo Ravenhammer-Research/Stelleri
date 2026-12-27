@@ -20,7 +20,10 @@ module stelleri-if-type {
      as gif already did. carp has no identity: since FreeBSD 10 carp(4)
      is not a pseudo-interface and has no cloner; vhids are configured
      on an existing interface (see stelleri-interfaces). pppoe has no
-     identity: FreeBSD has no such cloner.";
+     identity: FreeBSD has no such cloner (nor for ppp/sppp); those
+     are netgraph interfaces (ng_iface/ng_pppoe, stelleri-netgraph)
+     with an mpd/ppp daemon owning LCP/IPCP/authentication, and an
+     ng_iface interface reports the iana-if-type 'ppp' identity.";
 
   revision 2026-12-27 {
     description
@@ -75,22 +78,25 @@ module stelleri-if-type {
     description
       "FreeBSD geneve(4) interface: Generic Network Virtualization
        Encapsulation tunnel endpoint. Its parameters are netlink-only
-       in the kernel and are not yet configurable through stelleri.";
+       in the kernel and are configured through the geneve container
+       in stelleri-interfaces.";
   }
 
   identity wg {
     base if:interface-type;
     description
-      "FreeBSD wg(4) WireGuard interface. Keys and peers are configured
-       through the wg(8) protocol, not ifconfig parameters, and are not
-       yet configurable through stelleri.";
+      "FreeBSD wg(4) WireGuard interface. Keys and peers are
+       configured through the wg container in stelleri-interfaces
+       (the wg(8) protocol ioctls, not ifconfig parameters).";
   }
 
   identity ovpn {
     base if:interface-type;
     description
-      "FreeBSD if_ovpn OpenVPN data-channel-offload interface, created
-       and configured by the OpenVPN daemon.";
+      "FreeBSD if_ovpn OpenVPN data-channel-offload interface. Peers
+       and keys are installed by the OpenVPN daemon; stelleri can
+       pre-create the interface and set its mode (ovpn container in
+       stelleri-interfaces).";
   }
 
   identity me {

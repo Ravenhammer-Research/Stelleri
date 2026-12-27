@@ -146,7 +146,18 @@ module stelleri-sctp-server {
              client authentication) to listen for NETCONF over
              DTLS-over-SCTP connections, using the standard
              ietf-tls-server groupings.  Client certificates are
-             mandatory.";
+             mandatory: 'server-identity' and
+             'client-authentication' (with 'ca-certs' or
+             'ee-certs') must both be configured and must resolve
+             against the ietf-keystore/ietf-truststore or inline
+             definitions, or the commit is rejected naming this
+             endpoint.  An endpoint without
+             'tls-server-parameters' is a migration state only: it
+             serves bootstrap certificate material configured
+             outside YANG (daemon flags), and is rejected at
+             commit time when no such bootstrap material exists.
+             All sctp-dtls endpoints of a server must share one
+             certificate/PAM parameter set.";
           uses tlss:tls-server-grouping {
             refine "client-authentication" {
               must 'ca-certs or ee-certs';

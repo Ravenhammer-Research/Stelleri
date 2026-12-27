@@ -18,6 +18,9 @@ module stelleri-wireless {
   import ietf-keystore {
     prefix ks;
   }
+  import ietf-truststore {
+    prefix ts;
+  }
   import ietf-netconf-acm {
     prefix nacm;
   }
@@ -61,13 +64,39 @@ module stelleri-wireless {
      WPA2_ENTERPRISE, WPA3_ENTERPRISE, ENHANCED_OPEN) so the two
      vocabularies do not drift.
 
+     Hostap mode: the OpenConfig AP models above exist for the
+     access-point side, but they key radios by AP slot/hostname
+     under a controller-managed access point, with SSID lists
+     broadcast per radio and RADIUS server-groups; they do not
+     model one FreeBSD hostap VAP plus the hostapd.conf that
+     drives it, and bundling them would assert a controller/AP
+     structure this host does not have. Hostap therefore reuses
+     this module's single desired-network entry (SSID/security/
+     passphrase/keystore refs, the same vocabulary as station)
+     plus a hostap container for the AP-only remainder hostapd
+     needs (channel/hw-mode/802.11n/ac/ax, RADIUS authenticator).
+     Multi-BSS hostapd is not modeled: it needs extra BSS
+     interfaces stelleri does not clone. Keystore asymmetric-key
+     references use ietf-keystore
+     central-asymmetric-key-certificate-ref-grouping and CA
+     references ietf-truststore central-certificate-bag-ref
+     (both RFC 9640) instead of inventing credential leaves;
+     resolved cleartext material is PEM-materialized to 0600
+     files under /var/run/stelleri for wpa_supplicant, never
+     sent inline over the control socket.
+
      RPCs (wireless-scan, wps-push-button, wps-pin,
      dpp-bootstrap-qr-code): checked 2026-12-27, no IETF/IANA/
      IEEE/OpenConfig module above defines a station scan trigger
      or WPS/DPP enrolment action either (openconfig-ap-manager has
      AP-side actions only); these are the wpa_supplicant control
      commands SCAN/WPS_PBC/WPS_PIN/DPP_QR_CODE, modeled here for
-     the same reason as the rest of the module. Keystore secret
+     the same reason as the rest of the module. wireless-scan
+     waits, bounded by its timeout input, for scan completion
+     (CTRL-EVENT-SCAN-RESULTS from an ATTACHed control socket,
+     or kernel-cache polling without a supplicant) and returns
+     that snapshot, so a client can enable scanning briefly and
+     display the AP table from one RPC. Keystore secret
      references use ietf-keystore central-symmetric-key-ref
      (RFC 9640, bundled with libnetconf2) instead of inventing a
      secret-reference leaf.
@@ -121,7 +150,15 @@ module stelleri-wireless {
        (/wireless/radio: driver/bands/channels/capabilities state,
        country/regdomain/tx-power-max config) with the VAP
        parent-device leaf as a leafref to it; adhoc and wds VAP
-       modes alongside station/ibss/mesh/monitor/hostap.";
+       modes alongside station/ibss/mesh/monitor/hostap.
+       Country/regdomain are set on the kernel via lib80211
+       regdata channel construction (pending, and reported
+       pending, while the radio has no VAP; the radio list is
+       also read schema-mounted per network instance).
+       Non-UTF-8 SSIDs via ssid-octets, keystore asymmetric-key
+       and truststore CA references for EAP-TLS, hostapd config
+       generation for hostap VAPs, and a bounded scan-window
+       wireless-scan RPC with full scan-result output.";
   }
 
   typedef security-mode {
@@ -162,10 +199,11 @@ module stelleri-wireless {
     }
     description
       "An 802.11 SSID. SSIDs are octet strings of at most 32 bytes;
-       this leaf carries the UTF-8 form operators use. A non-UTF-8
-       SSID cannot be configured through this module (it is still
-       reported in scan results when it decodes, and omitted from the
-       ssid leaf there when it does not).";
+       this leaf carries the UTF-8 form operators use and is the
+       network list key. A non-UTF-8 SSID is configured with the
+       ssid-octets binary leaf alongside it (this leaf then holds
+       an operator-chosen key/placeholder); scan/state ssid-octets
+       report the exact bytes whether or not ssid decodes.";
   }
 
   typedef vap-mode {
@@ -235,17 +273,20 @@ module stelleri-wireless {
       leaf country {
         type country-code;
         description
-          "Desired kernel regulatory country for this radio.
-           Setting the kernel regdomain (IEEE80211_IOC_REGDOMAIN)
-           requires building a channel list from the lib80211
-           regdata database (/etc/regdomain.xml), which stelleri
-           does not link yet, so this leaf is applied only in the
-           sense that it is checked: a commit whose country does
-           not match the kernel state/country (or that names a
-           radio with no VAP to read it through) fails naming
-           that gap, never silently stores a country the kernel
-           does not have. Per-VAP wpa_supplicant country is the
-           interface wireless/country leaf.";
+          "Desired kernel regulatory country for this radio, set
+           with SIOCS80211 IEEE80211_IOC_REGDOMAIN and a channel
+           list built from the lib80211 regdata database
+           (/etc/regdomain.xml) exactly as ifconfig country does
+           (the country's regdomain SKU unless regdomain below
+           overrides it compatibly). Unknown countries and a
+           missing/corrupt regdomain database fail the commit.
+           The ioctl is dispatched by VAP name, so while the
+           radio has no VAP the value is validated and pending
+           (state/config-pending), applied when a VAP exists;
+           no temporary VAP is cloned. Per-VAP wpa_supplicant/
+           hostapd country is the interface wireless/country
+           leaf. Removing this leaf does not unset the kernel
+           country (net80211 has no unset).";
       }
       leaf regdomain {
         type string {
@@ -253,15 +294,16 @@ module stelleri-wireless {
         }
         description
           "Desired kernel regulatory domain name (FCC, ETSI, ...,
-           the ifconfig regdomain argument). Same lib80211
-           limitation as country: checked, not set, until the
-           regdata database is linked; state/regdomain-sku and
-           state/country report what the kernel actually has.
-           The kernel reports the domain as a numeric SKU, and
-           stelleri has no name table for it yet, so a regdomain
-           name cannot be verified against state and any commit
-           setting it fails naming that gap rather than guessing
-           a SKU mapping.";
+           the ifconfig regdomain argument), set the same way as
+           country. The SKU is definitive for channel
+           construction; a country whose own regdomain differs
+           is accepted only when this domain has no default
+           country (ifconfig's rule, e.g. US with FCC3), and
+           rejected otherwise. With no country configured, an
+           existing kernel country is kept and a default country
+           filled in only when the kernel has none. Pending
+           semantics as for country. state/regdomain reports the
+           name lib80211 regdata gives the kernel SKU.";
       }
       leaf tx-power-max {
         type decimal64 {
@@ -274,9 +316,10 @@ module stelleri-wireless {
            SIOCS80211 IEEE80211_IOC_TXPOWMAX (.5 dBm units) to
            every VAP of the radio, including VAPs created in the
            same commit. The kernel cap is per-VAP (iv_txpowmax),
-           so a radio with no VAP cannot take it yet: setting it
-           then fails naming the missing VAP instead of storing
-           a value nothing enforces. Removing the leaf does not
+           so while the radio has no VAP it is pending
+           (state/config-pending) and applied when a VAP exists,
+           never claimed enforced before then. Removing the leaf
+           does not
            unset the cap on existing VAPs (net80211 has no unset;
            the regulatory/device maximum still bounds it, see
            state/tx-power).";
@@ -382,6 +425,22 @@ module stelleri-wireless {
           type uint32;
           description "Kernel regulatory domain SKU code.";
         }
+        leaf regdomain {
+          type string;
+          description
+            "Regulatory domain name for regdomain-sku from the
+             lib80211 regdata database; absent when the database
+             is unavailable or has no such SKU.";
+        }
+        leaf config-pending {
+          type boolean;
+          mandatory true;
+          description
+            "True when configured country/regdomain/tx-power-max
+             are not (yet) what the kernel has: hardware absent,
+             no VAP to carry the ioctls, or values differ. False
+             when nothing is configured or the kernel matches.";
+        }
         leaf tx-power {
           type decimal64 {
             fraction-digits 1;
@@ -466,10 +525,13 @@ module stelleri-wireless {
          Station mode is the fully managed mode (desired networks
          via wpa_supplicant). IBSS and mesh VAPs take the same
          network list with wpa_supplicant mode=1/5. Monitor VAPs
-         are cloned and left alone (no network). Hostap VAPs are
-         cloned only: AP configuration is hostapd, which stelleri
-         does not configure or supervise yet, so a network list
-         on a hostap/monitor interface is rejected.";
+         are cloned and left alone (no network). Hostap VAPs take
+         exactly one network plus the hostap container:
+         stelleri generates /var/run/stelleri/hostapd-<iface>.conf
+         and RELOADs a running hostapd over its control socket;
+         launch/restart are the service manager's (sparverius
+         unit template), stellerid never execs hostapd. A
+         network list on a monitor/wds interface is rejected.";
 
       leaf country {
         type string {
@@ -479,16 +541,16 @@ module stelleri-wireless {
         description
           "Regulatory country code (ISO 3166-1 alpha-2) handed to
            wpa_supplicant (SET country and the generated config
-           file). The kernel net80211 regulatory domain is NOT
-           changed by this leaf: setting IEEE80211_IOC_REGDOMAIN
-           requires building a channel list from the lib80211
-           regdata database (/etc/regdomain.xml), which stelleri
-           does not link yet; state/country and state/regdomain-sku
-           report what the kernel actually has so a mismatch is
-           visible, never papered over. Removing this leaf does
-           not unset the running supplicant's country (the control
-           interface has no unset); it takes effect on restart
-           with the regenerated config file.";
+           file) or hostapd (country_code). The kernel net80211
+           regulatory domain is set per parent radio
+           (/wireless/radio country/regdomain via lib80211
+           regdata), not by this leaf; state/country and
+           state/regdomain report what the kernel actually has
+           so a mismatch is visible, never papered over.
+           Removing this leaf does not unset the running
+           supplicant's country (the control interface has no
+           unset); it takes effect on restart with the
+           regenerated config file.";
       }
 
       leaf mode {
@@ -636,6 +698,19 @@ module stelleri-wireless {
 
         leaf ssid {
           type ssid;
+        }
+        leaf ssid-octets {
+          type binary {
+            length "1..32";
+          }
+          description
+            "Exact on-air SSID octets, overriding ssid when
+             present: the way to configure a non-UTF-8 SSID (ssid
+             then holds an operator-chosen key/placeholder, or
+             the UTF-8 rendering when one exists but the bytes
+             differ). Encoded to wpa_supplicant/hostapd as an
+             unquoted hex string. Duplicate detection and
+             stelleri-network matching use these bytes.";
         }
         leaf security {
           type security-mode;
@@ -832,11 +907,9 @@ module stelleri-wireless {
             type string;
             description
               "Engine/smartcard private-key identifier (key_id),
-               for EAP-TLS keys not in a plain PEM file. A
-               keystore asymmetric-key reference is not resolved
-               to a PEM file yet: wpa_supplicant needs a file or
-               blob://, and materializing keystore private keys
-               to disk is deliberately not done silently.";
+               for EAP-TLS keys not in a plain PEM file. For
+               keystore keys use asymmetric-key/certificate
+               below instead.";
           }
           leaf phase2 {
             when "../method = 'PEAP' or ../method = 'TTLS' "
@@ -856,17 +929,59 @@ module stelleri-wireless {
                certificate, which wpa_supplicant warns about and
                operators should not do for enterprise networks.";
           }
+          leaf ca-certificate-truststore-ref {
+            type ts:central-certificate-bag-ref;
+            must "not(../ca-certificate)" {
+              error-message
+                "set ca-certificate or ca-certificate-truststore-ref, not both";
+            }
+            description
+              "ietf-truststore certificate bag whose certificates
+               validate the authentication server, instead of a
+               CA path. Resolved PEM is materialized to a 0600
+               file under /var/run/stelleri. A bag holding a
+               CMS cert-data entry does not resolve and fails
+               naming the reference.";
+          }
+          uses ks:central-asymmetric-key-certificate-ref-grouping {
+            refine asymmetric-key {
+              description
+                "ietf-keystore asymmetric key for EAP-TLS: its
+                 cleartext private key and the named certificate
+                 (the grouping requires both leaves) are
+                 PEM-materialized
+                 to 0600 files under /var/run/stelleri and handed
+                 to wpa_supplicant as private_key/client_cert
+                 paths. Hidden/encrypted private keys do not
+                 resolve and fail naming the reference. Exactly
+                 one of this grouping / client-certificate +
+                 private-key paths must be present for TLS
+                 (plugin-enforced).";
+            }
+          }
+          leaf private-key-passphrase-keystore-ref {
+            type ks:central-symmetric-key-ref;
+            must "not(../private-key-passphrase)" {
+              error-message
+                "set private-key-passphrase or its keystore ref, not both";
+            }
+            description
+              "ietf-keystore symmetric key holding the private
+               key passphrase bytes, instead of the inline leaf.";
+          }
           leaf client-certificate {
             when "../method = 'TLS'";
             type string;
-            mandatory true;
-            description "Path to the client certificate (PEM).";
+            description
+              "Path to the client certificate (PEM). Required
+               for TLS unless asymmetric-key resolves one.";
           }
           leaf private-key {
             when "../method = 'TLS'";
             type string;
-            mandatory true;
-            description "Path to the client private key (PEM).";
+            description
+              "Path to the client private key (PEM). Required
+               for TLS unless asymmetric-key resolves one.";
           }
           leaf private-key-passphrase {
             type string;
@@ -878,6 +993,119 @@ module stelleri-wireless {
               "Required suffix of the authentication server
                certificate name (wpa_supplicant domain_suffix_match).";
           }
+        }
+      }
+
+      container hostap {
+        when "../mode = 'hostap'";
+        description
+          "AP-only parameters for a hostap-mode VAP, rendered to
+           hostapd.conf alongside the single desired network
+           (SSID/security/passphrase/keystore refs come from
+           that network entry; exactly one enabled network is
+           required). OpenConfig's AP models key radios by
+           slot/hostname under a controller and do not model
+           one FreeBSD VAP + hostapd.conf, hence this container
+           (see module description). FT/FILS/DPP on the network
+           are rejected for hostap: FT needs mobility-domain/
+           R0KH/R1KH state that is not modeled, and hostapd
+           EAP-server certificates are not modeled either
+           (enterprise is RADIUS-backed).";
+        leaf channel {
+          type uint32 {
+            range "0..233";
+          }
+          description
+            "Operating channel (hostapd channel); 0 or absent
+             with no network frequency means ACS. Absent with a
+             network frequency uses that frequency's channel.";
+        }
+        leaf hw-mode {
+          type enumeration {
+            enum a;
+            enum b;
+            enum g;
+            enum ad;
+          }
+          description
+            "hostapd hw_mode. Absent derives g for channels
+             1..14 and a otherwise (including ACS).";
+        }
+        leaf ieee80211n {
+          type boolean;
+          description
+            "hostapd ieee80211n. Absent defaults on except
+             hw-mode b. wmm_enabled=1 is emitted when n/ac/ax
+             is on. HT/VHT capability strings (ht_capab/
+             vht_capab) are not modeled; hostapd/driver
+             defaults apply.";
+        }
+        leaf ieee80211ac {
+          type boolean;
+          description
+            "hostapd ieee80211ac; absent defaults on for
+             hw-mode a, off otherwise.";
+        }
+        leaf ieee80211ax {
+          type boolean;
+          description
+            "hostapd ieee80211ax; absent defaults off (driver
+             support varies).";
+        }
+        leaf max-num-sta {
+          type uint32;
+          description "hostapd max_num_sta.";
+        }
+        leaf ap-isolate {
+          type boolean;
+          description "hostapd ap_isolate (client isolation).";
+        }
+        leaf ignore-broadcast-ssid {
+          type boolean;
+          description
+            "hostapd ignore_broadcast_ssid. Absent follows the
+             network hidden leaf.";
+        }
+        leaf bridge {
+          type if:interface-ref {
+            require-instance false;
+          }
+          description "Bridge interface hostapd adds the VAP to.";
+        }
+        leaf wpa-group-rekey {
+          type uint32;
+          units seconds;
+          description "hostapd wpa_group_rekey interval.";
+        }
+        leaf radius-auth-server {
+          type string;
+          description
+            "RADIUS authentication server address (hostapd
+             auth_server_addr), required for enterprise
+             security on a hostap VAP.";
+        }
+        leaf radius-auth-port {
+          type uint32 {
+            range "1..65535";
+          }
+          default 1812;
+          description "hostapd auth_server_port.";
+        }
+        leaf radius-auth-secret {
+          type string;
+          must "not(../radius-auth-secret-keystore-ref)" {
+            error-message
+              "set radius-auth-secret or its keystore ref, not both";
+          }
+          description
+            "RADIUS shared secret (auth_server_shared_secret).
+             Secret: NACM-gated like passphrase.";
+        }
+        leaf radius-auth-secret-keystore-ref {
+          type ks:central-symmetric-key-ref;
+          description
+            "ietf-keystore symmetric key holding the RADIUS
+             shared secret bytes, instead of the inline leaf.";
         }
       }
 
@@ -893,8 +1121,17 @@ module stelleri-wireless {
           mandatory true;
           description
             "Whether the wpa_supplicant control socket for this
-             interface answered. Without it, configuration cannot
-             be applied and state is net80211-only.";
+             interface answered. Without it, station
+             configuration cannot be applied live and state is
+             net80211-only.";
+        }
+        leaf hostapd-available {
+          type boolean;
+          mandatory true;
+          description
+            "Whether the hostapd control socket for this
+             interface answered PING. False also when a
+             supplicant answered instead (not probed then).";
         }
         leaf client-state {
           type identityref {
@@ -917,6 +1154,12 @@ module stelleri-wireless {
         leaf ssid {
           type string;
           description "SSID of the BSS currently associated with.";
+        }
+        leaf ssid-octets {
+          type binary;
+          description
+            "Exact associated SSID octets; present even when
+             ssid does not decode as UTF-8.";
         }
         leaf bssid {
           type yang:mac-address;
@@ -1004,6 +1247,12 @@ module stelleri-wireless {
           type uint32;
           description "Kernel regulatory domain SKU code.";
         }
+        leaf regdomain {
+          type string;
+          description
+            "Regulatory domain name for regdomain-sku from
+             lib80211 regdata; absent when unavailable.";
+        }
 
         list scan-result {
           key "bssid";
@@ -1022,6 +1271,13 @@ module stelleri-wireless {
             description
               "Broadcast SSID; absent for a hidden SSID or one that
                is not valid UTF-8.";
+          }
+          leaf ssid-octets {
+            type binary;
+            description
+              "Exact broadcast SSID octets from the kernel scan
+               cache (or wpa_supplicant text when that is the
+               only source); absent for a hidden SSID.";
           }
           leaf frequency {
             type uint32;
@@ -1073,16 +1329,34 @@ module stelleri-wireless {
   rpc wireless-scan {
     nacm:default-deny-all;
     description
-      "Trigger an on-demand scan (wpa_supplicant SCAN, or the
-       net80211 IEEE80211_IOC_SCAN_REQ ioctl when no supplicant
-       answers) and return the scan cache snapshot. Reading
-       operational data never triggers a scan; this RPC is the
-       explicit trigger. No standard module defines a station
-       scan action (see module description).";
+      "Trigger an on-demand scan and wait, bounded by timeout,
+       for it to complete before returning the snapshot: with
+       wpa_supplicant, ATTACH + SCAN (FAIL-BUSY waits on the
+       scan already running) until CTRL-EVENT-SCAN-RESULTS;
+       without one, IEEE80211_IOC_SCAN_REQ plus polling the
+       kernel scan cache until it changes and stabilizes
+       (net80211 has no userspace scan-done ioctl). On timeout
+       the best snapshot so far is returned. This is the
+       scan-window a client needs to enable scanning briefly
+       and display the AP table from one call; reading
+       operational data never triggers a scan. Output carries
+       the same fields as operational scan-result state. No
+       standard module defines a station scan action (see
+       module description).";
     input {
       leaf interface {
         type if:interface-ref;
         mandatory true;
+      }
+      leaf timeout {
+        type uint32 {
+          range "1..60";
+        }
+        units seconds;
+        default 15;
+        description
+          "Bound on waiting for scan completion. The kernel
+           wrapper clamps to the same range.";
       }
     }
     output {
@@ -1094,16 +1368,42 @@ module stelleri-wireless {
         leaf ssid {
           type string;
         }
+        leaf ssid-octets {
+          type binary;
+          description "Exact SSID octets, UTF-8 or not.";
+        }
         leaf frequency {
           type uint32;
           units MHz;
+        }
+        leaf operating-frequency {
+          type identityref {
+            base oc-wifi-types:OPERATING_FREQUENCY;
+          }
+        }
+        leaf channel {
+          type uint32;
         }
         leaf signal-db {
           type int32;
           units dBm;
         }
+        leaf noise-db {
+          type int32;
+          units dBm;
+        }
         leaf security {
           type security-mode;
+        }
+        leaf-list key-management {
+          type string;
+        }
+        leaf privacy {
+          type boolean;
+        }
+        leaf beacon-interval-ms {
+          type uint32;
+          units milliseconds;
         }
       }
     }
