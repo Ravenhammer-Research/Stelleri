@@ -110,6 +110,12 @@ Result<std::vector<LldpNeighbor>> listLldpNeighbors()
                     out.chassisId = chassis->GetValue<std::string>(lldpctl_k_chassis_id);
                     out.systemName = chassis->GetValue<std::string>(lldpctl_k_chassis_name);
                     out.systemDescription = chassis->GetValue<std::string>(lldpctl_k_chassis_descr);
+                    for (const auto& mgmt : chassis->GetAtomList(lldpctl_k_chassis_mgmt)) {
+                        if (auto ip = mgmt.GetValue<std::string>(lldpctl_k_mgmt_ip)) {
+                            out.managementAddress = *ip;
+                            break;
+                        }
+                    }
                 }
                 if (auto ttl = neighbor.GetValue<int>(lldpctl_k_port_ttl)) {
                     out.ttl = static_cast<std::uint32_t>(*ttl);
