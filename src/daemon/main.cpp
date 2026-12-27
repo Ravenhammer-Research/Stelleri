@@ -56,8 +56,7 @@ void usage(const char* program)
         "  --no-netconf               do not start the NETCONF server\n"
         "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
         "  --no-unix-socket           disable the NETCONF UNIX socket\n"
-        "  --sctp ADDR:PORT           listen for NETCONF over SCTP on ADDR:PORT\n"
-        "  --sctp-dtls                use DTLS over SCTP (requires --dtls-cert/--dtls-key/--dtls-ca)\n"
+        "  --sctp ADDR:PORT           listen for NETCONF over DTLS/SCTP on ADDR:PORT (requires --dtls-cert/--dtls-key/--dtls-ca)\n"
         "  --dtls-cert PATH           DTLS server certificate PEM\n"
         "  --dtls-key PATH            DTLS server private key PEM\n"
         "  --dtls-ca PATH             DTLS client CA PEM\n"
@@ -149,8 +148,6 @@ std::optional<Options> parseOptions(int argc, char** argv)
             }
             options.netconfOptions.sctpAddress = address;
             options.netconfOptions.sctpPort = static_cast<std::uint16_t>(std::stoul(portText));
-        } else if (arg == "--sctp-dtls") {
-            options.netconfOptions.sctpDtls = true;
         } else if (arg == "--dtls-cert") {
             auto value = next();
             if (!value) {
@@ -298,8 +295,7 @@ int main(int argc, char** argv)
                     options.netconfOptions.unixSocketPath->c_str());
             }
             if (options.netconfOptions.sctpPort != 0) {
-                std::printf("stellerid: NETCONF on %s %s:%u\n",
-                    options.netconfOptions.sctpDtls ? "DTLS-over-SCTP" : "SCTP",
+                std::printf("stellerid: NETCONF on DTLS-over-SCTP %s:%u\n",
                     options.netconfOptions.sctpAddress.value_or("::").c_str(),
                     options.netconfOptions.sctpPort);
             }

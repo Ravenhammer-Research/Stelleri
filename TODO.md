@@ -4,10 +4,12 @@
 > (`/var/run/stelleri/netconf.sock`, sparv). No SCTP/DTLS sign-off yet.
 >
 > Decision: **SSH endpoints will never be implemented.** stellerid serves
-> the UNIX socket plus optional SCTP/DTLS listeners only. Note the build
-> currently forces libnetconf2 `ENABLE_SSH_TLS=ON` and the local SCTP
-> sources live inside that guard, so "no SSH" needs an explicit build
-> decision (see Transports/build below), not just dropping a checkbox.
+> the UNIX socket plus optional DTLS-over-SCTP listeners only. **Plain SCTP
+> (no TLS) is not supported; SCTP listeners require DTLS with certificates
+> (self-signed is fine).** Note the build currently forces libnetconf2
+> `ENABLE_SSH_TLS=ON` and the local SCTP sources live inside that guard, so
+> "no SSH" needs an explicit build decision (see Transports/build below),
+> not just dropping a checkbox.
 
 ## Foundation
 - [x] Vendor libyang, libyang-cpp, libnetconf2, libnetconf2-cpp as subtrees
@@ -64,7 +66,7 @@
 - [ ] NACM data-node read/write enforcement — **fail-open/bypass fixes**: read filtering returns unfiltered data on exception; write check allows on unparseable edit; copy-config bypasses write NACM entirely; `create`/`update`/`delete` tokens collapsed; descendant-targeted deny rules miss parent-container deletes; plain-SCTP unauthenticated username feeds system-group subject resolution. Decide/document Datastore-core vs server-only enforcement (C++ API path currently bypasses NACM)
 - [ ] NACM notification filtering — verify end-to-end (live + replay delivery untested over the wire)
 - [x] Built-in wheel administrator rule-list (explicit rules still win)
-- [x] SCTP and DTLS-over-SCTP transports inside libnetconf2 (plain SCTP listener/client, DTLS with mutual certs and optional PAM password auth)
+- [x] DTLS-over-SCTP transport inside libnetconf2 (mutual certs, optional PAM password auth; plain SCTP disabled in stellerid by policy)
 - [ ] Subscriptions: handle `stream`, multiple subscriptions per session (currently second silently overwrites first), and `delete-subscription` RPC
 - [x] Fix stale `Server.hpp` "NETCONF server over SSH" comment
 

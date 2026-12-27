@@ -34,7 +34,7 @@ public:
 
 class SctpE2ETest : public ::testing::Test {
 protected:
-    explicit SctpE2ETest(bool dtls, bool pam = false)
+    explicit SctpE2ETest(bool pam = false)
         : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
               / ("stelleri-sctp-" + std::to_string(::getpid()) + ".sock"))
@@ -59,19 +59,16 @@ protected:
         std::filesystem::remove(startupPath);
         std::filesystem::remove_all(operationalPath);
 
+        const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
         NetconfOptions options;
         options.unixSocketPath = socketPath.string();
         options.sctpAddress = "127.0.0.1";
-        options.sctpPort = dtls ? 11831 : 11830;
-        options.sctpDtls = dtls;
-        if (dtls) {
-            const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
-            options.dtlsCertPath = (dir / "server.crt").string();
-            options.dtlsKeyPath = (dir / "server.key").string();
-            options.dtlsCaPath = (dir / "ca.crt").string();
-            if (pam) {
-                options.pamService = "login";
-            }
+        options.sctpPort = 11831;
+        options.dtlsCertPath = (dir / "server.crt").string();
+        options.dtlsKeyPath = (dir / "server.key").string();
+        options.dtlsCaPath = (dir / "ca.crt").string();
+        if (pam) {
+            options.pamService = "login";
         }
         port = options.sctpPort;
         server = std::make_unique<NetconfServer>(schema, datastore, options);
@@ -118,34 +115,17 @@ protected:
     bool available{false};
 };
 
-class SctpPlainTest : public SctpE2ETest {
-protected:
-    SctpPlainTest() : SctpE2ETest(false) {}
-};
-
 class SctpDtlsTest : public SctpE2ETest {
 protected:
-    SctpDtlsTest() : SctpE2ETest(true) {}
+    SctpDtlsTest() : SctpE2ETest(false) {}
 };
 
 class SctpDtlsPamTest : public SctpE2ETest {
 protected:
-    SctpDtlsPamTest() : SctpE2ETest(true, true) {}
+    SctpDtlsPamTest() : SctpE2ETest(true) {}
 };
 
 } // namespace
-
-TEST_F(SctpPlainTest, ConnectsOverSctp)
-{
-    if (!available) {
-        GTEST_SKIP() << "SCTP kernel module not loaded";
-    }
-    auto client = stelleri::client::NetconfSession::connectSctp(
-        "127.0.0.1", port, STELLERI_YANG_DIR, "tester");
-    ASSERT_TRUE(client.has_value()) << (client ? "" : client.error().message);
-    auto interfaces = client->interfaces();
-    ASSERT_TRUE(interfaces.has_value());
-}
 
 TEST_F(SctpDtlsTest, ConnectsOverDtls)
 {

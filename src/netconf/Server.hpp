@@ -30,15 +30,14 @@ struct Subscription {
 };
 
 struct NetconfOptions {
-    /// NETCONF UNIX socket path. Without it (and without an SCTP listener)
-    /// the server has no endpoint and cannot start.
+    /// NETCONF UNIX socket path. Without it (and without a DTLS-over-SCTP
+    /// listener) the server has no endpoint and cannot start.
     std::optional<std::string> unixSocketPath;
-    /// SCTP listener address/port (plain SCTP, or DTLS-over-SCTP when
-    /// `sctpDtls` is set). Unset disables the SCTP listener.
+    /// DTLS-over-SCTP listener address/port. Unset disables the listener.
     std::optional<std::string> sctpAddress;
     std::uint16_t sctpPort = 0;
-    bool sctpDtls = false;
-    /// DTLS server certificate/key and client-CA PEM paths (DTLS only).
+    /// DTLS server certificate/key and client-CA PEM paths (required when
+    /// SCTP is enabled).
     std::optional<std::string> dtlsCertPath;
     std::optional<std::string> dtlsKeyPath;
     std::optional<std::string> dtlsCaPath;

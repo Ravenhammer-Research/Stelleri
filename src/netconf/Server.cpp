@@ -223,6 +223,10 @@ void NetconfServer::startNetworkListeners()
     m_lastNetworkAttempt = now;
 
     const std::string address = m_options.sctpAddress.value_or("::");
+    if (!m_options.dtlsCertPath || !m_options.dtlsKeyPath || !m_options.dtlsCaPath) {
+        std::fprintf(stderr, "stellerid: warning: SCTP listener requires --dtls-cert, --dtls-key and --dtls-ca\n");
+        return;
+    }
     if (!m_dtlsParamsSet) {
         const auto orNull = [](const std::optional<std::string>& value) -> const char* {
             return value && !value->empty() ? value->c_str() : nullptr;
@@ -230,16 +234,16 @@ void NetconfServer::startNetworkListeners()
         if (nc_server_sctp_set_dtls_params(
                 orNull(m_options.dtlsCertPath), orNull(m_options.dtlsKeyPath),
                 orNull(m_options.dtlsCaPath), orNull(m_options.pamService)) != 0) {
-            std::fprintf(stderr, "stellerid: warning: cannot configure the SCTP/DTLS listener parameters\n");
+            std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
             return;
         }
         m_dtlsParamsSet = true;
     }
     if (nc_server_add_sctp_listener(address.c_str(), m_options.sctpPort,
-            m_options.sctpDtls ? NC_TI_SCTP_DTLS : NC_TI_SCTP,
+            NC_TI_SCTP_DTLS,
             m_options.unixSocketPath ? "stelleri-unix" : "stelleri-sctp") != 0) {
         // The address may not exist yet; the UNIX socket keeps working.
-        std::fprintf(stderr, "stellerid: warning: cannot bind the SCTP listener on %s:%u yet, will retry\n",
+        std::fprintf(stderr, "stellerid: warning: cannot bind the DTLS-over-SCTP listener on %s:%u yet, will retry\n",
             address.c_str(), m_options.sctpPort);
         return;
     }
