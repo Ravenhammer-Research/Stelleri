@@ -493,10 +493,9 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
     }
 
-    if (auto enabled = yang::boolean(iface, "enabled", "ietf-interfaces")) {
-      if (auto res = handle.setEnabled(*enabled); !res) {
-        return res;
-      }
+    const auto enabled = yang::boolean(iface, "enabled", "ietf-interfaces").value_or(true);
+    if (auto res = handle.setEnabled(enabled); !res) {
+      return res;
     }
     return {};
   };
