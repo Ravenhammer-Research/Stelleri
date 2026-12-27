@@ -20,7 +20,9 @@ struct NacmSubject {
 enum class NacmOperation {
     Exec,
     Read,
-    Write,
+    Create,
+    Update,
+    Delete,
 };
 
 /// Access-control evaluation for ietf-netconf-acm against a data tree.

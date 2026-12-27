@@ -291,8 +291,11 @@ bool NacmEvaluator::check(NacmOperation operation,
                         allowedByOperation = true;
                     } else if (operation == NacmOperation::Read && token == "read") {
                         allowedByOperation = true;
-                    } else if (operation == NacmOperation::Write
-                        && (token == "create" || token == "update" || token == "delete")) {
+                    } else if (operation == NacmOperation::Create && token == "create") {
+                        allowedByOperation = true;
+                    } else if (operation == NacmOperation::Update && token == "update") {
+                        allowedByOperation = true;
+                    } else if (operation == NacmOperation::Delete && token == "delete") {
                         allowedByOperation = true;
                     }
                 }
@@ -317,7 +320,9 @@ bool NacmEvaluator::check(NacmOperation operation,
         return yang::value(m_nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
     case NacmOperation::Read:
         return yang::value(m_nacm, "read-default", "ietf-netconf-acm").value_or("permit") == "permit";
-    case NacmOperation::Write:
+    case NacmOperation::Create:
+    case NacmOperation::Update:
+    case NacmOperation::Delete:
         return yang::value(m_nacm, "write-default", "ietf-netconf-acm").value_or("deny") == "permit";
     }
     return false;
@@ -381,9 +386,23 @@ Result<> Nacm::checkWritable(const libyang::DataNode& edit,
         return {};
     }
 
+    auto operationFor = [](const libyang::DataNode& node) {
+        auto op = yang::metaValue(node, "operation");
+        if (!op || *op == "merge" || *op == "replace" || *op == "none") {
+            return NacmOperation::Update;
+        }
+        if (*op == "create") {
+            return NacmOperation::Create;
+        }
+        if (*op == "delete" || *op == "remove") {
+            return NacmOperation::Delete;
+        }
+        return NacmOperation::Update;
+    };
+
     NacmEvaluator evaluator(nacm, subject, edit);
     std::function<Result<>(libyang::DataNode)> walk = [&](libyang::DataNode node) -> Result<> {
-        if (!evaluator.check(NacmOperation::Write, node)) {
+        if (!evaluator.check(operationFor(node), node)) {
             return fail("NACM denies write access to " + node.path());
         }
         for (auto child : node.immediateChildren()) {
