@@ -428,6 +428,10 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (auto res = handle.setFib(it->second); !res) {
         return res;
       }
+    } else {
+      if (auto res = handle.setFib(0); !res) {
+        return res;
+      }
     }
 
     const auto desired = interfaceAddresses(iface);
