@@ -235,9 +235,12 @@ Result<> Datastore::loadStartup()
     }
 }
 
-Result<> Datastore::saveStartup()
+Result<> Datastore::saveStartup(SessionId session)
 {
     std::lock_guard lock(m_mutex);
+    if (auto locked = checkLockedBy(session, DatastoreType::Startup); !locked) {
+        return locked;
+    }
     return writeTree(m_startup, m_startupPath);
 }
 
@@ -673,6 +676,9 @@ Result<> Datastore::applyEditForest(const std::string& xml,
     bool configOnly)
 {
     auto parseOptions = libyang::ParseOptions::Opaque | libyang::ParseOptions::ParseOnly;
+    const auto validationOptions = configOnly
+        ? libyang::ValidationOptions::NoState
+        : static_cast<libyang::ValidationOptions>(0);
     if (configOnly) {
         parseOptions = parseOptions | libyang::ParseOptions::NoState;
     }
@@ -680,9 +686,9 @@ Result<> Datastore::applyEditForest(const std::string& xml,
     auto edit = m_schema.context().parseData(xml,
         libyang::DataFormat::XML,
         parseOptions,
-        libyang::ValidationOptions::NoState);
+        validationOptions);
     if (!edit) {
-        return fail("edit-config payload is empty");
+        return fail("edit payload is empty");
     }
 
     for (auto node : edit->siblings()) {
@@ -692,8 +698,8 @@ Result<> Datastore::applyEditForest(const std::string& xml,
         }
     }
 
-    if (validate && target) {
-        libyang::validateAll(target, libyang::ValidationOptions::NoState);
+    if (validate && target && configOnly) {
+        libyang::validateAll(target, validationOptions);
     }
     return {};
 }
@@ -798,8 +804,9 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
             ? std::optional(m_operational->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
             : std::nullopt;
 
-        auto res = applyEditForest(xml, m_operational, false, false);
+        auto res = applyEditForest(xml, m_operational, true, false);
         if (!res) {
+            m_operational = before;
             return res;
         }
         ++m_generation;
@@ -823,17 +830,31 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
                     .startup = printTree(m_startup),
                 };
                 splitOperationalModules();
-                return saveOperationalLocked();
+                auto saved = saveOperationalLocked();
+                if (!saved) {
+                    m_pendingMigration.reset();
+                    m_operational = before;
+                    splitOperationalModules();
+                    return saved;
+                }
+                return {};
             }
             destroySharedMountContexts(m_schema.context());
             if (auto rebuilt = createSharedMountContexts(m_schema.context(), m_operational); !rebuilt) {
                 m_operational = before;
+                splitOperationalModules();
                 return rebuilt;
             }
         }
 
         splitOperationalModules();
-        return saveOperationalLocked();
+        auto saved = saveOperationalLocked();
+        if (!saved) {
+            m_operational = before;
+            splitOperationalModules();
+            return saved;
+        }
+        return {};
     } catch (const std::exception& e) {
         return fail(std::string("edit-data failed: ") + e.what());
     }
@@ -841,10 +862,18 @@ Result<> Datastore::editData(SessionId session, const std::string& xml)
 
 Result<> Datastore::persistRunningLocked()
 {
+    auto before = m_startup
+        ? std::optional(m_startup->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
     m_startup = m_running
         ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
         : std::nullopt;
-    return writeTree(m_startup, m_startupPath);
+    auto written = writeTree(m_startup, m_startupPath);
+    if (!written) {
+        m_startup = std::move(before);
+        return written;
+    }
+    return {};
 }
 
 Result<> Datastore::writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path)
@@ -952,14 +981,19 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
     CommitNotification commitNotification;
     std::uint64_t generation = 0;
 
-    auto checkPending = [&options](const std::optional<PendingCommit>& pending) -> Result<> {
+    auto checkPending = [&options, session](const std::optional<PendingCommit>& pending) -> Result<> {
         if (pending) {
             if (pending->persistToken) {
                 if (!options.persistId || *options.persistId != *pending->persistToken) {
                     return fail("persist-id does not match the pending confirmed commit");
                 }
-            } else if (options.persistId) {
-                return fail("persist-id given but the pending commit is not persistent");
+            } else {
+                if (options.persistId) {
+                    return fail("persist-id given but the pending commit is not persistent");
+                }
+                if (pending->owner && *pending->owner != session) {
+                    return fail("the pending confirmed commit belongs to another session");
+                }
             }
         } else if (options.persistId) {
             return fail("persist-id given without a pending confirmed commit");
@@ -979,6 +1013,12 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
         locked = checkLockedBy(session, DatastoreType::Running);
         if (!locked) {
             return locked;
+        }
+        if (m_persistOnCommit) {
+            locked = checkLockedBy(session, DatastoreType::Startup);
+            if (!locked) {
+                return locked;
+            }
         }
 
         try {
@@ -1026,6 +1066,11 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
                 locked = checkLockedBy(session, DatastoreType::Running);
                 if (!locked) {
                     outcome = locked;
+                } else if (m_persistOnCommit) {
+                    locked = checkLockedBy(session, DatastoreType::Startup);
+                    if (!locked) {
+                        outcome = locked;
+                    }
                 }
             }
         }
@@ -1071,6 +1116,24 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
                     // An unconfirmed configuration must not survive a daemon restart.
                     if (m_persistOnCommit && !m_pendingCommit) {
                         outcome = persistRunningLocked();
+                        if (!outcome) {
+                            // The plugins and running datastore were already updated. Roll back so
+                            // the reported failure does not leave the commit in effect.
+                            auto rolled = reconcileLocked(previousRunning, m_running);
+                            if (!rolled) {
+                                outcome = fail("commit could not be persisted and rollback also failed: "
+                                    + outcome.error().message + "; " + rolled.error().message);
+                            } else {
+                                m_running = previousRunning
+                                    ? std::optional(previousRunning->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+                                    : std::nullopt;
+                                m_candidate = m_running
+                                    ? std::optional(m_running->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+                                    : std::nullopt;
+                                committed = false;
+                                ++m_generation;
+                            }
+                        }
                     }
                 }
             } catch (const std::exception& e) {
@@ -1106,6 +1169,13 @@ Result<> Datastore::cancelCommit(SessionId session, const std::optional<std::str
         if (m_pendingCommit->persistToken) {
             if (!persistId || *persistId != *m_pendingCommit->persistToken) {
                 return fail("persist-id does not match the pending confirmed commit");
+            }
+        } else if (m_pendingCommit->owner && *m_pendingCommit->owner != session) {
+            return fail("the pending confirmed commit belongs to another session");
+        }
+        if (m_persistOnCommit) {
+            if (auto locked = checkLockedBy(session, DatastoreType::Startup); !locked) {
+                return locked;
             }
         }
         if (auto res = rollbackPendingLocked(&info); !res) {
@@ -1233,8 +1303,14 @@ Result<> Datastore::sessionClosed(SessionId session)
     ModInfo info(DatastoreType::Running);
     std::vector<ChangeSubscriptionEntry> subscriptions;
     CommitNotification commitNotification;
+    bool rolledBack = false;
     {
         std::lock_guard lock(m_mutex);
+        for (auto& owner : m_locks) {
+            if (owner && *owner == session) {
+                owner.reset();
+            }
+        }
         if (!m_pendingCommit || !m_pendingCommit->owner || *m_pendingCommit->owner != session) {
             return {};
         }
@@ -1243,11 +1319,14 @@ Result<> Datastore::sessionClosed(SessionId session)
         }
         subscriptions = matchingSubscriptions(info);
         commitNotification = m_commitNotification;
+        rolledBack = true;
     }
-    if (commitNotification && info.notifyDiff()) {
-        commitNotification(info, session);
+    if (rolledBack) {
+        if (commitNotification && info.notifyDiff()) {
+            commitNotification(info, session);
+        }
+        (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     }
-    (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     return {};
 }
 
@@ -1289,14 +1368,28 @@ Result<> Datastore::validate(DatastoreType type)
     }
 }
 
-Result<> Datastore::copyConfig(DatastoreType from, DatastoreType to)
+Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreType to)
 {
     std::lock_guard lock(m_mutex);
+    auto locked = checkLockedBy(session, to);
+    if (!locked) {
+        return locked;
+    }
+    if (to == DatastoreType::Running && m_persistOnCommit) {
+        locked = checkLockedBy(session, DatastoreType::Startup);
+        if (!locked) {
+            return locked;
+        }
+    }
     try {
         auto source = subtree(tree(from), "/");
-        tree(to) = source
+        auto next = source
             ? std::optional(source->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
             : std::nullopt;
+        if (to != DatastoreType::Operational && next) {
+            libyang::validateAll(next, libyang::ValidationOptions::NoState);
+        }
+        tree(to) = std::move(next);
         ++m_generation;
         return {};
     } catch (const std::exception& e) {

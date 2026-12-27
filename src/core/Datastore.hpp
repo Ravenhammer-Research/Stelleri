@@ -78,7 +78,7 @@ public:
     Result<> loadStartup();
 
     /// Persist the startup datastore to disk.
-    Result<> saveStartup();
+    Result<> saveStartup(SessionId session);
 
     /// Load the operational datastore from disk (if present). The operational
     /// path is a directory with one JSON file per module.
@@ -161,7 +161,7 @@ public:
     /// Reset the candidate to the running configuration.
     Result<> discard(SessionId session);
 
-    Result<> copyConfig(DatastoreType from, DatastoreType to);
+    Result<> copyConfig(SessionId session, DatastoreType from, DatastoreType to);
 
     /// Validate a datastore tree against the schema (configuration only).
     Result<> validate(DatastoreType type);

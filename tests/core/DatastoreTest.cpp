@@ -351,6 +351,25 @@ TEST_F(DatastoreTest, CancelCommitRollsBack)
         "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 }
 
+TEST_F(DatastoreTest, ConfirmedCommitRejectsOtherSession)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+
+    EXPECT_FALSE(datastore.cancelCommit(2).has_value());
+    EXPECT_TRUE(datastore.hasPendingConfirmedCommit());
+
+    CommitOptions confirm;
+    EXPECT_FALSE(datastore.commit(2, confirm).has_value());
+    EXPECT_TRUE(datastore.hasPendingConfirmedCommit());
+
+    EXPECT_TRUE(datastore.commit(1, confirm).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+}
+
 TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
 {
     ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
@@ -363,6 +382,26 @@ TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
         "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, SessionCloseReleasesLocks)
+{
+    ASSERT_TRUE(datastore.lock(1, DatastoreType::Candidate).has_value());
+    ASSERT_TRUE(datastore.lock(1, DatastoreType::Running).has_value());
+    ASSERT_TRUE(datastore.lock(1, DatastoreType::Startup).has_value());
+    ASSERT_TRUE(datastore.lock(1, DatastoreType::Operational).has_value());
+
+    ASSERT_TRUE(datastore.sessionClosed(1).has_value());
+
+    EXPECT_FALSE(datastore.lockOwner(DatastoreType::Candidate).has_value());
+    EXPECT_FALSE(datastore.lockOwner(DatastoreType::Running).has_value());
+    EXPECT_FALSE(datastore.lockOwner(DatastoreType::Startup).has_value());
+    EXPECT_FALSE(datastore.lockOwner(DatastoreType::Operational).has_value());
+
+    // A different session's lock must not be released.
+    ASSERT_TRUE(datastore.lock(2, DatastoreType::Candidate).has_value());
+    ASSERT_TRUE(datastore.sessionClosed(1).has_value());
+    EXPECT_EQ(datastore.lockOwner(DatastoreType::Candidate), SessionId{2});
 }
 
 TEST_F(DatastoreTest, OperationalDataRoundTrip)

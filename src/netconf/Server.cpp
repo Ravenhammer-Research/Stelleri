@@ -714,9 +714,8 @@ nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, n
 
     auto res = m_datastore.editConfig(sessionId, xml);
     if (!res) {
-        if (yang::value(rpc, "error-option").value_or("stop") == "rollback-on-error") {
-            (void)m_datastore.discard(sessionId);
-        }
+        // editConfig is atomic: a failed edit leaves the candidate unchanged, so
+        // rollback-on-error is satisfied without discarding prior edits.
         return errorReply(ctx, res.error().message);
     }
     return nc_server_reply_ok();
@@ -819,7 +818,7 @@ std::optional<libyang::DataNode> NetconfServer::filterRead(const std::optional<l
     }
 }
 
-nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t)
+nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId)
 {
     auto* ctx = retrieveContext(m_schema.context());
     auto source = datastoreFrom(yang::child(rpc, "source"));
@@ -831,12 +830,12 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, s
         return errorReply(ctx, "copy-config to running is not supported; use edit-config and commit",
             NC_ERR_OP_NOT_SUPPORTED);
     }
-    auto res = m_datastore.copyConfig(*source, *target);
+    auto res = m_datastore.copyConfig(sessionId, *source, *target);
     if (!res) {
         return errorReply(ctx, res.error().message);
     }
     if (*target == DatastoreType::Startup) {
-        res = m_datastore.saveStartup();
+        res = m_datastore.saveStartup(sessionId);
         if (!res) {
             return errorReply(ctx, res.error().message);
         }

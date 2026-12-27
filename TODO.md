@@ -15,21 +15,21 @@
 - [x] Top-level CMake build with C++26, presets, install rules
 - [x] YANG module bundle (IETF/IANA/libyang/libnetconf2) and schema context loading
 - [x] Datastore: running/startup/candidate, locking, edit-config, commit
-  - [ ] Release all session locks on session close (currently `sessionClosed()` never touches `m_locks`; a disconnected locker wedges the datastore until restart)
-  - [ ] Enforce the startup lock or drop the claim (currently only Candidate/Operational/Running-at-commit are checked)
+  - [x] Release all session locks on session close (currently `sessionClosed()` never touches `m_locks`; a disconnected locker wedges the datastore until restart)
+  - [x] Enforce the startup lock or drop the claim (currently only Candidate/Operational/Running-at-commit are checked)
 - [x] Subscription API for operational data and configuration callbacks (running-commit path only)
   - [ ] Fire operational/candidate/startup change subscriptions (currently accepted but never fired; every production `ModInfo` is Running, plugins are invoked directly by `reconcileLocked()`, never via subscriptions)
 - [x] Persistence of the startup datastore (explicit with-defaults printing is correct)
 - [x] Confirmed commit with timeout rollback, persist/persist-id and cancel-commit
-  - [ ] Owner checks on plain confirm/cancel; fix persist-write-failure reported as RPC failure after the commit took effect
+  - [x] Owner checks on plain confirm/cancel; fix persist-write-failure reported as RPC failure after the commit took effect
 - [x] rollback-on-error for edit-config and plugin rollback on failed commit
-  - [ ] NETCONF `rollback-on-error` must roll back only the failed edit (currently `discard()` resets the entire candidate, losing prior uncommitted edits)
+  - [x] NETCONF `rollback-on-error` must roll back only the failed edit (currently `discard()` resets the entire candidate, losing prior uncommitted edits)
   - [ ] Surface plugin rollback failures (currently `(void)`-discarded in `reconcileLocked()`)
 - [x] validate RPC (Datastore-level; no wire test yet, see Testing)
 - [x] Datastore notifications (sysrepo-style subscriptions, running-commit path)
   - [ ] Deliver Update/Change/Abort on rollback paths (currently Done only); notify on `discard()`/`copyConfig()`/`editData()`
 - [x] Operational datastore (NMDA edit-data/get-data, plugin state, generated yang-library)
-  - [ ] Make `editData()` atomic (restore on failure, like `editConfig`) and validated (currently passes `validate=false` and persists invalid operational edits)
+  - [x] Make `editData()` atomic (restore on failure, like `editConfig`) and validated (currently passes `validate=false` and persists invalid operational edits)
 - [x] Per-module operational data ownership and per-module persistence (internal split/consolidate/persist)
   - [ ] Public per-module API is dead: `getModuleData()`/`setModuleData()`/`operationalModules()` have no callers and `setModuleData()` bypasses validation/migration/generation; implement properly or remove
   - [ ] Load operational modules by parsed tree module, not filename stem
