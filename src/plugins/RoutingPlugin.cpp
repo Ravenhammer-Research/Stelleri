@@ -170,7 +170,7 @@ Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::Dat
         }
     }
 
-    // Mounted routing data below each network instance's vrf-root uses that
+    // Mounted routing data below each network instance root uses that
     // instance's FIB.
     auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances");
     if (instances) {
@@ -184,13 +184,15 @@ Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::Dat
                 }
                 fib = static_cast<int>(it->second);
             }
-            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
-            if (!vrf) {
-                continue;
-            }
-            if (auto mounted = yang::child(*vrf, "routing", "ietf-routing")) {
-                if (auto res = collectRouting(*mounted, fib, fibs, result); !res) {
-                    return std::unexpected(res.error());
+            for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
+                auto rootNode = yang::child(instance, rootName, "ietf-network-instance");
+                if (!rootNode) {
+                    continue;
+                }
+                if (auto mounted = yang::child(*rootNode, "routing", "ietf-routing")) {
+                    if (auto res = collectRouting(*mounted, fib, fibs, result); !res) {
+                        return std::unexpected(res.error());
+                    }
                 }
             }
         }

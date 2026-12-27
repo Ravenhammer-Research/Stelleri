@@ -109,7 +109,7 @@
 - [x] XPath filters on create-subscription
 - [x] Notification replay (startTime/stopTime over a bounded log)
 - [ ] Split `yang/stelleri@2026-12-13.yang` into multiple focused YANG modules/files (keep augments/bindings organized by domain)
-- [ ] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema) — core registers all three, but **all plugins hardcode `vrf-root` only**; `vsi-root`/`vv-root` data is silently ignored by plugins. Implement generically or scope the claim to `vrf-root`
+- [ ] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema) — core registers all three; plugins now traverse vrf-root/vsi-root/vv-root mount points, but full vsi-root/vv-root semantics/validation are still not implemented end-to-end
 - [x] Schema-mount shared-schema mount points from operational data
 - [x] LLDP plugin: openconfig-lldp global and per-interface config to lldpd (subset of leaves)
   - [ ] Remaining leaves implement-or-reject-explicitly: `chassis-id`, `chassis-id-type`, `management-interface`, `suppress-tlv-advertisement`, per-interface `port-description`, `custom-tlv-names`, global `custom-tlvs`; wire `advertiseManagement` from YANG (kernel-wired, plugin hard-defaults `true`, never reported); document/test timer clamping; deleting whole `/lldp` subtree currently re-applies defaults instead of pausing

@@ -303,27 +303,29 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         }
     }
 
-    // ACLs mounted below vrf-root inherit the network instance's ipfw set.
+    // ACLs mounted below a network-instance root inherit the network instance's ipfw set.
     if (auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances")) {
         for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
-            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
-            if (!vrf) {
-                continue;
-            }
-            auto acls = yang::child(*vrf, "acls", "ietf-access-control-list");
-            if (!acls) {
-                continue;
-            }
             const auto instanceName = yang::value(instance, "name", "ietf-network-instance").value_or("");
-            collectDirections(*acls, attachments, instanceName);
             const auto firewallSet = yang::u16(instance, "firewall-set", "stelleri");
-            for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
-                auto res = addAcl(acl, firewallSet, instanceName);
-                if (!res) {
-                    if (strict) {
-                        return std::unexpected(res.error());
-                    }
+            for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
+                auto rootNode = yang::child(instance, rootName, "ietf-network-instance");
+                if (!rootNode) {
                     continue;
+                }
+                auto acls = yang::child(*rootNode, "acls", "ietf-access-control-list");
+                if (!acls) {
+                    continue;
+                }
+                collectDirections(*acls, attachments, instanceName);
+                for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
+                    auto res = addAcl(acl, firewallSet, instanceName);
+                    if (!res) {
+                        if (strict) {
+                            return std::unexpected(res.error());
+                        }
+                        continue;
+                    }
                 }
             }
         }
@@ -462,15 +464,16 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
     auto instances = yang::subtree(root, "/ietf-network-instance:network-instances");
     if (instances) {
         for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
-            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
-            if (!vrf) {
-                continue;
-            }
-            auto mounted = yang::child(*vrf, "acls", "ietf-access-control-list");
-            if (!mounted) {
-                continue;
-            }
-            for (auto acl : yang::children(*mounted, "acl", "ietf-access-control-list")) {
+            for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
+                auto rootNode = yang::child(instance, rootName, "ietf-network-instance");
+                if (!rootNode) {
+                    continue;
+                }
+                auto mounted = yang::child(*rootNode, "acls", "ietf-access-control-list");
+                if (!mounted) {
+                    continue;
+                }
+                for (auto acl : yang::children(*mounted, "acl", "ietf-access-control-list")) {
                 const auto set = yang::u16(acl, "ipfw-set", "stelleri");
                 if (!set) {
                     continue;
@@ -509,6 +512,7 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                             std::to_string(bytes));
                     }
                 }
+            }
             }
         }
     }
