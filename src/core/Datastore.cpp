@@ -699,6 +699,15 @@ Result<> Datastore::applyEditNode(const libyang::DataNode& edit, std::optional<l
                 }
                 return {};
             }
+            // Deleting a list key leaf would leave a keyless list entry; delete
+            // the list instance instead.
+            while (target->isTerm() && target->schema().asLeaf().isKey()) {
+                auto owner = target->parent();
+                if (!owner) {
+                    break;
+                }
+                target = owner;
+            }
             unlinkFromForest(*target, forest);
             return {};
         }
@@ -767,6 +776,32 @@ Result<> Datastore::editConfig(SessionId session, const std::string& xml)
         }
         ++m_generation;
         return res;
+    } catch (const std::exception& e) {
+        m_candidate = std::move(before);
+        return fail(std::string("edit-config failed: ") + e.what());
+    }
+}
+
+Result<> Datastore::editConfig(SessionId session, const libyang::DataNode& edit)
+{
+    std::lock_guard lock(m_mutex);
+    auto locked = checkLockedBy(session, DatastoreType::Candidate);
+    if (!locked) {
+        return locked;
+    }
+    auto before = m_candidate
+        ? std::optional(m_candidate->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    try {
+        for (auto node : edit.siblings()) {
+            auto res = applyEditNode(node, m_candidate);
+            if (!res) {
+                m_candidate = std::move(before);
+                return res;
+            }
+        }
+        ++m_generation;
+        return {};
     } catch (const std::exception& e) {
         m_candidate = std::move(before);
         return fail(std::string("edit-config failed: ") + e.what());

@@ -163,6 +163,24 @@ TEST_F(DatastoreTest, DeleteEditRemovesNode)
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 }
 
+TEST_F(DatastoreTest, DeleteKeyLeafRemovesListEntry)
+{
+    auto& ctx = schema.context();
+    auto create = ctx.newPath("/ietf-interfaces:interfaces/interface[name='em0']/type",
+        "iana-if-type:ethernetCsmacd");
+    ASSERT_TRUE(datastore.editConfig(1, create).has_value());
+
+    auto del = ctx.newPath("/ietf-interfaces:interfaces/interface[name='em0']/name", "em0");
+    auto nc = ctx.getModuleImplemented("ietf-netconf");
+    ASSERT_TRUE(nc.has_value());
+    del.newMeta(*nc, "operation", "delete");
+
+    auto res = datastore.editConfig(1, del);
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
 TEST_F(DatastoreTest, OperationalDataIsMerged)
 {
     ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());

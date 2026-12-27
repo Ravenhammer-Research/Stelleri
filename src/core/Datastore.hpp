@@ -126,6 +126,8 @@ public:
 
     /// Apply a NETCONF edit-config payload (XML) to the candidate datastore.
     Result<> editConfig(SessionId session, const std::string& xml);
+    /// Apply an already-parsed edit-config payload to the candidate datastore.
+    Result<> editConfig(SessionId session, const libyang::DataNode& edit);
 
     /// Validate the candidate and reconcile it into the kernel through the
     /// plugins, then make it the running configuration.

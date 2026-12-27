@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <arpa/inet.h>
 #include <array>
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <netinet/in.h>
 #include <netinet/sctp.h>
 #include <optional>
 #include <stdexcept>
@@ -63,7 +65,24 @@ protected:
         NetconfOptions options;
         options.unixSocketPath = socketPath.string();
         options.sctpAddress = "127.0.0.1";
-        options.sctpPort = 11831;
+
+        std::uint16_t chosen = 0;
+        const int portProbe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
+        if (portProbe >= 0) {
+            sockaddr_in bindAddr{};
+            bindAddr.sin_family = AF_INET;
+            bindAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            bindAddr.sin_port = 0;
+            if (::bind(portProbe, reinterpret_cast<sockaddr*>(&bindAddr), sizeof(bindAddr)) == 0) {
+                sockaddr_in bound{};
+                socklen_t len = sizeof(bound);
+                if (::getsockname(portProbe, reinterpret_cast<sockaddr*>(&bound), &len) == 0) {
+                    chosen = ntohs(bound.sin_port);
+                }
+            }
+            ::close(portProbe);
+        }
+        options.sctpPort = chosen == 0 ? static_cast<std::uint16_t>(11830 + (::getpid() % 1000)) : chosen;
         options.dtlsCertPath = (dir / "server.crt").string();
         options.dtlsKeyPath = (dir / "server.key").string();
         options.dtlsCaPath = (dir / "ca.crt").string();
