@@ -1,9 +1,9 @@
 #include "client/Netconf.hpp"
+#include "daemon/Options.hpp"
 #include "core/Datastore.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Route.hpp"
 #include "netconf/ConfigChange.hpp"
-#include "netconf/Notifications.hpp"
 #include "netconf/Server.hpp"
 #include "plugins/FirewallPlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
@@ -36,19 +36,7 @@ void handleSignal(int)
     g_stop = 1;
 }
 
-struct Options {
-    std::filesystem::path yangDir;
-    std::filesystem::path dataDir = "/var/lib/stelleri";
-    std::optional<std::filesystem::path> startupOverride;
-    std::filesystem::path startupPath;
-    std::filesystem::path operationalPath;
-    bool netconf = true;
-    bool waitOnline = false;
-    // 0 = wait forever; bounding is the service manager's job
-    // (TimeoutStartSec on the wait-online unit), not the daemon's.
-    std::uint32_t waitTimeoutSeconds = 0;
-    stelleri::NetconfOptions netconfOptions;
-};
+using Options = stelleri::daemon::Options;
 
 void usage(const char* program)
 {
@@ -60,10 +48,10 @@ void usage(const char* program)
         "  --no-netconf               do not start the NETCONF server\n"
         "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
         "  --no-unix-socket           disable the NETCONF UNIX socket\n"
-        "  --sctp ADDR:PORT           listen for NETCONF over DTLS/SCTP on ADDR:PORT (requires --dtls-cert/--dtls-key/--dtls-ca)\n"
-        "  --dtls-cert PATH           DTLS server certificate PEM\n"
-        "  --dtls-key PATH            DTLS server private key PEM\n"
-        "  --dtls-ca PATH             DTLS client CA PEM\n"
+        "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n"
+        "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap)\n"
+        "  --dtls-key PATH            DTLS server private key PEM (bootstrap)\n"
+        "  --dtls-ca PATH             DTLS client CA PEM (bootstrap)\n"
         "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n"
         "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
         "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
@@ -71,141 +59,6 @@ void usage(const char* program)
         "  --wait-timeout SECONDS     --wait-online timeout (default: forever)\n"
         "  --help                     show this help\n",
         program);
-}
-
-std::optional<Options> parseOptions(int argc, char** argv)
-{
-    Options options;
-    if (std::filesystem::exists(STELLERI_DEFAULT_YANG_DIR)) {
-        options.yangDir = STELLERI_DEFAULT_YANG_DIR;
-    } else {
-        options.yangDir = STELLERI_SOURCE_YANG_DIR;
-    }
-    // The daemon listens on a local UNIX socket; network transports are
-    // configured separately.
-    options.netconfOptions.unixSocketPath = "/var/run/stelleri/netconf.sock";
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        auto next = [&]() -> std::optional<std::string> {
-            if (i + 1 >= argc) {
-                return std::nullopt;
-            }
-            return std::string(argv[++i]);
-        };
-
-        if (arg == "--help" || arg == "-h") {
-            usage(argv[0]);
-            return std::nullopt;
-        } else if (arg == "--yang-dir") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.yangDir = *value;
-        } else if (arg == "--data-dir") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.dataDir = *value;
-        } else if (arg == "--startup") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.startupOverride = *value;
-        } else if (arg == "--no-netconf") {
-            options.netconf = false;
-        } else if (arg == "--unix-socket") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.unixSocketPath = *value;
-        } else if (arg == "--no-unix-socket") {
-            options.netconfOptions.unixSocketPath.reset();
-        } else if (arg == "--sctp") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            // ADDR:PORT, with [IPv6]:PORT also accepted.
-            std::string address;
-            std::string portText;
-            if (value->front() == '[') {
-                const auto close = value->find(']');
-                if (close == std::string::npos || close + 1 >= value->size() || (*value)[close + 1] != ':') {
-                    std::fprintf(stderr, "bad --sctp address %s\n", value->c_str());
-                    return std::nullopt;
-                }
-                address = value->substr(1, close - 1);
-                portText = value->substr(close + 2);
-            } else {
-                const auto colon = value->rfind(':');
-                if (colon == std::string::npos) {
-                    std::fprintf(stderr, "bad --sctp address %s\n", value->c_str());
-                    return std::nullopt;
-                }
-                address = value->substr(0, colon);
-                portText = value->substr(colon + 1);
-            }
-            options.netconfOptions.sctpAddress = address;
-            options.netconfOptions.sctpPort = static_cast<std::uint16_t>(std::stoul(portText));
-        } else if (arg == "--dtls-cert") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.dtlsCertPath = *value;
-        } else if (arg == "--dtls-key") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.dtlsKeyPath = *value;
-        } else if (arg == "--dtls-ca") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.dtlsCaPath = *value;
-        } else if (arg == "--sctp-pam") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.pamService = *value;
-        } else if (arg == "--max-sessions") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.maxSessions = static_cast<std::uint16_t>(std::stoul(*value));
-        } else if (arg == "--idle-timeout") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.netconfOptions.idleTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
-        } else if (arg == "--wait-online") {
-            options.waitOnline = true;
-        } else if (arg == "--wait-timeout") {
-            auto value = next();
-            if (!value) {
-                return std::nullopt;
-            }
-            options.waitTimeoutSeconds = static_cast<std::uint32_t>(std::stoul(*value));
-        } else {
-            std::fprintf(stderr, "unknown option %s\n", arg.c_str());
-            usage(argv[0]);
-            return std::nullopt;
-        }
-    }
-
-    options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
-    options.operationalPath = options.dataDir / "operational";
-    return options;
 }
 
 int report(const stelleri::Error& error)
@@ -252,9 +105,24 @@ int runWaitOnline(const Options& options)
 
 int main(int argc, char** argv)
 {
-    auto parsed = parseOptions(argc, argv);
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        args.emplace_back(argv[i]);
+    }
+    std::string parseError;
+    auto parsed = stelleri::daemon::parseOptions(args,
+        std::filesystem::exists(STELLERI_DEFAULT_YANG_DIR)
+            ? std::filesystem::path(STELLERI_DEFAULT_YANG_DIR)
+            : std::filesystem::path(STELLERI_SOURCE_YANG_DIR),
+        parseError);
     if (!parsed) {
-        return argc > 1 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0) ? 0 : 1;
+        std::fprintf(stderr, "stellerid: %s\n", parseError.c_str());
+        usage(argv[0]);
+        return 1;
+    }
+    if (parsed->help) {
+        usage(argv[0]);
+        return 0;
     }
     const auto& options = *parsed;
 
@@ -302,20 +170,20 @@ int main(int argc, char** argv)
                 std::printf("stellerid: NETCONF on unix socket %s\n",
                     options.netconfOptions.unixSocketPath->c_str());
             }
-            if (options.netconfOptions.sctpPort != 0) {
-                std::printf("stellerid: NETCONF DTLS-over-SCTP listener configured on %s:%u\n",
-                    options.netconfOptions.sctpAddress.value_or("::").c_str(),
-                    options.netconfOptions.sctpPort);
+            for (const auto& endpoint : options.netconfOptions.sctpEndpoints) {
+                std::printf("stellerid: NETCONF DTLS-over-SCTP endpoint '%s' configured on %s:%u\n",
+                    endpoint.name.c_str(), endpoint.address.c_str(), endpoint.port);
             }
 
             // Committed changes become netconf-config-change notifications,
             // like sysrepo generates them for its notification subscribers.
             datastore.setCommitNotification(
                 [&datastore, &server](const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
-                    const auto xml = stelleri::netconf::configChangeXml(datastore.schema().context(), info,
+                    const auto notification = stelleri::netconf::configChangeNotification(
+                        datastore.schema().context(), info,
                         server->usernameForSession(sessionId), sessionId);
-                    if (xml) {
-                        server->sendNotification(*xml);
+                    if (notification) {
+                        server->sendNotification(*notification);
                     }
                 });
         } else {
@@ -388,14 +256,14 @@ int main(int argc, char** argv)
                 auto events = monitor.drain();
                 if (!events) {
                     std::fprintf(stderr, "stellerid: route monitor: %s\n", events.error().message.c_str());
-                } else if (server) {
-                    // Always hand events to the server: it records them for
-                    // RFC 5277 replay even when nobody is subscribed.
-                    for (const auto& event : *events) {
-                        if (auto xml = stelleri::netconf::routeChangeXml(schema.context(), event)) {
-                            server->sendNotification(*xml);
-                        }
-                    }
+                } else if (server && !events->empty()) {
+                    // No bespoke route-change notification: kernel
+                    // routes are operational data under
+                    // /ietf-routing:routing/ribs/rib/routes, and
+                    // yang-push on-change subscribers observe them
+                    // there. The hint just makes the server
+                    // re-evaluate those subscriptions promptly.
+                    server->notifyOperationalChange();
                 }
             }
         }

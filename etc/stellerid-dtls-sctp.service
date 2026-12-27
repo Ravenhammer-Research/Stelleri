@@ -1,12 +1,15 @@
 # Example Sparverius unit: stellerid with a DTLS-over-SCTP NETCONF listener.
-# Plain SCTP is not supported; clients must present a certificate signed by the
-# configured CA (self-signed PKI is fine).
+# Plain SCTP does not exist and SSH is never served; clients must present a
+# certificate, signed by the configured CA, naming their NETCONF username.
+# The --sctp/--dtls-* flags are bootstrap for one stelleri-sctp-server
+# endpoint; endpoints configured in the running datastore under
+# /ietf-netconf-server:netconf-server replace its address/port/PAM service.
 [Unit]
 Description=Stelleri network configuration daemon (DTLS-over-SCTP)
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/stellerid --sctp 0.0.0.0:830 --dtls-cert /usr/local/etc/stelleri/server.crt --dtls-key /usr/local/etc/stelleri/server.key --dtls-ca /usr/local/etc/stelleri/ca.crt
+ExecStart=/usr/local/sbin/stellerid --sctp 0.0.0.0:6513 --dtls-cert /usr/local/etc/stelleri/server.crt --dtls-key /usr/local/etc/stelleri/server.key --dtls-ca /usr/local/etc/stelleri/ca.crt
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s

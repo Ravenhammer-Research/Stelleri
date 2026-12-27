@@ -1,7 +1,7 @@
 #include "core/SchemaContext.hpp"
 #include "core/YangUtils.hpp"
-#include "core/YangUtils.hpp"
 #include "netconf/Filter.hpp"
+#include "netconf/Notifications.hpp"
 
 #include <gtest/gtest.h>
 #include <libyang-cpp/Context.hpp>
@@ -10,40 +10,54 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace stelleri;
 
 namespace {
 
-constexpr auto kData = R"(
-<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface>
-    <name>em0</name>
-    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-    <enabled>true</enabled>
-    <description>uplink</description>
-  </interface>
-  <interface>
-    <name>em1</name>
-    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-    <enabled>false</enabled>
-  </interface>
-</interfaces>
-)";
-
-std::optional<libyang::DataNode> parseFilter(SchemaContext& schema, const std::string& filter)
+/// The subscription modules are implemented by NetconfServer::start()
+/// (core does not load them in SchemaContext yet); unit tests that
+/// build subscription RPCs/notifications load them the same way.
+void loadSubscriptionModules(SchemaContext& schema)
 {
-    const std::string rpc = R"(<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
-      <get-config>
-        <source><running/></source>
-        )" + filter + R"(
-      </get-config>
-    </rpc>)";
-    auto parsed = schema.context().parseOp(rpc, libyang::DataFormat::XML, libyang::OperationType::RpcNetconf);
-    if (!parsed.op) {
-        return std::nullopt;
+    try {
+        schema.context().loadModule("ietf-subscribed-notifications", std::nullopt,
+            std::vector<std::string>{"encode-xml", "replay", "subtree", "xpath"});
+        schema.context().loadModule("ietf-yang-push", std::nullopt,
+            std::vector<std::string>{"on-change"});
+    } catch (const std::exception&) {
+        // Already loaded by SchemaContext.
     }
-    return yang::child(*parsed.op, "filter");
+}
+
+libyang::DataNode interfaceData(libyang::Context& ctx)
+{
+    auto root = ctx.newPath("/ietf-interfaces:interfaces/interface[name='em0']/type",
+        "iana-if-type:ethernetCsmacd");
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em0']/enabled", "true",
+        libyang::CreationOptions::Update);
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em0']/description", "uplink",
+        libyang::CreationOptions::Update);
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em1']/type",
+        "iana-if-type:ethernetCsmacd", libyang::CreationOptions::Update);
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em1']/enabled", "false",
+        libyang::CreationOptions::Update);
+    return root.firstSibling();
+}
+
+/// A subtree filter tree, as it arrives inside the anyxml <filter>
+/// or the anydata stream/datastore-subtree-filter.
+libyang::DataNode subtreeFilter(libyang::Context& ctx,
+    const std::string& interfaceName,
+    bool withDescription)
+{
+    auto root = ctx.newPath("/ietf-interfaces:interfaces/interface[name='" + interfaceName + "']");
+    if (withDescription) {
+        root.newPath("/ietf-interfaces:interfaces/interface[name='" + interfaceName
+            + "']/description");
+    }
+    return root.firstSibling();
 }
 
 std::string print(const std::optional<libyang::DataNode>& node)
@@ -61,35 +75,8 @@ protected:
     FilterTest()
         : schema(STELLERI_YANG_DIR)
     {
-        data = schema.context().parseData(std::string(kData),
-            libyang::DataFormat::XML,
-            libyang::ParseOptions::Strict,
-            libyang::ValidationOptions::NoState);
-    }
-
-    std::optional<libyang::DataNode> parseNotification(const std::string& xml)
-    {
-        auto parsed = schema.context().parseOp(xml,
-            libyang::DataFormat::XML,
-            libyang::OperationType::NotificationYang);
-        return parsed.tree;
-    }
-
-    std::optional<netconf::FilterSpec> parseSubscription(const std::string& filter)
-    {
-        const std::string rpc = R"(<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
-          <create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0">
-            )" + filter + R"(
-          </create-subscription>
-        </rpc>)";
-        auto parsed = schema.context().parseOp(rpc,
-            libyang::DataFormat::XML,
-            libyang::OperationType::RpcNetconf,
-            libyang::ParseOptions::Opaque);
-        if (!parsed.op) {
-            return std::nullopt;
-        }
-        return netconf::parseFilter(schema.context(), *parsed.op);
+        loadSubscriptionModules(schema);
+        data = interfaceData(schema.context());
     }
 
     SchemaContext schema;
@@ -99,18 +86,9 @@ protected:
 TEST_F(FilterTest, SelectsOneInterfaceAndOneLeaf)
 {
     ASSERT_TRUE(data.has_value());
-    auto filter = parseFilter(schema, R"(
-        <filter type="subtree">
-          <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-            <interface>
-              <name>em0</name>
-              <description/>
-            </interface>
-          </interfaces>
-        </filter>)");
-    ASSERT_TRUE(filter.has_value());
+    auto filter = subtreeFilter(schema.context(), "em0", true);
 
-    auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
+    auto result = netconf::applySubtreeFilter(data, filter, schema.context());
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->has_value());
     const auto json = print(*result);
@@ -123,17 +101,9 @@ TEST_F(FilterTest, SelectsOneInterfaceAndOneLeaf)
 TEST_F(FilterTest, SelectsInterfaceByKey)
 {
     ASSERT_TRUE(data.has_value());
-    auto filter = parseFilter(schema, R"(
-        <filter type="subtree">
-          <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-            <interface>
-              <name>em1</name>
-            </interface>
-          </interfaces>
-        </filter>)");
-    ASSERT_TRUE(filter.has_value());
+    auto filter = subtreeFilter(schema.context(), "em1", false);
 
-    auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
+    auto result = netconf::applySubtreeFilter(data, filter, schema.context());
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->has_value());
     const auto json = print(*result);
@@ -146,13 +116,9 @@ TEST_F(FilterTest, SelectsInterfaceByKey)
 TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
 {
     ASSERT_TRUE(data.has_value());
-    auto filter = parseFilter(schema, R"(
-        <filter type="subtree">
-          <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces"/>
-        </filter>)");
-    ASSERT_TRUE(filter.has_value());
+    auto filter = schema.context().newPath("/ietf-interfaces:interfaces");
 
-    auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
+    auto result = netconf::applySubtreeFilter(data, filter, schema.context());
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->has_value());
     const auto json = print(*result);
@@ -161,86 +127,85 @@ TEST_F(FilterTest, ContainmentSelectsWholeSubtree)
     EXPECT_NE(json.find("enabled"), std::string::npos);
 }
 
-TEST_F(FilterTest, SubscriptionXPathAttributesArePreserved)
+TEST_F(FilterTest, EstablishSubscriptionXPathFilterIsParsed)
 {
-    auto subscribed = parseSubscription(R"(
-        <filter type="xpath" select="/stelleri:route-change[stelleri:event='added']"
-                xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri"/>)");
-    ASSERT_TRUE(subscribed.has_value());
-    EXPECT_EQ(subscribed->xpath, "/stelleri:route-change[event='added']");
-    EXPECT_FALSE(subscribed->subtree.has_value());
+    auto rpc = schema.context().newPath(
+        "/ietf-subscribed-notifications:establish-subscription/stream", "NETCONF");
+    rpc.newPath("/ietf-subscribed-notifications:establish-subscription/stream-xpath-filter",
+        "/ietf-netconf-notifications:netconf-config-change",
+        libyang::CreationOptions::Update);
+    auto spec = netconf::parseFilter(schema.context(), rpc);
+    EXPECT_EQ(spec.xpath, "/ietf-netconf-notifications:netconf-config-change");
+    EXPECT_FALSE(spec.subtree.has_value());
 }
 
 TEST_F(FilterTest, NotificationXPathValidation)
 {
     EXPECT_TRUE(netconf::validateNotificationXPath(schema.context(),
-        "/stelleri:route-change[stelleri:event='added']")
+        "/ietf-netconf-notifications:netconf-config-change")
                     .has_value());
+    EXPECT_TRUE(netconf::validateNotificationXPath(schema.context(),
+        "/ietf-yang-push:push-update")
+                    .has_value());
+    // A data node is not a notification; the deleted route-change
+    // notification must not validate either.
     EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(),
-        "/stelleri:kernel-routes")
+        "/ietf-interfaces:interfaces")
+                     .has_value());
+    EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(),
+        "/stelleri:route-change")
                      .has_value());
     EXPECT_FALSE(netconf::validateNotificationXPath(schema.context(), "///bad").has_value());
 }
 
+TEST_F(FilterTest, DatastoreXPathValidation)
+{
+    EXPECT_TRUE(netconf::validateDatastoreXPath(schema.context(),
+        "/ietf-interfaces:interfaces/interface")
+                    .has_value());
+    EXPECT_FALSE(netconf::validateDatastoreXPath(schema.context(),
+        "/ietf-netconf-notifications:netconf-config-change")
+                     .has_value());
+    EXPECT_FALSE(netconf::validateDatastoreXPath(schema.context(), "///bad").has_value());
+}
+
 TEST_F(FilterTest, NotificationSubtreeFilter)
 {
-    const auto notification = parseNotification(R"(
-<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
-  <event>added</event>
-  <interface>em0</interface>
-</route-change>)");
+    auto notification = netconf::sessionStart(schema.context(), "alice", 7, "127.0.0.1");
     ASSERT_TRUE(notification.has_value());
 
-    auto subscribed = parseSubscription(R"(
-        <filter type="subtree">
-          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
-            <event>added</event>
-          </route-change>
-        </filter>)");
-    ASSERT_TRUE(subscribed.has_value());
-    auto subMatch = netconf::matchesFilter(*notification, *subscribed, schema.context());
-    ASSERT_TRUE(subMatch.has_value());
-    EXPECT_TRUE(*subMatch);
+    auto matching = schema.context().newPath(
+        "/ietf-netconf-notifications:netconf-session-start/username", "alice");
+    netconf::FilterSpec spec;
+    spec.subtree = matching.firstSibling();
+    auto match = netconf::matchesFilter(*notification, spec, schema.context());
+    ASSERT_TRUE(match.has_value());
+    EXPECT_TRUE(*match);
 
-    auto other = parseSubscription(R"(
-        <filter type="subtree">
-          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
-            <event>deleted</event>
-          </route-change>
-        </filter>)");
-    ASSERT_TRUE(other.has_value());
-    auto otherMatch = netconf::matchesFilter(*notification, *other, schema.context());
+    auto other = schema.context().newPath(
+        "/ietf-netconf-notifications:netconf-session-start/username", "bob");
+    netconf::FilterSpec otherSpec;
+    otherSpec.subtree = other.firstSibling();
+    auto otherMatch = netconf::matchesFilter(*notification, otherSpec, schema.context());
     ASSERT_TRUE(otherMatch.has_value());
     EXPECT_FALSE(*otherMatch);
-
-    auto ifaceMismatch = parseSubscription(R"(
-        <filter type="subtree">
-          <route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
-            <interface>em1</interface>
-          </route-change>
-        </filter>)");
-    ASSERT_TRUE(ifaceMismatch.has_value());
-    auto ifaceMatch = netconf::matchesFilter(*notification, *ifaceMismatch, schema.context());
-    ASSERT_TRUE(ifaceMatch.has_value());
-    EXPECT_FALSE(*ifaceMatch);
 }
 
 TEST_F(FilterTest, NotificationXPathFilter)
 {
-    const auto notification = parseNotification(R"(
-<route-change xmlns="urn:stelleri:params:xml:ns:yang:stelleri">
-  <event>added</event>
-</route-change>)");
+    auto notification = netconf::sessionStart(schema.context(), "alice", 7, "127.0.0.1");
     ASSERT_TRUE(notification.has_value());
 
     netconf::FilterSpec subscribed;
-    subscribed.xpath = "/stelleri:route-change[stelleri:event='added']";
+    subscribed.xpath
+        = "/ietf-netconf-notifications:netconf-session-start[ietf-netconf-notifications:username='alice']";
     auto subscribedMatch = netconf::matchesFilter(*notification, subscribed, schema.context());
     ASSERT_TRUE(subscribedMatch.has_value());
     EXPECT_TRUE(*subscribedMatch);
 
     netconf::FilterSpec other;
-    other.xpath = "/stelleri:route-change[stelleri:event='deleted']";
+    other.xpath
+        = "/ietf-netconf-notifications:netconf-session-start[ietf-netconf-notifications:username='bob']";
     auto otherMatch = netconf::matchesFilter(*notification, other, schema.context());
     ASSERT_TRUE(otherMatch.has_value());
     EXPECT_FALSE(*otherMatch);
@@ -261,17 +226,9 @@ TEST_F(FilterTest, XPathWildcardSelectsChildren)
 TEST_F(FilterTest, NoMatchingContentReturnsNothing)
 {
     ASSERT_TRUE(data.has_value());
-    auto filter = parseFilter(schema, R"(
-        <filter type="subtree">
-          <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-            <interface>
-              <name>does-not-exist</name>
-            </interface>
-          </interfaces>
-        </filter>)");
-    ASSERT_TRUE(filter.has_value());
+    auto filter = subtreeFilter(schema.context(), "does-not-exist", false);
 
-    auto result = netconf::applySubtreeFilter(data, *filter, schema.context());
+    auto result = netconf::applySubtreeFilter(data, filter, schema.context());
     ASSERT_TRUE(result.has_value());
     EXPECT_FALSE(result->has_value());
 }

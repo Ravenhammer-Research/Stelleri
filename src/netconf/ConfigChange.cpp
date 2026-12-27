@@ -38,17 +38,12 @@ std::optional<std::pair<std::string, libyang::DataNode>> effectiveOperation(
     }
 }
 
-} // namespace
-
-std::optional<std::string> configChangeXml(libyang::Context& ctx,
-    const ModInfo& modInfo,
+std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
+    const libyang::DataNode& diff,
     std::string_view username,
-    std::uint32_t sessionId)
+    std::uint32_t sessionId,
+    std::string_view datastore)
 {
-    const auto& diff = modInfo.notifyDiff();
-    if (!diff) {
-        return std::nullopt;
-    }
 
     ly_ctx* rawCtx = retrieveContext(ctx);
     lyd_node* notification = nullptr;
@@ -63,12 +58,12 @@ std::optional<std::string> configChangeXml(libyang::Context& ctx,
     if (lyd_new_inner(notification, nullptr, "changed-by", 0, &changedBy) != LY_SUCCESS
         || lyd_new_term(changedBy, nullptr, "username", std::string(username).c_str(), 0, nullptr) != LY_SUCCESS
         || lyd_new_term(changedBy, nullptr, "session-id", sid.c_str(), 0, nullptr) != LY_SUCCESS
-        || lyd_new_term(notification, nullptr, "datastore", "running", 0, nullptr) != LY_SUCCESS) {
+        || lyd_new_term(notification, nullptr, "datastore", std::string(datastore).c_str(), 0, nullptr) != LY_SUCCESS) {
         lyd_free_all(notification);
         return std::nullopt;
     }
 
-    for (auto root : diff->siblings()) {
+    for (auto root : diff.siblings()) {
         for (auto node : root.childrenDfs()) {
             auto effective = effectiveOperation(node);
             if (!effective || effective->first == "none") {
@@ -123,15 +118,41 @@ std::optional<std::string> configChangeXml(libyang::Context& ctx,
         }
     }
 
-    char* xml = nullptr;
-    lyd_print_mem(&xml, notification, LYD_XML, LYD_PRINT_SIBLINGS);
-    std::optional<std::string> result;
-    if (xml) {
-        result = std::string(xml);
-        std::free(xml);
+    return libyang::wrapRawNode(notification);
+}
+
+} // namespace
+
+std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+    const ModInfo& modInfo,
+    std::string_view username,
+    std::uint32_t sessionId,
+    std::string_view datastore)
+{
+    const auto& diff = modInfo.notifyDiff();
+    if (!diff) {
+        return std::nullopt;
     }
-    lyd_free_all(notification);
-    return result;
+    return fromDiff(ctx, *diff, username, sessionId, datastore);
+}
+
+std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+    const std::optional<libyang::DataNode>& before,
+    const std::optional<libyang::DataNode>& after,
+    std::string_view username,
+    std::uint32_t sessionId,
+    std::string_view datastore)
+{
+    // libyang-cpp does not bind the data diff API (see AGENTS.md).
+    lyd_node* diff = nullptr;
+    if (lyd_diff_siblings(before ? getRawNode(*before) : nullptr,
+            after ? getRawNode(*after) : nullptr, 0, &diff)
+        != LY_SUCCESS
+        || !diff) {
+        return std::nullopt;
+    }
+    auto diffNode = libyang::wrapRawNode(diff);
+    return fromDiff(ctx, diffNode, username, sessionId, datastore);
 }
 
 } // namespace stelleri::netconf

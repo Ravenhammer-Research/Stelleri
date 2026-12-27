@@ -1,8 +1,9 @@
 #include "netconf/Server.hpp"
 
-#include "core/Nacm.hpp"
 #include "core/YangUtils.hpp"
+#include "netconf/ConfigChange.hpp"
 #include "netconf/Filter.hpp"
+#include "netconf/Notifications.hpp"
 
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Module.hpp>
@@ -14,14 +15,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <pwd.h>
-#include <unistd.h>
-#include <thread>
 #include <optional>
+#include <pwd.h>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace stelleri {
 
@@ -48,6 +52,24 @@ std::optional<DatastoreType> datastoreFrom(const std::optional<libyang::DataNode
         if (name == "operational") {
             return DatastoreType::Operational;
         }
+    }
+    return std::nullopt;
+}
+
+std::optional<DatastoreType> datastoreFromIdentity(const std::string& identity)
+{
+    const auto name = yang::identitySuffix(identity);
+    if (name == "running") {
+        return DatastoreType::Running;
+    }
+    if (name == "candidate") {
+        return DatastoreType::Candidate;
+    }
+    if (name == "startup") {
+        return DatastoreType::Startup;
+    }
+    if (name == "operational") {
+        return DatastoreType::Operational;
     }
     return std::nullopt;
 }
@@ -124,6 +146,54 @@ nc_server_reply* dataReply(const ly_ctx* ctx,
     return nc_server_reply_data(reply, wd, NC_PARAMTYPE_FREE);
 }
 
+/// Reply carrying one output leaf (establish-subscription id and
+/// optional replay-start-time-revision).
+nc_server_reply* outputReply(const ly_ctx* ctx,
+    lyd_node* rpcRaw,
+    const std::vector<std::pair<std::string, std::string>>& leaves)
+{
+    lyd_node* reply = nullptr;
+    if (lyd_dup_single(rpcRaw, nullptr, 0, &reply) != LY_SUCCESS) {
+        return errorReply(ctx, "cannot duplicate RPC for the reply");
+    }
+    for (const auto& [name, value] : leaves) {
+        lyd_node* leaf = nullptr;
+        if (lyd_new_term(reply, nullptr, name.c_str(), value.c_str(),
+                LYD_NEW_VAL_OUTPUT, &leaf)
+            != LY_SUCCESS) {
+            lyd_free_siblings(reply);
+            return errorReply(ctx, "cannot build rpc-reply output node");
+        }
+    }
+    return nc_server_reply_data(reply, NC_WD_EXPLICIT, NC_PARAMTYPE_FREE);
+}
+
+nc_server_notif* makeNotification(const libyang::DataNode& tree, std::time_t timestamp)
+{
+    lyd_node* duplicate = nullptr;
+    if (lyd_dup_single(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &duplicate) != LY_SUCCESS) {
+        return nullptr;
+    }
+    const auto text = netconf::formatDateTime(timestamp);
+    char* eventTime = ::strdup(text.c_str());
+    auto* notification = nc_server_notif_new(duplicate, eventTime, NC_PARAMTYPE_FREE);
+    if (!notification) {
+        lyd_free_siblings(duplicate);
+        free(eventTime);
+    }
+    return notification;
+}
+
+std::optional<std::string> operationMeta(const libyang::DataNode& node)
+{
+    for (auto meta : node.meta()) {
+        if (meta.name() == "operation") {
+            return meta.valueStr();
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 NetconfServer::NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options)
@@ -154,11 +224,38 @@ Result<> NetconfServer::start()
     if (auto netconfServer = m_schema.context().getModuleLatest("libnetconf2-netconf-server")) {
         netconfServer->setImplemented({"unix-socket-path"});
     }
+    // RFC 8639/8641/9196 subscription modules and the SCTP transport
+    // augment are loaded/implemented by SchemaContext; loading again
+    // here is a no-op safeguard for contexts built another way.
+    // Features are exactly what is implemented: no configured
+    // subscriptions, no JSON encoding, no DSCP/QoS.
+    try {
+        m_schema.context().loadModule("ietf-subscribed-notifications", std::nullopt,
+            std::vector<std::string>{"encode-xml", "replay", "subtree", "xpath"});
+        m_schema.context().loadModule("ietf-yang-push", std::nullopt,
+            std::vector<std::string>{"on-change"});
+        m_schema.context().loadModule("ietf-system-capabilities", std::nullopt, std::vector<std::string>{});
+        m_schema.context().loadModule("ietf-notification-capabilities", std::nullopt, std::vector<std::string>{});
+        m_schema.context().loadModule("stelleri-sctp-server", std::nullopt,
+            std::vector<std::string>{"sctp-listen"});
+        for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-push",
+                 "ietf-system-capabilities", "ietf-notification-capabilities",
+                 "stelleri-sctp-server"}) {
+            if (auto module = m_schema.context().getModuleLatest(name)) {
+                module->setImplemented();
+            }
+        }
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot load subscription/SCTP YANG modules: ") + e.what());
+    }
     if (nc_server_init() != 0) {
         return fail("cannot initialize libnetconf2");
     }
 
-    if (m_options.sctpPort != 0) {
+    for (const auto& endpoint : m_options.sctpEndpoints) {
+        // Plain SCTP does not exist here: an endpoint without DTLS
+        // certificate material is a configuration error, never a
+        // fallback to unencrypted NETCONF.
         auto checkPath = [](const std::optional<std::string>& path, const char* name) -> Result<> {
             if (!path || path->empty()) {
                 return fail(std::string(name) + " is required for DTLS-over-SCTP");
@@ -168,25 +265,28 @@ Result<> NetconfServer::start()
             }
             return {};
         };
-        if (auto res = checkPath(m_options.dtlsCertPath, "DTLS certificate"); !res) {
+        if (auto res = checkPath(endpoint.certPath, "DTLS certificate"); !res) {
             return res;
         }
-        if (auto res = checkPath(m_options.dtlsKeyPath, "DTLS private key"); !res) {
+        if (auto res = checkPath(endpoint.keyPath, "DTLS private key"); !res) {
             return res;
         }
-        if (auto res = checkPath(m_options.dtlsCaPath, "DTLS CA certificate"); !res) {
+        if (auto res = checkPath(endpoint.caPath, "DTLS CA certificate"); !res) {
             return res;
+        }
+        if (endpoint.address.empty() || endpoint.port == 0
+            || endpoint.outboundStreams == 0 || endpoint.inboundStreams == 0) {
+            return fail("invalid DTLS-over-SCTP endpoint '" + endpoint.name + "'");
         }
     }
 
     lyd_node* config = nullptr;
-    const bool hasUnix = m_options.unixSocketPath.has_value();
-    if (!hasUnix) {
+    if (!m_options.unixSocketPath) {
         // Network listeners are deferred until their addresses exist, so the
         // UNIX socket is the only endpoint that can serve from startup.
         return fail("no NETCONF endpoint configured (a UNIX socket is required at startup)");
     }
-    if (hasUnix) {
+    {
         const std::filesystem::path socketPath(*m_options.unixSocketPath);
         if (nc_server_set_unix_socket_dir(socketPath.parent_path().c_str()) != 0
             || nc_server_config_add_unix_socket(serverCtx, "stelleri-unix",
@@ -218,7 +318,11 @@ Result<> NetconfServer::start()
     if (!m_poll) {
         return fail("cannot create the NETCONF poll session");
     }
-    nc_server_set_capability("urn:ietf:params:netconf:capability:notification:1.0");
+    // RFC 8640: a publisher that does not support RFC 5277
+    // create-subscription MUST NOT advertise the notification:1.0
+    // capability. Dynamic subscriptions are indicated by the
+    // ietf-subscribed-notifications/ietf-yang-push modules in the
+    // hello/yang-library instead.
     if (nc_server_set_capab_withdefaults(NC_WD_EXPLICIT, NC_WD_ALL | NC_WD_ALL_TAG | NC_WD_TRIM) != 0) {
         return fail("cannot configure the with-defaults capability");
     }
@@ -229,9 +333,77 @@ Result<> NetconfServer::start()
     return {};
 }
 
+std::vector<SctpEndpointConfig> NetconfServer::effectiveSctpEndpoints()
+{
+    auto running = m_datastore.getConfig(DatastoreType::Running,
+        "/ietf-netconf-server:netconf-server");
+    if (!running) {
+        return m_options.sctpEndpoints;
+    }
+    // A configured netconf-server tree is authoritative for the
+    // endpoint list; bootstrap flags only supply certificate paths.
+    std::vector<SctpEndpointConfig> endpoints;
+    auto listen = yang::child(*running, "listen", "ietf-netconf-server");
+    auto endpointsNode = listen ? yang::child(*listen, "endpoints", "ietf-netconf-server") : std::nullopt;
+    if (!endpointsNode) {
+        return endpoints;
+    }
+    for (auto endpointNode : yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
+        auto sctp = yang::child(endpointNode, "sctp", "stelleri-sctp-server");
+        if (!sctp) {
+            continue; // ssh/tls/unix cases are never served by stellerid
+        }
+        SctpEndpointConfig endpoint;
+        endpoint.name = yang::value(endpointNode, "name", "ietf-netconf-server").value_or(endpoint.name);
+        for (const auto& bootstrap : m_options.sctpEndpoints) {
+            if (bootstrap.name == endpoint.name || m_options.sctpEndpoints.size() == 1) {
+                endpoint.certPath = bootstrap.certPath;
+                endpoint.keyPath = bootstrap.keyPath;
+                endpoint.caPath = bootstrap.caPath;
+                endpoint.pamService = bootstrap.pamService;
+                break;
+            }
+        }
+        if (auto params = yang::child(*sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
+            bool first = true;
+            for (auto bind : yang::children(*params, "local-bind", "stelleri-sctp-server")) {
+                const auto address = yang::value(bind, "local-address", "stelleri-sctp-server");
+                const auto port = yang::u16(bind, "local-port", "stelleri-sctp-server");
+                if (!address) {
+                    continue;
+                }
+                if (first) {
+                    endpoint.address = *address;
+                    endpoint.port = port.value_or(endpoint.port);
+                    first = false;
+                } else {
+                    endpoint.additionalAddresses.push_back(*address);
+                }
+                for (const auto& extra : yang::values(bind, "additional-local-address", "stelleri-sctp-server")) {
+                    endpoint.additionalAddresses.push_back(extra);
+                }
+            }
+            endpoint.outboundStreams = yang::u16(*params, "outbound-streams", "stelleri-sctp-server")
+                                           .value_or(endpoint.outboundStreams);
+            endpoint.inboundStreams = yang::u16(*params, "inbound-streams", "stelleri-sctp-server")
+                                          .value_or(endpoint.inboundStreams);
+        }
+        if (auto pam = yang::value(*sctp, "pam-service", "stelleri-sctp-server")) {
+            endpoint.pamService = *pam;
+        }
+        endpoints.push_back(std::move(endpoint));
+    }
+    return endpoints;
+}
+
 void NetconfServer::startNetworkListeners()
 {
-    if (!m_started || m_networkListenersBound || m_options.sctpPort == 0) {
+    if (!m_started || m_networkListenersBound) {
+        return;
+    }
+    const auto endpoints = effectiveSctpEndpoints();
+    if (endpoints.empty()) {
+        m_networkListenersBound = true;
         return;
     }
     // The listen address is provided by stelleri itself, so binding can fail
@@ -243,32 +415,63 @@ void NetconfServer::startNetworkListeners()
     }
     m_lastNetworkAttempt = now;
 
-    const std::string address = m_options.sctpAddress.value_or("::");
-    if (!m_options.dtlsCertPath || !m_options.dtlsKeyPath || !m_options.dtlsCaPath) {
-        std::fprintf(stderr, "stellerid: warning: SCTP listener requires --dtls-cert, --dtls-key and --dtls-ca\n");
-        return;
-    }
     if (!m_dtlsParamsSet) {
+        // libnetconf2's SCTP delta takes one global DTLS parameter
+        // set; endpoints sharing it must share certificate material
+        // and PAM service. Say so instead of silently picking one.
+        const auto& first = endpoints.front();
+        for (const auto& endpoint : endpoints) {
+            if (endpoint.certPath != first.certPath || endpoint.keyPath != first.keyPath
+                || endpoint.caPath != first.caPath || endpoint.pamService != first.pamService) {
+                std::fprintf(stderr,
+                    "stellerid: warning: DTLS-over-SCTP endpoints must share certificate/PAM "
+                    "parameters (libnetconf2 limitation); using endpoint '%s'\n",
+                    first.name.c_str());
+                break;
+            }
+        }
         const auto orNull = [](const std::optional<std::string>& value) -> const char* {
             return value && !value->empty() ? value->c_str() : nullptr;
         };
-        if (nc_server_sctp_set_dtls_params(
-                orNull(m_options.dtlsCertPath), orNull(m_options.dtlsKeyPath),
-                orNull(m_options.dtlsCaPath), orNull(m_options.pamService)) != 0) {
+        if (!first.certPath || !first.keyPath || !first.caPath
+            || nc_server_sctp_set_dtls_params(orNull(first.certPath), orNull(first.keyPath),
+                   orNull(first.caPath), orNull(first.pamService))
+                != 0) {
             std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
             return;
         }
         m_dtlsParamsSet = true;
     }
-    if (nc_server_add_sctp_listener(address.c_str(), m_options.sctpPort,
-            NC_TI_SCTP_DTLS,
-            m_options.unixSocketPath ? "stelleri-unix" : "stelleri-sctp") != 0) {
-        // The address may not exist yet; the UNIX socket keeps working.
-        std::fprintf(stderr, "stellerid: warning: cannot bind the DTLS-over-SCTP listener on %s:%u yet, will retry\n",
-            address.c_str(), m_options.sctpPort);
-        return;
+
+    bool allBound = true;
+    for (const auto& endpoint : endpoints) {
+        std::vector<std::string> addresses{endpoint.address};
+        addresses.insert(addresses.end(),
+            endpoint.additionalAddresses.begin(), endpoint.additionalAddresses.end());
+        for (const auto& address : addresses) {
+            const auto key = address + ":" + std::to_string(endpoint.port);
+            if (m_boundSctpListeners.contains(key)) {
+                continue;
+            }
+            // NC_TI_SCTP_DTLS is the only SCTP transport ever
+            // registered; there is no plain-SCTP listener to fall
+            // back to. Multihoming addresses get their own listener
+            // socket each (the libnetconf2 delta has no sctp_bindx);
+            // stream counts are validated in the YANG model but the
+            // delta exposes no INIT parameter API yet.
+            if (nc_server_add_sctp_listener(address.c_str(), endpoint.port,
+                    NC_TI_SCTP_DTLS, "stelleri-unix")
+                != 0) {
+                std::fprintf(stderr,
+                    "stellerid: warning: cannot bind the DTLS-over-SCTP listener on %s yet, will retry\n",
+                    key.c_str());
+                allBound = false;
+                continue;
+            }
+            m_boundSctpListeners.insert(key);
+        }
     }
-    m_networkListenersBound = true;
+    m_networkListenersBound = allBound;
 }
 
 void NetconfServer::stop()
@@ -276,6 +479,7 @@ void NetconfServer::stop()
     m_subscriptions.clear();
     m_sessions.clear();
     m_lastActivity.clear();
+    m_boundSctpListeners.clear();
     m_networkListenersBound = false;
     m_dtlsParamsSet = false;
     m_lastNetworkAttempt = {};
@@ -294,6 +498,50 @@ void NetconfServer::stop()
     }
 }
 
+NacmSubject NetconfServer::subjectForSession(nc_session* session) const
+{
+    const std::string user = nc_session_get_username(session) ? nc_session_get_username(session) : "";
+    switch (nc_session_get_ti(session)) {
+    case NC_TI_UNIX:
+        // Username comes from UNIX peer credentials.
+        return Nacm::subjectForUser(user);
+    case NC_TI_SCTP_DTLS:
+        // The verified client certificate names the username sent
+        // inside the DTLS tunnel (SAN, or CN when no name SAN), and
+        // a configured PAM service additionally checks a password.
+        // The username is authenticated, so system groups apply.
+        // Plain SCTP would have no such binding, which is one more
+        // reason it is rejected at accept time and never offered.
+        return Nacm::subjectForUser(user);
+    default: {
+        // Unreachable: runOnce refuses every other transport.
+        NacmSubject subject;
+        subject.user = user;
+        return subject;
+    }
+    }
+}
+
+void NetconfServer::dropSessionSubscriptions(std::uint32_t sessionId)
+{
+    bool had = false;
+    for (auto it = m_subscriptions.begin(); it != m_subscriptions.end();) {
+        if (it->second.sessionId == sessionId) {
+            had = true;
+            it = m_subscriptions.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (had) {
+        if (const auto it = m_sessions.find(sessionId); it != m_sessions.end()) {
+            // One notif-status count per session, however many
+            // subscriptions it held (see establish).
+            nc_session_dec_notif_status(it->second);
+        }
+    }
+}
+
 Result<> NetconfServer::runOnce(int timeoutMs)
 {
     if (!m_started) {
@@ -305,7 +553,18 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     nc_session* session = nullptr;
     const auto accepted = nc_accept(0, retrieveContext(m_schema.context()), &session);
     switch (accepted) {
-    case NC_MSG_HELLO:
+    case NC_MSG_HELLO: {
+        // Only the UNIX socket and DTLS-over-SCTP are ever served.
+        // Anything else (SSH, TLS, plain SCTP, fd) is refused here
+        // even if a future libnetconf2 config enables it, so an
+        // unauthenticated transport can never reach NACM subject
+        // resolution.
+        const auto ti = nc_session_get_ti(session);
+        if (ti != NC_TI_UNIX && ti != NC_TI_SCTP_DTLS) {
+            nc_session_set_status(session, NC_STATUS_INVALID);
+            nc_session_free(session, nullptr);
+            break;
+        }
         if (m_options.maxSessions && m_sessions.size() >= m_options.maxSessions) {
             nc_session_set_status(session, NC_STATUS_INVALID);
             nc_session_free(session, nullptr);
@@ -317,7 +576,14 @@ Result<> NetconfServer::runOnce(int timeoutMs)
         }
         m_sessions[nc_session_get_id(session)] = session;
         m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
+        if (auto notification = netconf::sessionStart(m_schema.context(),
+                nc_session_get_username(session) ? nc_session_get_username(session) : "",
+                nc_session_get_id(session),
+                nc_session_get_host(session) ? nc_session_get_host(session) : "")) {
+            sendNotification(*notification);
+        }
         break;
+    }
     case NC_MSG_WOULDBLOCK:
         break;
     case NC_MSG_BAD_HELLO:
@@ -339,18 +605,20 @@ Result<> NetconfServer::runOnce(int timeoutMs)
 
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
         const auto id = nc_session_get_id(session);
-        [[maybe_unused]] auto closed_1 = m_datastore.sessionClosed(id);
-        if (const auto count = m_subscriptions.erase(id); count > 0) {
-            for (std::size_t i = 0; i < count; ++i) {
-                nc_session_dec_notif_status(session);
-            }
-        }
+        const std::string user = nc_session_get_username(session) ? nc_session_get_username(session) : "";
+        [[maybe_unused]] auto closed = m_datastore.sessionClosed(id);
+        dropSessionSubscriptions(id);
         m_sessions.erase(id);
         m_lastActivity.erase(id);
         nc_session_free(session, nullptr);
+        if (auto notification = netconf::sessionEnd(m_schema.context(), user, id,
+                std::nullopt, "dropped")) {
+            sendNotification(*notification);
+        }
     }
 
     checkIdleTimeout();
+    serviceSubscriptions();
 
     // nc_ps_poll returns immediately when there is nothing to wait for.
     if (polled & (NC_PSPOLL_NOSESSIONS | NC_PSPOLL_TIMEOUT)) {
@@ -358,6 +626,611 @@ Result<> NetconfServer::runOnce(int timeoutMs)
     }
     return {};
 }
+
+std::string NetconfServer::usernameForSession(std::uint32_t sessionId) const
+{
+    const auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end() || !it->second) {
+        return {};
+    }
+    return nc_session_get_username(it->second) ? nc_session_get_username(it->second) : "";
+}
+
+void NetconfServer::checkIdleTimeout()
+{
+    if (!m_options.idleTimeoutSeconds) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = m_lastActivity.begin(); it != m_lastActivity.end();) {
+        if (now - it->second >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
+            const auto id = it->first;
+            if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
+                nc_session_set_status(session->second, NC_STATUS_INVALID);
+                [[maybe_unused]] auto closed = m_datastore.sessionClosed(id);
+                dropSessionSubscriptions(id);
+            }
+            it = m_lastActivity.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void NetconfServer::deliverToSession(std::uint32_t sessionId,
+    const libyang::DataNode& notification,
+    std::time_t timestamp)
+{
+    const auto it = m_sessions.find(sessionId);
+    if (it == m_sessions.end() || nc_session_get_status(it->second) != NC_STATUS_RUNNING) {
+        return;
+    }
+    auto* wire = makeNotification(notification, timestamp);
+    if (!wire) {
+        return;
+    }
+    nc_server_notif_send(it->second, wire, 0);
+    nc_server_notif_free(wire);
+}
+
+bool NetconfServer::maySendStream(const Subscription& subscription,
+    const libyang::DataNode& notification,
+    std::time_t timestamp,
+    const std::optional<libyang::DataNode>& nacm)
+{
+    if (subscription.stopTime && timestamp > *subscription.stopTime) {
+        return false;
+    }
+    auto matches = netconf::matchesFilter(notification, subscription.filter, m_schema.context());
+    if (!matches || !*matches) {
+        return false;
+    }
+    if (nacm && Nacm::isConfigured(*nacm)) {
+        NacmEvaluator evaluator(*nacm, subscription.subject, notification);
+        if (!evaluator.checkNotification(notification)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void NetconfServer::sendNotification(const libyang::DataNode& notification)
+{
+    const auto now = std::time(nullptr);
+    m_notificationLog.record(now, notification);
+
+    if (m_subscriptions.empty()) {
+        return;
+    }
+    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    for (auto& [id, subscription] : m_subscriptions) {
+        [[maybe_unused]] const auto subscriptionId = id;
+        if (subscription.target != Subscription::Target::Stream) {
+            continue;
+        }
+        if (!maySendStream(subscription, notification, now, nacm)) {
+            ++subscription.excludedEventRecords;
+            continue;
+        }
+        deliverToSession(subscription.sessionId, notification, now);
+        ++subscription.sentEventRecords;
+    }
+}
+
+void NetconfServer::replaySubscription(Subscription& subscription)
+{
+    if (!subscription.replayStartTime) {
+        return;
+    }
+    const auto entries = m_notificationLog.replay(*subscription.replayStartTime, subscription.stopTime);
+    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    for (const auto& entry : entries) {
+        if (!maySendStream(subscription, entry.tree, entry.timestamp, nacm)) {
+            ++subscription.excludedEventRecords;
+            continue;
+        }
+        deliverToSession(subscription.sessionId, entry.tree, entry.timestamp);
+        ++subscription.sentEventRecords;
+    }
+    if (auto completed = netconf::replayCompleted(m_schema.context(), subscription.id)) {
+        deliverToSession(subscription.sessionId, *completed, std::time(nullptr));
+    }
+}
+
+void NetconfServer::terminateSubscription(std::uint32_t id, const std::string& reason, bool notifyOwner)
+{
+    const auto it = m_subscriptions.find(id);
+    if (it == m_subscriptions.end()) {
+        return;
+    }
+    const auto sessionId = it->second.sessionId;
+    m_subscriptions.erase(it);
+    const bool sessionStillSubscribed = std::any_of(m_subscriptions.begin(), m_subscriptions.end(),
+        [sessionId](const auto& entry) { return entry.second.sessionId == sessionId; });
+    if (notifyOwner) {
+        if (auto notification = netconf::subscriptionTerminated(m_schema.context(), id, reason)) {
+            deliverToSession(sessionId, *notification, std::time(nullptr));
+        }
+    }
+    if (!sessionStillSubscribed) {
+        if (const auto session = m_sessions.find(sessionId); session != m_sessions.end()) {
+            nc_session_dec_notif_status(session->second);
+        }
+    }
+}
+
+std::optional<libyang::DataNode> NetconfServer::pushSnapshot(const Subscription& subscription, bool& incomplete)
+{
+    incomplete = false;
+    std::optional<libyang::DataNode> data;
+    if (subscription.datastore == DatastoreType::Operational) {
+        auto merged = m_datastore.getData();
+        if (!merged) {
+            return std::nullopt;
+        }
+        data = *merged;
+        if (auto state = serverOperationalState()) {
+            if (data) {
+                data->mergeWithSiblings(*state);
+                data = data->firstSibling();
+            } else {
+                data = state;
+            }
+        }
+    } else {
+        data = m_datastore.getConfig(subscription.datastore);
+    }
+
+    auto filtered = netconf::applyFilter(data, subscription.filter, m_schema.context());
+    if (!filtered) {
+        return std::nullopt;
+    }
+    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm) || !*filtered) {
+        return *filtered;
+    }
+    auto readable = Nacm::filterReadable(*filtered, *nacm, subscription.subject);
+    // Anything NACM removed makes the update incomplete for this
+    // subscriber (RFC 8641 incomplete-update).
+    const auto before = (*filtered)->printStr(libyang::DataFormat::JSON,
+        libyang::PrintFlags::Siblings);
+    const auto after = readable
+        ? readable->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
+        : std::optional<std::string>{};
+    incomplete = before != after;
+    return readable;
+}
+
+void NetconfServer::sendPushUpdate(Subscription& subscription)
+{
+    bool incomplete = false;
+    auto snapshot = pushSnapshot(subscription, incomplete);
+    subscription.lastSnapshot = snapshot
+        ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    subscription.snapshotBaselined = true;
+    subscription.lastSent = std::chrono::steady_clock::now();
+    if (auto notification = netconf::pushUpdate(m_schema.context(), subscription.id, snapshot, incomplete)) {
+        deliverToSession(subscription.sessionId, *notification, std::time(nullptr));
+        ++subscription.sentEventRecords;
+    }
+}
+
+void NetconfServer::sendPushChange(Subscription& subscription)
+{
+    bool incomplete = false;
+    auto snapshot = pushSnapshot(subscription, incomplete);
+    auto changes = netconf::datastoreChanges(subscription.lastSnapshot, snapshot,
+        subscription.excludedChange);
+    subscription.lastSnapshot = snapshot
+        ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        : std::nullopt;
+    subscription.snapshotBaselined = true;
+    if (changes.empty()) {
+        return;
+    }
+    subscription.lastSent = std::chrono::steady_clock::now();
+    if (auto notification = netconf::pushChangeUpdate(m_schema.context(), subscription.id, changes, incomplete)) {
+        deliverToSession(subscription.sessionId, *notification, std::time(nullptr));
+        ++subscription.sentEventRecords;
+    }
+}
+
+void NetconfServer::serviceSubscriptions()
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto wallNow = std::time(nullptr);
+
+    std::vector<std::uint32_t> expired;
+    for (const auto& [id, subscription] : m_subscriptions) {
+        if (subscription.stopTime && wallNow > *subscription.stopTime) {
+            expired.push_back(id);
+        }
+    }
+    for (const auto id : expired) {
+        // Dynamic subscriptions have no subscription-completed (that
+        // notification is gated by the 'configured' feature, which
+        // is not implemented); stop-time expiry terminates.
+        terminateSubscription(id, "no-such-subscription", true);
+    }
+
+    for (auto& [id, subscription] : m_subscriptions) {
+        [[maybe_unused]] const auto subscriptionId = id;
+        if (subscription.target != Subscription::Target::Datastore) {
+            continue;
+        }
+        if (subscription.periodic && now >= subscription.nextPeriodic) {
+            sendPushUpdate(subscription);
+            const auto period = std::chrono::milliseconds(
+                static_cast<std::int64_t>(subscription.periodCentiseconds) * 10);
+            subscription.nextPeriodic = now + period;
+        } else if (subscription.onChange) {
+            if (!subscription.snapshotBaselined) {
+                if (subscription.syncOnStart) {
+                    sendPushUpdate(subscription);
+                } else {
+                    bool incomplete = false;
+                    auto snapshot = pushSnapshot(subscription, incomplete);
+                    subscription.lastSnapshot = snapshot
+                        ? std::optional(snapshot->duplicateWithSiblings(
+                              libyang::DuplicationOptions::Recursive))
+                        : std::nullopt;
+                    subscription.snapshotBaselined = true;
+                }
+                continue;
+            }
+            const auto dampening = std::chrono::milliseconds(
+                static_cast<std::int64_t>(subscription.dampeningCentiseconds) * 10);
+            const bool dampeningElapsed = subscription.lastSent == std::chrono::steady_clock::time_point{}
+                || now - subscription.lastSent >= dampening;
+            // On-change is evaluated by snapshot diff on every
+            // runOnce (the daemon loop period bounds latency), and
+            // immediately after an operational-change hint. There is
+            // no core change feed for operational/candidate/startup
+            // yet, so polling the filtered snapshot is the honest
+            // mechanism; dampening coalesces bursts.
+            if (dampeningElapsed) {
+                sendPushChange(subscription);
+            }
+        }
+    }
+    m_operationalChanged = false;
+}
+
+Result<> NetconfServer::checkWriteAccess(const libyang::DataNode& edit,
+    const std::optional<libyang::DataNode>& current,
+    nc_session* session)
+{
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm)) {
+        return {};
+    }
+    const auto subject = subjectForSession(session);
+    if (auto res = Nacm::checkWritable(edit, *nacm, subject); !res) {
+        return res;
+    }
+    if (!current) {
+        return {};
+    }
+    // Descendant deny vs parent delete: checkWritable only sees the
+    // nodes present in the edit. Deleting (or removing/replacing) a
+    // container also deletes every descendant currently in the
+    // datastore, so each of those needs delete permission too; a
+    // rule denying a descendant must block the parent delete.
+    NacmEvaluator evaluator(*nacm, subject, current);
+    std::vector<libyang::DataNode> stack;
+    for (auto sibling : edit.siblings()) {
+        stack.push_back(sibling);
+    }
+    while (!stack.empty()) {
+        auto node = stack.back();
+        stack.pop_back();
+        const auto operation = operationMeta(node).value_or("");
+        if (operation == "delete" || operation == "remove" || operation == "replace") {
+            if (auto existing = current->findPath(node.path())) {
+                for (auto descendant : existing->childrenDfs()) {
+                    if (!evaluator.check(NacmOperation::Delete, descendant)) {
+                        return fail("NACM denies delete access to " + descendant.path()
+                            + " (via parent " + node.path() + ")");
+                    }
+                }
+            }
+        }
+        for (auto child : node.immediateChildren()) {
+            stack.push_back(child);
+        }
+    }
+    return {};
+}
+
+Result<> NetconfServer::checkReadAccess(const std::optional<libyang::DataNode>& data, nc_session* session)
+{
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm) || !data) {
+        return {};
+    }
+    auto readable = Nacm::filterReadable(data, *nacm, subjectForSession(session));
+    const auto before = data->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings);
+    const auto after = readable
+        ? readable->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
+        : std::optional<std::string>{};
+    if (before != after) {
+        return fail("NACM denies read access to part of the source datastore");
+    }
+    return {};
+}
+
+std::optional<libyang::DataNode> NetconfServer::filterRead(
+    const std::optional<libyang::DataNode>& data, nc_session* session)
+{
+    if (!data) {
+        return std::nullopt;
+    }
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm)) {
+        return data;
+    }
+    try {
+        return Nacm::filterReadable(data, *nacm, subjectForSession(session));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<libyang::DataNode> NetconfServer::serverOperationalState()
+{
+    try {
+        auto& ctx = m_schema.context();
+        auto streams = ctx.newPath("/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
+        auto stream = streams.findPath("/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
+        if (!stream) {
+            return std::nullopt;
+        }
+        stream->newPath("description",
+            "NETCONF notifications (ietf-netconf-notifications base events)",
+            libyang::CreationOptions::Update);
+        stream->newPath("replay-support", "true", libyang::CreationOptions::Update);
+        stream->newPath("replay-log-creation-time",
+            netconf::formatDateTime(m_notificationLog.creationTime()),
+            libyang::CreationOptions::Update);
+        if (auto aged = m_notificationLog.agedTime()) {
+            stream->newPath("replay-log-aged-time", netconf::formatDateTime(*aged),
+                libyang::CreationOptions::Update);
+        }
+        auto root = streams.firstSibling();
+
+        if (!m_subscriptions.empty()) {
+            auto subscriptions = ctx.newPath("/ietf-subscribed-notifications:subscriptions");
+            for (const auto& [id, subscription] : m_subscriptions) {
+                const auto base = "subscription[id='" + std::to_string(id) + "']";
+                subscriptions.newPath(base + "/ietf-subscribed-notifications:stop-time",
+                    subscription.stopTime
+                        ? netconf::formatDateTime(*subscription.stopTime)
+                        : netconf::formatDateTime(std::time(nullptr) + 31536000),
+                    libyang::CreationOptions::Update);
+                auto entry = subscriptions.findPath(base);
+                if (!entry) {
+                    continue;
+                }
+                if (!subscription.stopTime) {
+                    if (auto stop = yang::child(*entry, "stop-time", "ietf-subscribed-notifications")) {
+                        stop->unlink();
+                    }
+                }
+                if (subscription.target == Subscription::Target::Stream) {
+                    entry->newPath("ietf-subscribed-notifications:stream", subscription.stream,
+                        libyang::CreationOptions::Update);
+                    if (!subscription.filter.xpath.empty()) {
+                        entry->newPath("ietf-subscribed-notifications:stream-xpath-filter",
+                            subscription.filter.xpath, libyang::CreationOptions::Update);
+                    }
+                } else {
+                    entry->newPath("ietf-yang-push:datastore",
+                        std::string("ietf-datastores:")
+                            + (subscription.datastore == DatastoreType::Operational ? "operational"
+                                : subscription.datastore == DatastoreType::Running ? "running"
+                                : subscription.datastore == DatastoreType::Candidate ? "candidate"
+                                                                                      : "startup"),
+                        libyang::CreationOptions::Update);
+                    if (!subscription.filter.xpath.empty()) {
+                        entry->newPath("ietf-yang-push:datastore-xpath-filter",
+                            subscription.filter.xpath, libyang::CreationOptions::Update);
+                    }
+                    if (subscription.periodic) {
+                        entry->newPath("ietf-yang-push:periodic/period",
+                            std::to_string(subscription.periodCentiseconds),
+                            libyang::CreationOptions::Update);
+                    }
+                    if (subscription.onChange) {
+                        entry->newPath("ietf-yang-push:on-change/dampening-period",
+                            std::to_string(subscription.dampeningCentiseconds),
+                            libyang::CreationOptions::Update);
+                        entry->newPath("ietf-yang-push:on-change/sync-on-start",
+                            subscription.syncOnStart ? "true" : "false",
+                            libyang::CreationOptions::Update);
+                    }
+                }
+                entry->newPath("receivers/receiver[name='dynamic']/sent-event-records",
+                    std::to_string(subscription.sentEventRecords),
+                    libyang::CreationOptions::Update);
+                entry->newPath("receivers/receiver[name='dynamic']/excluded-event-records",
+                    std::to_string(subscription.excludedEventRecords),
+                    libyang::CreationOptions::Update);
+            }
+            root.mergeWithSiblings(subscriptions.firstSibling());
+            root = root.firstSibling();
+        }
+
+        // RFC 9196 capabilities: what this publisher actually does.
+        auto capabilities = ctx.newPath("/ietf-system-capabilities:system-capabilities");
+        for (const auto* datastore : {"running", "candidate", "startup", "operational"}) {
+            const auto base = std::string("datastore-capabilities[datastore='ietf-datastores:")
+                + datastore + "']/ietf-notification-capabilities:";
+            capabilities.newPath(base + "periodic-notifications-supported", "true",
+                libyang::CreationOptions::Update);
+            capabilities.newPath(base + "minimum-update-period", "1",
+                libyang::CreationOptions::Update);
+            capabilities.newPath(base + "on-change-supported", "true",
+                libyang::CreationOptions::Update);
+            capabilities.newPath(base + "minimum-dampening-period", "0",
+                libyang::CreationOptions::Update);
+            for (const auto* change : {"create", "delete", "replace"}) {
+                capabilities.newPath(base + "supported-excluded-change-type", change,
+                    libyang::CreationOptions::Update);
+            }
+        }
+        root.mergeWithSiblings(capabilities.firstSibling());
+        return root.firstSibling();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+namespace {
+
+/// Serialize an anyxml/anydata RPC payload node and parse it back as
+/// a data forest. This is libyang's own serialization at the RPC
+/// boundary (the payload arrives as an opaque anyxml value), not
+/// hand-assembled XML; all checks and edits then operate on data
+/// nodes.
+std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx, const libyang::DataNode& node)
+{
+    char* text = nullptr;
+    if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) != LY_SUCCESS || !text) {
+        return std::nullopt;
+    }
+    std::string xml(text);
+    free(text);
+    if (xml.empty()) {
+        return std::nullopt;
+    }
+    try {
+        return ctx.parseData(xml, libyang::DataFormat::XML,
+            libyang::ParseOptions::ParseOnly | libyang::ParseOptions::NoState,
+            libyang::ValidationOptions::NoState);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+struct SubscriptionRequest {
+    bool hasStream = false;
+    bool hasDatastore = false;
+    Subscription subscription;
+    std::string error;
+};
+
+/// Parse the subscription-policy inputs shared by
+/// establish-subscription and modify-subscription.
+SubscriptionRequest parseSubscriptionRequest(libyang::Context& ctx, const libyang::DataNode& rpc)
+{
+    SubscriptionRequest request;
+    auto& subscription = request.subscription;
+
+    if (auto encoding = yang::value(rpc, "encoding", "ietf-subscribed-notifications")) {
+        if (yang::identitySuffix(*encoding) != "encode-xml") {
+            request.error = "encoding '" + *encoding + "' is not supported (encode-xml only)";
+            return request;
+        }
+    }
+    if (yang::value(rpc, "stream-filter-name", "ietf-subscribed-notifications")
+        || yang::value(rpc, "selection-filter-ref", "ietf-yang-push")) {
+        request.error = "configured filters are not supported; use an in-subscription filter";
+        return request;
+    }
+
+    if (auto stream = yang::value(rpc, "stream", "ietf-subscribed-notifications")) {
+        request.hasStream = true;
+        subscription.target = Subscription::Target::Stream;
+        subscription.stream = *stream;
+        if (*stream != "NETCONF") {
+            request.error = "stream '" + *stream + "' is not available (only NETCONF)";
+            return request;
+        }
+        subscription.filter = netconf::parseFilter(ctx, rpc);
+        if (subscription.filter.subtree) {
+            subscription.filter.subtree
+                = subscription.filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
+        }
+        if (!subscription.filter.xpath.empty()) {
+            if (auto valid = netconf::validateNotificationXPath(ctx, subscription.filter.xpath); !valid) {
+                request.error = valid.error().message;
+                return request;
+            }
+        }
+        if (auto replay = yang::value(rpc, "replay-start-time", "ietf-subscribed-notifications")) {
+            auto parsed = netconf::parseDateTime(*replay);
+            if (!parsed || *parsed >= std::time(nullptr)) {
+                request.error = "invalid replay-start-time '" + *replay + "'";
+                return request;
+            }
+            subscription.replayStartTime = *parsed;
+        }
+    }
+
+    if (auto datastore = yang::value(rpc, "datastore", "ietf-yang-push")) {
+        request.hasDatastore = true;
+        subscription.target = Subscription::Target::Datastore;
+        auto type = datastoreFromIdentity(*datastore);
+        if (!type) {
+            request.error = "datastore '" + *datastore + "' is not supported";
+            return request;
+        }
+        subscription.datastore = *type;
+        subscription.filter = netconf::parseFilter(ctx, rpc);
+        if (subscription.filter.subtree) {
+            subscription.filter.subtree
+                = subscription.filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
+        }
+        if (!subscription.filter.xpath.empty()) {
+            if (auto valid = netconf::validateDatastoreXPath(ctx, subscription.filter.xpath); !valid) {
+                request.error = valid.error().message;
+                return request;
+            }
+        }
+        if (auto periodic = yang::child(rpc, "periodic", "ietf-yang-push")) {
+            subscription.periodic = true;
+            subscription.periodCentiseconds = yang::u32(*periodic, "period", "ietf-yang-push").value_or(0);
+            if (subscription.periodCentiseconds == 0) {
+                request.error = "periodic period must be at least 1 centisecond";
+                return request;
+            }
+            if (auto anchor = yang::value(*periodic, "anchor-time", "ietf-yang-push")) {
+                auto parsed = netconf::parseDateTime(*anchor);
+                if (!parsed) {
+                    request.error = "invalid anchor-time '" + *anchor + "'";
+                    return request;
+                }
+                subscription.anchorTime = *parsed;
+            }
+        }
+        if (auto onChange = yang::child(rpc, "on-change", "ietf-yang-push")) {
+            subscription.onChange = true;
+            subscription.dampeningCentiseconds
+                = yang::u32(*onChange, "dampening-period", "ietf-yang-push").value_or(0);
+            subscription.syncOnStart
+                = yang::boolean(*onChange, "sync-on-start", "ietf-yang-push").value_or(true);
+            subscription.excludedChange
+                = yang::values(*onChange, "excluded-change", "ietf-yang-push");
+        }
+        if (subscription.periodic == subscription.onChange) {
+            request.error = "a datastore subscription needs exactly one of periodic or on-change";
+            return request;
+        }
+    }
+
+    if (auto stop = yang::value(rpc, "stop-time", "ietf-subscribed-notifications")) {
+        auto parsed = netconf::parseDateTime(*stop);
+        if (!parsed) {
+            request.error = "invalid stop-time '" + *stop + "'";
+            return request;
+        }
+        subscription.stopTime = *parsed;
+    }
+    return request;
+}
+
+} // namespace
 
 nc_server_reply* NetconfServer::rpcTrampoline(lyd_node* rpc, nc_session* session)
 {
@@ -375,7 +1248,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
     const auto sessionId = nc_session_get_id(session);
     const auto* ctx = nc_session_get_ctx(session);
 
-    const auto subject = Nacm::subjectForUser(nc_session_get_username(session));
+    const auto subject = subjectForSession(session);
     const auto nacmData = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     auto permitted = Nacm::checkExec(nacmData, subject, module, name);
     if (!permitted) {
@@ -387,7 +1260,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
 
     if (module == "ietf-netconf") {
         if (name == "get") {
-            return handleGet(rpcRaw, rpc, session);
+            return handleGet(rpcRaw, rpc, session, true);
         }
         if (name == "get-config") {
             return handleGetConfig(rpcRaw, rpc, session);
@@ -396,14 +1269,66 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             return handleEditConfig(rpc, session);
         }
         if (name == "commit") {
+            // Re-check write access at commit time against the actual
+            // candidate diff: NACM may have changed since edit-config,
+            // and the candidate may have been populated by
+            // copy-config. This is the server-side boundary for the
+            // Datastore C++ API, which itself takes no subject.
+            auto candidate = m_datastore.getConfig(DatastoreType::Candidate);
+            auto running = m_datastore.getConfig(DatastoreType::Running);
+            if (candidate) {
+                auto changes = netconf::datastoreChanges(running, candidate, {});
+                std::optional<libyang::DataNode> edit;
+                for (const auto& change : changes) {
+                    auto node = change.value;
+                    if (!node) {
+                        try {
+                            node = m_schema.context().newPath(change.target);
+                        } catch (const std::exception&) {
+                            continue;
+                        }
+                    }
+                    if (!edit) {
+                        edit = node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+                    } else {
+                        edit->mergeWithSiblings(
+                            node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive));
+                    }
+                }
+                if (edit) {
+                    if (auto access = checkWriteAccess(*edit, running, session); !access) {
+                        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+                    }
+                }
+            }
             CommitOptions options;
             options.confirmed = yang::child(rpc, "confirmed").has_value();
             options.confirmTimeout = yang::u32(rpc, "confirm-timeout").value_or(600);
             options.persist = yang::value(rpc, "persist");
             options.persistId = yang::value(rpc, "persist-id");
+            const bool wasPending = m_datastore.hasPendingConfirmedCommit();
             auto res = m_datastore.commit(sessionId, options);
             if (!res) {
                 return errorReply(ctx, res.error().message);
+            }
+            if (options.confirmed || wasPending) {
+                try {
+                    auto notification = m_schema.context().newPath(
+                        "/ietf-netconf-notifications:netconf-confirmed-commit");
+                    notification.newPath("username", usernameForSession(sessionId),
+                        libyang::CreationOptions::Update);
+                    notification.newPath("session-id", std::to_string(sessionId),
+                        libyang::CreationOptions::Update);
+                    notification.newPath("confirm-event",
+                        options.confirmed ? (wasPending ? "extend" : "start") : "complete",
+                        libyang::CreationOptions::Update);
+                    if (options.confirmed) {
+                        notification.newPath("timeout", std::to_string(options.confirmTimeout),
+                            libyang::CreationOptions::Update);
+                    }
+                    sendNotification(notification);
+                } catch (const std::exception&) {
+                }
             }
             return nc_server_reply_ok();
         }
@@ -411,6 +1336,18 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             auto res = m_datastore.cancelCommit(sessionId, yang::value(rpc, "persist-id"));
             if (!res) {
                 return errorReply(ctx, res.error().message);
+            }
+            try {
+                auto notification = m_schema.context().newPath(
+                    "/ietf-netconf-notifications:netconf-confirmed-commit");
+                notification.newPath("username", usernameForSession(sessionId),
+                    libyang::CreationOptions::Update);
+                notification.newPath("session-id", std::to_string(sessionId),
+                    libyang::CreationOptions::Update);
+                notification.newPath("confirm-event", "cancel",
+                    libyang::CreationOptions::Update);
+                sendNotification(notification);
+            } catch (const std::exception&) {
             }
             return nc_server_reply_ok();
         }
@@ -448,281 +1385,312 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
                 return errorReply(ctx, "session " + std::to_string(*id) + " does not exist",
                     NC_ERR_INVALID_VALUE);
             }
+            const std::string victim = usernameForSession(*id);
             nc_session_set_status(it->second, NC_STATUS_INVALID);
-            [[maybe_unused]] auto closed_2 = m_datastore.sessionClosed(*id);
-            if (const auto count = m_subscriptions.erase(*id); count > 0) {
-                for (std::size_t i = 0; i < count; ++i) {
-                    nc_session_dec_notif_status(it->second);
-                }
-            }
+            [[maybe_unused]] auto closed = m_datastore.sessionClosed(*id);
+            dropSessionSubscriptions(*id);
             m_lastActivity.erase(*id);
             // The session object is reaped by the poll loop.
+            if (auto notification = netconf::sessionEnd(m_schema.context(), victim, *id,
+                    sessionId, "killed")) {
+                sendNotification(*notification);
+            }
             return nc_server_reply_ok();
         }
         if (name == "close-session") {
+            if (auto notification = netconf::sessionEnd(m_schema.context(),
+                    usernameForSession(sessionId), sessionId, std::nullopt, "closed")) {
+                sendNotification(*notification);
+            }
             return nc_clb_default_close_session(rpcRaw, session);
         }
     }
     if (module == "ietf-netconf-monitoring" && name == "get-schema") {
         return nc_clb_default_get_schema(rpcRaw, session);
     }
-
-    if (module == "stelleri-notifications" && name == "create-subscription") {
-        const auto stream = yang::value(rpc, "stream").value_or("NETCONF");
-        if (stream != "NETCONF") {
-            return errorReply(ctx, "stream '" + stream + "' is not supported", NC_ERR_INVALID_VALUE);
-        }
-        auto filter = netconf::parseFilter(m_schema.context(), rpc);
-        if (filter.subtree) {
-            // The RPC tree is freed after this callback; own the filter.
-            filter.subtree = filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
-        }
-        if (!filter.xpath.empty()) {
-            if (auto valid = netconf::validateNotificationXPath(m_schema.context(), filter.xpath); !valid) {
-                return errorReply(ctx, valid.error().message, NC_ERR_INVALID_VALUE);
-            }
-        }
-        Subscription subscription;
-        subscription.user = nc_session_get_username(session);
-        subscription.filter = std::move(filter);
-        if (auto start = yang::value(rpc, "startTime")) {
-            auto parsedTime = netconf::parseDateTime(*start);
-            if (!parsedTime) {
-                return errorReply(ctx, "invalid startTime '" + *start + "'", NC_ERR_INVALID_VALUE);
-            }
-            subscription.startTime = *parsedTime;
-        }
-        if (auto stop = yang::value(rpc, "stopTime")) {
-            auto parsedTime = netconf::parseDateTime(*stop);
-            if (!parsedTime) {
-                return errorReply(ctx, "invalid stopTime '" + *stop + "'", NC_ERR_INVALID_VALUE);
-            }
-            subscription.stopTime = *parsedTime;
-        }
-        nc_session_inc_notif_status(session);
-        m_subscriptions.emplace(sessionId, subscription);
-        if (auto res = replaySubscription(sessionId, subscription); !res) {
-            return errorReply(ctx, res.error().message);
-        }
-        return nc_server_reply_ok();
-    }
-
     if (module == "ietf-netconf-nmda") {
         if (name == "get-data") {
-            return handleGet(rpcRaw, rpc, session);
+            return handleGet(rpcRaw, rpc, session, false);
         }
         if (name == "edit-data") {
             return handleEditData(rpc, session);
         }
     }
+    if (module == "ietf-subscribed-notifications") {
+        if (name == "establish-subscription") {
+            return handleEstablishSubscription(rpcRaw, rpc, session);
+        }
+        if (name == "modify-subscription") {
+            return handleModifySubscription(rpc, session);
+        }
+        if (name == "delete-subscription") {
+            return handleDeleteSubscription(rpc, session, false);
+        }
+        if (name == "kill-subscription") {
+            return handleDeleteSubscription(rpc, session, true);
+        }
+    }
+    if (module == "ietf-yang-push" && name == "resync-subscription") {
+        return handleResyncSubscription(rpc, session);
+    }
 
     return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);
 }
 
-namespace {
-
-nc_server_notif* makeNotification(const libyang::DataNode& tree, std::time_t timestamp)
+nc_server_reply* NetconfServer::handleEstablishSubscription(lyd_node* rpcRaw,
+    const libyang::DataNode& rpc,
+    nc_session* session)
 {
-    lyd_node* duplicate = nullptr;
-    if (lyd_dup_single(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &duplicate) != LY_SUCCESS) {
-        return nullptr;
+    const auto* ctx = nc_session_get_ctx(session);
+    auto request = parseSubscriptionRequest(m_schema.context(), rpc);
+    if (!request.error.empty()) {
+        return errorReply(ctx, request.error, NC_ERR_INVALID_VALUE);
     }
-    const auto text = netconf::formatDateTime(timestamp);
-    char* eventTime = ::strdup(text.c_str());
-    auto* notification = nc_server_notif_new(duplicate, eventTime, NC_PARAMTYPE_FREE);
-    if (!notification) {
-        lyd_free_siblings(duplicate);
-        free(eventTime);
+    if (request.hasStream == request.hasDatastore) {
+        return errorReply(ctx,
+            "establish-subscription needs exactly one target (stream or datastore)",
+            NC_ERR_INVALID_VALUE);
     }
-    return notification;
-}
+    if (request.subscription.stopTime && *request.subscription.stopTime <= std::time(nullptr)) {
+        return errorReply(ctx, "stop-time is not in the future", NC_ERR_INVALID_VALUE);
+    }
 
-} // namespace
+    auto subscription = std::move(request.subscription);
+    subscription.id = m_nextSubscriptionId++;
+    subscription.sessionId = nc_session_get_id(session);
+    subscription.user = usernameForSession(subscription.sessionId);
+    subscription.subject = subjectForSession(session);
+    const auto id = subscription.id;
+    const bool firstForSession = std::none_of(m_subscriptions.begin(), m_subscriptions.end(),
+        [&](const auto& entry) { return entry.second.sessionId == subscription.sessionId; });
 
-bool NetconfServer::maySend(const Subscription& subscription,
-    const libyang::DataNode& notification,
-    std::time_t timestamp,
-    const std::optional<libyang::DataNode>& nacm)
-{
-    if (subscription.startTime && timestamp < *subscription.startTime) {
-        return false;
-    }
-    if (subscription.stopTime && timestamp > *subscription.stopTime) {
-        return false;
-    }
-    auto matches = netconf::matchesFilter(notification, subscription.filter, m_schema.context());
-    if (!matches || !*matches) {
-        return false;
-    }
-    if (nacm && Nacm::isConfigured(*nacm)) {
-        NacmEvaluator evaluator(*nacm, Nacm::subjectForUser(subscription.user), notification);
-        if (!evaluator.checkNotification(notification)) {
-            return false;
+    std::vector<std::pair<std::string, std::string>> output{
+        {"id", std::to_string(id)},
+    };
+    if (subscription.replayStartTime) {
+        const auto aged = m_notificationLog.agedTime().value_or(m_notificationLog.creationTime());
+        if (aged > *subscription.replayStartTime) {
+            output.emplace_back("replay-start-time-revision", netconf::formatDateTime(aged));
         }
     }
-    return true;
-}
 
-Result<> NetconfServer::replaySubscription(std::uint32_t sessionId, const Subscription& subscription)
-{
-    if (!subscription.startTime) {
-        return {};
+    auto& stored = m_subscriptions.emplace(id, std::move(subscription)).first->second;
+    if (firstForSession) {
+        nc_session_inc_notif_status(session);
     }
-    const auto it = m_sessions.find(sessionId);
-    if (it == m_sessions.end()) {
-        return {};
-    }
-    const auto entries = m_notificationLog.replay(*subscription.startTime, subscription.stopTime);
-    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-    for (const auto& entry : entries) {
-        try {
-            auto parsed = m_schema.context().parseOp(entry.xml,
-                libyang::DataFormat::XML,
-                libyang::OperationType::NotificationYang);
-            if (!parsed.tree || !maySend(subscription, *parsed.tree, entry.timestamp, nacm)) {
-                continue;
+    if (stored.target == Subscription::Target::Stream) {
+        replaySubscription(stored);
+    } else if (stored.periodic) {
+        // First update immediately, or at the next anchor multiple.
+        stored.nextPeriodic = std::chrono::steady_clock::now();
+        if (stored.anchorTime) {
+            const auto periodSeconds = static_cast<std::int64_t>(stored.periodCentiseconds) / 100;
+            if (periodSeconds > 0) {
+                const auto now = std::time(nullptr);
+                const auto elapsed = now - *stored.anchorTime;
+                const auto wait = periodSeconds - ((elapsed % periodSeconds) + periodSeconds) % periodSeconds;
+                stored.nextPeriodic += std::chrono::seconds(wait == periodSeconds ? 0 : wait);
             }
-            auto* notification = makeNotification(*parsed.tree, entry.timestamp);
-            if (!notification) {
-                continue;
-            }
-            nc_server_notif_send(it->second, notification, 0);
-            nc_server_notif_free(notification);
-        } catch (const std::exception&) {
-            continue;
         }
     }
-    return {};
+    // Dynamic subscriptions are confirmed by this reply; the
+    // subscription-started notification is gated by the 'configured'
+    // feature, which is not implemented (RFC 8639).
+    return outputReply(ctx, rpcRaw, output);
 }
 
-std::string NetconfServer::usernameForSession(std::uint32_t sessionId) const
+nc_server_reply* NetconfServer::handleModifySubscription(const libyang::DataNode& rpc, nc_session* session)
 {
-    const auto it = m_sessions.find(sessionId);
-    if (it == m_sessions.end() || !it->second) {
-        return {};
+    const auto* ctx = nc_session_get_ctx(session);
+    const auto id = yang::u32(rpc, "id", "ietf-subscribed-notifications");
+    if (!id) {
+        return errorReply(ctx, "modify-subscription is missing id", NC_ERR_INVALID_VALUE);
     }
-    return nc_session_get_username(it->second);
-}
+    const auto it = m_subscriptions.find(*id);
+    if (it == m_subscriptions.end() || it->second.sessionId != nc_session_get_id(session)) {
+        return errorReply(ctx, "no such subscription: " + std::to_string(*id), NC_ERR_INVALID_VALUE);
+    }
+    auto request = parseSubscriptionRequest(m_schema.context(), rpc);
+    if (!request.error.empty()) {
+        return errorReply(ctx, request.error, NC_ERR_INVALID_VALUE);
+    }
+    if (request.hasStream && request.hasDatastore) {
+        return errorReply(ctx, "modify-subscription target is ambiguous", NC_ERR_INVALID_VALUE);
+    }
 
-void NetconfServer::checkIdleTimeout()
-{
-    if (!m_options.idleTimeoutSeconds) {
-        return;
+    auto& subscription = it->second;
+    if (request.hasStream || request.hasDatastore) {
+        const auto keepId = subscription.id;
+        const auto keepSession = subscription.sessionId;
+        const auto keepUser = subscription.user;
+        const auto keepSubject = subscription.subject;
+        subscription = std::move(request.subscription);
+        subscription.id = keepId;
+        subscription.sessionId = keepSession;
+        subscription.user = keepUser;
+        subscription.subject = keepSubject;
     }
-    const auto now = std::chrono::steady_clock::now();
-    for (auto it = m_lastActivity.begin(); it != m_lastActivity.end();) {
-        if (now - it->second >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
-            const auto id = it->first;
-            if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
-                nc_session_set_status(session->second, NC_STATUS_INVALID);
-                [[maybe_unused]] auto closed_3 = m_datastore.sessionClosed(id);
-                if (const auto count = m_subscriptions.erase(id); count > 0) {
-                    for (std::size_t i = 0; i < count; ++i) {
-                        nc_session_dec_notif_status(session->second);
-                    }
-                }
-            }
-            it = m_lastActivity.erase(it);
-        } else {
-            ++it;
-        }
+    if (request.subscription.stopTime) {
+        subscription.stopTime = request.subscription.stopTime;
     }
-}
+    subscription.snapshotBaselined = false;
+    subscription.lastSnapshot.reset();
+    if (subscription.periodic) {
+        subscription.nextPeriodic = std::chrono::steady_clock::now();
+    }
 
-void NetconfServer::sendNotification(const std::string& notificationXml)
-{
-    const auto now = std::time(nullptr);
-    m_notificationLog.record(now, notificationXml);
-
-    if (m_subscriptions.empty()) {
-        return;
-    }
+    // subscription-modified carries the full (modified) policy.
     try {
-        auto parsed = m_schema.context().parseOp(notificationXml,
-            libyang::DataFormat::XML,
-            libyang::OperationType::NotificationYang);
-        if (!parsed.tree) {
-            return;
-        }
-
-        const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-        auto* notification = makeNotification(*parsed.tree, now);
-        if (!notification) {
-            return;
-        }
-        for (const auto& [id, subscription] : m_subscriptions) {
-            const auto it = m_sessions.find(id);
-            if (it == m_sessions.end() || nc_session_get_status(it->second) != NC_STATUS_RUNNING) {
-                continue;
+        auto notification = m_schema.context().newPath(
+            "/ietf-subscribed-notifications:subscription-modified");
+        notification.newPath("id", std::to_string(subscription.id),
+            libyang::CreationOptions::Update);
+        if (subscription.target == Subscription::Target::Stream) {
+            notification.newPath("ietf-subscribed-notifications:stream", subscription.stream,
+                libyang::CreationOptions::Update);
+            if (!subscription.filter.xpath.empty()) {
+                notification.newPath("ietf-subscribed-notifications:stream-xpath-filter",
+                    subscription.filter.xpath, libyang::CreationOptions::Update);
             }
-            if (!maySend(subscription, *parsed.tree, now, nacm)) {
-                continue;
+        } else {
+            notification.newPath("ietf-yang-push:datastore",
+                std::string("ietf-datastores:")
+                    + (subscription.datastore == DatastoreType::Operational ? "operational"
+                        : subscription.datastore == DatastoreType::Running ? "running"
+                        : subscription.datastore == DatastoreType::Candidate ? "candidate"
+                                                                              : "startup"),
+                libyang::CreationOptions::Update);
+            if (!subscription.filter.xpath.empty()) {
+                notification.newPath("ietf-yang-push:datastore-xpath-filter",
+                    subscription.filter.xpath, libyang::CreationOptions::Update);
             }
-            nc_server_notif_send(it->second, notification, 0);
+            if (subscription.periodic) {
+                notification.newPath("ietf-yang-push:periodic/period",
+                    std::to_string(subscription.periodCentiseconds),
+                    libyang::CreationOptions::Update);
+            }
+            if (subscription.onChange) {
+                notification.newPath("ietf-yang-push:on-change/dampening-period",
+                    std::to_string(subscription.dampeningCentiseconds),
+                    libyang::CreationOptions::Update);
+            }
         }
-        nc_server_notif_free(notification);
+        if (subscription.stopTime) {
+            notification.newPath("ietf-subscribed-notifications:stop-time",
+                netconf::formatDateTime(*subscription.stopTime),
+                libyang::CreationOptions::Update);
+        }
+        deliverToSession(subscription.sessionId, notification, std::time(nullptr));
     } catch (const std::exception&) {
-        // A notification must never take the server down.
     }
+    return nc_server_reply_ok();
 }
 
-nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
+nc_server_reply* NetconfServer::handleDeleteSubscription(const libyang::DataNode& rpc,
+    nc_session* session,
+    bool kill)
+{
+    const auto* ctx = nc_session_get_ctx(session);
+    const auto id = yang::u32(rpc, "id", "ietf-subscribed-notifications");
+    if (!id) {
+        return errorReply(ctx, "delete-subscription is missing id", NC_ERR_INVALID_VALUE);
+    }
+    const auto it = m_subscriptions.find(*id);
+    if (it == m_subscriptions.end()
+        || (!kill && it->second.sessionId != nc_session_get_id(session))) {
+        return errorReply(ctx, "no such subscription: " + std::to_string(*id), NC_ERR_INVALID_VALUE);
+    }
+    // kill-subscription carries nacm:default-deny-all in the module;
+    // the generic exec check above already ran, but core NACM does
+    // not evaluate that extension, so an explicit configured rule is
+    // required here when NACM is configured at all.
+    if (kill) {
+        const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+        if (nacm && Nacm::isConfigured(*nacm)) {
+            auto permitted = Nacm::checkExec(nacm, subjectForSession(session),
+                "ietf-subscribed-notifications", "kill-subscription");
+            if (!permitted || !*permitted) {
+                return errorReply(ctx, "access denied by NACM for kill-subscription",
+                    NC_ERR_ACCESS_DENIED);
+            }
+        }
+    }
+    terminateSubscription(*id, "no-such-subscription", kill);
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleResyncSubscription(const libyang::DataNode& rpc, nc_session* session)
+{
+    const auto* ctx = nc_session_get_ctx(session);
+    const auto id = yang::u32(rpc, "id", "ietf-yang-push");
+    if (!id) {
+        return errorReply(ctx, "resync-subscription is missing id", NC_ERR_INVALID_VALUE);
+    }
+    const auto it = m_subscriptions.find(*id);
+    if (it == m_subscriptions.end() || it->second.sessionId != nc_session_get_id(session)
+        || !it->second.onChange) {
+        return errorReply(ctx, "no such on-change subscription: " + std::to_string(*id),
+            NC_ERR_INVALID_VALUE);
+    }
+    sendPushUpdate(it->second);
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw,
+    const libyang::DataNode& rpc,
+    nc_session* session,
+    bool operationalView)
 {
     auto* ctx = retrieveContext(m_schema.context());
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
 
+    auto replyWith = [&](std::optional<libyang::DataNode> data, bool mergeServerState) {
+        if (mergeServerState) {
+            if (auto state = serverOperationalState()) {
+                if (data) {
+                    data->mergeWithSiblings(*state);
+                    data = data->firstSibling();
+                } else {
+                    data = state;
+                }
+            }
+        }
+        auto filtered = netconf::applyFilter(data, filter, m_schema.context());
+        if (!filtered) {
+            return errorReply(ctx, filtered.error().message);
+        }
+        return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
+    };
+
     // NMDA get-data names its datastore explicitly; <get> has no datastore
     // and returns the merged view.
     if (auto datastore = yang::value(rpc, "datastore")) {
-        auto name = *datastore;
-        if (auto colon = name.rfind(':'); colon != std::string::npos) {
-            name = name.substr(colon + 1);
+        auto type = datastoreFromIdentity(*datastore);
+        if (!type) {
+            return errorReply(ctx, "unsupported datastore '" + *datastore + "'", NC_ERR_INVALID_VALUE);
         }
-        std::optional<DatastoreType> type;
-        if (name == "running") {
-            type = DatastoreType::Running;
-        } else if (name == "candidate") {
-            type = DatastoreType::Candidate;
-        } else if (name == "startup") {
-            type = DatastoreType::Startup;
-        } else if (name == "operational") {
-            type = DatastoreType::Operational;
-        } else {
-            return errorReply(ctx, "unsupported datastore '" + name + "'", NC_ERR_INVALID_VALUE);
-        }
-
-        if (type == DatastoreType::Operational) {
+        if (*type == DatastoreType::Operational) {
             // RFC 8342: <operational> holds both applied configuration and
             // state, so it is the merged view, same as <get>.
             auto data = m_datastore.getData(filter.xpath);
             if (!data) {
                 return errorReply(ctx, data.error().message);
             }
-            auto filtered = netconf::applyFilter(*data, filter, m_schema.context());
-            if (!filtered) {
-                return errorReply(ctx, filtered.error().message);
-            }
-            return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
+            return replyWith(*data, true);
         }
-        auto filtered = netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context());
-        if (!filtered) {
-            return errorReply(ctx, filtered.error().message);
-        }
-        return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
+        return replyWith(m_datastore.getConfig(*type), false);
     }
 
     auto data = m_datastore.getData();
     if (!data) {
         return errorReply(ctx, data.error().message);
     }
-    auto filtered = netconf::applyFilter(*data, filter, m_schema.context());
-    if (!filtered) {
-        return errorReply(ctx, filtered.error().message);
-    }
-    return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
+    return replyWith(*data, operationalView);
 }
 
-nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session)
+nc_server_reply* NetconfServer::handleGetConfig(lyd_node* rpcRaw,
+    const libyang::DataNode& rpc,
+    nc_session* session)
 {
     auto source = yang::child(rpc, "source");
     auto datastore = datastoreFrom(source);
@@ -775,20 +1743,17 @@ nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, n
     if (!config) {
         return errorReply(ctx, "edit-config is missing the config element");
     }
-
-    char* value = nullptr;
-    if (lyd_any_value_str(getRawNode(*config), LYD_XML, &value) != LY_SUCCESS || !value) {
-        return errorReply(ctx, "cannot serialize the edit-config payload");
+    auto edit = anydataForest(m_schema.context(), *config);
+    if (!edit) {
+        return errorReply(ctx, "cannot parse the edit-config payload");
     }
-    std::string xml(value);
-    free(value);
 
-    auto access = checkWriteAccess(xml, session);
+    auto access = checkWriteAccess(*edit, m_datastore.getConfig(DatastoreType::Candidate), session);
     if (!access) {
         return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
 
-    auto res = m_datastore.editConfig(sessionId, xml);
+    auto res = m_datastore.editConfig(sessionId, *edit);
     if (!res) {
         // editConfig is atomic: a failed edit leaves the candidate unchanged, so
         // rollback-on-error is satisfied without discarding prior edits.
@@ -818,10 +1783,7 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
     auto datastore = yang::value(rpc, "datastore");
     std::string datastoreName = "operational";
     if (datastore) {
-        datastoreName = *datastore;
-        if (auto colon = datastoreName.rfind(':'); colon != std::string::npos) {
-            datastoreName = datastoreName.substr(colon + 1);
-        }
+        datastoreName = yang::identitySuffix(*datastore);
         if (datastoreName != "candidate" && datastoreName != "operational") {
             return errorReply(ctx, "edit-data supports the candidate and operational datastores",
                 NC_ERR_OP_NOT_SUPPORTED);
@@ -837,61 +1799,29 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
     if (!content) {
         return errorReply(ctx, "edit-data is missing its content");
     }
-    char* value = nullptr;
-    if (lyd_any_value_str(getRawNode(*content), LYD_XML, &value) != LY_SUCCESS || !value) {
-        return errorReply(ctx, "cannot serialize the edit-data payload");
+    auto edit = anydataForest(m_schema.context(), *content);
+    if (!edit) {
+        return errorReply(ctx, "cannot parse the edit-data payload");
     }
-    std::string xml(value);
-    free(value);
 
-    auto access = checkWriteAccess(xml, session);
+    const auto current = datastoreName == "operational"
+        ? m_datastore.getConfig(DatastoreType::Operational)
+        : m_datastore.getConfig(DatastoreType::Candidate);
+    auto access = checkWriteAccess(*edit, current, session);
     if (!access) {
         return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
 
-    auto res = datastoreName == "operational"
-        ? m_datastore.editData(sessionId, xml)
-        : m_datastore.editConfig(sessionId, xml);
+    if (datastoreName == "candidate") {
+        auto res = m_datastore.editConfig(sessionId, *edit);
+        return res ? nc_server_reply_ok() : errorReply(ctx, res.error().message);
+    }
+    auto res = m_datastore.editData(sessionId, *edit);
     if (!res) {
         return errorReply(ctx, res.error().message);
     }
+    notifyOperationalChange();
     return nc_server_reply_ok();
-}
-
-Result<> NetconfServer::checkWriteAccess(const std::string& xml, nc_session* session)
-{
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-    if (!nacm || !Nacm::isConfigured(*nacm)) {
-        return {};
-    }
-    try {
-        auto edit = m_schema.context().parseData(xml,
-            libyang::DataFormat::XML,
-            libyang::ParseOptions::ParseOnly | libyang::ParseOptions::NoState,
-            libyang::ValidationOptions::NoState);
-        if (!edit) {
-            return fail("cannot parse edit payload for NACM write check");
-        }
-        return Nacm::checkWritable(*edit, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
-    } catch (const std::exception& e) {
-        return fail(std::string("NACM write check failed: ") + e.what());
-    }
-}
-
-std::optional<libyang::DataNode> NetconfServer::filterRead(const std::optional<libyang::DataNode>& data, nc_session* session)
-{
-    if (!data) {
-        return std::nullopt;
-    }
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-    if (!nacm || !Nacm::isConfigured(*nacm)) {
-        return data;
-    }
-    try {
-        return Nacm::filterReadable(data, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
 }
 
 nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, nc_session* session)
@@ -903,28 +1833,24 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, n
     if (!source || !target) {
         return errorReply(ctx, "copy-config needs a source and a target datastore");
     }
-    if (*target == DatastoreType::Running) {
-        return errorReply(ctx, "copy-config to running is not supported; use edit-config and commit",
-            NC_ERR_OP_NOT_SUPPORTED);
-    }
 
-    std::optional<libyang::DataNode> sourceData;
-    if (*source == DatastoreType::Operational) {
-        auto data = m_datastore.getData();
-        if (!data) {
-            return errorReply(ctx, data.error().message);
-        }
-        sourceData = *data;
-    } else {
-        sourceData = m_datastore.getConfig(*source);
+    // Core copyConfig copies the stored source tree (for operational,
+    // the stored operational tree, not the merged running+operational
+    // get-data view), reconciles/persists a running target like a
+    // commit, and persists a startup target itself. The NACM checks
+    // therefore run against exactly that stored source tree: checking
+    // the merged view would deny copies of data that is not copied
+    // and, worse, could miss denying data that is.
+    auto sourceData = m_datastore.getConfig(*source);
+    // The copy must not leak data the subject cannot read, and must
+    // not write data (or delete descendants) NACM denies.
+    if (auto access = checkReadAccess(sourceData, session); !access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
+    auto before = m_datastore.getConfig(*target);
     if (sourceData) {
-        auto xml = sourceData->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
-        if (xml) {
-            auto access = checkWriteAccess(*xml, session);
-            if (!access) {
-                return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
-            }
+        if (auto access = checkWriteAccess(*sourceData, before, session); !access) {
+            return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
         }
     }
 
@@ -932,10 +1858,16 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, n
     if (!res) {
         return errorReply(ctx, res.error().message);
     }
-    if (*target == DatastoreType::Startup) {
-        res = m_datastore.saveStartup(sessionId);
-        if (!res) {
-            return errorReply(ctx, res.error().message);
+
+    // netconf-config-change only names running/startup (its datastore
+    // enum has no candidate/operational); candidate and operational
+    // copies are observed via yang-push on-change snapshot diffs.
+    if (*target == DatastoreType::Running || *target == DatastoreType::Startup) {
+        auto after = m_datastore.getConfig(*target);
+        const char* datastoreName = *target == DatastoreType::Running ? "running" : "startup";
+        if (auto notification = netconf::configChangeNotification(m_schema.context(),
+                before, after, usernameForSession(sessionId), sessionId, datastoreName)) {
+            sendNotification(*notification);
         }
     }
     return nc_server_reply_ok();

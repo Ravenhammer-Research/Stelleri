@@ -2,6 +2,7 @@
 #include "core/Datastore.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
+#include "daemon/Options.hpp"
 #include "netconf/Server.hpp"
 
 #include <gtest/gtest.h>
@@ -64,7 +65,8 @@ protected:
         const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
         NetconfOptions options;
         options.unixSocketPath = socketPath.string();
-        options.sctpAddress = "127.0.0.1";
+        SctpEndpointConfig endpoint;
+        endpoint.address = "127.0.0.1";
 
         std::uint16_t chosen = 0;
         const int portProbe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
@@ -82,14 +84,15 @@ protected:
             }
             ::close(portProbe);
         }
-        options.sctpPort = chosen == 0 ? static_cast<std::uint16_t>(11830 + (::getpid() % 1000)) : chosen;
-        options.dtlsCertPath = (dir / "server.crt").string();
-        options.dtlsKeyPath = (dir / "server.key").string();
-        options.dtlsCaPath = (dir / "ca.crt").string();
+        endpoint.port = chosen == 0 ? static_cast<std::uint16_t>(116513 % 60000 + (::getpid() % 1000)) : chosen;
+        endpoint.certPath = (dir / "server.crt").string();
+        endpoint.keyPath = (dir / "server.key").string();
+        endpoint.caPath = (dir / "ca.crt").string();
         if (pam) {
-            options.pamService = "login";
+            endpoint.pamService = "login";
         }
-        port = options.sctpPort;
+        port = endpoint.port;
+        options.sctpEndpoints.push_back(endpoint);
         server = std::make_unique<NetconfServer>(schema, datastore, options);
         auto started = server->start();
         if (!started) {
@@ -171,5 +174,52 @@ TEST_F(SctpDtlsPamTest, WrongPasswordIsRejected)
         "127.0.0.1", port,
         (dir / "client.crt").string(), (dir / "client.key").string(),
         (dir / "ca.crt").string(), STELLERI_YANG_DIR, "tester", "wrong-password");
+    EXPECT_FALSE(client.has_value());
+}
+
+TEST(DaemonOptions, ParsesSctpTargets)
+{
+    std::string error;
+    auto options = daemon::parseOptions(
+        {"--sctp", "127.0.0.1:6513", "--sctp", "[2001:db8::1]:6513",
+            "--dtls-cert", "cert.pem", "--dtls-key", "key.pem",
+            "--dtls-ca", "ca.pem", "--sctp-pam", "login"},
+        "/yang", error);
+    ASSERT_TRUE(options.has_value()) << error;
+    ASSERT_EQ(options->netconfOptions.sctpEndpoints.size(), 2u);
+    EXPECT_EQ(options->netconfOptions.sctpEndpoints[0].address, "127.0.0.1");
+    EXPECT_EQ(options->netconfOptions.sctpEndpoints[0].port, 6513);
+    EXPECT_EQ(options->netconfOptions.sctpEndpoints[1].address, "2001:db8::1");
+    ASSERT_TRUE(options->netconfOptions.sctpEndpoints[0].certPath.has_value());
+    EXPECT_EQ(*options->netconfOptions.sctpEndpoints[0].pamService, "login");
+}
+
+TEST(DaemonOptions, RejectsBadSctpTargets)
+{
+    for (const auto& bad : {"127.0.0.1", "127.0.0.1:0", "127.0.0.1:65536",
+             "127.0.0.1:abc", "[2001:db8::1]6513", ":6513", "[::1]:-1"}) {
+        std::string error;
+        EXPECT_FALSE(daemon::parseOptions({"--sctp", bad}, "/yang", error).has_value())
+            << bad;
+    }
+    // There is no plain-SCTP or SSH flag to parse.
+    std::string error;
+    EXPECT_FALSE(daemon::parseOptions({"--sctp-plain", "127.0.0.1:6513"}, "/yang", error)
+                     .has_value());
+    EXPECT_FALSE(daemon::parseOptions({"--ssh", "830"}, "/yang", error).has_value());
+}
+
+TEST_F(SctpDtlsTest, CertificateMustNameUsername)
+{
+    if (!available) {
+        GTEST_SKIP() << "SCTP kernel module not loaded";
+    }
+    // The test client certificate names "tester" (CN/SAN); claiming
+    // another username inside the tunnel is rejected.
+    const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
+    auto client = stelleri::client::NetconfSession::connectSctpDtls(
+        "127.0.0.1", port,
+        (dir / "client.crt").string(), (dir / "client.key").string(),
+        (dir / "ca.crt").string(), STELLERI_YANG_DIR, "alice", "");
     EXPECT_FALSE(client.has_value());
 }

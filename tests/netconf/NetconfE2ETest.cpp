@@ -20,46 +20,65 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 #include <unistd.h>
 
 using namespace stelleri;
 
 namespace {
 
-constexpr auto kMountedEdit = R"(<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
-  <network-instance>
-    <name>red</name>
-    <vrf-root>
-      <routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
-        <control-plane-protocols>
-          <control-plane-protocol>
-            <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
-            <name>static-red</name>
-            <static-routes>
-              <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
-                <route>
-                  <destination-prefix>203.0.113.0/24</destination-prefix>
-                  <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
-                </route>
-              </ipv4>
-            </static-routes>
-          </control-plane-protocol>
-        </control-plane-protocols>
-      </routing>
-    </vrf-root>
-    <fib xmlns="urn:stelleri:params:xml:ns:yang:stelleri">10</fib>
-  </network-instance>
-</network-instances>)";
+/// Edit payloads are built as libyang data nodes and serialized only
+/// at the libnetconf2-cpp boundary, whose editConfig/editData take a
+/// string. No hand-written XML anywhere in these tests.
+std::string serialize(const libyang::DataNode& node)
+{
+    return node.printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings)
+        .value_or(std::string{});
+}
 
-constexpr auto kInterfaceEdit = R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface>
-    <name>em0</name>
-    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-    <enabled>true</enabled>
-    <description>uplink</description>
-  </interface>
-</interfaces>
-)";
+std::string interfaceEdit(libyang::Context& ctx)
+{
+    auto root = ctx.newPath("/ietf-interfaces:interfaces/interface[name='em0']/type",
+        "iana-if-type:ethernetCsmacd");
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em0']/enabled", "true",
+        libyang::CreationOptions::Update);
+    root.newPath("/ietf-interfaces:interfaces/interface[name='em0']/description", "uplink",
+        libyang::CreationOptions::Update);
+    return serialize(root.firstSibling());
+}
+
+std::string mountedEdit(libyang::Context& ctx)
+{
+    const std::string base = "/ietf-network-instance:network-instances"
+        "/network-instance[name='red']";
+    auto root = ctx.newPath(base + "/stelleri-network-instance:fib", "10");
+    const std::string route = base + "/vrf-root/ietf-routing:routing"
+        "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']"
+        "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4"
+        "/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address";
+    root.newPath(route, "192.0.2.1", libyang::CreationOptions::Update);
+    return serialize(root.firstSibling());
+}
+
+/// One generic RPC input tree, serialized for rpc_or_action.
+std::string rpcXml(libyang::Context& ctx, const std::string& path,
+    const std::optional<std::string>& value = std::nullopt)
+{
+    auto node = value ? ctx.newPath(path, *value) : ctx.newPath(path);
+    return serialize(node.firstSibling());
+}
+
+/// True when any flattened running-config entry's path or value
+/// contains the needle (structured client result, no XML text).
+bool configHas(const std::vector<stelleri::client::ConfigEntry>& entries,
+    const std::string& needle)
+{
+    return std::any_of(entries.begin(), entries.end(),
+        [&needle](const stelleri::client::ConfigEntry& entry) {
+            return entry.path.find(needle) != std::string::npos
+                || entry.value.find(needle) != std::string::npos;
+        });
+}
 
 class CountingPlugin : public Plugin {
 public:
@@ -170,6 +189,10 @@ TEST_F(NetconfE2ETest, ConnectsAndReportsCapabilities)
         }
     }
     EXPECT_TRUE(candidate);
+    for (const auto& capability : capabilities) {
+        EXPECT_EQ(capability.find("capability:notification:1.0"), std::string::npos)
+            << "RFC 5277 must not be advertised: " << capability;
+    }
 }
 
 TEST_F(NetconfE2ETest, EditConfigAndCommit)
@@ -181,7 +204,7 @@ TEST_F(NetconfE2ETest, EditConfigAndCommit)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit);
+        interfaceEdit(schema.context()));
 
     auto candidate = session->getData(libnetconf::NmdaDatastore::Candidate);
     EXPECT_NE(print(candidate).find("em0"), std::string::npos);
@@ -202,7 +225,7 @@ TEST_F(NetconfE2ETest, OperationalIncludesRunningConfiguration)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit);
+        interfaceEdit(schema.context()));
     session->commit();
 
     // RFC 8342: <operational> holds both applied configuration and state.
@@ -226,10 +249,10 @@ TEST_F(NetconfE2ETest, ApplyLldpEdits)
     auto applied = client->applyLldpEdits({global});
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
-    auto xml = client->runningConfigXml();
-    ASSERT_TRUE(xml.has_value());
-    EXPECT_NE(xml->find("lab1"), std::string::npos);
-    EXPECT_NE(xml->find("hello-timer"), std::string::npos);
+    auto config = client->runningConfig();
+    ASSERT_TRUE(config.has_value()) << config.error().message;
+    EXPECT_TRUE(configHas(*config, "lab1"));
+    EXPECT_TRUE(configHas(*config, "hello-timer"));
 
     stelleri::client::LldpEdit iface;
     iface.interfaceName = "swp0";
@@ -237,9 +260,9 @@ TEST_F(NetconfE2ETest, ApplyLldpEdits)
     applied = client->applyLldpEdits({iface});
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
-    xml = client->runningConfigXml();
-    ASSERT_TRUE(xml.has_value());
-    EXPECT_NE(xml->find("swp0"), std::string::npos);
+    config = client->runningConfig();
+    ASSERT_TRUE(config.has_value()) << config.error().message;
+    EXPECT_TRUE(configHas(*config, "swp0"));
 
     // Deleting a leaf again leaves a valid tree.
     stelleri::client::LldpEdit remove;
@@ -247,9 +270,9 @@ TEST_F(NetconfE2ETest, ApplyLldpEdits)
     remove.remove = true;
     applied = client->applyLldpEdits({remove});
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
-    xml = client->runningConfigXml();
-    ASSERT_TRUE(xml.has_value());
-    EXPECT_EQ(xml->find("lab1"), std::string::npos);
+    config = client->runningConfig();
+    ASSERT_TRUE(config.has_value()) << config.error().message;
+    EXPECT_FALSE(configHas(*config, "lab1"));
 }
 
 TEST_F(NetconfE2ETest, AclEditAndReadViaClient)
@@ -488,7 +511,7 @@ TEST_F(NetconfE2ETest, InterfaceMediaBindingViaClient)
         }
         return false;
     };
-    EXPECT_TRUE(hasLeaf("stelleri:media", "1000baseT"));
+    EXPECT_TRUE(hasLeaf("stelleri-interfaces:media", "1000baseT"));
     EXPECT_TRUE(hasLeaf("media-options", "full-duplex"));
     EXPECT_TRUE(hasLeaf("media-options", "flowcontrol"));
     EXPECT_TRUE(hasLeaf("capabilities", "tso4"));
@@ -506,7 +529,7 @@ TEST_F(NetconfE2ETest, DiscardChanges)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit);
+        interfaceEdit(schema.context()));
     session->discard();
 
     auto candidate = session->getData(libnetconf::NmdaDatastore::Candidate);
@@ -538,7 +561,7 @@ TEST_F(NetconfE2ETest, MountedNetworkInstanceRoundTrip)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kMountedEdit);
+        mountedEdit(schema.context()));
     session->commit();
 
     auto running = session->getData(libnetconf::NmdaDatastore::Running);
@@ -557,21 +580,26 @@ TEST_F(NetconfE2ETest, WithDefaultsModes)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit);
+        interfaceEdit(schema.context()));
 
-    const std::string getConfig = R"(<get-config xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><source><candidate/></source>)";
+    auto getConfig = [this](const std::optional<std::string>& mode) {
+        auto rpc = schema.context().newPath("/ietf-netconf:get-config/source/candidate");
+        if (mode) {
+            rpc.newPath("/ietf-netconf:get-config/ietf-netconf-with-defaults:with-defaults",
+                *mode, libyang::CreationOptions::Update);
+        }
+        return serialize(rpc.firstSibling());
+    };
 
-    auto explicitReply = session->rpc_or_action(getConfig + "</get-config>");
+    auto explicitReply = session->rpc_or_action(getConfig(std::nullopt));
     ASSERT_TRUE(explicitReply.has_value());
     EXPECT_EQ(print(explicitReply).find("managed"), std::string::npos);
 
-    auto allReply = session->rpc_or_action(getConfig
-        + R"(<with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">report-all</with-defaults></get-config>)");
+    auto allReply = session->rpc_or_action(getConfig("report-all"));
     ASSERT_TRUE(allReply.has_value());
     EXPECT_NE(print(allReply).find("managed"), std::string::npos);
 
-    auto trimReply = session->rpc_or_action(getConfig
-        + R"(<with-defaults xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-with-defaults">trim</with-defaults></get-config>)");
+    auto trimReply = session->rpc_or_action(getConfig("trim"));
     ASSERT_TRUE(trimReply.has_value());
     EXPECT_EQ(print(trimReply).find("managed"), std::string::npos);
 }
@@ -590,9 +618,8 @@ TEST_F(NetconfE2ETest, KillSession)
     ASSERT_EQ(server->sessionCount(), 2u);
     const auto victimId = nc_session_get_id(victim);
 
-    EXPECT_NO_THROW(admin->rpc_or_action(
-        R"(<kill-session xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><session-id>)"
-        + std::to_string(victimId) + "</session-id></kill-session>"));
+    EXPECT_NO_THROW(admin->rpc_or_action(rpcXml(schema.context(),
+        "/ietf-netconf:kill-session/session-id", std::to_string(victimId))));
 
     for (int i = 0; i < 200 && server->sessionCount() > 1; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -606,8 +633,9 @@ TEST_F(NetconfE2ETest, EditDataOperational)
     auto session = connect();
     ASSERT_TRUE(session);
 
-    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>9</denied-operations></nacm>)";
-    session->editData(libnetconf::NmdaDatastore::Operational, xml);
+    auto nacm = schema.context().newPath(
+        "/ietf-netconf-acm:nacm/denied-operations", "9");
+    session->editData(libnetconf::NmdaDatastore::Operational, serialize(nacm.firstSibling()));
 
     auto operational = session->getData(libnetconf::NmdaDatastore::Operational);
     ASSERT_TRUE(operational.has_value());
@@ -650,18 +678,281 @@ TEST_F(NetconfE2ETest, IdleTimeoutTerminatesSession)
     EXPECT_THROW(session->getData(libnetconf::NmdaDatastore::Running), std::exception);
 }
 
-TEST_F(NetconfE2ETest, SubscriptionXPathFilter)
+TEST_F(NetconfE2ETest, StreamSubscriptionDeliversConfigChange)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest request;
+    request.stream = "NETCONF";
+    request.streamXpathFilter = "/ietf-netconf-notifications:netconf-config-change";
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+    EXPECT_NE(established->id, 0u);
+    EXPECT_EQ(server->subscriptionCount(), 1u);
+
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em0";
+    iface.description = "uplink";
+    auto applied = client->applyInterfaceEdits({iface});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto notification = client->pollNotification(5000);
+    ASSERT_TRUE(notification.has_value()) << notification.error().message;
+    ASSERT_TRUE(notification->has_value());
+    EXPECT_EQ((*notification)->name, "netconf-config-change");
+
+    auto deleted = client->deleteSubscription(established->id);
+    ASSERT_TRUE(deleted.has_value()) << deleted.error().message;
+    EXPECT_EQ(server->subscriptionCount(), 0u);
+}
+
+TEST_F(NetconfE2ETest, StreamSubscriptionRejectsBadStreamAndFilter)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest badStream;
+    badStream.stream = "route-change";
+    EXPECT_FALSE(client->establishSubscription(badStream).has_value());
+
+    // An XPath that selects no notification is rejected at subscribe time.
+    stelleri::client::SubscriptionRequest badFilter;
+    badFilter.stream = "NETCONF";
+    badFilter.streamXpathFilter = "/ietf-interfaces:interfaces";
+    EXPECT_FALSE(client->establishSubscription(badFilter).has_value());
+    EXPECT_EQ(server->subscriptionCount(), 0u);
+}
+
+TEST_F(NetconfE2ETest, StreamReplayDeliversLoggedNotifications)
+{
+    // Generate a logged config-change before subscribing.
+    auto actor = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(actor.has_value()) << actor.error().message;
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em0";
+    iface.description = "before-subscribe";
+    ASSERT_TRUE(actor->applyInterfaceEdits({iface}).has_value());
+
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    stelleri::client::SubscriptionRequest request;
+    request.stream = "NETCONF";
+    request.streamXpathFilter = "/ietf-netconf-notifications:netconf-config-change";
+    request.replayStartTime = "1970-01-01T00:00:00Z";
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+    // Replay asked from before the log existed: revision is reported.
+    EXPECT_FALSE(established->replayStartTimeRevision.empty());
+
+    bool sawConfigChange = false;
+    bool sawReplayCompleted = false;
+    for (int i = 0; i < 10 && !sawReplayCompleted; ++i) {
+        auto notification = client->pollNotification(5000);
+        ASSERT_TRUE(notification.has_value()) << notification.error().message;
+        ASSERT_TRUE(notification->has_value());
+        sawConfigChange = sawConfigChange
+            || (*notification)->name == "netconf-config-change";
+        sawReplayCompleted = (*notification)->name == "replay-completed";
+    }
+    EXPECT_TRUE(sawConfigChange);
+    EXPECT_TRUE(sawReplayCompleted);
+}
+
+TEST_F(NetconfE2ETest, ModifySubscriptionChangesFilter)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest request;
+    request.stream = "NETCONF";
+    request.streamXpathFilter = "/ietf-netconf-notifications:netconf-session-start";
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+
+    stelleri::client::SubscriptionRequest modified;
+    modified.stream = "NETCONF";
+    modified.streamXpathFilter = "/ietf-netconf-notifications:netconf-config-change";
+    auto result = client->modifySubscription(established->id, modified);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+
+    // subscription-modified is delivered on the subscription itself.
+    auto notification = client->pollNotification(5000);
+    ASSERT_TRUE(notification.has_value()) << notification.error().message;
+    ASSERT_TRUE(notification->has_value());
+    EXPECT_EQ((*notification)->name, "subscription-modified");
+}
+
+TEST_F(NetconfE2ETest, YangPushPeriodic)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest request;
+    request.datastore = "operational";
+    request.datastoreXpathFilter = "/ietf-interfaces:interfaces";
+    request.trigger.kind = stelleri::client::YangPushTrigger::Kind::Periodic;
+    request.trigger.periodCentiseconds = 100; // 1 second
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+
+    auto notification = client->pollNotification(5000);
+    ASSERT_TRUE(notification.has_value()) << notification.error().message;
+    ASSERT_TRUE(notification->has_value());
+    EXPECT_EQ((*notification)->name, "push-update");
+    ASSERT_TRUE((*notification)->subscriptionId.has_value());
+    EXPECT_EQ(*(*notification)->subscriptionId, established->id);
+}
+
+TEST_F(NetconfE2ETest, YangPushOnChangeAndResync)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest request;
+    request.datastore = "running";
+    request.datastoreXpathFilter = "/ietf-interfaces:interfaces";
+    request.trigger.kind = stelleri::client::YangPushTrigger::Kind::OnChange;
+    request.trigger.syncOnStart = true;
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+
+    auto initial = client->pollNotification(5000);
+    ASSERT_TRUE(initial.has_value()) << initial.error().message;
+    ASSERT_TRUE(initial->has_value());
+    EXPECT_EQ((*initial)->name, "push-update");
+
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em0";
+    iface.description = "changed";
+    ASSERT_TRUE(client->applyInterfaceEdits({iface}).has_value());
+
+    auto change = client->pollNotification(5000);
+    ASSERT_TRUE(change.has_value()) << change.error().message;
+    ASSERT_TRUE(change->has_value());
+    EXPECT_EQ((*change)->name, "push-change-update");
+    EXPECT_FALSE((*change)->changes.empty());
+
+    ASSERT_TRUE(client->resyncSubscription(established->id).has_value());
+    auto resynced = client->pollNotification(5000);
+    ASSERT_TRUE(resynced.has_value()) << resynced.error().message;
+    ASSERT_TRUE(resynced->has_value());
+    EXPECT_EQ((*resynced)->name, "push-update");
+}
+
+TEST_F(NetconfE2ETest, SubscriptionOperationalState)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::SubscriptionRequest request;
+    request.stream = "NETCONF";
+    auto established = client->establishSubscription(request);
+    ASSERT_TRUE(established.has_value()) << established.error().message;
+
+    auto subscriptions = client->subscriptions();
+    ASSERT_TRUE(subscriptions.has_value()) << subscriptions.error().message;
+    ASSERT_EQ(subscriptions->size(), 1u);
+    EXPECT_EQ(subscriptions->front().id, established->id);
+    EXPECT_EQ(subscriptions->front().stream, "NETCONF");
+
+    auto session = connect();
+    ASSERT_TRUE(session);
+    auto operational = session->getData(libnetconf::NmdaDatastore::Operational);
+    const auto json = print(operational);
+    EXPECT_NE(json.find("streams"), std::string::npos) << json;
+    EXPECT_NE(json.find("replay-support"), std::string::npos) << json;
+    EXPECT_NE(json.find("datastore-capabilities"), std::string::npos) << json;
+}
+
+TEST_F(NetconfE2ETest, CopyConfigToRunningReconciles)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em0";
+    iface.description = "copied";
+    ASSERT_TRUE(client->applyInterfaceEdits({iface}).has_value());
+    ASSERT_TRUE(client->copyConfig("running", "startup").has_value());
+
+    iface.description = "changed";
+    ASSERT_TRUE(client->applyInterfaceEdits({iface}).has_value());
+    auto copied = client->copyConfig("startup", "running");
+    ASSERT_TRUE(copied.has_value()) << copied.error().message;
+
+    auto config = client->runningConfig();
+    ASSERT_TRUE(config.has_value()) << config.error().message;
+    EXPECT_TRUE(configHas(*config, "copied"));
+    EXPECT_FALSE(configHas(*config, "changed"));
+}
+
+TEST_F(NetconfE2ETest, NacmDeniesNotificationDelivery)
 {
     auto session = connect();
     ASSERT_TRUE(session);
+    commitNacmRule(schema.context(), *session, "deny-config-change",
+        "ietf-netconf-notifications", std::nullopt, "netconf-config-change", "exec");
 
-    EXPECT_NO_THROW(session->rpc_or_action(
-        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/stelleri:route-change[event='added']" xmlns:stelleri="urn:stelleri:params:xml:ns:yang:stelleri"/></create-subscription>)"));
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    stelleri::client::SubscriptionRequest request;
+    request.stream = "NETCONF";
+    request.streamXpathFilter = "/ietf-netconf-notifications:netconf-config-change";
+    ASSERT_TRUE(client->establishSubscription(request).has_value());
 
-    // An XPath that selects no notification is rejected at subscribe time.
-    EXPECT_THROW(session->rpc_or_action(
-        R"(<create-subscription xmlns="urn:ietf:params:xml:ns:netconf:notification:1.0"><filter type="xpath" select="/if:interfaces" xmlns:if="urn:ietf:params:xml:ns:yang:ietf-interfaces"/></create-subscription>)"),
-        std::exception);
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em0";
+    iface.description = "hidden";
+    ASSERT_TRUE(client->applyInterfaceEdits({iface}).has_value());
+
+    auto notification = client->pollNotification(1000);
+    ASSERT_TRUE(notification.has_value()) << notification.error().message;
+    EXPECT_FALSE(notification->has_value())
+        << "NACM-denied notification was delivered";
+}
+
+TEST_F(NetconfE2ETest, NacmDeniesReadAndDescendantDelete)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+    session->editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        interfaceEdit(schema.context()));
+    session->commit();
+
+    commitNacmRule(schema.context(), *session, "deny-em0-read",
+        "ietf-interfaces",
+        "/if:interfaces/if:interface[if:name='em0']", std::nullopt, "read");
+    auto running = session->getData(libnetconf::NmdaDatastore::Running);
+    EXPECT_EQ(print(running).find("em0"), std::string::npos)
+        << "NACM-denied data leaked on read";
+
+    // A denied descendant blocks deleting its parent.
+    commitNacmRule(schema.context(), *session, "deny-description-delete",
+        "ietf-interfaces",
+        "/if:interfaces/if:interface[if:name='em0']/if:description",
+        std::nullopt, "delete");
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    stelleri::client::InterfaceEdit remove;
+    remove.name = "em0";
+    remove.remove = true;
+    EXPECT_FALSE(client->applyInterfaceEdits({remove}).has_value())
+        << "parent delete bypassed descendant NACM deny";
 }
 
 TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)
@@ -671,24 +962,22 @@ TEST_F(NetconfE2ETest, LockIsExclusiveAcrossSessions)
     ASSERT_TRUE(first);
     ASSERT_TRUE(second);
 
-    first->rpc_or_action(
-        R"(<lock xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><target><candidate/></target></lock>)");
+    first->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:lock/target/candidate"));
 
     EXPECT_THROW(second->editConfig(libnetconf::Datastore::Candidate,
                      libnetconf::EditDefaultOp::Merge,
                      libnetconf::EditTestOpt::Unknown,
                      libnetconf::EditErrorOpt::Stop,
-                     kInterfaceEdit),
+                     interfaceEdit(schema.context())),
         std::exception);
 
-    first->rpc_or_action(
-        R"(<unlock xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><target><candidate/></target></unlock>)");
+    first->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:unlock/target/candidate"));
 
     EXPECT_NO_THROW(second->editConfig(libnetconf::Datastore::Candidate,
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit));
+        interfaceEdit(schema.context())));
 }
 
 TEST_F(NetconfE2ETest, ConfirmedCommitCanBeCancelled)
@@ -700,14 +989,12 @@ TEST_F(NetconfE2ETest, ConfirmedCommitCanBeCancelled)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kInterfaceEdit);
+        interfaceEdit(schema.context()));
 
-    session->rpc_or_action(
-        R"(<commit xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><confirmed/></commit>)");
+    session->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:commit/confirmed"));
     ASSERT_TRUE(datastore.hasPendingConfirmedCommit());
 
-    session->rpc_or_action(
-        R"(<cancel-commit xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"/>)");
+    session->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:cancel-commit"));
     EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
 
     auto running = session->getData(libnetconf::NmdaDatastore::Running);

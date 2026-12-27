@@ -27,29 +27,20 @@ using namespace stelleri;
 
 namespace {
 
-constexpr auto kSharedConfig = R"(<network-instances xmlns="urn:ietf:params:xml:ns:yang:ietf-network-instance">
-  <network-instance>
-    <name>red</name>
-    <vrf-root>
-      <routing xmlns="urn:ietf:params:xml:ns:yang:ietf-routing">
-        <control-plane-protocols>
-          <control-plane-protocol>
-            <type xmlns:rt="urn:ietf:params:xml:ns:yang:ietf-routing">rt:static</type>
-            <name>static-red</name>
-            <static-routes>
-              <ipv4 xmlns="urn:ietf:params:xml:ns:yang:ietf-ipv4-unicast-routing">
-                <route>
-                  <destination-prefix>198.51.100.0/24</destination-prefix>
-                  <next-hop><next-hop-address>192.0.2.1</next-hop-address></next-hop>
-                </route>
-              </ipv4>
-            </static-routes>
-          </control-plane-protocol>
-        </control-plane-protocols>
-      </routing>
-    </vrf-root>
-  </network-instance>
-</network-instances>)";
+/// Edit payload built as libyang nodes, serialized only at the
+/// libnetconf2-cpp string boundary. No hand-written XML.
+std::string sharedConfig(libyang::Context& ctx)
+{
+    const std::string route = "/ietf-network-instance:network-instances"
+        "/network-instance[name='red']/vrf-root/ietf-routing:routing"
+        "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']"
+        "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4"
+        "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
+    auto root = ctx.newPath(route, "192.0.2.1");
+    return root.firstSibling()
+        .printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings)
+        .value_or(std::string{});
+}
 
 class NoopPlugin : public Plugin {
 public:
@@ -118,25 +109,35 @@ protected:
         std::filesystem::remove_all(operationalDir);
     }
 
-    /// Test fixture data: yang-library below the mount point plus a shared
-    /// mount-point entry. Production code never assembles this.
+    /// Test fixture data: yang-library below the mount point plus a
+    /// shared mount-point entry, built as data nodes and printed by
+    /// libyang. Production code never assembles this.
     void seedOperational()
     {
         auto yangLibrary = generateYangLibrary(schema.context());
         ASSERT_TRUE(yangLibrary.has_value()) << "cannot generate yang-library";
-        const auto yangLibraryJson = yangLibrary->printStr(libyang::DataFormat::JSON,
-            libyang::PrintFlags::Siblings)
-                                         .value_or("");
 
         std::filesystem::create_directories(operationalDir);
+        auto instances = schema.context().newPath(
+            "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
+        auto vrf = instances.findPath(
+            "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
+        ASSERT_TRUE(vrf.has_value());
+        vrf->insertChild(yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
         {
             std::ofstream out(operationalDir / "ietf-network-instance.json");
-            out << R"({"ietf-network-instance:network-instances":{"network-instance":[{"name":"red","vrf-root":)"
-                << yangLibraryJson << "}]}}";
+            out << instances.firstSibling()
+                       .printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
+                       .value_or("");
         }
+        auto mounts = schema.context().newPath(
+            "/ietf-yang-schema-mount:schema-mounts"
+            "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
         {
             std::ofstream out(operationalDir / "ietf-yang-schema-mount.json");
-            out << R"({"ietf-yang-schema-mount:schema-mounts":{"mount-point":[{"module":"ietf-network-instance","label":"vrf-root","shared-schema":{}}]}})";
+            out << mounts.firstSibling()
+                       .printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
+                       .value_or("");
         }
     }
 
@@ -181,7 +182,7 @@ TEST_F(NetconfMountE2ETest, SharedMountFromOperationalOverNetconf)
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        kSharedConfig);
+        sharedConfig(schema.context()));
 
     auto candidate = session->getData(libnetconf::NmdaDatastore::Candidate);
     ASSERT_TRUE(candidate.has_value());

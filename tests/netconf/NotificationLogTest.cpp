@@ -1,9 +1,13 @@
+#include "core/SchemaContext.hpp"
 #include "netconf/NotificationLog.hpp"
+#include "netconf/Notifications.hpp"
 
 #include <gtest/gtest.h>
 
 #include <ctime>
+#include <string>
 
+using namespace stelleri;
 using namespace stelleri::netconf;
 
 TEST(DateTime, ParsesUtc) {
@@ -41,18 +45,31 @@ TEST(DateTime, FormatsEpoch) {
 }
 
 TEST(NotificationLog, ReplaysRangeAndEvicts) {
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto first = sessionStart(schema.context(), "alice", 1, "127.0.0.1");
+    auto second = sessionStart(schema.context(), "bob", 2, "127.0.0.1");
+    auto third = sessionStart(schema.context(), "carol", 3, "127.0.0.1");
+    ASSERT_TRUE(first.has_value() && second.has_value() && third.has_value());
+
     NotificationLog log(2);
-    log.record(100, "a");
-    log.record(200, "b");
-    log.record(300, "c");
+    log.record(100, *first);
+    log.record(200, *second);
+    log.record(300, *third);
     EXPECT_EQ(log.size(), 2u);
+    ASSERT_TRUE(log.agedTime().has_value());
+    EXPECT_EQ(*log.agedTime(), 200);
 
     auto entries = log.replay(150, std::nullopt);
     ASSERT_EQ(entries.size(), 2u);
-    EXPECT_EQ(entries[0].xml, "b");
-    EXPECT_EQ(entries[1].xml, "c");
+    EXPECT_EQ(entries[0].timestamp, 200);
+    EXPECT_EQ(entries[0].tree.path(), "/ietf-netconf-notifications:netconf-session-start");
+    const auto json = entries[0].tree.printStr(libyang::DataFormat::JSON,
+                                          libyang::PrintFlags::Siblings)
+                          .value_or(std::string{});
+    EXPECT_NE(json.find("bob"), std::string::npos);
+    EXPECT_EQ(entries[1].timestamp, 300);
 
     auto bounded = log.replay(0, 250);
     ASSERT_EQ(bounded.size(), 1u);
-    EXPECT_EQ(bounded[0].xml, "b");
+    EXPECT_EQ(bounded[0].timestamp, 200);
 }

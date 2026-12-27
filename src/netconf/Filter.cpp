@@ -149,12 +149,17 @@ std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filte
 
 FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
 {
-    // NMDA get-data uses dedicated leaves/anydata.
-    if (auto xpath = yang::value(rpc, "xpath-filter")) {
-        return {*xpath, std::nullopt};
+    // NMDA get-data and RFC 8639/8641 subscriptions use dedicated
+    // leaves/anydata instead of the ietf-netconf filter element.
+    for (const auto* leaf : {"xpath-filter", "stream-xpath-filter", "datastore-xpath-filter"}) {
+        if (auto xpath = yang::value(rpc, leaf)) {
+            return {*xpath, std::nullopt};
+        }
     }
-    if (auto subtree = yang::child(rpc, "subtree-filter")) {
-        return {"", *subtree};
+    for (const auto* leaf : {"subtree-filter", "stream-subtree-filter", "datastore-subtree-filter"}) {
+        if (auto subtree = yang::child(rpc, leaf)) {
+            return {"", *subtree};
+        }
     }
 
     auto filter = yang::child(rpc, "filter");
@@ -239,6 +244,31 @@ Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpa
     }
     if (!found) {
         return fail("XPath filter '" + xpath + "' does not select any notification");
+    }
+    return {};
+}
+
+Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath)
+{
+    ly_set* set = nullptr;
+    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr, xpath.c_str(),
+        LYS_FIND_NO_MATCH_ERROR, &set);
+    bool found = false;
+    if (set) {
+        for (uint32_t i = 0; i < set->count; ++i) {
+            if (set->snodes[i]->nodetype & (LYS_CONTAINER | LYS_LIST | LYS_LEAF | LYS_LEAFLIST)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    ly_set_free(set, nullptr);
+
+    if (rc != LY_SUCCESS) {
+        return fail("invalid XPath filter '" + xpath + "'");
+    }
+    if (!found) {
+        return fail("XPath filter '" + xpath + "' does not select any data node");
     }
     return {};
 }

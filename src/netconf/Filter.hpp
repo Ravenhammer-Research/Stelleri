@@ -20,8 +20,10 @@ struct FilterSpec {
     bool empty() const { return xpath.empty() && !subtree; }
 };
 
-/// Extract the filter of an RPC (get/get-config/get-data or
-/// create-subscription). The returned subtree node is owned by the RPC tree.
+/// Extract the filter of an RPC (get/get-config/get-data, or the
+/// stream/datastore filter leaves of an RFC 8639/8641
+/// establish/modify-subscription). The returned subtree node is
+/// owned by the RPC tree; callers that keep it must duplicate it.
 FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc);
 
 /// Apply a FilterSpec (XPath or subtree) to a data tree.
@@ -39,6 +41,10 @@ Result<std::optional<libyang::DataNode>> applyXPathFilter(
 /// Check that an XPath filter is valid and selects at least one notification,
 /// mirroring sysrepo's sr_subscr_notif_xpath_check().
 Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpath);
+
+/// Check that an XPath filter is valid and selects at least one data
+/// node, for RFC 8641 datastore-xpath-filter validation.
+Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath);
 
 /// True when a notification matches the filter. An empty filter matches all.
 Result<bool> matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx);

@@ -66,16 +66,26 @@ std::string formatDateTime(std::time_t value)
     return buffer;
 }
 
-void NotificationLog::record(std::time_t timestamp, std::string xml)
+void NotificationLog::record(std::time_t timestamp, const libyang::DataNode& notification)
 {
     std::lock_guard lock(m_mutex);
     if (m_capacity == 0) {
         return;
     }
-    m_entries.push_back({timestamp, std::move(xml)});
+    m_entries.push_back({timestamp,
+        notification.duplicate(libyang::DuplicationOptions::Recursive)});
     while (m_entries.size() > m_capacity) {
         m_entries.pop_front();
     }
+}
+
+std::optional<std::time_t> NotificationLog::agedTime() const
+{
+    std::lock_guard lock(m_mutex);
+    if (m_entries.empty()) {
+        return std::nullopt;
+    }
+    return m_entries.front().timestamp;
 }
 
 std::vector<LoggedNotification> NotificationLog::replay(std::time_t start, std::optional<std::time_t> stop) const
