@@ -395,7 +395,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             return handleLock(rpc, sessionId, name == "lock");
         }
         if (name == "copy-config") {
-            return handleCopyConfig(rpc, sessionId);
+            return handleCopyConfig(rpc, session);
         }
         if (name == "validate") {
             auto source = datastoreFrom(yang::child(rpc, "source"));
@@ -639,6 +639,8 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
             type = DatastoreType::Startup;
         } else if (name == "operational") {
             type = DatastoreType::Operational;
+        } else {
+            return errorReply(ctx, "unsupported datastore '" + name + "'", NC_ERR_INVALID_VALUE);
         }
 
         if (type == DatastoreType::Operational) {
@@ -652,11 +654,9 @@ nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw, const libyang::DataN
                 filterRead(netconf::applyFilter(*data, filter, m_schema.context()), session),
                 withDefaults(rpc));
         }
-        if (type) {
-            return dataReply(ctx, rpcRaw,
-                filterRead(netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context()), session),
-                withDefaults(rpc));
-        }
+        return dataReply(ctx, rpcRaw,
+            filterRead(netconf::applyFilter(m_datastore.getConfig(*type), filter, m_schema.context()), session),
+            withDefaults(rpc));
     }
 
     auto data = m_datastore.getData();
@@ -818,9 +818,10 @@ std::optional<libyang::DataNode> NetconfServer::filterRead(const std::optional<l
     }
 }
 
-nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId)
+nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, nc_session* session)
 {
     auto* ctx = retrieveContext(m_schema.context());
+    const auto sessionId = nc_session_get_id(session);
     auto source = datastoreFrom(yang::child(rpc, "source"));
     auto target = datastoreFrom(yang::child(rpc, "target"));
     if (!source || !target) {
@@ -830,6 +831,27 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, s
         return errorReply(ctx, "copy-config to running is not supported; use edit-config and commit",
             NC_ERR_OP_NOT_SUPPORTED);
     }
+
+    std::optional<libyang::DataNode> sourceData;
+    if (*source == DatastoreType::Operational) {
+        auto data = m_datastore.getData();
+        if (!data) {
+            return errorReply(ctx, data.error().message);
+        }
+        sourceData = *data;
+    } else {
+        sourceData = m_datastore.getConfig(*source);
+    }
+    if (sourceData) {
+        auto xml = sourceData->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings);
+        if (xml) {
+            auto access = checkWriteAccess(*xml, session);
+            if (!access) {
+                return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+            }
+        }
+    }
+
     auto res = m_datastore.copyConfig(sessionId, *source, *target);
     if (!res) {
         return errorReply(ctx, res.error().message);

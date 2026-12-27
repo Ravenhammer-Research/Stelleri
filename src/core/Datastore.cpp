@@ -927,11 +927,16 @@ Result<> Datastore::reconcileLocked(const std::optional<libyang::DataNode>& desi
         auto res = plugin->apply(desired, previous);
         if (!res) {
             // The failing plugin may have applied part of the change.
-            (void)plugin->apply(previous, desired);
-            for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
-                (void)(*it)->apply(previous, desired);
+            std::string message = "plugin " + plugin->name() + " failed: " + res.error().message;
+            if (auto undo = plugin->apply(previous, desired); !undo) {
+                message += "; rollback of failed plugin also failed: " + undo.error().message;
             }
-            return fail("plugin " + plugin->name() + " failed: " + res.error().message);
+            for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
+                if (auto rolled = (*it)->apply(previous, desired); !rolled) {
+                    message += "; rollback of " + (*it)->name() + " failed: " + rolled.error().message;
+                }
+            }
+            return fail(message);
         }
         applied.push_back(plugin);
     }
@@ -1375,11 +1380,8 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
     if (!locked) {
         return locked;
     }
-    if (to == DatastoreType::Running && m_persistOnCommit) {
-        locked = checkLockedBy(session, DatastoreType::Startup);
-        if (!locked) {
-            return locked;
-        }
+    if (to == DatastoreType::Running) {
+        return fail("copy-config to running is not supported; use edit-config and commit");
     }
     try {
         auto source = subtree(tree(from), "/");
@@ -1389,8 +1391,22 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
         if (to != DatastoreType::Operational && next) {
             libyang::validateAll(next, libyang::ValidationOptions::NoState);
         }
+
+        auto before = tree(to)
+            ? std::optional(tree(to)->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
         tree(to) = std::move(next);
         ++m_generation;
+
+        if (to == DatastoreType::Operational) {
+            splitOperationalModules();
+            auto saved = saveOperationalLocked();
+            if (!saved) {
+                tree(to) = std::move(before);
+                splitOperationalModules();
+                return saved;
+            }
+        }
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("copy-config failed: ") + e.what());

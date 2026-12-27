@@ -51,7 +51,7 @@ struct NetconfOptions {
     std::uint32_t idleTimeoutSeconds = 0;
 };
 
-/// NETCONF server over SSH.
+/// NETCONF server (UNIX socket and optional SCTP/DTLS listeners).
 ///
 /// libnetconf2-cpp upstream only wraps the NETCONF client, so this class is a
 /// small RAII wrapper over libnetconf2's C server API (nc_server.h).
@@ -92,7 +92,7 @@ private:
     nc_server_reply* handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
-    nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, std::uint32_t sessionId);
+    nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, nc_session* session);
     void checkIdleTimeout();
     nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
 

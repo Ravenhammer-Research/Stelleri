@@ -24,7 +24,7 @@
   - [x] Owner checks on plain confirm/cancel; fix persist-write-failure reported as RPC failure after the commit took effect
 - [x] rollback-on-error for edit-config and plugin rollback on failed commit
   - [x] NETCONF `rollback-on-error` must roll back only the failed edit (currently `discard()` resets the entire candidate, losing prior uncommitted edits)
-  - [ ] Surface plugin rollback failures (currently `(void)`-discarded in `reconcileLocked()`)
+  - [x] Surface plugin rollback failures (currently `(void)`-discarded in `reconcileLocked()`)
 - [x] validate RPC (Datastore-level; no wire test yet, see Testing)
 - [x] Datastore notifications (sysrepo-style subscriptions, running-commit path)
   - [ ] Deliver Update/Change/Abort on rollback paths (currently Done only); notify on `discard()`/`copyConfig()`/`editData()`
@@ -51,7 +51,7 @@
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
   - [ ] copy-config: currently copy-to-running rejected; other targets are a bare unchecked tree copy (no lock check, validation, NACM write check, plugin reconcile, or notifications; copy to operational leaves `m_operationalModules` stale). Checked semantics + tests
   - [ ] edit-config: only candidate accepted; `default-operation`/`test-option`/`continue-on-error` never read (implement or explicitly reject/document)
-  - [ ] `get-data` with unrecognised datastore name must error (currently falls through to merged view)
+  - [x] `get-data` with unrecognised datastore name must error (currently falls through to merged view)
   - [ ] kill-session/idle-timeout must clean up Datastore state synchronously (currently deferred to poll-term, and `sessionClosed()` does not release locks anyway)
 - [x] edit-data (NMDA)
 - [x] Subtree filtering
@@ -66,7 +66,7 @@
 - [x] Built-in wheel administrator rule-list (explicit rules still win)
 - [x] SCTP and DTLS-over-SCTP transports inside libnetconf2 (plain SCTP listener/client, DTLS with mutual certs and optional PAM password auth)
 - [ ] Subscriptions: handle `stream`, multiple subscriptions per session (currently second silently overwrites first), and `delete-subscription` RPC
-- [ ] Fix stale `Server.hpp` "NETCONF server over SSH" comment
+- [x] Fix stale `Server.hpp` "NETCONF server over SSH" comment
 
 ## Kernel and plugins
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
