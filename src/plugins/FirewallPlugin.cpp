@@ -121,9 +121,10 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
 
     auto matches = yang::child(ace, "matches");
     if (matches) {
-        for (const auto* unsupported : {"eth", "icmp", "mpls"}) {
-            if (yang::child(*matches, unsupported)) {
-                return fail(std::string("unsupported ACL match field '") + unsupported + "'");
+        for (auto child = matches->child(); child; child = child->nextSibling()) {
+            const std::string name = std::string(child->schema().name());
+            if (name != "ipv4" && name != "ipv6" && name != "tcp" && name != "udp") {
+                return fail("unsupported ACL match field '" + name + "'");
             }
         }
         {
