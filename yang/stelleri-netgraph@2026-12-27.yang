@@ -1,0 +1,831 @@
+module stelleri-netgraph {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-netgraph";
+  prefix st-ng;
+
+  import ietf-inet-types {
+    prefix inet;
+  }
+  import ietf-yang-types {
+    prefix yang;
+  }
+  import ietf-interfaces {
+    prefix if;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD netgraph(4) graph configuration and operational state.
+
+     Checked 2026-12-27 against the YangModels/yang catalog
+     (standard/ietf/RFC, standard/ietf/DRAFT and standard/iana
+     listings) and the RFC index: no IETF or IANA YANG module models
+     netgraph, or any graph of kernel packet-processing nodes joined
+     by named hooks. The nearest standard modules do not cover it:
+     ietf-interfaces (RFC 8343) models interfaces (an ng_iface or
+     ng_eiface interface appears there as an interface, but the node,
+     its hooks and its edges do not); ietf-network and
+     ietf-network-topology (RFC 8345) model an abstract network
+     topology of nodes and links for topology consumers, with no
+     node-type creation, hook connection, or per-type control
+     parameters, and nothing in stelleri populates them (see
+     yang/README.md); iana-if-type contributes interface type
+     identities only. Netgraph is a FreeBSD kernel mechanism, so the
+     whole graph is local: desired nodes and connections are
+     datastore configuration reconciled by the netgraph plugin on
+     commit (candidate/commit/rollback/NACM/subscriptions like every
+     other domain), and the kernel graph is operational state below
+     the same container. There is no side channel: clients and
+     shrike reach netgraph only as NETCONF edits and reads against
+     stellerid, never through a netgraph socket of their own and
+     never by running ngctl.
+
+     A node entry names a kernel node. With managed true (the
+     default) stelleri owns the node: it is created on commit when
+     absent (NGM_MKPEER from the plugin's control-socket node, then
+     NGM_NAME) and shut down (NGM_SHUTDOWN) when the entry is
+     removed. With managed false the entry describes a node that
+     already exists and is owned elsewhere -- an ether node the
+     kernel created for an Ethernet interface, or a socket node
+     owned by the process holding that socket: stelleri never
+     creates or shuts it down, and a commit naming a missing
+     unmanaged node fails. Connections are edges between two named
+     hooks; removing a connection disconnects the hooks
+     (NGM_RMHOOK). Typed containers carry the per-type control
+     parameters of the common node types; a type with no typed
+     container (echo, and every other kernel type) is still fully
+     usable as a generic graph node.
+
+     Coverage mapping against the standard models, per node type
+     (the local leaves are only what the standard model does not
+     cover; where a node is also an interface, the interface entry
+     is referenced with the interface leaf below and owns the
+     interface configuration and state):
+     - ether / eiface: the Ethernet interface is ietf-interfaces
+       with type iana-if-type:ethernetCsmacd (addresses, MTU,
+       enabled, phys-address and statistics live there, addresses
+       under ietf-ip). Local: the hooks and the ng_ether control
+       parameters (promiscuous, auto-source, set-enaddr, multicast
+       membership), which no standard module models.
+     - iface: the ngN interface is ietf-interfaces (type ppp or
+       tunnel as applicable) with ietf-ip addresses. Local: hooks
+       and point-to-point/broadcast.
+     - bridge: a FreeBSD bridge(4) interface is ietf-interfaces
+       type iana-if-type:bridge with stelleri-interfaces member
+       lists; ieee802-dot1q-bridge (IEEE 802.1Q-2022) models a
+       VLAN-aware bridge component -- filtering database with
+       static/dynamic entries keyed by address, VIDs and database,
+       VLAN registration, MST, PVID -- which ng_bridge is not: it
+       has no VLAN awareness, no spanning tree and no static FDB
+       configuration (its learned host table is state, reported
+       here, not a filtering-entry list). Bundling
+       ieee802-dot1q-bridge would assert semantics the node does
+       not have, so it is not bundled (the same call
+       stelleri-interfaces makes for bridge(4)). Local: the exact
+       ng_bridge_config parameters, persistent mode, learned hosts
+       and per-link statistics.
+     - vlan: VLAN tagging on an interface is ietf-interfaces type
+       iana-if-type:l2vlan with stelleri-interfaces
+       parent-interface/vlan-id. Local: ng_vlan hook multiplexing
+       (downstream/nomatch/filter hooks, VID/PCP/CFI filters, encap
+       flags), which is graph structure, not an interface.
+     - pppoe / ppp / pptpgre / l2tp: checked 2026-12-27 -- there is
+       no ietf-ppp module, no OpenConfig PPP/PPPoE model, and the
+       only IETF PPPoE model (draft-han-netmod-intf-ext-pppoe-yang)
+       expired in 2018 unadopted; iana-if-type contributes the ppp
+       and pppMultilinkBundle identities for the resulting
+       interface, whose addresses are ietf-ip. Local: the ng_pppoe
+       session hooks/roles/service names and mode/enaddr. PPP
+       itself (LCP/IPCP/authentication, multilink) is not modeled
+       here; that is mpd/ppp daemon configuration, not graph
+       structure.
+     - ksocket used as a UDP tunnel endpoint: the tunnel interface
+       is ietf-interfaces type iana-if-type:tunnel (the UDP
+       sub-identity is iana-tunnel-type:udp, RFC 8675, an
+       identity-only module that is not bundled because nothing
+       populates it) with ietf-ip addresses. Local: the kernel
+       socket parameters (family/type/protocol hook, bind, connect,
+       listen), which are socket(2) arguments no standard module
+       models.
+     - one2many: NOT a link aggregation. It is fan-out /
+       multiplexing -- one hook distributing to many hooks
+       round-robin, to all, or failover -- with no LACP, no
+       aggregation identity and no member interface; ieee802-dot3ad
+       LAG modeling does not apply and is not used. LAG coverage in
+       stelleri is lagg interfaces only (ietf-interfaces plus
+       stelleri-interfaces lagg-protocol/member-interfaces).
+       Local: the whole node.
+     - socket, bpf, tee, echo and every other type: no standard
+       model covers a process-owned graph endpoint, a BPF program
+       on a hook, or frame duplication; local graph structure and
+       the typed parameters below are the whole model.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision. No IETF/IANA netgraph model exists; see the
+       module description for what was checked.";
+  }
+
+  typedef node-name {
+    type string {
+      length "1..31";
+      pattern '[^.: \t]+';
+    }
+    description
+      "A netgraph node name: at most NG_NODESIZ-1 characters, with no
+       '.' or ':' (the path separators of netgraph addresses).";
+  }
+
+  typedef hook-name {
+    type string {
+      length "1..31";
+      pattern '[^.: \t]+';
+    }
+    description
+      "A netgraph hook name: at most NG_HOOKSIZ-1 characters, with no
+       '.' or ':'. A '/' is allowed: a ksocket hook is named
+       <family>/<type>/<proto>.";
+  }
+
+  typedef node-type {
+    type string {
+      length "1..31";
+      pattern '[^.: \t]+';
+    }
+    description
+      "A netgraph node type name as registered in the kernel, e.g.
+       ether, iface, bridge, vlan, pppoe, socket, ksocket, bpf,
+       one2many, tee or echo. Any type the kernel knows (including
+       types from loadable modules) may be named; the typed
+       containers below cover the common ones.";
+  }
+
+  container netgraph {
+    description
+      "The desired netgraph graph (configuration) and the kernel
+       graph (operational state).";
+
+    leaf available {
+      config false;
+      type boolean;
+      description
+        "Whether the netgraph control socket could be opened for the
+         operational read. False means netgraph is not in the kernel
+         (or not permitted); error says why, and the state lists are
+         empty rather than invented.";
+    }
+    leaf error {
+      config false;
+      type string;
+      description
+        "Why available is false, when it is.";
+    }
+
+    list node {
+      key "name";
+      description
+        "One desired netgraph node, by its global kernel name.";
+
+      leaf name {
+        type node-name;
+        description "The node's global name (NGM_NAME).";
+      }
+      leaf type {
+        type node-type;
+        mandatory true;
+        description
+          "The node type. Changing the type of an existing managed
+           node shuts the old node down and creates a new one; the
+           type of an unmanaged node must match the kernel node.";
+      }
+      leaf managed {
+        type boolean;
+        default "true";
+        description
+          "True: stelleri creates the node when absent and shuts it
+           down when this entry is removed. False: the node must
+           already exist (ether and socket nodes are the usual
+           cases) and is never created or shut down by stelleri.";
+      }
+      leaf manage-hooks {
+        type boolean;
+        description
+          "Whether hooks on this node that are not in the connection
+           list are disconnected on commit. Defaults to the managed
+           value: a managed node's hooks are exactly the configured
+           connections, while an unmanaged node's other hooks (an
+           ether node's upper/lower wiring, say) are left alone
+           unless this is set true.";
+      }
+      leaf description {
+        type string;
+        description "Free-text description; stored configuration only.";
+      }
+      leaf interface {
+        type leafref {
+          path "/if:interfaces/if:interface/if:name";
+          require-instance false;
+        }
+        description
+          "The ietf-interfaces entry for this node when it is also
+           an interface (ether/eiface, iface, a bridge node paired
+           with a bridge interface, a ksocket tunnel's iface).
+           Interface configuration and state -- enabled, MTU,
+           addresses (ietf-ip), phys-address, statistics -- live on
+           that entry and are not duplicated here; this leaf is the
+           reference joining the two views. Require-instance is
+           false because the interface may be discovered state with
+           no configuration entry.";
+      }
+      leaf present {
+        config false;
+        type boolean;
+        description "Whether a kernel node of this name exists.";
+      }
+      leaf id {
+        config false;
+        type uint32;
+        description "The kernel node ID, when present.";
+      }
+      leaf hook-count {
+        config false;
+        type uint32;
+        description "Connected hooks on the kernel node, when present.";
+      }
+
+      container ether {
+        when "../type = 'ether'";
+        description
+          "ng_ether parameters. Ether nodes are created by the kernel
+           per Ethernet interface and cannot be created on demand, so
+           an ether entry is normally managed false with the
+           interface name as the node name.";
+        leaf promiscuous {
+          type boolean;
+          description "NGM_ETHER_SET_PROMISC.";
+        }
+        leaf promiscuous-state {
+          config false;
+          type boolean;
+          description "NGM_ETHER_GET_PROMISC.";
+        }
+        leaf auto-source {
+          type boolean;
+          description
+            "NGM_ETHER_SET_AUTOSRC: rewrite the source address of
+             outgoing frames to the interface address.";
+        }
+        leaf auto-source-state {
+          config false;
+          type boolean;
+          description "NGM_ETHER_GET_AUTOSRC.";
+        }
+        leaf ethernet-address {
+          type yang:mac-address;
+          description "NGM_ETHER_SET_ENADDR.";
+        }
+        leaf ethernet-address-state {
+          config false;
+          type yang:mac-address;
+          description "NGM_ETHER_GET_ENADDR.";
+        }
+        leaf-list multicast-address {
+          type yang:mac-address;
+          description
+            "Multicast addresses joined with NGM_ETHER_ADD_MULTI and
+             left with NGM_ETHER_DEL_MULTI when removed. The kernel
+             offers no way to list current memberships, so this list
+             is reconciled against the previously committed list, not
+             against kernel state.";
+        }
+        leaf interface-name {
+          config false;
+          type string;
+          description "NGM_ETHER_GET_IFNAME.";
+        }
+        leaf interface-index {
+          config false;
+          type uint32;
+          description "NGM_ETHER_GET_IFINDEX.";
+        }
+      }
+
+      container iface {
+        when "../type = 'iface'";
+        description
+          "ng_iface parameters. The node is also a system interface
+           (ngN); its inet/inet6 hooks carry IP packets. Interface
+           addresses and flags belong to ietf-interfaces, not here.";
+        leaf point-to-point {
+          type boolean;
+          description
+            "True sends NGM_IFACE_POINT2POINT, false
+             NGM_IFACE_BROADCAST. The kernel has no getter, so this
+             is applied on every commit that sets it and is not
+             reported in state.";
+        }
+        leaf interface-name {
+          config false;
+          type string;
+          description "NGM_IFACE_GET_IFNAME (the ngN interface name).";
+        }
+        leaf interface-index {
+          config false;
+          type uint32;
+          description "NGM_IFACE_GET_IFINDEX.";
+        }
+      }
+
+      container bridge {
+        when "../type = 'bridge'";
+        description
+          "ng_bridge parameters (struct ng_bridge_config, hooks
+           linkN/uplinkN).";
+        leaf debug-level {
+          type uint8;
+          description "debugLevel.";
+        }
+        leaf loop-timeout {
+          type uint32;
+          units "seconds";
+          description "loopTimeout: link loopback mute time.";
+        }
+        leaf max-staleness {
+          type uint32;
+          units "seconds";
+          description "maxStaleness: maximum host age before nuking.";
+        }
+        leaf min-stable-age {
+          type uint32;
+          units "seconds";
+          description "minStableAge: minimum time for a stable host.";
+        }
+        leaf persistent {
+          type boolean;
+          description
+            "NGM_BRIDGE_SET_PERSISTENT: keep the node when its last
+             hook disconnects. There is no getter; applied when set.";
+        }
+        list host {
+          key "address";
+          config false;
+          description "One learned host (NGM_BRIDGE_GET_TABLE).";
+          leaf address {
+            type yang:mac-address;
+          }
+          leaf hook {
+            type hook-name;
+            description "Link hook the host was last heard on.";
+          }
+          leaf age {
+            type uint16;
+            units "seconds";
+          }
+          leaf staleness {
+            type uint16;
+            units "seconds";
+          }
+        }
+        list link-statistics {
+          key "hook";
+          config false;
+          description
+            "Per-link statistics (NGM_BRIDGE_GET_STATS) for each
+             connected linkN/uplinkN hook.";
+          leaf hook {
+            type hook-name;
+          }
+          leaf recv-octets { type uint64; }
+          leaf recv-packets { type uint64; }
+          leaf recv-multicasts { type uint64; }
+          leaf recv-broadcasts { type uint64; }
+          leaf recv-unknown { type uint64; }
+          leaf recv-runts { type uint64; }
+          leaf recv-invalid { type uint64; }
+          leaf xmit-octets { type uint64; }
+          leaf xmit-packets { type uint64; }
+          leaf xmit-multicasts { type uint64; }
+          leaf xmit-broadcasts { type uint64; }
+          leaf loop-drops { type uint64; }
+          leaf loop-detects { type uint64; }
+          leaf memory-failures { type uint64; }
+        }
+      }
+
+      container vlan {
+        when "../type = 'vlan'";
+        description
+          "ng_vlan parameters. Hooks: downstream, nomatch, and one
+           hook per filter.";
+        leaf encap-from-filter {
+          type boolean;
+          description
+            "VLAN_ENCAP_FROM_FILTER bit of NGM_VLAN_SET_ENCAP: tag
+             frames arriving on a filter hook with that filter's
+             VID/PCP/CFI.";
+        }
+        leaf encap-from-nomatch {
+          type boolean;
+          description
+            "VLAN_ENCAP_FROM_NOMATCH bit of NGM_VLAN_SET_ENCAP.";
+        }
+        list filter {
+          key "vid hook";
+          description
+            "One VID-to-hook association (NGM_VLAN_ADD_FILTER /
+             NGM_VLAN_DEL_FILTER, struct ng_vlan_filter).";
+          leaf vid {
+            type uint16 {
+              range "0..4095";
+            }
+          }
+          leaf hook {
+            type hook-name;
+          }
+          leaf pcp {
+            type uint8 {
+              range "0..7";
+            }
+            default "0";
+          }
+          leaf cfi {
+            type uint8 {
+              range "0..1";
+            }
+            default "0";
+          }
+        }
+      }
+
+      container pppoe {
+        when "../type = 'pppoe'";
+        description
+          "ng_pppoe parameters. Hooks: ethernet, debug, and one hook
+           per session.";
+        leaf mode {
+          type enumeration {
+            enum standard;
+            enum three-com;
+          }
+          description
+            "NGM_PPPOE_SETMODE / NGM_PPPOE_GETMODE (the kernel
+             strings are 'standard' and '3Com').";
+        }
+        leaf ethernet-address {
+          type yang:mac-address;
+          description
+            "NGM_PPPOE_SETENADDR: source address for outgoing
+             datagrams. There is no getter.";
+        }
+        leaf packets-in {
+          config false;
+          type uint32;
+          description "NGM_PPPOE_GET_STATUS packets_in.";
+        }
+        leaf packets-out {
+          config false;
+          type uint32;
+          description "NGM_PPPOE_GET_STATUS packets_out.";
+        }
+        list session {
+          key "hook";
+          description
+            "One session hook and the state machine it is put into
+             (NGM_PPPOE_CONNECT / NGM_PPPOE_LISTEN /
+             NGM_PPPOE_OFFER with struct ngpppoe_init_data). The
+             hook itself is connected through the connection list;
+             removing the session entry disconnects nothing -- the
+             kernel session ends when its hook disconnects.";
+          leaf hook {
+            type hook-name;
+          }
+          leaf role {
+            type enumeration {
+              enum client;
+              enum listen;
+              enum offer;
+            }
+            mandatory true;
+          }
+          leaf service-name {
+            type string {
+              length "0..255";
+            }
+            description
+              "Service name in the init data; may carry the kernel's
+               [AC-Name][Host-Uniq|]Service-Name syntax verbatim.";
+          }
+        }
+      }
+
+      container socket {
+        when "../type = 'socket'";
+        description
+          "ng_socket parameters. A socket node is owned by the
+           process holding the PF_NETGRAPH socket; stelleri cannot
+           create one for another process, so a socket entry is
+           managed false and names an existing node.";
+        leaf linger {
+          type boolean;
+          description
+            "True sends NGM_SOCK_CMD_LINGER (keep the node when its
+             last hook disconnects), false NGM_SOCK_CMD_NOLINGER.
+             There is no getter; applied when set.";
+        }
+      }
+
+      container ksocket {
+        when "../type = 'ksocket'";
+        must "(family and socket-type and protocol) or
+              not(family or socket-type or protocol)" {
+          error-message
+            "ksocket family, socket-type and protocol are set together
+             or not at all: they name the node's single hook
+             <family>/<type>/<proto>";
+        }
+        description
+          "ng_ksocket parameters. The node's single hook is named
+           <family>/<type>/<proto> (the decimal socket(2) arguments),
+           so the connection using this node must use that hook name.
+           Bind/connect/listen are one-way kernel operations: they
+           are applied when the configured value changes, and
+           changing them on a live node is done by shutting the node
+           down and recreating it, which the plugin does when a
+           managed ksocket's socket parameters change.";
+        leaf family {
+          type uint32;
+          description "Address family (AF_INET=2, AF_INET6=28, ...).";
+        }
+        leaf socket-type {
+          type uint32;
+          description "Socket type (SOCK_STREAM=1, SOCK_DGRAM=2, ...).";
+        }
+        leaf protocol {
+          type uint32;
+          description "Protocol number (0 for the family default).";
+        }
+        leaf bind-address {
+          type inet:ip-address;
+          description "NGM_KSOCKET_BIND address.";
+        }
+        leaf bind-port {
+          type inet:port-number;
+          description "NGM_KSOCKET_BIND port.";
+        }
+        leaf connect-address {
+          type inet:ip-address;
+          description "NGM_KSOCKET_CONNECT address.";
+        }
+        leaf connect-port {
+          type inet:port-number;
+          description "NGM_KSOCKET_CONNECT port.";
+        }
+        leaf listen-backlog {
+          type uint32;
+          description
+            "NGM_KSOCKET_LISTEN backlog; presence of the leaf means
+             listen.";
+        }
+        leaf local-address {
+          config false;
+          type string;
+          description
+            "NGM_KSOCKET_GETNAME local address as address:port, when
+             the kernel reports one.";
+        }
+        leaf peer-address {
+          config false;
+          type string;
+          description
+            "NGM_KSOCKET_GETPEERNAME peer address as address:port, when
+             connected.";
+        }
+      }
+
+      container bpf {
+        when "../type = 'bpf'";
+        description
+          "ng_bpf parameters: one filter program per hook
+           (NGM_BPF_SET_PROGRAM, struct ng_bpf_hookprog).";
+        list program {
+          key "hook";
+          description
+            "The program applied to data arriving on hook. Matching
+             data leaves on match-hook, non-matching on
+             not-match-hook; an absent destination drops that class.";
+          leaf hook {
+            type hook-name;
+          }
+          leaf match-hook {
+            type hook-name;
+          }
+          leaf not-match-hook {
+            type hook-name;
+          }
+          list instruction {
+            key "index";
+            ordered-by user;
+            description
+              "One classic BPF instruction (struct bpf_insn), in
+               program order. The kernel validates the program
+               (bpf_validate) and rejects an invalid one at commit.";
+            leaf index {
+              type uint32;
+            }
+            leaf code {
+              type uint16;
+              mandatory true;
+            }
+            leaf jt {
+              type uint8;
+              default "0";
+            }
+            leaf jf {
+              type uint8;
+              default "0";
+            }
+            leaf k {
+              type uint32;
+              default "0";
+            }
+          }
+        }
+        list hook-statistics {
+          key "hook";
+          config false;
+          description "NGM_BPF_GET_STATS per connected hook.";
+          leaf hook {
+            type hook-name;
+          }
+          leaf recv-frames { type uint64; }
+          leaf recv-octets { type uint64; }
+          leaf recv-match-frames { type uint64; }
+          leaf recv-match-octets { type uint64; }
+          leaf xmit-frames { type uint64; }
+          leaf xmit-octets { type uint64; }
+        }
+      }
+
+      container one2many {
+        when "../type = 'one2many'";
+        description
+          "ng_one2many parameters (struct ng_one2many_config).
+           Hooks: one, plus many0..manyN.";
+        leaf transmit-algorithm {
+          type enumeration {
+            enum round-robin;
+            enum all;
+            enum failover;
+          }
+          description
+            "xmitAlg: NG_ONE2MANY_XMIT_ROUNDROBIN / _ALL / _FAILOVER.";
+        }
+        leaf failure-algorithm {
+          type enumeration {
+            enum manual;
+            enum notify;
+          }
+          description
+            "failAlg: NG_ONE2MANY_FAIL_MANUAL / _NOTIFY.";
+        }
+        leaf-list enabled-link {
+          type uint8;
+          description
+            "Indices of the manyN links marked enabled in
+             enabledLinks[]; unlisted links are disabled. When no
+             algorithm or link leaf is set the kernel configuration
+             is left as it is.";
+        }
+        list link-statistics {
+          key "link";
+          config false;
+          description
+            "NGM_ONE2MANY_GET_STATS per link; link -1 is the one
+             hook.";
+          leaf link {
+            type int16 {
+              range "-1..255";
+            }
+          }
+          leaf recv-octets { type uint64; }
+          leaf recv-packets { type uint64; }
+          leaf xmit-octets { type uint64; }
+          leaf xmit-packets { type uint64; }
+          leaf memory-failures { type uint64; }
+        }
+      }
+
+      container tee {
+        when "../type = 'tee'";
+        description
+          "ng_tee state. The node has no configuration parameters;
+           hooks are left, right, left2right and right2left.";
+        list hook-statistics {
+          key "hook";
+          config false;
+          description "NGM_TEE_GET_STATS per hook.";
+          leaf hook {
+            type hook-name;
+          }
+          leaf in-octets { type uint64; }
+          leaf in-frames { type uint64; }
+          leaf out-octets { type uint64; }
+          leaf out-frames { type uint64; }
+        }
+      }
+    }
+
+    list connection {
+      key "node hook peer-node peer-hook";
+      unique "node hook";
+      unique "peer-node peer-hook";
+      must "node != peer-node or hook != peer-hook" {
+        error-message "a hook cannot be connected to itself";
+      }
+      description
+        "One desired edge: node:hook connected to peer-node:peer-hook
+         (NGM_CONNECT; removal is NGM_RMHOOK). Each hook appears in
+         at most one connection. Endpoint names need not have a node
+         entry -- connecting to an existing unmanaged node by name
+         is allowed -- but an endpoint with no node entry and no
+         kernel node fails the commit. The reverse of an existing
+         connection is the same edge and is rejected as a duplicate
+         by the plugin.";
+      leaf node {
+        type leafref {
+          path "../../node/name";
+          require-instance false;
+        }
+      }
+      leaf hook {
+        type hook-name;
+      }
+      leaf peer-node {
+        type leafref {
+          path "../../node/name";
+          require-instance false;
+        }
+      }
+      leaf peer-hook {
+        type hook-name;
+      }
+    }
+
+    container state {
+      config false;
+      description
+        "The kernel graph as reported by NGM_LISTNODES,
+         NGM_LISTHOOKS and NGM_LISTTYPES, including unnamed nodes
+         and nodes stelleri does not manage. This is the topology:
+         each hook names the node and hook at its far end.";
+
+      list node {
+        key "id";
+        leaf id {
+          type uint32;
+        }
+        leaf name {
+          type string;
+          description "Empty for an unnamed node.";
+        }
+        leaf type {
+          type node-type;
+        }
+        leaf hook-count {
+          type uint32;
+        }
+        list hook {
+          key "name";
+          leaf name {
+            type hook-name;
+          }
+          leaf peer-node {
+            type string;
+            description "Far-end node name; empty when unnamed.";
+          }
+          leaf peer-hook {
+            type hook-name;
+          }
+          leaf peer-id {
+            type uint32;
+          }
+          leaf peer-type {
+            type node-type;
+          }
+        }
+      }
+
+      list type {
+        key "name";
+        description "One installed node type (NGM_LISTTYPES).";
+        leaf name {
+          type node-type;
+        }
+        leaf hook-count {
+          type uint32;
+          description "Hooks of this type currently in the kernel.";
+        }
+      }
+    }
+  }
+}

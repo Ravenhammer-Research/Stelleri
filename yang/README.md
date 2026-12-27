@@ -7,14 +7,31 @@
   are the exact RFC 9911 texts (RFC 9911 obsoletes RFC 6991); the same
   revisions also ship in `libyang/`. `ietf-ethertypes@2019-03-04`
   (RFC 8519) is bundled because `ietf-packet-fields` imports it for the
-  ACL `ethertype` leaf, but Ethernet-header ACL matching is not
-  implemented: the `match-on-eth`/`eth`/`mixed-eth-*` features are not
-  advertised and the firewall plugin rejects `eth` match leaves.
-  Hardware (`ietf-hardware`/`iana-hardware`, RFC 8348; the
-  `ietf-hardware-state` appendix module is deprecated) and network
-  topology (`ietf-network`/`ietf-network-topology`, RFC 8345;
-  `ietf-l3-unicast-topology`, RFC 8346) are deliberately not bundled:
-  nothing populates them. Kernel routes are operational data under
+  ACL `ethertype` leaf. Ethernet-header ACL matching is implemented
+  by the firewall plugin (`eth`/`mixed-eth-ipv4`/`mixed-eth-ipv6`/
+  `mixed-eth-ipv4-ipv6` ACL types compile to ipfw `O_LAYER2` +
+  `O_MACADDR2`/`O_MAC_TYPE`); the `match-on-eth`/`eth`/`mixed-eth-*`
+  features are advertised alongside `match-on-ipv4`/`match-on-ipv6`.
+  Layer-2 rules only evaluate on the Ethernet ipfw invocation, so
+  they need `net.link.ether.ipfw=1` (or a bridge) on the host to see
+  frames; stellerid does not set that sysctl.
+  `ietf-hardware@2018-03-13` (RFC 8348) is the exact RFC text,
+  bundled because `HardwarePlugin` populates the component list
+  (chassis, cpu, memory and network-port components from libdevinfo
+  plus the hw.* sysctls); `iana-hardware@2018-03-13` is the exact
+  RFC 8348 text of its identity module, bundled under `iana/`. The
+  deprecated `ietf-hardware-state` appendix module is not bundled.
+  No `ietf-hardware` features are advertised: `entity-mib` (no
+  ENTITY-MIB), `hardware-state` (no derivable admin/oper state) and
+  `hardware-sensor` (no sensor readings) stay out of the schema.
+  iana-hardware has no memory or NIC identity, so memory is class
+  `module` and a network interface device is class `port`.
+  Manufacturer/model/serial/revision leaves are not populated:
+  devinfo and hw.* do not report them. The config-true leaves
+  (alias/asset-id/uri) are stored configuration only.
+  Network topology (`ietf-network`/`ietf-network-topology`, RFC 8345;
+  `ietf-l3-unicast-topology`, RFC 8346) is deliberately not bundled:
+  nothing populates it. Kernel routes are operational data under
   `ietf-routing` RIBs and link adjacency is `openconfig-lldp` neighbor
   state, so a topology tree would only duplicate those under invented
   node/link identities.
@@ -41,6 +58,56 @@
 - `libnetconf2/` - modules shipped with libnetconf2, used by the NETCONF
   server configuration (`ietf-netconf-server`, `ietf-ssh-server`, keystore and
   truststore models).
+
+  Keystore/truststore (registered and implemented in `SchemaContext`,
+  before `stelleri-wireless` and `stelleri-sctp-server`, so their
+  leafrefs/augments resolve): `ietf-crypto-types@2024-10-10`
+  (RFC 9640), `ietf-keystore@2024-10-10` (RFC 9642),
+  `ietf-truststore@2024-10-10` (RFC 9641), `ietf-tls-common` /
+  `ietf-tls-server@2024-10-10` (RFC 9645) and
+  `ietf-netconf-server@2025-04-24`. Advertised features are exactly
+  what is resolved: crypto-types `cleartext-symmetric-keys`,
+  `cleartext-private-keys`, `one-asymmetric-key-format`; keystore
+  `central-keystore-supported`, `inline-definitions-supported`,
+  `asymmetric-keys`, `symmetric-keys`; truststore
+  `central-truststore-supported`, `inline-definitions-supported`,
+  `certificates` (not `public-keys`); tls-common `tls12` (not
+  `hello-params`); tls-server `server-ident-x509-cert`,
+  `client-auth-supported`, `client-auth-x509-cert` (no raw public
+  keys, PSK identities or keepalives); netconf-server
+  `central-netconf-server-supported` only (no ssh/tls listen or
+  call-home -- those transports are never served; the tcp/ssh
+  modules arrive as import-only dependencies). Hidden/encrypted
+  keys and passwords, CSR generation and certificate-expiration
+  notifications are not implemented and their features stay off, so
+  configuring them fails validation instead of being stored
+  unresolved. The keystore/truststore containers and secret leaves
+  carry the RFCs' `nacm:default-deny-write`/`default-deny-all`
+  annotations; there are no ad-hoc NACM or system key leaves
+  (`ietf-system` authentication features are not advertised).
+
+  Consumers: `stelleri-wireless` `passphrase-keystore-ref` /
+  `password-keystore-ref` resolve central symmetric keys
+  (`octet-string-key-format` cleartext bytes) at apply time, and a
+  keystore-only commit re-applies wireless so rotation takes
+  effect. DTLS-over-SCTP endpoints take their server identity and
+  client-authentication from the endpoint's
+  `tls-server-parameters` (ietf-tls-server groupings): certificate
+  case, inline or `central-keystore-reference` to an asymmetric
+  key + named certificate; `ca-certs`/`ee-certs` inline or
+  `central-truststore-reference` to a certificate bag. `cert-data`
+  is the RFC 9640 CMS degenerate SignedData form (a bare DER
+  certificate is also accepted); certificates are extracted and
+  the chain/key/CA are materialized as PEM files under
+  `--dtls-material-dir` (default `<data-dir>/dtls`, 0700, key
+  0600) for libnetconf2's path-based listener API, and re-resolved
+  on every commit so rotation swaps the live DTLS parameters.
+  Configured material that does not resolve fails the endpoint
+  closed; the bootstrap `--sctp`/`--dtls-cert`/`--dtls-key`/
+  `--dtls-ca` flags serve only until a `netconf-server` tree is
+  configured. Note the mandatory server-identity choice in the
+  tls-server grouping: a configured sctp-dtls endpoint must now
+  carry `tls-server-parameters` to validate.
 - `libyang/` - libyang's internal modules (same revision as the vendored
   libyang in `3rdparty/libyang/modules`). They are required by the libyang
   context itself (for example `ietf-yang-semver`).
@@ -49,11 +116,96 @@ each holding only the FreeBSD mechanism no standard module models:
 
 - `stelleri-if-type@2026-12-27.yang` - interface type identities for the
   FreeBSD clone drivers with no `iana-if-type` identity (`epair`, `tap`,
-  `tun`, `gif`); values of the standard `ietf-interfaces:type` leaf.
-- `stelleri-interfaces@2026-12-27.yang` - augments `ietf-interfaces`:
-  `managed`, `clone-type`, VLAN `parent-interface`/`vlan-id`, `media`,
-  `media-options`, `capabilities`, and the `media-state` /
-  `capability-state` operational containers.
+  `tun`, `gif`, `gre`, `vxlan`, `geneve`, `wg`, `ovpn`, `me`, `disc`,
+  `enc`, `faith`, `pflog`, `pfsync`); values of the standard
+  `ietf-interfaces:type` leaf. Reason: checked `iana-if-type`
+  (2026-10-23) - it has `bridge`, `l2vlan`, `ieee8023adLag`,
+  `softwareLoopback`, `sixToFour` (stf) and `ieee80211` (wlan), but for
+  the tunnel clones only the generic `tunnel`, which does not say which
+  driver or which parameters apply, and nothing at all for
+  epair/tap/tun/disc/enc/faith/pflog/pfsync. There is no
+  `ieee8021dBridge` identity in iana-if-type; bridges are `bridge`.
+  carp gets no identity: since FreeBSD 10 carp(4) is not a
+  pseudo-interface and has no cloner. pppoe gets none: FreeBSD has no
+  such cloner.
+- `stelleri-interfaces@2026-12-27.yang` - augments `ietf-interfaces`
+  (RFC 8343) and the `ietf-ip` (RFC 8344) address lists with the
+  FreeBSD parameters no standard module models: `managed`,
+  `clone-type`, generic ifconfig flags (`arp`, `allmulti`, `promisc`,
+  `link0`..`link2`, ...), `metric`, `ether-address`, `groups`,
+  `bind-tunnel-ni-name`, `pcp`, ND6 flags beyond ietf-ip, VLAN
+  `parent-interface`/`vlan-id`/`vlan-protocol`/`vlan-pcp`,
+  `member-interfaces`, the `bridge` container (STP, vlanfilter,
+  per-member flags/PVID/tagged sets, static entries), `lagg-protocol`
+  plus the `lagg` container (type/hash/options; `fec` removed, FreeBSD
+  removed that protocol), gif/gre `tunnel-source`/`tunnel-destination`
+  plus `gif`/`gre` option containers, the `vxlan` container (VNI,
+  endpoints, ports, ftable), the `geneve` container (mode/VNI/
+  endpoints/ports/port-range/ftable timeout+maxaddr/dev/df/ttl+
+  ttl-inherit/dscp-inherit/learn/external, over netlink
+  `IFLA_GENEVE_*` -- geneve(4) has no ioctl; mode is create-only),
+  the `carp` vhid list, the `pfsync` container, `media`,
+  `media-instance` (ifconfig `inst`), `media-options`,
+  `capabilities`, `ether-address-random` (ifconfig `ether random`),
+  per-address `vhid`/`broadcast-address`/`destination-address`/
+  deprecated/autoconf/`anycast`/`prefer-source`/`eui64`/lifetimes,
+  and the `kernel-state`/`vlan-state`/`bridge-state` (including the
+  learned `address-cache`)/`lagg-state`/`tunnel-state`/`vxlan-state`/
+  `geneve-state`/`carp-state`/`pfsync-state`/`media-state` (including
+  `instance`)/`capability-state` operational containers. Geneve
+  reason: checked 2026-12-27 -- no IETF/IANA/OpenConfig/IEEE module
+  models GENEVE interface configuration; openconfig-if-tunnel covers
+  generic tunnel endpoints only, not VNI/mode/ftable/DF/TTL/DSCP
+  inheritance, so the container mirrors the local `vxlan` container
+  and the FreeBSD netlink attributes. Reason: standard-first check 2026-12-27 -
+  ietf-interfaces/ietf-ip cover name/description/type/enabled,
+  addresses, neighbors, MTU and autoconf and are used for those;
+  ieee802-dot1q-bridge models an 802.1Q bridge component and VLAN
+  registration, not bridge(4) members/STP/vlanfilter, and bundling it
+  would leave most of it unpopulated; openconfig-interfaces has no
+  aggregation (lagg) configuration and otherwise duplicates
+  ietf-interfaces; openconfig-vlan-types is typedefs and TPID
+  identities only, with no interface VLAN configuration and no PCP
+  anywhere; ietf-vrrp models VRRP, not carp(4) vhids. wlan VAPs are
+  cloned from a parent radio and configured by `stelleri-wireless`,
+  not here. Known unmodeled ifconfig(8) parameters (audited against
+  the FreeBSD 16.0-CURRENT ifconfig(8) man page, 2026-12-27): wg
+  keys/peers and ovpn daemon-owned parameters (daemon protocols, not
+  ioctls); carp `peer`/`mcast`/`peer6`/`mcast6`/`carpver`/
+  `vrrpprio`/`vrrpinterval` (generic-netlink only, `ip_carp_nl.h`);
+  pfsync IPv6 `syncpeer` and `version` (`SIOCSETPFSYNCNV` nvlist,
+  needs libnv linkage); IFCAP2 capabilities `rxtls4`/`rxtls6`/
+  `ipsec_offload`/`genevehwcsum`/`genevehwtso`
+  (`SIOCGIFCAPNV`/`SIOCSIFCAPNV` nvlist, needs libnv; recognized and
+  rejected explicitly, never silently dropped); the one-shot flush
+  actions (bridge `flush`/`flushall`, `vxlanflush`/`vxlanflushall`,
+  `geneveflush`/`geneveflushall`) and wlan `scan` -- the plugin
+  interface has apply/operational only, no RPC dispatch; `maclabel`
+  (MAC framework, optional kernel support); interface rename
+  (`name`, `SIOCSIFNAME`) -- the YANG list key is the interface name,
+  so a rename leaf would desynchronize config and kernel identity;
+  the wlan cloned-interface long tail beyond `stelleri-wireless`
+  (ampdu/amsdu/ht/wme/mesh/tdma/wep/mac-ACL/... -- see the wireless
+  module); and `spanpri`, which does not exist in FreeBSD ifconfig
+  (it is OpenBSD `spanpriority`; FreeBSD bridge `priority` is
+  modeled).
+  Tunnel-FIB binding, checked 2026-12-27: no standard module models
+  selecting the forwarding instance for a tunnel's outer
+  (encapsulated) traffic. ietf-network-instance (RFC 8529)
+  `bind-ni-name` binds the interface itself (and its ipv4/ipv6
+  containers) to an instance -- the inner side -- and has no
+  tunnel/outer variant; iana-if-type has only the generic `tunnel`
+  identity and iana-tunnel-type (RFC 8675) is identity-only;
+  openconfig-interfaces (bundled) and openconfig-if-tunnel model
+  tunnel endpoints/encapsulation, not an outer FIB or network
+  instance; no IETF/IANA/IEEE 802 module covers it. FreeBSD's
+  mechanism is SIOCSTUNFIB/SIOCGTUNFIB (`ifr_fib`, sys/sockio.h;
+  gif/gre/vxlan/wg drivers, ifconfig 'tunnelfib'), so
+  `stelleri-interfaces:bind-tunnel-ni-name` is a local leafref to
+  the ietf-network-instance name, resolved through that instance's
+  `stelleri-network-instance:fib`; the numeric kernel value stays
+  operational as `kernel-state/tunnel-fib`. There is no numeric
+  configuration leaf: the instance name is the single source.
 - `stelleri-routing@2026-12-27.yang` - augments `ietf-routing`: the
   control-plane-protocol `network-instance` leaf, the RIB `fib` leaf, and
   the route `flags` leaf. Kernel routes themselves are operational data
@@ -96,15 +248,199 @@ exact from openconfig/public is `openconfig/openconfig-wifi-types.yang`
 identities are the values of the band/client-state leaves below.
 
 - `stelleri-wireless@2026-12-27.yang` - augments `ietf-interfaces`
-  entries of type `iana-if-type:ieee80211`: station desired networks
+  entries of type `iana-if-type:ieee80211`: desired networks
   (SSID, security mode reusing the `openconfig-wifi-mac` opmode names
   OPEN/WPA2_PERSONAL/WPA3_SAE/WPA3_2_SAE_TRANSITION/WPA2_ENTERPRISE/
-  WPA3_ENTERPRISE/ENHANCED_OPEN, passphrase, EAP supplicant fields,
-  priority/hidden/BSSID pin/frequency list/PMF), the net80211
-  roaming/power-save/background-scan knobs, and operational
-  association state + scan results. This is exactly the FreeBSD
-  net80211 ioctl + wpa_supplicant control-socket surface; no standard
-  module above models it.
+  WPA3_ENTERPRISE/ENHANCED_OPEN, passphrase, EAP supplicant fields
+  incl. FAST/SIM/AKA, 802.11r FT/FILS AKMs, WPS/DPP network fields,
+  priority/hidden/BSSID pin/frequency list/PMF), wlan VAP cloning
+  (mode station/IBSS/mesh/monitor/hostap + parent-device), the
+  net80211 roaming/power-save/background-scan knobs, bgscan
+  roam thresholds, and operational association state (incl. kernel
+  regdomain country/SKU) + scan results. This is exactly the
+  FreeBSD net80211 ioctl + wpa_supplicant control-socket surface;
+  no standard module above models it. The `wireless-scan`,
+  `wps-push-button`, `wps-pin` and `dpp-bootstrap-qr-code` RPCs
+  exist for the same reason: checked 2026-12-27, no IETF/IANA/
+  IEEE/OpenConfig module defines a station scan trigger or
+  WPS/DPP enrolment action (OpenConfig's are AP-side). Secret
+  references (`passphrase-keystore-ref`, `password-keystore-ref`)
+  use the standard `ietf-keystore` central-symmetric-key-ref
+  (RFC 9640, already bundled under `libnetconf2/`) rather than a
+  local secret-reference type; only cleartext symmetric keys are
+  resolved. Kernel country/regdomain setting is deliberately not
+  a leaf: `IEEE80211_IOC_REGDOMAIN` needs a channel list built
+  from the lib80211 regdata database, which is not linked yet, so
+  `country` goes to wpa_supplicant and the kernel value is
+  reported in state.
+
+- `stelleri-netgraph@2026-12-27.yang` - the FreeBSD netgraph(4)
+  graph: nodes (name/type/managed), connections (hook-to-hook
+  edges), typed parameters for ether/iface/bridge/vlan/pppoe/
+  socket/ksocket/bpf/one2many/tee, and operational topology
+  (every kernel node incl. unnamed, its hooks and far ends, and
+  installed types). Reason: checked 2026-12-27 against the
+  YangModels/yang catalog (`standard/ietf/RFC`,
+  `standard/ietf/DRAFT`, `standard/iana`) and the RFC index --
+  there is no IETF or IANA netgraph model, and no standard module
+  models a graph of kernel packet-processing nodes joined by
+  named hooks that can be created, connected and shut down.
+  Nearest modules, and why they do not cover it:
+  `ietf-interfaces` (RFC 8343) models interfaces only (no nodes,
+  hooks or edges); `ietf-network`/`ietf-network-topology`
+  (RFC 8345) is abstract topology with no creation, hook
+  connection or per-type control and nothing populates it (see
+  above); `iana-if-type` is identities only. Per node type,
+  where a standard model covers the function it is referenced
+  rather than reinvented (the node's `interface` leafref joins
+  the two views), and the local leaves are only the
+  netgraph-specific remainder: ether/eiface -> `ietf-interfaces`
+  ethernetCsmacd + `ietf-ip` for the interface, local hooks and
+  ng_ether promisc/auto-source/enaddr/multicast; iface -> the ngN
+  `ietf-interfaces` entry + `ietf-ip`, local hooks and
+  point-to-point/broadcast; bridge -> a bridge(4) interface is
+  `ietf-interfaces` type `bridge` with `stelleri-interfaces`
+  members, and `ieee802-dot1q-bridge` (IEEE 802.1Q-2022) is
+  deliberately not bundled: it models a VLAN-aware bridge
+  component (filtering database keyed by address/VIDs/database,
+  VLAN registration, MST, PVID) which ng_bridge is not (no VLAN
+  awareness, no spanning tree, no static FDB config; its learned
+  host table is state), so bundling it would assert semantics
+  the node does not have -- the same call `stelleri-interfaces`
+  makes for bridge(4); local leaves are the exact
+  `ng_bridge_config`, persistent mode, learned hosts and
+  per-link statistics. vlan -> interface tagging is
+  `iana-if-type:l2vlan` + `stelleri-interfaces`
+  parent/vlan-id; local is ng_vlan hook multiplexing.
+  pppoe/ppp/pptpgre/l2tp -> checked: no `ietf-ppp`, no
+  OpenConfig PPP/PPPoE model, the only IETF PPPoE model
+  (draft-han-netmod-intf-ext-pppoe-yang) expired 2018 unadopted;
+  `iana-if-type` gives the `ppp`/`pppMultilinkBundle` identities
+  for the resulting interface and `ietf-ip` its addresses;
+  local is ng_pppoe session hooks/roles/service names, mode and
+  enaddr (PPP LCP/IPCP/auth is daemon config, not graph).
+  ksocket as a UDP tunnel endpoint -> the tunnel interface is
+  `ietf-interfaces` type `tunnel` (UDP sub-identity
+  `iana-tunnel-type:udp`, RFC 8675, identity-only and not
+  bundled because nothing populates it) + `ietf-ip`; local is
+  the socket(2) parameters. one2many is NOT a link aggregation:
+  it is fan-out/multiplexing (one hook to many, round-robin/all/
+  failover), with no LACP or aggregation identity, so
+  `ieee802-dot3ad-lag` does not apply and is not used; LAG
+  coverage in stelleri is lagg interfaces only. socket/bpf/tee/
+  echo and every other type have no standard counterpart; the
+  generic graph plus typed parameters are the whole model. The
+  graph lives in the datastore like everything else
+  (candidate/commit/rollback/NACM/subscriptions), reconciled by
+  NetgraphPlugin over a PF_NETGRAPH control socket; shrike
+  reaches it only through NETCONF to stellerid -- there is no
+  netgraph client in the client library and no ngctl anywhere.
+
+Parent radios, checked 2026-12-27: a FreeBSD parent device
+(`ath0`, `iwlwifi0`, `iwn0`, ...) is not a usable interface -- no
+ifnet/ifIndex/addresses/oper-status; it is named by the
+`net.wlan.devices` sysctl and only becomes usable when a `wlanN`
+VAP is cloned from it (`SIOCIFCREATE2` + `ieee80211_clone_params`
+`icp_parent`/`icp_opmode`, ifconfig `wlandev`/`wlanmode`). No
+standard module models that parent/VAP split: `ietf-interfaces`
+(RFC 8343) models only interfaces and its
+`lower-layer-if`/`higher-layer-if` leafrefs point at other
+interface entries, so a parent entry there would be a fabricated
+interface; `iana-if-type` contributes only the `ieee80211`
+identity for the VAP; `openconfig-wifi-types` is identities only
+(its `OPERATING_FREQUENCY` values are reused for radio bands);
+there is no `ieee802-dot11` module (above); the OpenConfig AP
+models (`openconfig-wifi-phy`/`-mac`, `openconfig-access-points`)
+key radios by AP slot under an access point broadcasting SSIDs,
+not a host parent device VAPs clone from; `ietf-hardware`
+(RFC 8348) can name a component but has no bands/channels/
+capabilities or regulatory/tx-power config. So the parent radio
+is its own list, `/stelleri-wireless:wireless/radio` (config
+`country`/`regdomain`/`tx-power-max`; state driver, VAPs,
+supported modes, bands, named + raw capabilities, usable channel
+list, kernel country/SKU, tx-power), populated from
+`net.wlan.devices` plus `SIOCG80211` ioctls
+(`IEEE80211_IOC_DEVCAPS`/`CHANINFO`/`REGDOMAIN`/`TXPOWER`/
+`TXPOWMAX`) issued through a VAP of the radio -- the ioctls are
+ic-level but dispatched by VAP name, so a radio with no VAP
+reports name/driver/present only. `tx-power-max` is applied via
+`SIOCS80211 IEEE80211_IOC_TXPOWMAX` to the radio's VAPs (the
+kernel cap is per-VAP); `country`/`regdomain` are checked
+against kernel state and a mismatch fails the commit naming the
+lib80211 regdata gap, never stored as if applied. The VAP
+`parent-device` leaf is a leafref to the radio list with
+`require-instance false` (radios are discovered hardware; a
+config entry is only needed for radio config leaves).
+
+- `stelleri-vnet@2026-12-27.yang` - FreeBSD VNET (VIMAGE) jails:
+  a binding list naming an existing jail by name, the interfaces
+  loaned into its virtual network stack, epair pairs with
+  per-end jail assignment, a `peer-interface` augment on
+  `ietf-interfaces`, and per-jail operational state (jid, vnet,
+  persist, path, hostname, interfaces present inside the jail
+  incl. its own lo0, assigned-interface locations). Reason:
+  checked 2026-12-27 against the YangModels/yang catalog
+  (`standard/ietf/RFC`, `standard/ietf/DRAFT`, `standard/iana`),
+  the RFC index, and the bundled IETF/IANA/OpenConfig modules --
+  there is no IETF or IANA jail, container, network-namespace or
+  virtual-network-stack module. Nearest modules, and why they do
+  not cover it: `ietf-network-instance` (RFC 8529) models
+  VRF/VSI forwarding instances inside one stack (mandatory
+  `root-type` choice: `vrf-root`/`vsi-root`/`vv-root` schema-mount
+  points, `bind-ni-name` interface binding; the local
+  `stelleri-network-instance` adds only `fib-root`/`fib`) -- a
+  FIB/VRF selection is not a jail, and binding an interface there
+  does not make it leave the host stack, disappear from the host,
+  or lose its host configuration the way `SIOCSIFVNET` does;
+  `ietf-logical-network-element` (RFC 8530) models logical
+  devices behind a schema-mount root, with no jail identity,
+  prison parameters, or interface loan/reclaim lifecycle;
+  OpenConfig network-instance types (`DEFAULT_INSTANCE`,
+  `L3VRF`, `L2VSI`, `L2P2P`, `L2L3`) are the same
+  forwarding-instance concept. `iana-if-type` (2026-10-23) has
+  no epair/veth identity (`stelleri-if-type:epair` already
+  covers the type), and `openconfig-interfaces` has no
+  paired-interface/peer leaf and otherwise duplicates
+  `ietf-interfaces` here. `draft-ietf-netmod-intf-ext-yang`
+  defines exactly a `peer-interface` leaf for virtual interface
+  pairs interconnecting network namespaces, but as of the
+  2026-12-27 check it is still an Internet-Draft, not an RFC,
+  and the rest of that module would be mostly unpopulated here,
+  so the leaf is defined locally with the draft's name and
+  semantics and can migrate if the draft is published; the
+  draft module is not bundled. Schema-mount was evaluated and
+  deliberately not used: a `vnet-root` case would advertise
+  mounted per-jail interfaces/routing/ACL trees, but every
+  plugin applies configuration in the host stack and there is
+  no per-jail execution context (e.g. a forked `jail_attach`
+  worker) to apply mounted config inside a jail, so advertising
+  it would configure the wrong stack. The per-vnet operational
+  tree is therefore `jail-state`, not a mounted tree. Boundary:
+  sparverius supervises jails and the jail/VM/ZFS model split is
+  undecided, so stelleri binds to an existing jail by name and
+  never creates, starts, stops or removes one; `path`,
+  `hostname` and `persist` are operational state only. A
+  binding with assigned interfaces fails the commit plainly if
+  the jail is absent or has no vnet; a binding without
+  assignments may name a not-yet-created jail (pre-provisioning,
+  state reports it absent). Gaps, stated plainly: in-jail
+  addresses, routes, firewall and interface flags are not
+  modeled or applied; an assigned interface must have no managed
+  `ietf-interfaces` entry and no host addresses, `bind-ni-name`
+  or wireless config (the move strips host config, and the
+  interfaces plugin would try to configure an absent interface);
+  a reclaimed interface returns unconfigured and host-side
+  configuration for it applies from the next commit, because the
+  vnet plugin reconciles last; an epair pair already in the
+  previous config with neither end host-visible is not
+  recreated automatically (both ends loaned, or destroyed
+  externally -- pair-state reports absent rather than recreating
+  under a running jail); foreign (unconfigured) jails are not
+  listed, only configured bindings are reported. Interface
+  loan/reclaim is `SIOCSIFVNET`/`SIOCSIFRVNET` with the jail
+  resolved name-to-jid via `jail_get`; listing interfaces inside
+  a jail forks a child that `jail_attach`es there -- the daemon
+  itself never attaches.
 
 The daemon never reads modules from the host: `SchemaContext` disables the
 default search dirs and current-working-directory search, and only searches

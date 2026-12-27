@@ -1,0 +1,320 @@
+module stelleri-vnet {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-vnet";
+  prefix st-vnet;
+
+  import ietf-interfaces {
+    prefix if;
+  }
+
+  organization "stelleri";
+  description
+    "FreeBSD VNET (VIMAGE) jails: a jail with its own virtualized
+     kernel network stack -- its own interfaces, loopback, addresses,
+     routes and firewall state -- and the interfaces loaned into it.
+     This is not a FIB and not an ietf-network-instance (RFC 8529):
+     a network instance selects a routing table in the host stack,
+     while an interface moved into a vnet jail disappears from the
+     host stack entirely and its host configuration (addresses,
+     FIB binding, flags) is stripped by the move.
+
+     Why a new local module, checked 2026-12-27: the YangModels/yang
+     standard/ietf (RFC) and standard/iana listings and the RFC
+     index contain no jail, container, network-namespace or
+     virtual-network-stack module. The nearest standard models do
+     not cover this data: ietf-network-instance models VRF/VSI
+     instances and schema-mount roots (vrf-root/vsi-root/vv-root)
+     inside one stack, with bind-ni-name selecting the instance;
+     ietf-logical-network-element (RFC 8530) models logical devices
+     as a schema-mount point, again with no jail identity, no
+     interface loan/reclaim lifecycle and no prison parameters;
+     openconfig-network-instance types (L3VRF/L2VSI/L2L3) are the
+     same forwarding-instance concept. None of them can name a
+     jail, or the fact that an interface left the host. Augmenting ietf-network-instance with a jail binding
+     was rejected for the same reason stelleri-network-instance
+     only adds fib-root/fib: a vnet jail is not a FIB, root-type is
+     mandatory there, and a vnet-root schema-mount case would
+     advertise per-jail mounted interfaces/routing/ACL trees that
+     the plugins cannot yet apply inside the jail (they run in the
+     host stack; applying mounted config host-side would configure
+     the wrong stack). Until there is a per-jail execution context
+     (a forked jail_attach worker), the per-vnet operational tree
+     is the jail-state container below: kernel jail parameters,
+     the interfaces actually present inside the jail, and where
+     each assigned interface currently is. In-jail addresses,
+     routes and firewall rules are deliberately not modeled yet
+     rather than modeled and applied to the host.
+
+     epair(4) is the FreeBSD analog of a Linux veth pair: creating
+     epair<N> creates epair<N>a and epair<N>b wired to each other.
+     The type identity is stelleri-if-type:epair (iana-if-type,
+     checked at its 2026-10-23 revision, has no epair/veth
+     identity; openconfig-interfaces has no paired-interface or
+     peer leaf either). The peer-interface leaf below follows
+     draft-ietf-netmod-intf-ext-yang (ietf-if-extensions
+     peer-interface, still an Internet-Draft at the 2026-12-27
+     check, not an RFC, and the rest of that module would be
+     unpopulated here); it is a local leaf with the draft's name
+     and semantics so it can migrate if the draft is published.
+     The epair-pair list is the lifecycle owner for a pair whose
+     end is loaned to a jail: an ietf-interfaces entry for a
+     loaned end cannot be reconciled by the interfaces plugin
+     (the interface is absent from the host), so a loaned
+     interface must have no managed ietf-interfaces entry --
+     either no entry, or an unmanaged (managed=false) entry
+     carrying only name/type/peer-interface for reference.";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision.";
+  }
+
+  container vnet {
+    description
+      "Bindings to existing VNET jails, and epair pairs owned by
+       stelleri. Jail lifecycle is NOT stelleri's: sparverius
+       supervises jails, and who creates/starts/stops them is
+       undecided, so stelleri does not create, update or remove
+       jails at all. A jail entry here binds by name to a jail
+       that must already exist with its own network stack
+       (vnet=new); reconcile loans the assigned interfaces into
+       it, and on removal or enabled=false reclaims them to the
+       host. The jail itself is never touched. A configured jail
+       with assigned interfaces that does not exist, or exists
+       without a vnet, is a plain commit error naming that
+       boundary, never a reason to create or convert one; a
+       binding with no assignments may name a jail that does not
+       exist yet (pre-provisioning), and its jail-state is then
+       absent.";
+
+    list jail {
+      key "name";
+      description
+        "A binding to one existing VNET jail (a prison with
+         vnet=new), by name. Creating the jail, its path,
+         hostname, persistence and processes are sparverius's
+         side of the boundary and are not modeled here; path
+         and hostname appear in jail-state only, as reported by
+         the kernel.";
+      leaf name {
+        type string {
+          length "1..64";
+          pattern "[^./ \t'\"]+";
+        }
+        description
+          "Jail name (the jail 'name' parameter). No dot: a dot
+           would make it a hierarchical child-jail name. No slash
+           or whitespace: the kernel and jls(8) do not accept
+           them in a top-level name. No quotes: the name is a list
+           key in data paths.";
+      }
+      leaf enabled {
+        type boolean;
+        default true;
+        description
+          "false reclaims the assigned interfaces to the host
+           while keeping the binding configuration, like
+           ietf-network-instance enabled. The jail itself is
+           never removed or stopped by stelleri.";
+      }
+      leaf-list interfaces {
+        type leafref {
+          path "/if:interfaces/if:interface/if:name";
+          require-instance false;
+        }
+        description
+          "Interfaces loaned into this jail (SIOCSIFVNET with the
+           jail's JID; reclaim is SIOCSIFRVNET). require-instance
+           is false: a physical interface needs no ietf-interfaces
+           entry to be loaned, and a loaned interface must not
+           have a managed entry (see the module description).
+           The interface disappears from the host and its host
+           configuration is stripped by the move, so addresses,
+           bind-ni-name and wireless configuration for it in the
+           candidate are rejected at commit rather than silently
+           dropped. lo0 cannot be loaned: every vnet has its own
+           loopback. An interface may be assigned to at most one
+           jail (counting epair-pair ends); removing it from the
+           list reclaims it to the host, unconfigured.";
+      }
+
+      container jail-state {
+        config false;
+        description
+          "Kernel state for this jail (jail_get), plus where the
+           assigned interfaces are. Present only while the jail
+           exists in the kernel.";
+        leaf jid {
+          type int32;
+          description "Kernel jail ID.";
+        }
+        leaf vnet {
+          type boolean;
+          description
+            "True when the jail has its own network stack
+             (vnet=new). A configured jail that exists with
+             vnet=false is a commit error, not state: a jail's
+             vnet cannot be changed after creation, and stelleri
+             does not recreate jails.";
+        }
+        leaf persist {
+          type boolean;
+          description
+            "The jail 'persist' parameter, as reported by the
+             kernel. stelleri neither sets nor clears it; a
+             non-persistent jail vanishes with its last process,
+             after which assignments to it fail plainly.";
+        }
+        leaf path {
+          type string;
+          description "Kernel 'path' parameter.";
+        }
+        leaf hostname {
+          type string;
+          description "Kernel 'host.hostname' parameter.";
+        }
+        leaf-list interfaces-present {
+          type string;
+          description
+            "Interfaces actually present inside the jail,
+             including its own lo0, read from inside the jail
+             (a forked child jail_attach-es and lists them; the
+             daemon itself never attaches). Absent, with
+             present-error set, when that read failed.";
+        }
+        leaf present-error {
+          type string;
+          description
+            "Why interfaces-present could not be read, when it
+             could not. The assigned-interface locations below
+             are still reported from host visibility.";
+        }
+        list assigned-interface {
+          key "name";
+          description
+            "One configured assignment and where the interface
+             currently is, from host visibility plus the
+             in-jail listing when available.";
+          leaf name {
+            type string;
+          }
+          leaf location {
+            type enumeration {
+              enum jail;
+              enum host;
+              enum absent;
+            }
+            description
+              "jail: present inside the jail (or absent from the
+               host while the jail exists and the in-jail list
+               could not be read). host: still visible on the
+               host, so the loan has not happened or was
+               reclaimed outside stelleri. absent: in neither
+               place (destroyed, or loaned to a different jail
+               stelleri does not own).";
+          }
+        }
+      }
+    }
+
+    list epair-pair {
+      key "name";
+      description
+        "One epair(4) pair owned by stelleri. Creating the entry
+         creates both ends; deleting it reclaims any loaned end
+         and destroys the pair (destroying one end destroys
+         both). The host end may also have a managed
+         ietf-interfaces entry for its addresses; a loaned end
+         must not (see the module description).";
+      leaf name {
+        type string {
+          length "6..14";
+          pattern "epair[0-9]+";
+        }
+        description
+          "Pair name as passed to the clone driver, e.g. epair0.
+           The ends are epair0a and epair0b, each the other's
+           peer-interface.";
+      }
+      leaf a-jail {
+        type leafref {
+          path "../../jail/name";
+        }
+        description
+          "Jail the a end is loaned into. Absent = the a end
+           stays on the host.";
+      }
+      leaf b-jail {
+        type leafref {
+          path "../../jail/name";
+        }
+        description
+          "Jail the b end is loaned into. Absent = the b end
+           stays on the host. The usual wiring is a on the host
+           (bridged or addressed there) and b in the jail.";
+      }
+
+      container pair-state {
+        config false;
+        description
+          "Where each end currently is. a-peer/b-peer are the
+           peer references: each end's peer is the other end.";
+        leaf a-interface {
+          type string;
+          description "Name of the a end, e.g. epair0a.";
+        }
+        leaf b-interface {
+          type string;
+          description "Name of the b end, e.g. epair0b.";
+        }
+        leaf a-peer {
+          type string;
+          description "Peer of the a end: the b end.";
+        }
+        leaf b-peer {
+          type string;
+          description "Peer of the b end: the a end.";
+        }
+        leaf a-location {
+          type enumeration {
+            enum jail;
+            enum host;
+            enum absent;
+          }
+          description
+            "host, jail (absent from the host while its jail
+             exists), or absent (pair not created or destroyed
+             outside stelleri).";
+        }
+        leaf b-location {
+          type enumeration {
+            enum jail;
+            enum host;
+            enum absent;
+          }
+        }
+      }
+    }
+  }
+
+  augment "/if:interfaces/if:interface" {
+    leaf peer-interface {
+      type leafref {
+        path "/if:interfaces/if:interface/if:name";
+        require-instance false;
+      }
+      description
+        "The peer end of a paired virtual interface (epair(4)
+         today): egress on this interface is ingress on the peer
+         and vice versa. Follows draft-ietf-netmod-intf-ext-yang
+         peer-interface (see the module description for why it
+         is a local leaf). require-instance is false because the
+         peer may be loaned into a vnet jail and have no managed
+         entry. For an epair end the value must be the other end
+         of the pair; a mismatch, or a peer entry that points
+         back at a different interface, is rejected at commit.
+         The kernel-reported peer is also in
+         stelleri-interfaces kernel-state/epair-peer.";
+    }
+  }
+}

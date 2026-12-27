@@ -6,25 +6,107 @@ module stelleri-interfaces {
   import ietf-interfaces {
     prefix if;
   }
+  import ietf-ip {
+    prefix ip;
+  }
   import ietf-inet-types {
     prefix inet;
+  }
+  import ietf-yang-types {
+    prefix yang;
+  }
+  import ietf-network-instance {
+    prefix ni;
   }
 
   organization "stelleri";
   description
     "FreeBSD interface parameters with no standard equivalent, augmenting
-     ietf-interfaces (RFC 8343). Name, description, type, enabled and
-     link-up-down-trap-enable come from ietf-interfaces; IPv4/IPv6
-     configuration from ietf-ip (RFC 8344); interface type identities
-     from iana-if-type and stelleri-if-type; binding an interface to a
+     ietf-interfaces (RFC 8343) and ietf-ip (RFC 8344). Name,
+     description, type, enabled and link-up-down-trap-enable come from
+     ietf-interfaces; IPv4/IPv6 addresses, neighbors, MTU, forwarding
+     and autoconf from ietf-ip; interface type identities from
+     iana-if-type and stelleri-if-type; binding an interface to a
      network instance uses the ietf-network-instance bind-ni-name leaf
-     (RFC 8529). What remains here is the FreeBSD clone-driver, media
-     (SIOCSIFMEDIA) and capability (SIOCSIFCAP) mechanism, which no
-     bundled standard module models.";
+     (RFC 8529); bind-tunnel-ni-name below is the tunnel-outer
+     counterpart no standard module models (see yang/README.md). Checked and not used: ieee802-dot1q-bridge models an
+     IEEE 802.1Q bridge component/VLAN registration, not the FreeBSD
+     bridge(4) member/STP/vlanfilter mechanism, and nothing would
+     populate most of it; openconfig-interfaces has no aggregation
+     (lagg) configuration and duplicates ietf-interfaces for the rest;
+     openconfig-vlan-types is typedefs and TPID identities only, with
+     no interface VLAN configuration and no PCP; ietf-vrrp models VRRP,
+     not carp(4). What remains here is the FreeBSD clone-driver, media
+     (SIOCSIFMEDIA), capability (SIOCSIFCAP), flag, bridge, lagg, gif,
+     gre, vxlan, geneve, carp and pfsync mechanism. No IETF, IANA,
+     OpenConfig or IEEE module models geneve(4) interface
+     configuration (checked 2026-12-27; openconfig-if-tunnel covers
+     generic tunnel endpoints, not GENEVE VNI/mode/ftable/DF/TTL
+     inheritance), so the geneve container below is local, mirroring
+     the vxlan container and the FreeBSD netlink attributes
+     (net/if_geneve.h). wlan VAPs are cloned from
+     a parent radio and configured by stelleri-wireless, not here.";
 
   revision 2026-12-27 {
     description
-      "Initial revision, split out of the former stelleri module.";
+      "Initial revision, split out of the former stelleri module.
+       Extended the same day to cover every supported parameter of
+       every FreeBSD clone/interface type; the lagg-protocol 'fec'
+       enum was removed because FreeBSD removed that protocol.";
+  }
+
+  grouping bridge-member-flags {
+    description
+      "bridge(4) per-member IFBIF_* flags, ifconfig(8) names. Absent
+       leaves are left at their kernel value.";
+    leaf discover {
+      type boolean;
+      description "ifconfig 'discover': address discovery on the member.";
+    }
+    leaf learn {
+      type boolean;
+      description "ifconfig 'learn': learn source MAC addresses.";
+    }
+    leaf sticky {
+      type boolean;
+      description "ifconfig 'sticky': learned addresses never expire.";
+    }
+    leaf private {
+      type boolean;
+      description
+        "ifconfig 'private': member cannot communicate with other
+         private members.";
+    }
+    leaf stp {
+      type boolean;
+      description "ifconfig 'stp': run spanning tree on the member.";
+    }
+    leaf edge {
+      type boolean;
+      description "ifconfig 'edge': STP edge port.";
+    }
+    leaf autoedge {
+      type boolean;
+      description "ifconfig 'autoedge': auto-detect STP edge port.";
+    }
+    leaf ptp {
+      type boolean;
+      description "ifconfig 'ptp': STP point-to-point link.";
+    }
+    leaf autoptp {
+      type boolean;
+      description "ifconfig 'autoptp': auto-detect STP point-to-point.";
+    }
+    leaf qinq {
+      type boolean;
+      description "ifconfig 'qinq': member carries 802.1ad frames.";
+    }
+    leaf span {
+      type boolean;
+      description
+        "ifconfig 'span': member is a span (mirror) port, not a
+         forwarding member.";
+    }
   }
 
   augment "/if:interfaces/if:interface" {
@@ -40,9 +122,169 @@ module stelleri-interfaces {
       type string;
       description
         "FreeBSD clone driver used to create the interface when it does not
-         exist (vlan, epair, bridge, tap, tun, lagg, gif, ...). epair names
-         are of the form epair<N>[ab] and are created as epair<N>.";
+         exist (vlan, bridge, lagg, epair, tap, tun, gif, gre, vxlan,
+         geneve, wg, ovpn, me, disc, enc, faith, pflog, pfsync, stf,
+         lo, ...). The name's driver prefix must match. epair names are
+         of the form epair<N>[ab] and are created as epair<N>, which
+         creates both ends. carp is not a clone type (vhids live on an
+         existing interface, see the carp list) and wlan VAPs are
+         created by stelleri-wireless; both are rejected here. Removing
+         the interface entry destroys a clone stelleri created.";
     }
+
+    // ---- generic ifconfig(8) parameters, any interface ----
+
+    leaf arp {
+      type boolean;
+      description "ifconfig 'arp'/'-arp' (IFF_NOARP inverted).";
+    }
+    leaf staticarp {
+      type boolean;
+      description "ifconfig 'staticarp': only static ARP entries.";
+    }
+    leaf stickyarp {
+      type boolean;
+      description "ifconfig 'stickyarp': ARP entries never expire.";
+    }
+    leaf allmulti {
+      type boolean;
+      description "ifconfig 'allmulti': receive all multicast frames.";
+    }
+    leaf promisc {
+      type boolean;
+      description "ifconfig 'promisc': permanent promiscuous mode.";
+    }
+    leaf debug {
+      type boolean;
+      description "ifconfig 'debug' (IFF_DEBUG; wg(4) debug logging).";
+    }
+    leaf monitor {
+      type boolean;
+      description "ifconfig 'monitor' (IFF_MONITOR).";
+    }
+    leaf link0 {
+      type boolean;
+      description
+        "ifconfig 'link0' (IFF_LINK0, driver-specific; gre(4) uses the
+         gre container's protocol leaf instead).";
+    }
+    leaf link1 {
+      type boolean;
+      description
+        "ifconfig 'link1' (IFF_LINK1, driver-specific; gif(4) ECN
+         friendly, gre(4) route search).";
+    }
+    leaf link2 {
+      type boolean;
+      description
+        "ifconfig 'link2' (IFF_LINK2, driver-specific; gif(4) ingress
+         filter off, gre(4) WCCP).";
+    }
+    leaf pointopoint {
+      type boolean;
+      description "ifconfig 'pointopoint' (IFF_POINTOPOINT; tun(4) mode).";
+    }
+    leaf broadcast {
+      type boolean;
+      description "ifconfig 'broadcast' (IFF_BROADCAST; tun(4) mode).";
+    }
+    leaf multicast {
+      type boolean;
+      description "ifconfig 'multicast' (IFF_MULTICAST).";
+    }
+    leaf simplex {
+      type boolean;
+      description "ifconfig 'simplex' (IFF_SIMPLEX).";
+    }
+
+    leaf metric {
+      type int32;
+      description "ifconfig 'metric' (SIOCSIFMETRIC routing metric).";
+    }
+
+    leaf ether-address {
+      type yang:mac-address;
+      description
+        "Link-layer address to set (SIOCSIFLLADDR, ifconfig 'ether').
+         The kernel-assigned address is reported in the standard
+         ietf-interfaces phys-address state leaf.";
+    }
+
+    leaf ether-address-random {
+      type boolean;
+      description
+        "ifconfig 'ether random': assign a random locally-administered
+         unicast link-layer address (SIOCSIFLLADDR) when true.
+         Mutually exclusive with ether-address. The generated address
+         is reported in phys-address; removing the leaf does not
+         restore the previous address (the kernel keeps no record of
+         it), matching ifconfig.";
+    }
+
+    leaf-list groups {
+      type string;
+      description
+        "Interface groups (SIOCAIFGROUP/SIOCDIFGROUP, ifconfig
+         'group'). The plugin adds groups listed here and removes
+         groups it previously added that are no longer listed.";
+    }
+
+    leaf bind-tunnel-ni-name {
+      type leafref {
+        path "/ni:network-instances/ni:network-instance/ni:name";
+      }
+      description
+        "Network instance whose FIB (stelleri-network-instance:fib) is
+         used for tunnel outer (encapsulated) route lookups on
+         gif/gre/vxlan/wg interfaces: ifconfig 'tunnelfib'
+         (SIOCSTUNFIB, ifr_fib). This is distinct from the
+         ietf-network-instance bind-ni-name leaf, which binds the
+         interface itself (inner traffic) to an instance. Removing
+         the leaf reverts the tunnel FIB to 0. The numeric kernel
+         value is reported as kernel-state/tunnel-fib
+         (SIOCGTUNFIB).";
+    }
+
+    leaf pcp {
+      type uint8 {
+        range "0..7";
+      }
+      description
+        "802.1Q priority code point for priority tagging (SIOCSLANPCP,
+         ifconfig 'pcp'). On a vlan interface this is the vlanpcp.
+         Removing the leaf clears it (IFNET_PCP_NONE).";
+    }
+
+    // ---- ND6 flags beyond ietf-ip (SIOCSIFINFO_IN6) ----
+
+    leaf ipv6-auto-link-local {
+      type boolean;
+      description "ND6_IFF_AUTO_LINKLOCAL (ifconfig 'auto_linklocal').";
+    }
+    leaf ipv6-no-radr {
+      type boolean;
+      description "ND6_IFF_NO_RADR: do not send router solicitations.";
+    }
+    leaf ipv6-default-interface {
+      type boolean;
+      description "ND6_IFF_DEFAULTIF: preferred default-route interface.";
+    }
+    leaf ipv6-nud {
+      type boolean;
+      description
+        "ND6_IFF_NUD: neighbor unreachability detection.";
+    }
+    leaf ipv6-no-prefer-iface {
+      type boolean;
+      description "ND6_IFF_NO_PREFER_IFACE.";
+    }
+    leaf ipv6-stable-address {
+      type boolean;
+      description
+        "ND6_IFF_STABLEADDR: stable (RFC 7217) SLAAC addresses.";
+    }
+
+    // ---- vlan(4) ----
 
     leaf parent-interface {
       when "../clone-type = 'vlan'";
@@ -51,7 +293,7 @@ module stelleri-interfaces {
         require-instance false;
       }
       description
-        "Parent interface for a VLAN clone.";
+        "Parent interface for a VLAN clone (vlandev).";
     }
 
     leaf vlan-id {
@@ -63,6 +305,30 @@ module stelleri-interfaces {
         "802.1Q VLAN tag.";
     }
 
+    leaf vlan-protocol {
+      when "../clone-type = 'vlan'";
+      type enumeration {
+        enum 802.1q;
+        enum 802.1ad;
+      }
+      default 802.1q;
+      description
+        "ifconfig 'vlanproto': 802.1Q (ETHERTYPE_VLAN) or 802.1ad
+         QinQ (ETHERTYPE_QINQ).";
+    }
+
+    leaf vlan-pcp {
+      when "../clone-type = 'vlan'";
+      type uint8 {
+        range "0..7";
+      }
+      description
+        "ifconfig 'vlanpcp' (SIOCSVLANPCP). Same mechanism as the
+         generic pcp leaf; set at most one of the two.";
+    }
+
+    // ---- bridge(4) / lagg(4) membership ----
+
     leaf-list member-interfaces {
       type leafref {
         path "/if:interfaces/if:interface/if:name";
@@ -73,13 +339,160 @@ module stelleri-interfaces {
          members present here and removes members it previously added
          that are no longer listed; members added by others are left
          alone. Only valid for bridge/lagg clone types (or an existing
-         bridge/lagg interface).";
+         bridge/lagg interface). Bridge members with per-member options
+         are listed in bridge/member instead (the two lists union).";
     }
+
+    container bridge {
+      description
+        "bridge(4) parameters (SIOCSDRVSPEC BRDG* commands). Only valid
+         on a bridge interface. Absent leaves are left at their kernel
+         value; bridge-state reports the current values.";
+      leaf maxaddr {
+        type uint32;
+        description "ifconfig 'maxaddr': address cache size (default 2000).";
+      }
+      leaf timeout {
+        type uint32;
+        description
+          "ifconfig 'timeout': address cache entry lifetime in seconds
+           (default 1200, 0 = never expire).";
+      }
+      leaf priority {
+        type uint16 {
+          range "0..61440";
+        }
+        description "ifconfig 'priority': STP bridge priority.";
+      }
+      leaf protocol {
+        type enumeration {
+          enum stp;
+          enum rstp;
+        }
+        description "ifconfig 'proto': spanning tree protocol.";
+      }
+      leaf hellotime {
+        type uint8 {
+          range "1..2";
+        }
+        description "ifconfig 'hellotime' (legacy STP only).";
+      }
+      leaf fwddelay {
+        type uint8 {
+          range "4..30";
+        }
+        description "ifconfig 'fwddelay'.";
+      }
+      leaf maxage {
+        type uint8 {
+          range "6..40";
+        }
+        description "ifconfig 'maxage'.";
+      }
+      leaf holdcnt {
+        type uint8 {
+          range "1..10";
+        }
+        description "ifconfig 'holdcnt': STP transmit hold count.";
+      }
+      leaf vlanfilter {
+        type boolean;
+        description "ifconfig 'vlanfilter': enable VLAN filtering.";
+      }
+      leaf defqinq {
+        type boolean;
+        description "ifconfig 'defqinq': default QinQ for new members.";
+      }
+      leaf defuntagged {
+        type uint16 {
+          range "0..4094";
+        }
+        description
+          "ifconfig 'defuntagged': default untagged VLAN (PVID) for new
+           members, 0 = none.";
+      }
+      list member {
+        key "name";
+        description
+          "A bridge member with per-member options. Membership is the
+           union of this list and member-interfaces.";
+        leaf name {
+          type leafref {
+            path "/if:interfaces/if:interface/if:name";
+            require-instance false;
+          }
+        }
+        uses bridge-member-flags;
+        leaf ifpriority {
+          type uint8 {
+            range "0..240";
+          }
+          description "ifconfig 'ifpriority': STP port priority.";
+        }
+        leaf ifpathcost {
+          type uint32 {
+            range "0..200000000";
+          }
+          description "ifconfig 'ifpathcost': STP path cost, 0 = auto.";
+        }
+        leaf ifmaxaddr {
+          type uint32;
+          description
+            "ifconfig 'ifmaxaddr': per-member address limit, 0 = disabled.";
+        }
+        leaf untagged {
+          type uint16 {
+            range "0..4094";
+          }
+          description
+            "ifconfig 'ifuntagged': untagged VLAN (PVID), 0 = none.";
+        }
+        leaf-list tagged {
+          type uint16 {
+            range "1..4094";
+          }
+          description
+            "ifconfig 'iftagged': tagged VLANs allowed on the member.
+             Present (even empty via removal of all entries) replaces
+             the member's tagged set.";
+        }
+        leaf vlan-protocol {
+          type enumeration {
+            enum 802.1q;
+            enum 802.1ad;
+          }
+          description "ifconfig 'ifvlanproto'.";
+        }
+      }
+      list static-address {
+        key "mac interface vlan";
+        description
+          "Static bridge forwarding entry (ifconfig 'static').";
+        leaf mac {
+          type yang:mac-address;
+        }
+        leaf interface {
+          type leafref {
+            path "/if:interfaces/if:interface/if:name";
+            require-instance false;
+          }
+          description "Member interface the address is reached through.";
+        }
+        leaf vlan {
+          type uint16 {
+            range "0..4094";
+          }
+          default 0;
+          description "VLAN the entry applies to, 0 = untagged/any.";
+        }
+      }
+    }
+
+    // ---- lagg(4) ----
 
     leaf lagg-protocol {
       type enumeration {
         enum failover;
-        enum fec;
         enum lacp;
         enum loadbalance;
         enum roundrobin;
@@ -88,24 +501,450 @@ module stelleri-interfaces {
       }
       description
         "lagg protocol (SIOCSLAGG, the LAGG_PROTOS names from
-         net/if_lagg.h). Only valid for lagg clone types; removing
-         the leaf restores 'failover'.";
+         net/if_lagg.h; 'fec' was removed from FreeBSD and is not
+         accepted). Only valid for lagg clone types; removing the leaf
+         restores 'failover'.";
     }
+
+    container lagg {
+      description
+        "lagg(4) options beyond lagg-protocol and member-interfaces.
+         Only valid on a lagg interface.";
+      leaf lagg-type {
+        type enumeration {
+          enum ethernet;
+          enum infiniband;
+        }
+        description
+          "ifconfig 'laggtype'. Create-only: it is passed at
+           SIOCIFCREATE2 time; setting it on an existing interface
+           whose type differs is an error.";
+      }
+      leaf-list hash {
+        type enumeration {
+          enum l2;
+          enum l3;
+          enum l4;
+        }
+        description
+          "ifconfig 'lagghash': header layers hashed for load
+           balancing (default l2, l3, l4).";
+      }
+      leaf use-flowid {
+        type boolean;
+        description "ifconfig 'use_flowid'.";
+      }
+      leaf use-numa {
+        type boolean;
+        description "ifconfig 'use_numa'.";
+      }
+      leaf lacp-strict {
+        type boolean;
+        description "ifconfig 'lacp_strict'.";
+      }
+      leaf lacp-fast-timeout {
+        type boolean;
+        description "ifconfig 'lacp_fast_timeout'.";
+      }
+      leaf lacp-txtest {
+        type boolean;
+        description "ifconfig 'lacp_txtest' (test option).";
+      }
+      leaf lacp-rxtest {
+        type boolean;
+        description "ifconfig 'lacp_rxtest' (test option).";
+      }
+      leaf flowid-shift {
+        type uint8 {
+          range "0..31";
+        }
+        description "ifconfig 'flowid_shift'.";
+      }
+      leaf rr-limit {
+        type uint32;
+        description
+          "ifconfig 'rr_limit': roundrobin packets per port before
+           switching (default 1).";
+      }
+    }
+
+    // ---- gif(4) / gre(4) tunnel endpoints and options ----
 
     leaf tunnel-source {
       type inet:ip-address;
       description
-        "Local tunnel endpoint for gif/gre/vxlan clones. Must be set
-         together with tunnel-destination; removing both clears the
-         tunnel endpoints.";
+        "Local tunnel endpoint for gif/gre clones (SIOCSIFPHYADDR).
+         Must be set together with tunnel-destination; removing both
+         clears the tunnel endpoints. vxlan endpoints are in the
+         vxlan container.";
     }
 
     leaf tunnel-destination {
       type inet:ip-address;
       description
-        "Remote tunnel endpoint for gif/gre/vxlan clones. Must be set
+        "Remote tunnel endpoint for gif/gre clones. Must be set
          together with tunnel-source.";
     }
+
+    container gif {
+      description "gif(4) options. Only valid on a gif interface.";
+      leaf noclamp {
+        type boolean;
+        description
+          "ifconfig 'noclamp' (GIF_NOCLAMP): do not clamp the outer
+           IPv6 MTU to 1280.";
+      }
+      leaf ignore-source {
+        type boolean;
+        description
+          "ifconfig 'ignore_source' (GIF_IGNORE_SOURCE): accept tunnel
+           packets from any source address.";
+      }
+      leaf ecn-friendly {
+        type boolean;
+        description "ECN-friendly encapsulation (IFF_LINK1).";
+      }
+      leaf ingress-filter-off {
+        type boolean;
+        description "Disable ingress filtering (IFF_LINK2).";
+      }
+    }
+
+    container gre {
+      description "gre(4) options. Only valid on a gre interface.";
+      leaf grekey {
+        type uint32;
+        description
+          "ifconfig 'grekey': GRE key, 0 disables the key field.";
+      }
+      leaf protocol {
+        type enumeration {
+          enum gre;
+          enum mobile;
+        }
+        description
+          "Encapsulation protocol: IPPROTO_GRE (47, ifconfig 'link0')
+           or IPPROTO_MOBILE (55, '-link0').";
+      }
+      leaf checksum {
+        type boolean;
+        description "GRE checksum option (GRE_ENABLE_CSUM).";
+      }
+      leaf sequence {
+        type boolean;
+        description "GRE sequence-number option (GRE_ENABLE_SEQ).";
+      }
+    }
+
+    // ---- vxlan(4) ----
+
+    container vxlan {
+      description
+        "vxlan(4) parameters (SIOCSDRVSPEC VXLAN_CMD_*). Only valid on
+         a vxlan interface. Address/VNI/port changes may be rejected
+         by the kernel while the interface is up; that error is
+         surfaced.";
+      leaf vni {
+        type uint32 {
+          range "0..16777215";
+        }
+        description "ifconfig 'vxlanid': 24-bit virtual network id.";
+      }
+      leaf local {
+        type inet:ip-address;
+        description "ifconfig 'vxlanlocal': local tunnel endpoint.";
+      }
+      leaf remote {
+        type inet:ip-address;
+        description
+          "ifconfig 'vxlanremote': unicast remote endpoint. Mutually
+           exclusive with group in practice; the kernel keeps one
+           remote address.";
+      }
+      leaf group {
+        type inet:ip-address;
+        description
+          "ifconfig 'vxlangroup': multicast group address (stored by
+           the kernel as the remote address).";
+      }
+      leaf local-port {
+        type inet:port-number;
+        description "ifconfig 'vxlanlocalport' (default 4789).";
+      }
+      leaf remote-port {
+        type inet:port-number;
+        description "ifconfig 'vxlanremoteport' (default 4789).";
+      }
+      leaf port-range-low {
+        type inet:port-number;
+        description "ifconfig 'vxlanportrange' low end.";
+      }
+      leaf port-range-high {
+        type inet:port-number;
+        description "ifconfig 'vxlanportrange' high end.";
+      }
+      leaf timeout {
+        type uint32;
+        description
+          "ifconfig 'vxlantimeout': forwarding-table entry lifetime in
+           seconds (default 1200).";
+      }
+      leaf maxaddr {
+        type uint32;
+        description
+          "ifconfig 'vxlanmaxaddr': forwarding-table size (default 2000).";
+      }
+      leaf dev {
+        type leafref {
+          path "/if:interfaces/if:interface/if:name";
+          require-instance false;
+        }
+        description
+          "ifconfig 'vxlandev': interface for multicast transmission.";
+      }
+      leaf ttl {
+        type uint8;
+        description "ifconfig 'vxlanttl' (default 64).";
+      }
+      leaf learn {
+        type boolean;
+        default true;
+        description "ifconfig 'vxlanlearn'/'-vxlanlearn'.";
+      }
+      list ftable-entry {
+        key "mac remote";
+        description
+          "Static forwarding-table entry (VXLAN_CMD_FTABLE_ENTRY_ADD).";
+        leaf mac {
+          type yang:mac-address;
+        }
+        leaf remote {
+          type inet:ip-address;
+          description "Remote endpoint the MAC is reached through.";
+        }
+      }
+    }
+
+    // ---- geneve(4) ----
+
+    container geneve {
+      description
+        "geneve(4) parameters. FreeBSD exposes these only over
+         netlink (RTM_NEWLINK/RTM_GETLINK with IFLA_LINKINFO kind
+         'geneve' and IFLA_GENEVE_* attributes, net/if_geneve.h;
+         ifconfig geneve* parameters). Only valid on a geneve
+         interface. Absent leaves are left at their kernel value,
+         except the boolean/df/ttl leaves below, whose removal
+         reverts to the kernel defaults noted per leaf. The
+         geneveflush/geneveflushall actions are not modeled: they
+         are one-shot actions and the plugin interface has no RPC
+         dispatch (see yang/README.md).";
+      leaf mode {
+        type enumeration {
+          enum l2;
+          enum l3;
+        }
+        description
+          "ifconfig 'genevemode': l2 = GENEVE_PROTO_ETHER (Ethernet
+           payload), l3 = GENEVE_PROTO_INHERIT (inner protocol
+           inherited). Create-only: the kernel fixes the mode at
+           clone creation (netlink RTM_NEWLINK); setting a different
+           mode on an existing interface is an error.";
+      }
+      leaf vni {
+        type uint32 {
+          range "0..16777215";
+        }
+        description "ifconfig 'geneveid': 24-bit virtual network id.";
+      }
+      leaf local {
+        type inet:ip-address;
+        description
+          "ifconfig 'genevelocal': local tunnel endpoint (must not
+           be multicast).";
+      }
+      leaf remote {
+        type inet:ip-address;
+        description
+          "ifconfig 'geneveremote': unicast remote endpoint.
+           Mutually exclusive with group in practice; the kernel
+           keeps one remote address.";
+      }
+      leaf group {
+        type inet:ip-address;
+        description
+          "ifconfig 'genevegroup': multicast group address (stored
+           by the kernel as the remote address).";
+      }
+      leaf local-port {
+        type inet:port-number;
+        description "ifconfig 'genevelocalport'.";
+      }
+      leaf remote-port {
+        type inet:port-number;
+        description "ifconfig 'geneveremoteport'.";
+      }
+      leaf port-range-low {
+        type inet:port-number;
+        description "ifconfig 'geneveportrange' low end.";
+      }
+      leaf port-range-high {
+        type inet:port-number;
+        description "ifconfig 'geneveportrange' high end.";
+      }
+      leaf timeout {
+        type uint32;
+        description
+          "ifconfig 'genevetimeout': forwarding-table entry lifetime
+           in seconds (l2 mode).";
+      }
+      leaf maxaddr {
+        type uint32;
+        description
+          "ifconfig 'genevemaxaddr': forwarding-table size (l2 mode).";
+      }
+      leaf dev {
+        type leafref {
+          path "/if:interfaces/if:interface/if:name";
+          require-instance false;
+        }
+        description
+          "ifconfig 'genevedev': interface for multicast
+           transmission.";
+      }
+      leaf df {
+        type enumeration {
+          enum set;
+          enum unset;
+          enum inherit;
+        }
+        description
+          "ifconfig 'genevedf': outer Don't-Fragment behaviour
+           (IFLA_GENEVE_DF). Removing the leaf reverts to 'inherit',
+           the kernel default.";
+      }
+      leaf ttl {
+        type uint8;
+        description
+          "ifconfig 'genevettl' numeric form: outer TTL. Mutually
+           exclusive with ttl-inherit true. Removing the leaf
+           reverts to ttl-inherit.";
+      }
+      leaf ttl-inherit {
+        type boolean;
+        description
+          "ifconfig 'genevettl inherit' (IFLA_GENEVE_TTL_INHERIT).
+           Removing the leaf reverts to true (inherit), the kernel
+           default, unless ttl is set.";
+      }
+      leaf dscp-inherit {
+        type boolean;
+        description
+          "ifconfig 'genevedscpinherit'/'-genevedscpinherit'
+           (IFLA_GENEVE_DSCP_INHERIT). Removing the leaf reverts to
+           false.";
+      }
+      leaf learn {
+        type boolean;
+        description
+          "ifconfig 'genevelearn'/'-genevelearn'
+           (IFLA_GENEVE_FTABLE_LEARN, l2 mode). Removing the leaf
+           reverts to true.";
+      }
+      leaf external {
+        type boolean;
+        description
+          "ifconfig 'geneveexternal'/'-geneveexternal'
+           (IFLA_GENEVE_COLLECT_METADATA): forwarding is controlled
+           externally. Removing the leaf reverts to false.";
+      }
+    }
+
+    // ---- carp(4): vhids on this interface ----
+
+    list carp {
+      key "vhid";
+      description
+        "carp(4) virtual hosts on this interface (SIOCSVH). carp is
+         not a clone interface: addresses attach to a vhid through the
+         vhid leaf augmented onto ietf-ip address entries, and removing
+         the last address of a vhid removes the vhid. Peer address,
+         carp version and VRRP parameters are netlink-only in the
+         kernel and are not modeled yet.";
+      leaf vhid {
+        type uint8 {
+          range "1..255";
+        }
+      }
+      leaf advbase {
+        type uint8 {
+          range "1..255";
+        }
+        default 1;
+        description "ifconfig 'advbase': advertisement interval base.";
+      }
+      leaf advskew {
+        type uint8 {
+          range "0..240";
+        }
+        default 0;
+        description "ifconfig 'advskew': advertisement skew.";
+      }
+      leaf password {
+        type string;
+        description
+          "ifconfig 'pass': carp authentication passphrase. Plain text
+           for now, matching the kernel's carpr_key; a keystore
+           reference can replace it later.";
+      }
+      leaf state {
+        type enumeration {
+          enum init;
+          enum backup;
+          enum master;
+        }
+        description
+          "Force carp state (ifconfig 'state'). Absent = leave the
+           kernel's election alone.";
+      }
+    }
+
+    // ---- pfsync(4) ----
+
+    container pfsync {
+      description
+        "pfsync(4) parameters (SIOCSETPFSYNC). Only valid on a pfsync
+         interface. The IPv6 syncpeer and protocol version need the
+         SIOCSETPFSYNCNV nvlist interface (libnv) and are not modeled
+         yet.";
+      leaf sync-device {
+        type leafref {
+          path "/if:interfaces/if:interface/if:name";
+          require-instance false;
+        }
+        description "ifconfig 'syncdev': interface to synchronize over.";
+      }
+      leaf sync-peer {
+        type inet:ipv4-address;
+        description
+          "ifconfig 'syncpeer': IPv4 peer address. Absent = multicast
+           group 224.0.0.240.";
+      }
+      leaf max-updates {
+        type uint8;
+        default 128;
+        description "ifconfig 'maxupd': updates per packet.";
+      }
+      leaf defer {
+        type boolean;
+        default false;
+        description
+          "ifconfig 'defer': defer state installation until the peer
+           acknowledges.";
+      }
+    }
+
+    // ---- media / capabilities ----
 
     leaf media {
       type string;
@@ -114,6 +953,18 @@ module stelleri-interfaces {
          '1000baseT'. Applied with SIOCSIFMEDIA; the interface is briefly
          disabled when the media changes because the kernel only accepts
          the change on a down interface.";
+    }
+
+    leaf media-instance {
+      type uint8 {
+        range "0..15";
+      }
+      description
+        "ifconfig 'inst'/'instance': media instance (PHY selection,
+         IFM_IMASK/IFM_ISHIFT bits of the media word). Removing the
+         leaf reverts to the instance in the captured baseline media
+         word. The current instance is reported as
+         media-state/instance.";
     }
 
     leaf-list media-options {
@@ -128,6 +979,410 @@ module stelleri-interfaces {
       description
         "Interface capabilities to change, e.g. 'rxcsum' or 'tso4'.
          A leading '-' disables the capability instead.";
+    }
+
+    // ---- operational state (config false) ----
+
+    container kernel-state {
+      config false;
+      description
+        "Generic kernel parameters as reported by the kernel, for
+         configured and unmanaged interfaces alike.";
+      leaf-list flags {
+        type string;
+        description "Settable flags currently on, ifconfig names.";
+      }
+      leaf-list groups {
+        type string;
+        description "Interface groups the interface belongs to.";
+      }
+      leaf metric {
+        type int32;
+      }
+      leaf pcp {
+        type uint8 {
+          range "0..7";
+        }
+        description "Absent when priority tagging is disabled.";
+      }
+      leaf tunnel-fib {
+        type uint32;
+        description
+          "Numeric tunnel FIB from the kernel (SIOCGTUNFIB, ifr_fib).
+           Present on gif/gre/vxlan/wg interfaces; configured by
+           name through bind-tunnel-ni-name.";
+      }
+      leaf epair-peer {
+        type string;
+        description "Other end of an epair pair.";
+      }
+    }
+
+    container vlan-state {
+      config false;
+      description "VLAN parameters as reported by the kernel.";
+      leaf parent-interface {
+        type string;
+      }
+      leaf vlan-id {
+        type uint16;
+      }
+      leaf vlan-protocol {
+        type string;
+        description "'802.1q' or '802.1ad'.";
+      }
+    }
+
+    container bridge-state {
+      config false;
+      description "bridge(4) parameters and members from the kernel.";
+      leaf maxaddr {
+        type uint32;
+      }
+      leaf timeout {
+        type uint32;
+      }
+      leaf priority {
+        type uint16;
+      }
+      leaf protocol {
+        type string;
+      }
+      leaf hellotime {
+        type uint8;
+      }
+      leaf fwddelay {
+        type uint8;
+      }
+      leaf maxage {
+        type uint8;
+      }
+      leaf holdcnt {
+        type uint8;
+      }
+      leaf vlanfilter {
+        type boolean;
+      }
+      leaf defqinq {
+        type boolean;
+      }
+      leaf defuntagged {
+        type uint16;
+      }
+      list member {
+        key "name";
+        leaf name {
+          type string;
+        }
+        leaf-list flags {
+          type string;
+        }
+        leaf span {
+          type boolean;
+        }
+        leaf ifpriority {
+          type uint8;
+        }
+        leaf ifpathcost {
+          type uint32;
+        }
+        leaf ifmaxaddr {
+          type uint32;
+        }
+        leaf addr-count {
+          type uint32;
+        }
+        leaf untagged {
+          type uint16;
+        }
+        leaf-list tagged {
+          type uint16;
+        }
+        leaf vlan-protocol {
+          type string;
+        }
+      }
+      list static-address {
+        key "mac interface vlan";
+        leaf mac {
+          type yang:mac-address;
+        }
+        leaf interface {
+          type string;
+        }
+        leaf vlan {
+          type uint16;
+        }
+      }
+      list address-cache {
+        key "mac interface vlan";
+        description
+          "Learned + static bridge address cache (BRDGRTS, ifconfig
+           bridge 'addr' display). The flush/flushall actions are
+           not modeled (no RPC dispatch in the plugin interface).";
+        leaf mac {
+          type yang:mac-address;
+        }
+        leaf interface {
+          type string;
+          description "Member the address is reached through.";
+        }
+        leaf vlan {
+          type uint16;
+        }
+        leaf static {
+          type boolean;
+          description "IFBAF_STATIC (vs dynamically learned).";
+        }
+        leaf sticky {
+          type boolean;
+          description "IFBAF_STICKY.";
+        }
+        leaf expire {
+          type uint64;
+          description
+            "ifba_expire as reported by the kernel (seconds until
+             expiry for dynamic entries; 0 for static/sticky).";
+        }
+      }
+    }
+
+    container lagg-state {
+      config false;
+      description "lagg(4) protocol and options from the kernel.";
+      leaf protocol {
+        type string;
+      }
+      leaf-list ports {
+        type string;
+      }
+      leaf-list hash {
+        type string;
+      }
+      leaf use-flowid {
+        type boolean;
+      }
+      leaf use-numa {
+        type boolean;
+      }
+      leaf lacp-strict {
+        type boolean;
+      }
+      leaf lacp-fast-timeout {
+        type boolean;
+      }
+      leaf lacp-txtest {
+        type boolean;
+      }
+      leaf lacp-rxtest {
+        type boolean;
+      }
+      leaf flowid-shift {
+        type uint8;
+      }
+      leaf rr-limit {
+        type uint32;
+      }
+      leaf active-ports {
+        type uint32;
+      }
+      leaf flapping {
+        type uint32;
+      }
+    }
+
+    container tunnel-state {
+      config false;
+      description "gif/gre tunnel endpoints and options from the kernel.";
+      leaf source {
+        type inet:ip-address;
+      }
+      leaf destination {
+        type inet:ip-address;
+      }
+      leaf-list gif-options {
+        type string;
+      }
+      leaf gre-key {
+        type uint32;
+      }
+      leaf gre-protocol {
+        type string;
+      }
+      leaf-list gre-options {
+        type string;
+      }
+    }
+
+    container vxlan-state {
+      config false;
+      description "vxlan(4) configuration from the kernel.";
+      leaf vni {
+        type uint32;
+      }
+      leaf local {
+        type inet:ip-address;
+      }
+      leaf remote {
+        type inet:ip-address;
+      }
+      leaf local-port {
+        type inet:port-number;
+      }
+      leaf remote-port {
+        type inet:port-number;
+      }
+      leaf port-range-low {
+        type inet:port-number;
+      }
+      leaf port-range-high {
+        type inet:port-number;
+      }
+      leaf timeout {
+        type uint32;
+      }
+      leaf maxaddr {
+        type uint32;
+      }
+      leaf ftable-count {
+        type uint32;
+      }
+      leaf dev {
+        type string;
+      }
+      leaf ttl {
+        type uint8;
+      }
+      leaf learn {
+        type boolean;
+      }
+    }
+
+    container geneve-state {
+      config false;
+      description
+        "geneve(4) configuration from the kernel (netlink
+         RTM_GETLINK, IFLA_GENEVE_*).";
+      leaf mode {
+        type string;
+        description "'l2' or 'l3'.";
+      }
+      leaf vni {
+        type uint32;
+        description
+          "Absent when the VNI is not configured yet (kernel
+           reports a value >= GENEVE_VNI_MAX).";
+      }
+      leaf local {
+        type inet:ip-address;
+      }
+      leaf remote {
+        type inet:ip-address;
+        description "Unicast remote endpoint; absent for group mode.";
+      }
+      leaf group {
+        type inet:ip-address;
+        description "Multicast group; absent for unicast mode.";
+      }
+      leaf local-port {
+        type inet:port-number;
+      }
+      leaf remote-port {
+        type inet:port-number;
+      }
+      leaf port-range-low {
+        type inet:port-number;
+      }
+      leaf port-range-high {
+        type inet:port-number;
+      }
+      leaf timeout {
+        type uint32;
+      }
+      leaf maxaddr {
+        type uint32;
+      }
+      leaf ftable-count {
+        type uint32;
+      }
+      leaf ftable-nospace {
+        type uint32;
+      }
+      leaf ftable-lock-upgrade-failed {
+        type uint32;
+      }
+      leaf dev {
+        type string;
+      }
+      leaf df {
+        type string;
+        description "'set', 'unset' or 'inherit'.";
+      }
+      leaf ttl {
+        type uint8;
+      }
+      leaf ttl-inherit {
+        type boolean;
+      }
+      leaf dscp-inherit {
+        type boolean;
+      }
+      leaf learn {
+        type boolean;
+      }
+      leaf external {
+        type boolean;
+      }
+      leaf txcsum-count {
+        type uint64;
+      }
+      leaf tso-count {
+        type uint64;
+      }
+      leaf rxcsum-count {
+        type uint64;
+      }
+    }
+
+    list carp-state {
+      config false;
+      key "vhid";
+      description "carp(4) vhids from the kernel (password never reported).";
+      leaf vhid {
+        type uint8;
+      }
+      leaf advbase {
+        type uint8;
+      }
+      leaf advskew {
+        type uint8;
+      }
+      leaf state {
+        type string;
+        description "'init', 'backup' or 'master'.";
+      }
+    }
+
+    container pfsync-state {
+      config false;
+      description "pfsync(4) configuration from the kernel.";
+      leaf sync-device {
+        type string;
+      }
+      leaf sync-peer {
+        type inet:ipv4-address;
+        description "Absent when using the multicast group.";
+      }
+      leaf max-updates {
+        type uint8;
+      }
+      leaf defer {
+        type boolean;
+      }
+      leaf sync-ok {
+        type boolean;
+        description "PFSYNCF_OK: peer is in sync.";
+      }
     }
 
     container media-state {
@@ -154,6 +1409,12 @@ module stelleri-interfaces {
         description
           "Media the interface supports.";
       }
+      leaf instance {
+        type uint8;
+        description
+          "Media instance (IFM_IMASK bits of the current media
+           word), ifconfig 'inst'.";
+      }
     }
 
     container capability-state {
@@ -166,6 +1427,87 @@ module stelleri-interfaces {
       leaf-list supported {
         type string;
       }
+    }
+  }
+
+  // Per-address FreeBSD parameters ietf-ip does not model. ietf-ip
+  // covers the address, prefix/netmask, origin and status; what is
+  // missing is the carp vhid association (ifra_vhid), the IPv4
+  // broadcast / point-to-point destination address (ifra_broadaddr),
+  // and the IPv6 deprecated/autoconf flags and lifetimes.
+  augment "/if:interfaces/if:interface/ip:ipv4/ip:address" {
+    leaf vhid {
+      type uint8 {
+        range "1..255";
+      }
+      description
+        "carp(4) virtual host this address belongs to (ifra_vhid).
+         The vhid's parameters are in the carp list on the interface.";
+    }
+    leaf broadcast-address {
+      type inet:ipv4-address;
+      description
+        "Broadcast address (ifra_broadaddr). Absent = derived from the
+         address and prefix.";
+    }
+    leaf destination-address {
+      type inet:ipv4-address;
+      description
+        "Point-to-point peer address (ifra_broadaddr on a
+         point-to-point interface).";
+    }
+  }
+
+  augment "/if:interfaces/if:interface/ip:ipv6/ip:address" {
+    leaf vhid {
+      type uint8 {
+        range "1..255";
+      }
+      description
+        "carp(4) virtual host this address belongs to (ifra_vhid).";
+    }
+    leaf destination-address {
+      type inet:ipv6-address;
+      description "Point-to-point peer address (ifra_dstaddr).";
+    }
+    leaf deprecated {
+      type boolean;
+      description "IN6_IFF_DEPRECATED.";
+    }
+    leaf autoconf {
+      type boolean;
+      description "IN6_IFF_AUTOCONF.";
+    }
+    leaf anycast {
+      type boolean;
+      description "ifconfig 'anycast' (IN6_IFF_ANYCAST).";
+    }
+    leaf prefer-source {
+      type boolean;
+      description
+        "ifconfig 'prefer_source'/'-prefer_source'
+         (IN6_IFF_PREFER_SOURCE).";
+    }
+    leaf eui64 {
+      type boolean;
+      description
+        "ifconfig 'eui64': the low 64 bits of the configured ip are
+         replaced by the modified EUI-64 identifier derived from the
+         interface link-layer address at apply time. The ip leaf
+         supplies the prefix (conventionally with a zero interface
+         identifier); the resulting address is what the kernel
+         holds and what operational data reports.";
+    }
+    leaf preferred-lifetime {
+      type uint32;
+      description
+        "Preferred lifetime in seconds (ia6t_pltime). Absent =
+         infinite.";
+    }
+    leaf valid-lifetime {
+      type uint32;
+      description
+        "Valid lifetime in seconds (ia6t_vltime). Absent = infinite.";
     }
   }
 }

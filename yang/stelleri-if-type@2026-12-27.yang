@@ -13,11 +13,20 @@ module stelleri-if-type {
      iana-if-type identity. These identities are values of the standard
      ietf-interfaces:type leaf; interface kinds covered by iana-if-type
      (ethernetCsmacd, softwareLoopback, l2vlan, bridge, ieee8023adLag,
-     tunnel, ...) use the iana-if-type identity instead.";
+     sixToFour for stf(4), ieee80211 for wlan VAPs, tunnel, ...) use the
+     iana-if-type identity instead. The iana-if-type 'tunnel' identity
+     does not distinguish gif/gre/vxlan/geneve/wg/ovpn/me, whose
+     parameters differ completely, so each gets its own identity here,
+     as gif already did. carp has no identity: since FreeBSD 10 carp(4)
+     is not a pseudo-interface and has no cloner; vhids are configured
+     on an existing interface (see stelleri-interfaces). pppoe has no
+     identity: FreeBSD has no such cloner.";
 
   revision 2026-12-27 {
     description
-      "Initial revision, split out of the former stelleri module.";
+      "Initial revision, split out of the former stelleri module.
+       Extended the same day from epair/tap/tun/gif to every FreeBSD
+       clone driver without an iana-if-type identity.";
   }
 
   identity epair {
@@ -46,5 +55,82 @@ module stelleri-if-type {
     description
       "FreeBSD gif(4) interface: generic tunnel interface encapsulating
        IPv4 or IPv6 in IPv4 or IPv6.";
+  }
+
+  identity gre {
+    base if:interface-type;
+    description
+      "FreeBSD gre(4) interface: Generic Routing Encapsulation tunnel.";
+  }
+
+  identity vxlan {
+    base if:interface-type;
+    description
+      "FreeBSD vxlan(4) interface: Virtual Extensible LAN tunnel
+       endpoint.";
+  }
+
+  identity geneve {
+    base if:interface-type;
+    description
+      "FreeBSD geneve(4) interface: Generic Network Virtualization
+       Encapsulation tunnel endpoint. Its parameters are netlink-only
+       in the kernel and are not yet configurable through stelleri.";
+  }
+
+  identity wg {
+    base if:interface-type;
+    description
+      "FreeBSD wg(4) WireGuard interface. Keys and peers are configured
+       through the wg(8) protocol, not ifconfig parameters, and are not
+       yet configurable through stelleri.";
+  }
+
+  identity ovpn {
+    base if:interface-type;
+    description
+      "FreeBSD if_ovpn OpenVPN data-channel-offload interface, created
+       and configured by the OpenVPN daemon.";
+  }
+
+  identity me {
+    base if:interface-type;
+    description
+      "FreeBSD if_me interface.";
+  }
+
+  identity disc {
+    base if:interface-type;
+    description
+      "FreeBSD disc(4) interface: discard interface that drops all
+       packets sent to it.";
+  }
+
+  identity enc {
+    base if:interface-type;
+    description
+      "FreeBSD enc(4) interface: IPsec encapsulation pseudo-interface
+       used for filtering decrypted/encrypted traffic.";
+  }
+
+  identity faith {
+    base if:interface-type;
+    description
+      "FreeBSD faith(4) interface: IPv6-to-IPv4 TCP relay interface
+       used with faithd(8).";
+  }
+
+  identity pflog {
+    base if:interface-type;
+    description
+      "FreeBSD pflog(4) interface: pf(4) packet-filter logging
+       pseudo-interface.";
+  }
+
+  identity pfsync {
+    base if:interface-type;
+    description
+      "FreeBSD pfsync(4) interface: pf(4) state-table synchronization
+       pseudo-interface.";
   }
 }

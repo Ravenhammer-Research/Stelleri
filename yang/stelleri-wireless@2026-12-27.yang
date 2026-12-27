@@ -15,6 +15,12 @@ module stelleri-wireless {
   import openconfig-wifi-types {
     prefix oc-wifi-types;
   }
+  import ietf-keystore {
+    prefix ks;
+  }
+  import ietf-netconf-acm {
+    prefix nacm;
+  }
 
   organization "stelleri";
   description
@@ -55,6 +61,48 @@ module stelleri-wireless {
      WPA2_ENTERPRISE, WPA3_ENTERPRISE, ENHANCED_OPEN) so the two
      vocabularies do not drift.
 
+     RPCs (wireless-scan, wps-push-button, wps-pin,
+     dpp-bootstrap-qr-code): checked 2026-12-27, no IETF/IANA/
+     IEEE/OpenConfig module above defines a station scan trigger
+     or WPS/DPP enrolment action either (openconfig-ap-manager has
+     AP-side actions only); these are the wpa_supplicant control
+     commands SCAN/WPS_PBC/WPS_PIN/DPP_QR_CODE, modeled here for
+     the same reason as the rest of the module. Keystore secret
+     references use ietf-keystore central-symmetric-key-ref
+     (RFC 9640, bundled with libnetconf2) instead of inventing a
+     secret-reference leaf.
+
+     Parent radios: a FreeBSD wireless parent device (ath0,
+     iwlwifi0, iwn0, ...) is not a usable interface. It has no
+     ifnet, no ifIndex, no addresses and no oper-status; it is
+     named by the net.wlan.devices sysctl and only becomes usable
+     when a wlanN VAP is cloned from it (SIOCIFCREATE2 with
+     ieee80211_clone_params icp_parent/icp_opmode, the ifconfig
+     wlandev/wlanmode pair). Checked 2026-12-27 for a standard
+     parent/VAP model: ietf-interfaces (RFC 8343) models only
+     interfaces -- its lower-layer-if/higher-layer-if leafrefs
+     point at other interface entries, so using them for a parent
+     would require inventing a fake interface entry for a device
+     that is not one, with fabricated type/oper-status/counters;
+     iana-if-type contributes only the ieee80211 identity for the
+     VAP; openconfig-wifi-types is identities/typedefs only (its
+     OPERATING_FREQUENCY values are reused for radio bands below);
+     there is no ieee802-dot11 module (see above); the OpenConfig
+     AP radio model (openconfig-wifi-phy/mac, openconfig-access-
+     points) keys radios by AP slot id under an access point and
+     models broadcast SSIDs/clients of that AP, not a host parent
+     device VAPs are cloned from; ietf-hardware (RFC 8348) can
+     name a component but has no bands/channels/capabilities or
+     regulatory/tx-power configuration, and duplicating the radio
+     there would split its identity from the list VAPs reference.
+     The parent radio is therefore its own list in this module
+     (/wireless/radio), operational state from the net.wlan.devices
+     sysctl plus net80211 SIOCG80211 ioctls issued through a VAP
+     of that radio (the ioctls are ic-level but dispatched by VAP
+     name; a radio with no VAP reports name/driver only, never
+     invented caps), and the VAP parent-device leaf is a leafref
+     to that list.
+
      Secrets: passphrase/password/private-key-passphrase are config
      leaves and are therefore in the running/startup datastore like
      any other configuration; NACM rules are the mechanism that keeps
@@ -63,10 +111,17 @@ module stelleri-wireless {
 
   revision 2026-12-27 {
     description
-      "Initial revision: station networks (open / WPA2-PSK / WPA3-SAE /
-       transition / WPA2/WPA3-Enterprise EAP / Enhanced Open), roaming
-       and power-save knobs that map to net80211 ioctls, association
-       state and scan results.";
+      "Station networks (open / WPA2-PSK / WPA3-SAE / transition /
+       WPA2/WPA3-Enterprise EAP incl. SIM/AKA/FAST / Enhanced Open,
+       802.11r FT and FILS AKMs, WPS/DPP fields), wlan VAP cloning
+       (station/IBSS/mesh/monitor/hostap), roaming/bgscan thresholds
+       and power-save knobs that map to net80211 ioctls and
+       wpa_supplicant SET commands, association state, scan
+       results, and scan/WPS/DPP RPCs. Parent radio list
+       (/wireless/radio: driver/bands/channels/capabilities state,
+       country/regdomain/tx-power-max config) with the VAP
+       parent-device leaf as a leafref to it; adhoc and wds VAP
+       modes alongside station/ibss/mesh/monitor/hostap.";
   }
 
   typedef security-mode {
@@ -113,14 +168,308 @@ module stelleri-wireless {
        ssid leaf there when it does not).";
   }
 
+  typedef vap-mode {
+    type enumeration {
+      enum station {
+        description "Infrastructure station (IEEE80211_M_STA).";
+      }
+      enum adhoc {
+        description
+          "Ad-hoc/IBSS (IEEE80211_M_IBSS); the ifconfig wlanmode
+           spelling. Same kernel mode as ibss.";
+      }
+      enum ibss {
+        description "IBSS (IEEE80211_M_IBSS); same mode as adhoc.";
+      }
+      enum mesh {
+        description "802.11s mesh (IEEE80211_M_MBSS).";
+      }
+      enum monitor {
+        description "Monitor (IEEE80211_M_MONITOR).";
+      }
+      enum hostap {
+        description "Host access point (IEEE80211_M_HOSTAP).";
+      }
+      enum wds {
+        description "Wireless distribution system (IEEE80211_M_WDS).";
+      }
+    }
+    description
+      "net80211 VAP operating mode (ieee80211_clone_params
+       icp_opmode), fixed at clone time.";
+  }
+
+  typedef country-code {
+    type string {
+      length "2";
+      pattern "[A-Z][A-Z]";
+    }
+    description "ISO 3166-1 alpha-2 regulatory country code.";
+  }
+
+  container wireless {
+    description
+      "Parent wireless radios of this host. A radio entry exists
+       in operational data for every device the net.wlan.devices
+       sysctl names (plus any parent a live VAP reports), whether
+       or not it is configured; a configuration entry is only
+       needed to set the radio config leaves. The radio itself is
+       not an interface and never appears in ietf-interfaces;
+       wlanN VAPs cloned from it do, and reference it through
+       their wireless/parent-device leafref.";
+
+    list radio {
+      key "name";
+      description
+        "One physical parent radio (ath0, iwlwifi0, iwn0, ...).";
+
+      leaf name {
+        type string {
+          length "1..15";
+          pattern "[A-Za-z][A-Za-z0-9_-]*";
+        }
+        description
+          "Parent device name as named by net.wlan.devices and by
+           ieee80211_clone_params icp_parent (ifconfig wlandev).";
+      }
+      leaf country {
+        type country-code;
+        description
+          "Desired kernel regulatory country for this radio.
+           Setting the kernel regdomain (IEEE80211_IOC_REGDOMAIN)
+           requires building a channel list from the lib80211
+           regdata database (/etc/regdomain.xml), which stelleri
+           does not link yet, so this leaf is applied only in the
+           sense that it is checked: a commit whose country does
+           not match the kernel state/country (or that names a
+           radio with no VAP to read it through) fails naming
+           that gap, never silently stores a country the kernel
+           does not have. Per-VAP wpa_supplicant country is the
+           interface wireless/country leaf.";
+      }
+      leaf regdomain {
+        type string {
+          pattern "[A-Z][A-Z0-9_-]*";
+        }
+        description
+          "Desired kernel regulatory domain name (FCC, ETSI, ...,
+           the ifconfig regdomain argument). Same lib80211
+           limitation as country: checked, not set, until the
+           regdata database is linked; state/regdomain-sku and
+           state/country report what the kernel actually has.
+           The kernel reports the domain as a numeric SKU, and
+           stelleri has no name table for it yet, so a regdomain
+           name cannot be verified against state and any commit
+           setting it fails naming that gap rather than guessing
+           a SKU mapping.";
+      }
+      leaf tx-power-max {
+        type decimal64 {
+          fraction-digits 1;
+          range "-10..30";
+        }
+        units dBm;
+        description
+          "User transmit-power cap for this radio, applied with
+           SIOCS80211 IEEE80211_IOC_TXPOWMAX (.5 dBm units) to
+           every VAP of the radio, including VAPs created in the
+           same commit. The kernel cap is per-VAP (iv_txpowmax),
+           so a radio with no VAP cannot take it yet: setting it
+           then fails naming the missing VAP instead of storing
+           a value nothing enforces. Removing the leaf does not
+           unset the cap on existing VAPs (net80211 has no unset;
+           the regulatory/device maximum still bounds it, see
+           state/tx-power).";
+      }
+
+      container state {
+        config false;
+        description
+          "Radio state from net.wlan.devices and net80211
+           SIOCG80211 ioctls (IEEE80211_IOC_DEVCAPS,
+           IEEE80211_IOC_CHANINFO, IEEE80211_IOC_REGDOMAIN,
+           IEEE80211_IOC_TXPOWER/TXPOWMAX) issued through a VAP
+           of this radio. Absent leaves mean the source did not
+           report them -- in particular a radio with no VAP has
+           no ioctl channel, so bands/channels/capabilities are
+           absent, never fabricated.";
+
+        leaf present {
+          type boolean;
+          mandatory true;
+          description
+            "Whether net.wlan.devices (or a live VAP's
+             IEEE80211_IOC_IC_NAME) currently names this radio.
+             A configured radio that is not present stays in
+             operational data with present=false.";
+        }
+        leaf driver {
+          type string;
+          description
+            "Driver name, the alphabetic prefix of the device
+             name (ath, iwlwifi, iwn, rtwn, ...). net80211 has
+             no driver-name ioctl; the device name is the
+             driver's nameunit, so the prefix is exact.";
+        }
+        leaf-list vap {
+          type if:interface-ref {
+            require-instance false;
+          }
+          description
+            "wlanN VAP interfaces currently cloned from this
+             radio (IEEE80211_IOC_IC_NAME of each wireless
+             interface). require-instance is false because a VAP
+             need not be in configuration to exist.";
+        }
+        leaf-list supported-mode {
+          type vap-mode;
+          description
+            "VAP modes the driver advertises (IEEE80211_IOC_DEVCAPS
+             dc_drivercaps IEEE80211_C_STA/IBSS/HOSTAP/MONITOR/
+             MBSS/WDS bits). Cloning a mode not listed here is
+             rejected by the kernel at SIOCIFCREATE2.";
+        }
+        leaf-list band {
+          type identityref {
+            base oc-wifi-types:OPERATING_FREQUENCY;
+          }
+          description
+            "Bands present in the usable channel list
+             (IEEE80211_IOC_CHANINFO channel flags / frequency).";
+        }
+        leaf-list capability {
+          type string;
+          description
+            "Named driver capabilities decoded from dc_drivercaps
+             (power-save, background-scan, adhoc-demo, wpa1,
+             wpa2, ...; only bits stelleri names -- the raw word
+             is driver-caps).";
+        }
+        leaf-list crypto-capability {
+          type string;
+          description
+            "Named cipher capabilities decoded from dc_cryptocaps
+             (wep, tkip, aes-ccm, aes-ccm-256, aes-gcm-128,
+             aes-gcm-256 where the headers define them; raw word
+             is crypto-caps).";
+        }
+        leaf driver-caps {
+          type uint32;
+          description "Raw dc_drivercaps word (ic_caps).";
+        }
+        leaf crypto-caps {
+          type uint32;
+          description "Raw dc_cryptocaps word.";
+        }
+        leaf ht-caps {
+          type uint32;
+          description "Raw dc_htcaps word (802.11n HT capabilities).";
+        }
+        leaf vht-caps {
+          type uint32;
+          description
+            "Raw dc_vhtcaps word (802.11ac VHT cap info). HE/EHT
+             (802.11ax/be) capability words are not in the
+             devcaps request stelleri reads yet.";
+        }
+        leaf country {
+          type string;
+          description
+            "Kernel regulatory country (IEEE80211_IOC_REGDOMAIN
+             isocc).";
+        }
+        leaf regdomain-sku {
+          type uint32;
+          description "Kernel regulatory domain SKU code.";
+        }
+        leaf tx-power {
+          type decimal64 {
+            fraction-digits 1;
+          }
+          units dBm;
+          description
+            "Effective transmit-power limit (IEEE80211_IOC_TXPOWER,
+             .5 dBm units): regulatory, user cap and device
+             maximum combined, as read through a VAP.";
+        }
+        leaf tx-power-max {
+          type decimal64 {
+            fraction-digits 1;
+          }
+          units dBm;
+          description
+            "User transmit-power cap currently on a VAP of this
+             radio (IEEE80211_IOC_TXPOWMAX, .5 dBm units).";
+        }
+        leaf channels-truncated {
+          type boolean;
+          description
+            "True when the channel list filled the ioctl buffer
+             and may be incomplete (i_len is int16, so the
+             request is capped; see the kernel wrapper).";
+        }
+        list channel {
+          key "frequency flags";
+          description
+            "One usable channel (IEEE80211_IOC_CHANINFO): the
+             regdomain-filtered list the radio may actually use,
+             one entry per frequency/flags pair because one
+             frequency can be operated at several widths/modes.";
+          leaf frequency {
+            type uint32;
+            units MHz;
+          }
+          leaf flags {
+            type uint32;
+            description
+              "Raw ieee80211_channel ic_flags word; part of the
+               key because it distinguishes width/mode variants
+               of one frequency.";
+          }
+          leaf channel {
+            type uint32;
+            description "IEEE channel number (ic_ieee).";
+          }
+          leaf operating-frequency {
+            type identityref {
+              base oc-wifi-types:OPERATING_FREQUENCY;
+            }
+          }
+          leaf width {
+            type uint32;
+            units MHz;
+            description
+              "Channel width from the flags (20/40/80/160);
+               absent when the flags name no width stelleri
+               decodes.";
+          }
+          leaf max-tx-power {
+            type decimal64 {
+              fraction-digits 1;
+            }
+            units dBm;
+            description
+              "Per-channel maximum transmit power (ic_maxpower,
+               .5 dBm units).";
+          }
+        }
+      }
+    }
+  }
+
   augment "/if:interfaces/if:interface" {
     when "derived-from-or-self(if:type, 'ianaift:ieee80211')";
 
     container wireless {
       description
-        "Station-mode wireless configuration and state for this
-         interface. Access-point/hostap, IBSS, mesh and monitor modes
-         are not modeled: stelleri manages client stations.";
+        "Wireless configuration and state for this interface.
+         Station mode is the fully managed mode (desired networks
+         via wpa_supplicant). IBSS and mesh VAPs take the same
+         network list with wpa_supplicant mode=1/5. Monitor VAPs
+         are cloned and left alone (no network). Hostap VAPs are
+         cloned only: AP configuration is hostapd, which stelleri
+         does not configure or supervise yet, so a network list
+         on a hostap/monitor interface is rejected.";
 
       leaf country {
         type string {
@@ -129,8 +478,75 @@ module stelleri-wireless {
         }
         description
           "Regulatory country code (ISO 3166-1 alpha-2) handed to
-           wpa_supplicant (SET country). The kernel regulatory domain
-           itself is not changed by this leaf.";
+           wpa_supplicant (SET country and the generated config
+           file). The kernel net80211 regulatory domain is NOT
+           changed by this leaf: setting IEEE80211_IOC_REGDOMAIN
+           requires building a channel list from the lib80211
+           regdata database (/etc/regdomain.xml), which stelleri
+           does not link yet; state/country and state/regdomain-sku
+           report what the kernel actually has so a mismatch is
+           visible, never papered over. Removing this leaf does
+           not unset the running supplicant's country (the control
+           interface has no unset); it takes effect on restart
+           with the regenerated config file.";
+      }
+
+      leaf mode {
+        type vap-mode;
+        default station;
+        description
+          "VAP operating mode, fixed at clone time by net80211
+           (ieee80211_clone_params icp_opmode). Changing it on an
+           existing VAP does not reconfigure it; the VAP must be
+           destroyed and re-cloned.";
+      }
+      leaf parent-device {
+        type leafref {
+          path "/st-wifi:wireless/st-wifi:radio/st-wifi:name";
+          require-instance false;
+        }
+        description
+          "Parent radio (e.g. iwn0, an entry of /wireless/radio)
+           to clone this wlan VAP from via SIOCIFCREATE2 with
+           ieee80211_clone_params icp_parent and icp_opmode from
+           the mode leaf, when the VAP does not exist. Removing
+           the whole wireless container destroys a VAP that was
+           cloned this way. Absent means the VAP must already
+           exist (created by rc/devd/operator).
+           require-instance is false deliberately: radios are
+           discovered hardware whose operational entries exist
+           without configuration, and a configuration entry is
+           only needed for radio config leaves -- requiring one
+           would force placeholder radio configuration for every
+           VAP. A parent that does not exist fails at clone time
+           in the kernel and the commit error names it.";
+      }
+      leaf mac-address {
+        type yang:mac-address;
+        description
+          "VAP MAC address at clone time (IEEE80211_CLONE_MACADDR).
+           Only meaningful with parent-device.";
+      }
+      leaf vap-bssid {
+        type yang:mac-address;
+        description
+          "BSSID to clone with (ieee80211_clone_params icp_bssid),
+           e.g. a fixed BSSID for hostap. Distinct from
+           unique-bssid, which asks the kernel to allocate one.";
+      }
+      leaf beacons {
+        type boolean;
+        description
+          "Depend on hardware beacon tracking at clone time;
+           false sets IEEE80211_CLONE_NOBEACONS. Absent leaves
+           the kernel default.";
+      }
+      leaf unique-bssid {
+        type boolean;
+        default false;
+        description
+          "Request a unique local MAC/BSSID at clone time
+           (IEEE80211_CLONE_BSSID).";
       }
 
       leaf roaming {
@@ -162,6 +578,47 @@ module stelleri-wireless {
           "Background scanning while associated
            (IEEE80211_IOC_BGSCAN). Absent leaves the kernel setting
            alone.";
+      }
+
+      leaf scan-interval {
+        type uint32;
+        units seconds;
+        description
+          "wpa_supplicant scan interval while disconnected
+           (SCAN_INTERVAL / scan_interval).";
+      }
+      container roam-thresholds {
+        description
+          "Background-scan roaming thresholds, mapped to the
+           wpa_supplicant bgscan simple module per network
+           (bgscan=simple:short:threshold:long) plus SET
+           relative_rssi. FT (802.11r) is per-network
+           (network/fast-transition).";
+        leaf signal-threshold-db {
+          type int32;
+          units dBm;
+          description "Scan for a better BSS below this signal.";
+        }
+        leaf short-interval {
+          type uint32;
+          units seconds;
+          default 30;
+          description "Bgscan interval while below threshold.";
+        }
+        leaf long-interval {
+          type uint32;
+          units seconds;
+          default 300;
+          description "Bgscan interval while above threshold.";
+        }
+        leaf relative-rssi {
+          type int32 {
+            range "-1..100";
+          }
+          description
+            "SET relative_rssi: prefer a BSS this many dB stronger
+             when roaming; -1 disables.";
+        }
       }
 
       list network {
@@ -223,11 +680,68 @@ module stelleri-wireless {
           type string {
             length "8..63";
           }
-          mandatory true;
+          must "not(../passphrase-keystore-ref)" {
+            error-message
+              "set passphrase or passphrase-keystore-ref, not both";
+          }
           description
             "WPA2/WPA3-Personal passphrase. A raw 64-hex-digit PSK
              is not accepted here; it is a different secret form
              with no passphrase semantics.";
+        }
+        leaf passphrase-keystore-ref {
+          when "../security = 'WPA2_PERSONAL' or "
+             + "../security = 'WPA3_SAE' or "
+             + "../security = 'WPA3_2_SAE_TRANSITION'";
+          type ks:central-symmetric-key-ref;
+          description
+            "ietf-keystore symmetric key whose cleartext value is
+             the passphrase bytes, instead of the inline passphrase
+             leaf. Exactly one of passphrase / this leaf must be
+             present for personal modes (enforced by the plugin,
+             which resolves the reference from the candidate tree;
+             an unresolvable or non-cleartext key is an error,
+             never a fallback to an empty passphrase).";
+        }
+        leaf fast-transition {
+          type boolean;
+          default false;
+          description
+            "802.11r: add the FT AKM (FT-PSK/FT-SAE/FT-EAP) to
+             key_mgmt alongside the base AKM.";
+        }
+        leaf proactive-key-caching {
+          type boolean;
+          description "wpa_supplicant proactive_key_caching (OKC).";
+        }
+        leaf fils {
+          type boolean;
+          default false;
+          description
+            "FILS (802.11ai) AKM for enterprise networks:
+             key_mgmt FILS-SHA256 (+ FT-FILS-SHA256 with
+             fast-transition) and erp=1. Needs CONFIG_FILS in
+             wpa_supplicant and ERP credentials from a prior
+             full EAP authentication.";
+        }
+        leaf wps-disabled {
+          type boolean;
+          default false;
+          description "wpa_supplicant wps_disabled for this network.";
+        }
+        leaf dpp-connector {
+          type string;
+          description "DPP connector (dpp_connector) for this network.";
+        }
+        leaf dpp-csign {
+          type string;
+          description "DPP configurator signing key (dpp_csign).";
+        }
+        leaf dpp-netaccesskey {
+          type string;
+          description
+            "DPP network access key (dpp_netaccesskey). Secret:
+             NACM-gated like passphrase.";
         }
         leaf management-frame-protection {
           type enumeration {
@@ -257,6 +771,10 @@ module stelleri-wireless {
               enum TTLS;
               enum TLS;
               enum PWD;
+              enum FAST;
+              enum SIM;
+              enum AKA;
+              enum AKA_PRIME;
             }
             mandatory true;
             description "Outer EAP method.";
@@ -272,13 +790,57 @@ module stelleri-wireless {
               "Outer (anonymous) identity for PEAP/TTLS tunnels.";
           }
           leaf password {
-            when "../method != 'TLS'";
+            when "../method != 'TLS' and ../method != 'SIM' "
+               + "and ../method != 'AKA' and ../method != 'AKA_PRIME'";
             type string;
-            mandatory true;
-            description "Password for PEAP/TTLS inner auth or EAP-PWD.";
+            description
+              "Password for PEAP/TTLS inner auth, EAP-PWD or
+               EAP-FAST. Required except for FAST, where PAC
+               provisioning may make it unnecessary (plugin
+               enforces).";
+          }
+          leaf password-keystore-ref {
+            type ks:central-symmetric-key-ref;
+            description
+              "ietf-keystore symmetric key holding the EAP password
+               bytes, instead of the inline password leaf.";
+          }
+          leaf pin {
+            when "../method = 'SIM' or ../method = 'AKA' "
+               + "or ../method = 'AKA_PRIME'";
+            type string;
+            description
+              "SIM/USIM PIN (wpa_supplicant pin). EAP-SIM/AKA need
+               CONFIG_EAP_SIM/CONFIG_EAP_AKA + CONFIG_PCSC (or a
+               simulator build) in wpa_supplicant; without it the
+               control socket rejects the network and the commit
+               fails naming the field.";
+          }
+          leaf phase1 {
+            type string;
+            description
+              "Outer tunnel parameters (wpa_supplicant phase1),
+               e.g. 'fast_provisioning=2' for EAP-FAST.";
+          }
+          leaf pac-file {
+            when "../method = 'FAST'";
+            type string;
+            description
+              "EAP-FAST PAC file path or blob:// name (pac_file).";
+          }
+          leaf key-id {
+            type string;
+            description
+              "Engine/smartcard private-key identifier (key_id),
+               for EAP-TLS keys not in a plain PEM file. A
+               keystore asymmetric-key reference is not resolved
+               to a PEM file yet: wpa_supplicant needs a file or
+               blob://, and materializing keystore private keys
+               to disk is deliberately not done silently.";
           }
           leaf phase2 {
-            when "../method = 'PEAP' or ../method = 'TTLS'";
+            when "../method = 'PEAP' or ../method = 'TTLS' "
+               + "or ../method = 'FAST'";
             type string;
             description
               "Inner authentication, wpa_supplicant phase2 form,
@@ -415,10 +977,32 @@ module stelleri-wireless {
           description "Group cipher in use, e.g. CCMP.";
         }
         leaf parent-device {
+          type leafref {
+            path "/st-wifi:wireless/st-wifi:radio/st-wifi:name";
+            require-instance false;
+          }
+          description
+            "Parent radio of this VAP (IEEE80211_IOC_IC_NAME),
+             e.g. iwn0 for wlan0, as a reference to the
+             /wireless/radio list.";
+        }
+        leaf operating-mode {
           type string;
           description
-            "Parent radio device of this VAP (IEEE80211_IOC_IC_NAME),
-             e.g. iwn0 for wlan0.";
+            "wpa_supplicant STATUS mode= (station/AP/IBSS/mesh...).
+             Absent when wpa_supplicant is unavailable; net80211
+             has no simple opmode readback ioctl stelleri trusts.";
+        }
+        leaf country {
+          type string;
+          description
+            "Kernel net80211 regulatory country (IEEE80211_IOC_REGDOMAIN
+             isocc), which may differ from configured country --
+             see the country config leaf for why.";
+        }
+        leaf regdomain-sku {
+          type uint32;
+          description "Kernel regulatory domain SKU code.";
         }
 
         list scan-result {
@@ -482,6 +1066,109 @@ module stelleri-wireless {
             units milliseconds;
           }
         }
+      }
+    }
+  }
+
+  rpc wireless-scan {
+    nacm:default-deny-all;
+    description
+      "Trigger an on-demand scan (wpa_supplicant SCAN, or the
+       net80211 IEEE80211_IOC_SCAN_REQ ioctl when no supplicant
+       answers) and return the scan cache snapshot. Reading
+       operational data never triggers a scan; this RPC is the
+       explicit trigger. No standard module defines a station
+       scan action (see module description).";
+    input {
+      leaf interface {
+        type if:interface-ref;
+        mandatory true;
+      }
+    }
+    output {
+      list scan-result {
+        key "bssid";
+        leaf bssid {
+          type yang:mac-address;
+        }
+        leaf ssid {
+          type string;
+        }
+        leaf frequency {
+          type uint32;
+          units MHz;
+        }
+        leaf signal-db {
+          type int32;
+          units dBm;
+        }
+        leaf security {
+          type security-mode;
+        }
+      }
+    }
+  }
+
+  rpc wps-push-button {
+    nacm:default-deny-all;
+    description
+      "WPS push-button enrolment (wpa_supplicant WPS_PBC). The
+       resulting credential becomes a wpa_supplicant network; it
+       is not written back into configuration. Needs CONFIG_WPS.";
+    input {
+      leaf interface {
+        type if:interface-ref;
+        mandatory true;
+      }
+      leaf bssid {
+        type yang:mac-address;
+      }
+    }
+  }
+
+  rpc wps-pin {
+    nacm:default-deny-all;
+    description
+      "WPS PIN enrolment (wpa_supplicant WPS_PIN). Without a pin
+       input, wpa_supplicant generates one and returns it.";
+    input {
+      leaf interface {
+        type if:interface-ref;
+        mandatory true;
+      }
+      leaf bssid {
+        type yang:mac-address;
+      }
+      leaf pin {
+        type string {
+          pattern "[0-9]+";
+        }
+      }
+    }
+    output {
+      leaf pin {
+        type string;
+        description "The PIN in use.";
+      }
+    }
+  }
+
+  rpc dpp-bootstrap-qr-code {
+    nacm:default-deny-all;
+    description
+      "DPP enrollee bootstrap from a QR-code URI
+       (DPP_QR_CODE + DPP_AUTH_INIT conf=sta-dpp). Configurator
+       role is not modeled: issuing connectors needs persistent
+       DPP key state stelleri does not own. Needs CONFIG_DPP.";
+    input {
+      leaf interface {
+        type if:interface-ref;
+        mandatory true;
+      }
+      leaf uri {
+        type string;
+        mandatory true;
+        description "DPP: bootstrap URI.";
       }
     }
   }
