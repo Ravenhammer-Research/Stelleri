@@ -91,7 +91,7 @@
   - [ ] Include `/ietf-network-instance:network-instances` in `roots()` trigger (changing only `stelleri:firewall-set` never re-applies today; two mounted ACLs in one instance also collide on the shared set)
   - [ ] Per-instance direction maps (currently global-by-name; mounted attachments arrive too late / cross-contaminate same-named ACLs across instances)
   - [x] `plans(running)` must not wedge all future commits on a legacy ACL missing `ipfw-set`
-  - [ ] Decide ignore-vs-reject for unsupported ACE fields/actions/operators (currently most match fields silently ignored; unsupported actions/operators fail)
+  - [ ] Decide ignore-vs-reject for unsupported ACE fields/actions/operators (currently most match fields silently ignored; unsupported actions/operators fail). Partial: reject unsupported match containers `eth`/`icmp`/`mpls` explicitly.
 - [x] Operational data: interface oper-status, index, MAC, speed and RFC 8343 statistics
   - [ ] Missing state: `admin-status`, `last-change`, broadcast counters, address `origin`/`status`
   - [ ] Unmanaged entries: consistent statistics set (no `discontinuity-time` today) and real `type` (currently guessed ethernet/loopback only)

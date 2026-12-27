@@ -121,6 +121,11 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
 
     auto matches = yang::child(ace, "matches");
     if (matches) {
+        for (const auto* unsupported : {"eth", "icmp", "mpls"}) {
+            if (yang::child(*matches, unsupported)) {
+                return fail(std::string("unsupported ACL match field '") + unsupported + "'");
+            }
+        }
         {
             const auto* familyName = family == AF_INET ? "ipv4" : "ipv6";
             auto ip = yang::child(*matches, familyName);
