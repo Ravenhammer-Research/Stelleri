@@ -129,6 +129,7 @@
 - [ ] Packaging: de-hardcode `/usr/local/sbin/{lldpd,lldpcli}` paths where appropriate; keep service/unit/PAM install paths consistent with actual packaged locations
 - [x] stellerid, CLI flags and graceful shutdown
 - [ ] Fix stale build comments: `cmake/Dependencies.cmake` ("four dependencies", "no vendored file is modified" — both false), `cmake/Lldpd.cmake` (daemon as external runtime dep), top-level CMake FreeBSD-conditional plugin warning vs unconditional kernel/plugins targets; document `release`/`asan` presets
+- [ ] Go through all code and remove `(void)` casts for unused values; use `[[maybe_unused]]`/proper annotations instead
 
 ## Daemon and ops
 - [x] stellerid, CLI flags and graceful shutdown
