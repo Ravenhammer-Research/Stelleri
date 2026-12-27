@@ -361,15 +361,19 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     if (yang::value(iface, "link-up-down-trap-enable", "ietf-interfaces")) {
       return fail("interface " + *name + ": link-up-down-trap-enable is not supported");
     }
+    std::optional<std::uint32_t> desiredMtu;
     if (auto ipv4 = yang::child(iface, "ipv4", "ietf-ip")) {
-      if (yang::value(*ipv4, "enabled", "ietf-ip") || yang::value(*ipv4, "forwarding", "ietf-ip") || yang::value(*ipv4, "mtu", "ietf-ip")) {
-        return fail("interface " + *name + ": ietf-ip ipv4 enabled/forwarding/mtu is not supported");
+      if (yang::value(*ipv4, "enabled", "ietf-ip") || yang::value(*ipv4, "forwarding", "ietf-ip")) {
+        return fail("interface " + *name + ": ietf-ip ipv4 enabled/forwarding is not supported");
+      }
+      if (auto mtu = yang::u16(*ipv4, "mtu", "ietf-ip")) {
+        desiredMtu = *mtu;
       }
     }
     if (auto ipv6 = yang::child(iface, "ipv6", "ietf-ip")) {
-      if (yang::value(*ipv6, "enabled", "ietf-ip") || yang::value(*ipv6, "forwarding", "ietf-ip") || yang::value(*ipv6, "mtu", "ietf-ip") ||
+      if (yang::value(*ipv6, "enabled", "ietf-ip") || yang::value(*ipv6, "forwarding", "ietf-ip") ||
           yang::value(*ipv6, "dup-addr-detect-transmits", "ietf-ip")) {
-        return fail("interface " + *name + ": ietf-ip ipv6 enabled/forwarding/mtu/dup-addr-detect-transmits is not supported");
+        return fail("interface " + *name + ": ietf-ip ipv6 enabled/forwarding/dup-addr-detect-transmits is not supported");
       }
       auto autoconf = yang::child(*ipv6, "autoconf", "ietf-ip");
       if (autoconf) {
@@ -379,6 +383,12 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
             yang::value(*autoconf, "temporary-preferred-lifetime", "ietf-ip")) {
           return fail("interface " + *name + ": ietf-ip ipv6 autoconf is not supported");
         }
+      }
+      if (auto mtu = yang::u32(*ipv6, "mtu", "ietf-ip")) {
+        if (desiredMtu && *desiredMtu != *mtu) {
+          return fail("interface " + *name + ": conflicting ietf-ip ipv4/ipv6 mtu values");
+        }
+        desiredMtu = *mtu;
       }
     }
 
@@ -449,8 +459,8 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
     }
 
-    if (auto mtu = yang::u32(iface, "mtu", "ietf-interfaces")) {
-      if (auto res = handle.setMtu(*mtu); !res) {
+    if (desiredMtu) {
+      if (auto res = handle.setMtu(*desiredMtu); !res) {
         return res;
       }
     }
