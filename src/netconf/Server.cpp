@@ -158,6 +158,27 @@ Result<> NetconfServer::start()
         return fail("cannot initialize libnetconf2");
     }
 
+    if (m_options.sctpPort != 0) {
+        auto checkPath = [](const std::optional<std::string>& path, const char* name) -> Result<> {
+            if (!path || path->empty()) {
+                return fail(std::string(name) + " is required for DTLS-over-SCTP");
+            }
+            if (!std::filesystem::exists(*path)) {
+                return fail(std::string(name) + " does not exist: " + *path);
+            }
+            return {};
+        };
+        if (auto res = checkPath(m_options.dtlsCertPath, "DTLS certificate"); !res) {
+            return res;
+        }
+        if (auto res = checkPath(m_options.dtlsKeyPath, "DTLS private key"); !res) {
+            return res;
+        }
+        if (auto res = checkPath(m_options.dtlsCaPath, "DTLS CA certificate"); !res) {
+            return res;
+        }
+    }
+
     lyd_node* config = nullptr;
     const bool hasUnix = m_options.unixSocketPath.has_value();
     if (!hasUnix) {
