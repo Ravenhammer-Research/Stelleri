@@ -96,7 +96,7 @@
   - [ ] Missing state: `admin-status`, `last-change`, broadcast counters, address `origin`/`status`
   - [ ] Unmanaged entries: consistent statistics set (no `discontinuity-time` today) and real `type` (currently guessed ethernet/loopback only)
   - [ ] Mounted interfaces: operational fill under the mount point (currently no fill and re-reported globally as `managed=false`)
-- [ ] Operational data: ipfw counters mapped to ACL statistics — global ACLs only, misattributed under attachment duplication (see Firewall above)
+- [ ] Operational data: ipfw counters mapped to ACL statistics — global and mounted ACL ACE counters populated (aggregated per-attachment), but interface-stats still missing and attribution still positional (see Firewall above)
 - [x] Operational data: kernel routes (stelleri:kernel-routes)
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery; FIB 0 only — see Routing above)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG (VLAN configured; other clone types bare — see Interfaces above)
