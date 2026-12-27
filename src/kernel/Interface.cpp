@@ -331,13 +331,16 @@ Result<int> applyCapabilityChanges(int enabled, int supported,
         if (!bit) {
             return fail("unknown capability '" + name + "'");
         }
+        if ((*bit & supported) == 0) {
+            return fail("capability '" + name + "' is not supported by this interface");
+        }
         if (clear) {
             enabled &= ~*bit;
         } else {
             enabled |= *bit;
         }
     }
-    return enabled & supported;
+    return enabled;
 }
 
 std::vector<std::string> capabilityNames(int capabilities)
