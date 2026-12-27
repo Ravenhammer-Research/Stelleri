@@ -1,0 +1,29 @@
+# Sparverius service unit for unbound.
+#
+# Launch/restart owner is the service manager; stellerid never
+# execs unbound and never generates its config. unbound cannot
+# be bootstrapped over its control socket (control is off by
+# default, no command-line directives), so the unit points at
+# the static bootstrap config installed with stelleri
+# (cmake/bootstrap/unbound-bootstrap.conf.in). That file is
+# fixed and never generated from NETCONF configuration;
+# stellerid sets the root forwarders over the control socket
+# (/var/run/unbound/unbound.ctl) at runtime. /var/run/unbound
+# (control socket, pidfile) and /var/db/unbound (trust anchor)
+# are created by the service manager from
+# RuntimeDirectory/StateDirectory below; stellerid never
+# creates daemon directories.
+[Unit]
+Description=DNS resolver (unbound)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/unbound -d -c @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/unbound-bootstrap.conf
+RuntimeDirectory=unbound
+StateDirectory=unbound
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

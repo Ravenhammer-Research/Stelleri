@@ -1,0 +1,15 @@
+# Static wpa_supplicant bootstrap config, installed with
+# stelleri. This file is never generated or rewritten by
+# stellerid: it carries no networks and no country, only the
+# control interface. All desired state arrives at runtime
+# over the control socket (SET blob for EAP credentials,
+# ADD_NETWORK/SET_NETWORK/ENABLE_NETWORK, SET country, SCAN)
+# from the stelleri-wireless YANG configuration. A restarted
+# supplicant therefore comes up with no networks until
+# stellerid next applies (daemon launch/restart is the
+# service manager's, and stellerid applies on commit and on
+# its own startup reconciliation).
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=wheel
+update_config=0
+ap_scan=1

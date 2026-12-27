@@ -1,0 +1,14 @@
+# Static chrony bootstrap config, installed with stelleri and
+# passed as `chronyd -f <this file>`. This file is never
+# generated or rewritten by stellerid: it carries no NTP
+# sources, only the Unix command socket stellerid configures
+# chronyd over (add/remove sources from ietf-system
+# configuration, reconciled on commit/boot). cmdport 0
+# disables the UDP command socket; configuration commands are
+# Unix-socket only anyway. A restarted chronyd therefore has
+# no sources until stellerid next applies.
+bindcmdaddress /var/run/chrony/chronyd.sock
+cmdport 0
+driftfile /var/db/chrony/drift
+makestep 1.0 3
+rtcsync

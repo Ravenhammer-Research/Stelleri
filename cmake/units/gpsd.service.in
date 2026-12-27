@@ -1,0 +1,25 @@
+# Sparverius service unit for gpsd.
+#
+# gpsd has no configuration file at all, so there is no
+# bootstrap config: this unit's arguments are the whole static
+# bootstrap. It starts with a control socket and no devices;
+# stellerid adds/removes the configured devices
+# (stelleri-system:gps) over /var/run/gpsd.sock (+device /
+# -device) and reads fixes from the loopback client socket
+# (127.0.0.1:2947, no -G). Launch/restart owner is the
+# service manager; stellerid never execs gpsd, so a restarted
+# gpsd has no devices until stellerid next applies.
+# -n: do not wait for a client before polling devices, so the
+# fix (and any PPS) stays current.
+[Unit]
+Description=GNSS daemon (gpsd)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/gpsd -N -n -F /var/run/gpsd.sock
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

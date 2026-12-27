@@ -1,0 +1,24 @@
+# Sparverius service unit for wpa_supplicant (hostap), one
+# instance per wlan interface. Launch/restart owner is the
+# service manager, as with lldpd: stellerid never execs
+# wpa_supplicant (AGENTS.md bans exec*/posix_spawn) and never
+# generates its config. The daemon starts from the static
+# bootstrap config installed with stelleri
+# (cmake/bootstrap/wpa-supplicant-bootstrap.conf.in,
+# ctrl_interface only, no networks); stellerid applies every
+# desired network over the control socket
+# (/var/run/wpa_supplicant/wlan0). Substitute the interface
+# name for additional VAPs; the bootstrap path is shared.
+[Unit]
+Description=wpa_supplicant for wlan0
+After=stellerid.service
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/wpa_supplicant -i wlan0 -D bsd -c @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/wpa-supplicant-bootstrap.conf
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,25 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(GNUInstallDirs)
 include(CTest)
+
+# Sparverius service units for stellerid and the daemons it
+# configures over control sockets (lldpd/chrony/unbound/gpsd/
+# wpa_supplicant/hostapd; cmake/units/*.service.in, installed by
+# the per-daemon cmake files below) plus their static bootstrap
+# configs (cmake/bootstrap/*-bootstrap.conf.in, installed to
+# ${CMAKE_INSTALL_SYSCONFDIR}/stelleri). Defined before
+# Dependencies/src so every per-daemon file can use it. The
+# stellerid unit files in etc/ name /usr/local/sbin paths;
+# packagers installing under a different prefix must adjust the
+# units, or override these destinations to match where
+# Sparverius/PAM actually look. Note FreeBSD PAM reads
+# /etc/pam.d, so a /usr/local install needs
+# STELLERI_PAMDIR=/etc/pam.d (or a copy).
+set(STELLERI_UNITDIR "${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units" CACHE PATH
+    "Directory for Sparverius service units")
+set(STELLERI_PAMDIR "${CMAKE_INSTALL_SYSCONFDIR}/pam.d" CACHE PATH
+    "Directory for the stelleri-netconf PAM service file")
+
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(src)
@@ -45,20 +64,13 @@ endif()
 
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)
 
-# Sparverius service units for running the daemon. The unit files name
-# /usr/local/sbin paths (see etc/); packagers installing under a different
-# prefix must adjust the units, or override these destinations to match
-# where Sparverius/PAM actually look. Note FreeBSD PAM reads /etc/pam.d,
-# so a /usr/local install needs STELLERI_PAMDIR=/etc/pam.d (or a copy).
-set(STELLERI_UNITDIR "${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units" CACHE PATH
-    "Directory for Sparverius service units")
-set(STELLERI_PAMDIR "${CMAKE_INSTALL_SYSCONFDIR}/pam.d" CACHE PATH
-    "Directory for the stelleri-netconf PAM service file")
+# stellerid's own units; the configured daemons' units are
+# installed by cmake/{Lldpd,Chrony,Unbound,Gpsd,WpaSupplicant}.cmake
+# from cmake/units/.
 install(FILES
     etc/stellerid.service
     etc/stellerid-wait-online.service
     etc/stellerid-dtls-sctp.service
-    etc/lldpd.service
     DESTINATION ${STELLERI_UNITDIR})
 
 # PAM service for DTLS-over-SCTP NETCONF password authentication.

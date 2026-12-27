@@ -1,0 +1,28 @@
+# Sparverius service unit for hostapd (hostap), one instance
+# per hostap wlan interface (multi-BSS = several hostap VAPs
+# on one parent radio, one hostapd each). Launch/restart
+# owner is the service manager, as with lldpd: stellerid
+# never execs hostapd (AGENTS.md bans exec*/posix_spawn) and
+# never generates its config. The daemon starts from the
+# static bootstrap config installed with stelleri
+# (cmake/bootstrap/hostapd-bootstrap.conf.in,
+# start_disabled=1, so the bootstrap SSID never beacons);
+# stellerid applies the desired BSS over the control socket
+# (/var/run/hostapd/wlan0) with DISABLE + SET + ENABLE.
+# Substitute the interface name for additional hostap VAPs;
+# the bootstrap path is shared. The VAP itself is cloned by
+# stellerid from wireless configuration, so this unit must
+# start after stellerid has applied it.
+[Unit]
+Description=hostapd for wlan0
+After=stellerid.service
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/hostapd -i wlan0 @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/hostapd-bootstrap.conf
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+# Static hostapd bootstrap config, installed with stelleri.
+# This file is never generated or rewritten by stellerid.
+# start_disabled=1 keeps the BSS down -- the bootstrap SSID
+# below never beacons -- until stellerid applies the desired
+# BSS over the control socket (DISABLE + SET each field +
+# ENABLE; hostapd's SET parser is its config-file parser).
+# RELOAD must not be used against this file: it would revert
+# every runtime SET to these bootstrap values. One hostapd
+# process per hostap VAP (multi-BSS = several VAPs cloned
+# from one parent radio, each with its own hostapd); the
+# interface name comes from the unit's -i argument, not from
+# this file, so every BSS shares this one bootstrap.
+driver=bsd
+ctrl_interface=/var/run/hostapd
+ctrl_interface_group=wheel
+ssid=stelleri-bootstrap
+hw_mode=g
+channel=1
+auth_algs=1
+start_disabled=1

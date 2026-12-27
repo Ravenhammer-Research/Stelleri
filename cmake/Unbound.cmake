@@ -15,7 +15,7 @@
 # bootstrap config enabling the control socket (and the listen
 # interface/port, chroot, trust anchor) before stellerid can
 # configure anything at runtime. That file is NOT generated or
-# managed by stelleri -- cmake/unbound-bootstrap.conf.in is the
+# managed by stelleri -- cmake/bootstrap/unbound-bootstrap.conf.in is the
 # fixed template the service unit points at, installed once,
 # identical on every host; all variable configuration (the root
 # forwarders) goes over the socket. If even a static bootstrap
@@ -50,11 +50,12 @@
 # nothing vendored) and switches to the subtree automatically
 # when a complete 3rdparty/unbound exists (configure.ac +
 # daemon/remote.c; incomplete is a configure error, not a
-# silent fallback). Not required to build stellerid.
+# silent fallback). Not required to build stellerid. Building
+# from the subtree (unlike the tarball, which ships the
+# generated lexer/parser) needs flex and bison at build time;
+# unbound's configure says so itself when they are missing.
 #
-# Coordinator wiring still needed (outside this file's scope):
-# include(cmake/Unbound.cmake) from src/CMakeLists.txt or
-# cmake/Dependencies.cmake.
+# Wired in: src/CMakeLists.txt includes this file.
 
 set(STELLERI_UNBOUND_VERSION "1.26.3" CACHE STRING
     "Pinned unbound release for the ExternalProject build")
@@ -100,7 +101,12 @@ if(STELLERI_BUILD_UNBOUND)
         ${_unbound_source}
         CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
             <SOURCE_DIR> ${_unbound_build}
-        COMMAND ${_unbound_build}/configure
+        # Run configure inside the copied tree: autotools would
+        # otherwise generate the Makefiles in ExternalProject's
+        # configure-step working directory, where the BUILD_COMMAND
+        # make -C ${_unbound_build} cannot find them.
+        COMMAND ${CMAKE_COMMAND} -E chdir ${_unbound_build}
+            ./configure
             --prefix=${CMAKE_INSTALL_PREFIX}
             --sysconfdir=${CMAKE_INSTALL_FULL_SYSCONFDIR}
             --localstatedir=/var
@@ -119,11 +125,11 @@ endif()
 
 # Static bootstrap config + service unit (see header: fixed,
 # installed once, never generated from NETCONF configuration).
-configure_file(${CMAKE_SOURCE_DIR}/cmake/unbound-bootstrap.conf.in
+configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/unbound-bootstrap.conf.in
     ${CMAKE_BINARY_DIR}/unbound-bootstrap.conf @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/unbound-bootstrap.conf
     DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
-configure_file(${CMAKE_SOURCE_DIR}/cmake/unbound.service.in
+configure_file(${CMAKE_SOURCE_DIR}/cmake/units/unbound.service.in
     ${CMAKE_BINARY_DIR}/unbound.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/unbound.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+    DESTINATION ${STELLERI_UNITDIR})

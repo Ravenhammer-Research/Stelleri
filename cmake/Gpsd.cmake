@@ -37,9 +37,7 @@
 # supported platform upstream, NMEA2000/CAN excepted). Not
 # required to build stellerid.
 #
-# Coordinator wiring still needed (outside this file's scope):
-# include(cmake/Gpsd.cmake) from src/CMakeLists.txt or
-# cmake/Dependencies.cmake.
+# Wired in: src/CMakeLists.txt includes this file.
 
 set(STELLERI_GPSD_VERSION "3.28" CACHE STRING
     "Pinned gpsd release for the ExternalProject build")
@@ -97,7 +95,7 @@ endif()
 # Sparverius service unit: control socket, loopback client
 # socket, no devices (stellerid adds them over the control
 # socket).
-configure_file(${CMAKE_SOURCE_DIR}/cmake/gpsd.service.in
+configure_file(${CMAKE_SOURCE_DIR}/cmake/units/gpsd.service.in
     ${CMAKE_BINARY_DIR}/gpsd.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/gpsd.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+    DESTINATION ${STELLERI_UNITDIR})

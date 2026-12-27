@@ -6,13 +6,24 @@
 # to wpa_cli/hostapd_cli and never execs either daemon
 # (AGENTS.md bans exec*/posix_spawn). Launch/restart owner is
 # the service manager (sparverius), exactly as for lldpd
-# (etc/lldpd.service): stelleri generates
-# /var/run/stelleri/wpa_supplicant-<iface>.conf and
-# /var/run/stelleri/hostapd-<iface>.conf on commit, configures
-# the running supplicant over ctrl_interface, and RELOADs a
-# running hostapd. The association path is therefore: commit ->
-# generated config + control socket -> sparverius unit template
-# (below) owns the process; stellerid only ever connects.
+# (cmake/units/lldpd.service.in). No daemon configuration file
+# is generated or managed (Paige: no config-file management):
+# both daemons start from the static bootstrap configs
+# installed below (cmake/bootstrap/wpa-supplicant-bootstrap.conf.in,
+# cmake/bootstrap/hostapd-bootstrap.conf.in -- ctrl_interface only,
+# hostapd start_disabled=1 so its bootstrap SSID never
+# beacons), and stellerid applies all desired state over the
+# control sockets: SET blob (EAP credential PEM; hostap has
+# no SET_BLOB command, blob is a SET variable) +
+# ADD_NETWORK/SET_NETWORK for wpa_supplicant, DISABLE + SET +
+# ENABLE for hostapd (its SET parser is its config-file
+# parser, but SET alone does not re-run interface setup;
+# RELOAD is never used, it would revert runtime SETs to the
+# bootstrap file). The association path is therefore: commit
+# -> control socket -> daemon already running from bootstrap
+# under the sparverius unit template (below); stellerid only
+# ever connects. Multi-BSS is several hostap VAPs cloned from
+# one parent radio, one hostapd process each.
 #
 # Vendoring status (assessed 2026-12-27): hostap is NOT vendored
 # into 3rdparty/hostap, and it was not staged by this change:
@@ -78,7 +89,7 @@ option(STELLERI_BUILD_WPA_SUPPLICANT
     "Build wpa_supplicant (3rdparty/hostap subtree if present, else pinned release tarball)"
     OFF)
 option(STELLERI_BUILD_HOSTAPD
-    "Build hostapd the same way (hostap VAPs are cloned by stelleri, which also generates hostapd.conf)"
+    "Build hostapd the same way (hostap VAPs are cloned by stelleri and configured over the control socket)"
     OFF)
 
 # lib80211 linked in src/CMakeLists.txt (stelleri-kernel).
@@ -98,7 +109,9 @@ endif()
 # .config for the BSD driver build. Feature set matches what
 # stelleri-wireless can configure: EAP PEAP/TTLS/TLS/PWD/FAST/
 # SIM/AKA(+prime, needs PC/SC at runtime), SAE/OWE, PMF, FT, FILS,
-# WPS, DPP, IBSS RSN and mesh. CONFIG_PCSC is left off: it needs
+# WPS, DPP, IBSS RSN and mesh. CONFIG_NO_CONFIG_BLOBS must stay
+# unset: EAP credential PEM reaches wpa_supplicant as SET blob
+# configuration blobs, never as files. CONFIG_PCSC is left off: it needs
 # pcsc-lite headers/libs that a base FreeBSD install may not have;
 # enable it in a local build for real SIM/USIM cards.
 set(_hostap_wpa_config
@@ -127,15 +140,26 @@ set(_hostap_wpa_config
     "CONFIG_TLS=openssl\n"
     "CFLAGS += -I/usr/local/include\n"
     "LIBS += -L/usr/local/lib\n")
+# hostapd feature set matches stelleri-wireless hostap: FT
+# (IEEE80211R), FILS, DPP, SAE/OWE/PMF, WPS, and the integrated
+# EAP server methods (eap_server=1) alongside RADIUS.
 set(_hostap_hostapd_config
     "CONFIG_DRIVER_BSD=y\n"
     "CONFIG_IEEE80211W=y\n"
     "CONFIG_IEEE80211R=y\n"
+    "CONFIG_FILS=y\n"
     "CONFIG_SAE=y\n"
     "CONFIG_OWE=y\n"
     "CONFIG_WPS=y\n"
     "CONFIG_DPP=y\n"
     "CONFIG_DPP2=y\n"
+    "CONFIG_EAP_TLS=y\n"
+    "CONFIG_EAP_PEAP=y\n"
+    "CONFIG_EAP_TTLS=y\n"
+    "CONFIG_EAP_FAST=y\n"
+    "CONFIG_EAP_PWD=y\n"
+    "CONFIG_EAP_SIM=y\n"
+    "CONFIG_EAP_AKA=y\n"
     "CONFIG_TLS=openssl\n"
     "CFLAGS += -I/usr/local/include\n"
     "LIBS += -L/usr/local/lib\n")
@@ -206,17 +230,28 @@ if(STELLERI_BUILD_HOSTAPD)
         ${STELLERI_HOSTAPD_SHA256})
 endif()
 
+# Static bootstrap configs (ctrl_interface only; hostapd
+# start_disabled=1). Installed unconditionally: a system
+# wpa_supplicant/hostapd needs them just as much as a built
+# one, and stellerid never writes daemon config itself.
+configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/wpa-supplicant-bootstrap.conf.in
+    ${CMAKE_BINARY_DIR}/wpa-supplicant-bootstrap.conf @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant-bootstrap.conf
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
+configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/hostapd-bootstrap.conf.in
+    ${CMAKE_BINARY_DIR}/hostapd-bootstrap.conf @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/hostapd-bootstrap.conf
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
+
 # Sparverius service unit templates for the per-interface
-# supplicant and hostapd. The interface name is substituted by the service
-# manager / operator (wlan0 default); stelleri generates the
-# config file it points at. Installed alongside lldpd.service's
-# destination; STELLERI_UNITDIR is defined after src/ in the top
-# CMakeLists, so the path is spelled out here.
-configure_file(${CMAKE_SOURCE_DIR}/cmake/hostap-wpa-supplicant.service.in
+# supplicant and hostapd. The interface name is substituted by
+# the service manager / operator (wlan0 default); both units
+# point at the shared static bootstrap config above.
+configure_file(${CMAKE_SOURCE_DIR}/cmake/units/wpa-supplicant.service.in
     ${CMAKE_BINARY_DIR}/wpa-supplicant.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
-configure_file(${CMAKE_SOURCE_DIR}/cmake/hostap-hostapd.service.in
+    DESTINATION ${STELLERI_UNITDIR})
+configure_file(${CMAKE_SOURCE_DIR}/cmake/units/hostapd.service.in
     ${CMAKE_BINARY_DIR}/hostapd.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/hostapd.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+    DESTINATION ${STELLERI_UNITDIR})

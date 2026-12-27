@@ -5,12 +5,12 @@
 # command socket (src/kernel/System.cpp, candm protocol v6); it
 # never writes chrony.conf/ntp.conf and never execs chronyd.
 # Launch owner is the service manager (sparverius), as for lldpd.
-# chronyd takes configuration directives directly on its command
-# line and then ignores the config file entirely (chronyd(8)), so
-# the unit (cmake/chronyd.service.in) carries the whole static
-# bootstrap -- command socket path, cmdport 0, driftfile,
-# makestep -- and no sources: every source is added/removed by
-# stellerid over the socket and reconciled on commit/boot.
+# The unit (cmake/units/chronyd.service.in) starts chronyd
+# from the static bootstrap config installed below
+# (cmake/bootstrap/chrony-bootstrap.conf.in: command socket
+# path, cmdport 0, driftfile, makestep, no sources): every
+# source is added/removed by stellerid over the socket and
+# reconciled on commit/boot.
 #
 # Vendoring status (assessed 2026-12-27): chrony is NOT vendored
 # into 3rdparty/chrony and was not staged by this change: the
@@ -28,7 +28,7 @@
 # operation in a real checkout, then a normal push:
 #
 #   git subtree add --prefix=3rdparty/chrony \
-#       https://git.tuxfamily.org/chrony/chrony.git 4.9 --squash
+#       https://gitlab.com/chrony/chrony.git 4.9 --squash
 #
 # Until that lands, -DSTELLERI_BUILD_CHRONY=ON builds the pinned
 # release tarball via ExternalProject (hash-verified download
@@ -39,10 +39,10 @@
 # stellerid; the command-socket client works with a system
 # chronyd meanwhile, but the protocol is versioned (v6) -- keep
 # the pinned chrony and src/kernel/System.cpp in sync.
+# Building from the subtree (unlike the tarball, which ships
+# the generated parser) needs bison at build time.
 #
-# Coordinator wiring still needed (outside this file's scope):
-# include(cmake/Chrony.cmake) from src/CMakeLists.txt or
-# cmake/Dependencies.cmake, like WpaSupplicant.cmake/Lldpd.cmake.
+# Wired in: src/CMakeLists.txt includes this file.
 
 set(STELLERI_CHRONY_VERSION "4.9" CACHE STRING
     "Pinned chrony release for the ExternalProject build")
@@ -64,7 +64,7 @@ if(STELLERI_BUILD_CHRONY)
                     "missing: incomplete chrony subtree import "
                     "(expected git subtree add --prefix="
                     "3rdparty/chrony "
-                    "https://git.tuxfamily.org/chrony/chrony.git "
+                    "https://gitlab.com/chrony/chrony.git "
                     "4.9 --squash); refusing to fall back to the "
                     "tarball and mask it")
             endif()
@@ -86,7 +86,11 @@ if(STELLERI_BUILD_CHRONY)
         ${_chrony_source}
         CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
             <SOURCE_DIR> ${_chrony_build}
-        COMMAND ${_chrony_build}/configure
+        # chrony's configure opens Makefile.in files relative to
+        # the cwd, so it must run inside the copied tree, not in
+        # ExternalProject's configure-step working directory.
+        COMMAND ${CMAKE_COMMAND} -E chdir ${_chrony_build}
+            ./configure
             --prefix=${CMAKE_INSTALL_PREFIX}
             --sysconfdir=${CMAKE_INSTALL_FULL_SYSCONFDIR}
             --localstatedir=/var
@@ -100,12 +104,15 @@ if(STELLERI_BUILD_CHRONY)
         DESTINATION ${CMAKE_INSTALL_SBINDIR})
 endif()
 
-# Sparverius service unit: static bootstrap directives on the
-# chronyd command line, no config file, no sources (stellerid
-# adds them over the command socket). Installed alongside
-# lldpd.service's destination; the path is spelled out here for
-# the same reason as in WpaSupplicant.cmake.
-configure_file(${CMAKE_SOURCE_DIR}/cmake/chronyd.service.in
+# Static bootstrap config + Sparverius service unit (see
+# header: fixed, installed once, never generated from NETCONF
+# configuration; no sources, stellerid adds them over the
+# command socket).
+configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/chrony-bootstrap.conf.in
+    ${CMAKE_BINARY_DIR}/chrony-bootstrap.conf @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/chrony-bootstrap.conf
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
+configure_file(${CMAKE_SOURCE_DIR}/cmake/units/chronyd.service.in
     ${CMAKE_BINARY_DIR}/chronyd.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/chronyd.service
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
+    DESTINATION ${STELLERI_UNITDIR})

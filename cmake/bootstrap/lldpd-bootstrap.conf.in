@@ -1,0 +1,13 @@
+# Static lldpd bootstrap config, installed with stelleri and
+# passed as `lldpd -O <this file>`. This file is never
+# generated or rewritten by stellerid, and it intentionally
+# contains no lldpcli commands: -O overrides the default
+# configuration locations (SYSCONFDIR/lldpd.conf and
+# SYSCONFDIR/lldpd.d/*.conf, executed by lldpcli at start), so
+# pointing it at this empty file means no unmanaged config is
+# read. The control socket is pinned by the unit's -u flag
+# (/var/run/lldpd.socket); all desired state (paused,
+# tx-interval/tx-hold, hostname, description, interface
+# pattern, chassis id) arrives at runtime over that socket
+# from stellerid. A restarted lldpd therefore comes up with
+# upstream defaults until stellerid next applies.

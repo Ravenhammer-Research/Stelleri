@@ -1,0 +1,30 @@
+# Sparverius service unit for chronyd (chrony).
+#
+# Launch/restart owner is the service manager; stellerid never
+# execs chronyd and never generates its config. The daemon
+# starts from the static bootstrap config installed with
+# stelleri (cmake/bootstrap/chrony-bootstrap.conf.in: command
+# socket only, cmdport 0, no sources). stellerid adds/removes
+# NTP sources over the Unix command socket
+# (/var/run/chrony/chronyd.sock, candm protocol) from
+# ietf-system configuration and reconciles on commit/boot, so
+# a restarted chronyd has no sources until stellerid next
+# applies. /var/run/chrony (socket + stellerid's reply
+# sockets) and /var/db/chrony (driftfile) are created by the
+# service manager from RuntimeDirectory/StateDirectory below
+# (systemd-semantics declarations sparverius must honor,
+# root-owned); stellerid never creates daemon directories.
+[Unit]
+Description=NTP daemon (chrony)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/chronyd -n -f @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/chrony-bootstrap.conf
+RuntimeDirectory=chrony
+StateDirectory=chrony
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target

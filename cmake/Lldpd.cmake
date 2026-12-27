@@ -195,4 +195,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     )
     target_link_libraries(lldpcli PRIVATE lldpctl)
     install(TARGETS lldpcli RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
+
+    # Sparverius unit + static bootstrap config (no lldpcli
+    # commands; -O points lldpd at it so no unmanaged
+    # SYSCONFDIR/lldpd.conf is read). stellerid configures the
+    # running daemon over its control socket; see
+    # cmake/units/lldpd.service.in.
+    configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/lldpd-bootstrap.conf.in
+        ${CMAKE_BINARY_DIR}/lldpd-bootstrap.conf @ONLY)
+    install(FILES ${CMAKE_BINARY_DIR}/lldpd-bootstrap.conf
+        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
+    configure_file(${CMAKE_SOURCE_DIR}/cmake/units/lldpd.service.in
+        ${CMAKE_BINARY_DIR}/lldpd.service @ONLY)
+    install(FILES ${CMAKE_BINARY_DIR}/lldpd.service
+        DESTINATION ${STELLERI_UNITDIR})
 endif()

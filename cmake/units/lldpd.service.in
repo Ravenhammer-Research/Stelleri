@@ -1,0 +1,33 @@
+# Sparverius service unit for lldpd (OpenLLDP), vendored in
+# 3rdparty/lldpd and built by cmake/Lldpd.cmake together with
+# the lldpctl client library stellerid links: the control
+# protocol marshals C structs, so this daemon and stellerid
+# must always be the same build.
+#
+# Launch/restart owner is the service manager; stellerid never
+# execs lldpd and never generates its config. The daemon starts
+# from the static bootstrap config installed with stelleri
+# (cmake/bootstrap/lldpd-bootstrap.conf.in, no commands: -O
+# replaces the default SYSCONFDIR/lldpd.conf + lldpd.d search so
+# no unmanaged config is read), with the control socket pinned
+# to the compiled-in default (LLDPD_CTL_SOCKET,
+# STELLERI_LLDPD_RUNDIR=/var/run in cmake/Lldpd.cmake).
+# stellerid sets paused/tx-interval/tx-hold/hostname/
+# description/interface-pattern/chassis-id over that socket
+# (/var/run/lldpd.socket, lldpctl atoms) from LLDP
+# configuration, and reads neighbors back the same way.
+# Privilege separation is compiled in (PRIVSEP_USER _lldpd,
+# chroot /var/run/lldpd): the _lldpd user/group and the chroot
+# directory are base-system provisioning, not created here.
+[Unit]
+Description=LLDP daemon (lldpd)
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_SBINDIR@/lldpd -d -u /var/run/lldpd.socket -O @CMAKE_INSTALL_FULL_SYSCONFDIR@/stelleri/lldpd-bootstrap.conf
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target
