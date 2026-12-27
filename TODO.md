@@ -159,8 +159,7 @@
 - [ ] Show coverage for ACLs/firewall, neighbors, LLDP neighbors; align dialect-specific show aliases
 
 ## Testing
-- [ ] Fix failing privileged tests on VM (10.25.1.3, FreeBSD 16.0-CURRENT, net.fibs=16, ipfw loaded, firewall not enabled): `PrivilegedKernel.RouteRoundTripInNonZeroFib` and `PrivilegedRouting.AppliesMountedVrfRoute` fail with `route write: Network is unreachable` in FIB 10
-- [x] Datastore unit tests
+- [x] Fix privileged tests on VM (10.25.1.3, FreeBSD 16.0-CURRENT, net.fibs=16, ipfw loaded, firewall not enabled): make nonzero-FIB route tests self-contained with a FIB-bound epair; all privileged tests pass- [x] Datastore unit tests
 - [x] ipfw encoder unit tests (implemented subset only)
 - [x] Interface read-only tests
 - [x] Network-instance FIB mapping test

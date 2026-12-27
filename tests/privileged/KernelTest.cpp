@@ -90,22 +90,51 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
     if (!privileged()) {
         GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
     }
-    auto socket = RouteSocket::open(1);
+
+    const std::string name = "epair200";
+    (void)Interface(name + "a").destroy();
+    auto created = Interface::create(name);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    Interface a(name + "a");
+    auto fibSet = a.setFib(10);
+    ASSERT_TRUE(fibSet.has_value()) << fibSet.error().message;
+    auto enabled = a.setEnabled(true);
+    ASSERT_TRUE(enabled.has_value()) << enabled.error().message;
+
+    Address local{};
+    local.family = AF_INET;
+    local.prefixLength = 24;
+    in_addr localAddr{};
+    inet_pton(AF_INET, "198.51.100.1", &localAddr);
+    std::memcpy(local.bytes.data(), &localAddr, 4);
+    auto addrAdded = a.addAddress(local);
+    ASSERT_TRUE(addrAdded.has_value()) << addrAdded.error().message;
+
+    auto socket = RouteSocket::open(10);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
 
     Route route;
     route.family = AF_INET;
     route.destination.family = AF_INET;
-    route.destination.prefixLength = 24;
+    route.destination.prefixLength = 32;
     in_addr destination{};
-    inet_pton(AF_INET, "198.51.100.0", &destination);
+    inet_pton(AF_INET, "203.0.113.55", &destination);
     std::memcpy(route.destination.bytes.data(), &destination, 4);
-    route.gateway = loopback4();
-    route.interface = "lo0";
+    Address gateway{};
+    gateway.family = AF_INET;
+    gateway.prefixLength = 32;
+    in_addr gw{};
+    inet_pton(AF_INET, "198.51.100.2", &gw);
+    std::memcpy(gateway.bytes.data(), &gw, 4);
+    route.gateway = gateway;
+    route.interface = name + "a";
 
     auto added = socket->add(route);
     ASSERT_TRUE(added.has_value()) << added.error().message;
     EXPECT_TRUE(socket->remove(route).has_value());
+
+    (void)a.destroy();
 }
 
 TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
