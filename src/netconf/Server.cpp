@@ -255,6 +255,9 @@ void NetconfServer::stop()
     m_subscriptions.clear();
     m_sessions.clear();
     m_lastActivity.clear();
+    m_networkListenersBound = false;
+    m_dtlsParamsSet = false;
+    m_lastNetworkAttempt = {};
     if (m_poll) {
         nc_ps_clear(m_poll, 1, nullptr);
         nc_ps_free(m_poll);

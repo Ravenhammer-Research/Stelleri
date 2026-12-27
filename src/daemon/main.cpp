@@ -216,7 +216,11 @@ int report(const stelleri::Error& error)
 // is applied at startup; everything else comes from its datastore).
 int runWaitOnline(const Options& options)
 {
-    const std::string socketPath = options.netconfOptions.unixSocketPath.value_or("/var/run/stelleri/netconf.sock");
+    if (!options.netconfOptions.unixSocketPath) {
+        std::fprintf(stderr, "stellerid: --wait-online requires the UNIX socket endpoint\n");
+        return 1;
+    }
+    const std::string socketPath = *options.netconfOptions.unixSocketPath;
     const bool bounded = options.waitTimeoutSeconds != 0;
     const auto deadline = std::chrono::steady_clock::now()
         + std::chrono::seconds(options.waitTimeoutSeconds);
@@ -295,7 +299,7 @@ int main(int argc, char** argv)
                     options.netconfOptions.unixSocketPath->c_str());
             }
             if (options.netconfOptions.sctpPort != 0) {
-                std::printf("stellerid: NETCONF on DTLS-over-SCTP %s:%u\n",
+                std::printf("stellerid: NETCONF DTLS-over-SCTP listener configured on %s:%u\n",
                     options.netconfOptions.sctpAddress.value_or("::").c_str(),
                     options.netconfOptions.sctpPort);
             }
