@@ -69,6 +69,16 @@ struct Subscription {
 /// stelleri-sctp-server sctp-dtls endpoint in
 /// /ietf-netconf-server:netconf-server/listen/endpoints. There is no
 /// plain-SCTP variant: cert/key/CA paths are mandatory.
+/// One ietf-x509-cert-to-name (RFC 7407) mapping entry of an
+/// endpoint's netconf-server-parameters/client-identity-mappings,
+/// in configured (id) order.
+struct CertToNameEntry {
+    std::optional<std::string> fingerprint; ///< tls-fingerprint hex, absent = any cert
+    std::string mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
+    std::optional<std::string> name; ///< specified only
+    bool operator==(const CertToNameEntry&) const = default;
+};
+
 struct SctpEndpointConfig {
     std::string name = "stelleri-sctp";
     std::string address = "::";
@@ -96,6 +106,9 @@ struct SctpEndpointConfig {
     /// PAM service; when set, DTLS clients must also send a
     /// password inside the tunnel. Unset: certificate-only auth.
     std::optional<std::string> pamService;
+    /// cert-to-name mapping; empty = the certificate must name
+    /// the in-tunnel username (SAN, else CN).
+    std::vector<CertToNameEntry> certToName;
 };
 
 struct NetconfOptions {
@@ -162,6 +175,15 @@ public:
     /// endpoint also clears the DTLS parameters. Established
     /// sessions are not dropped by an unbind.
     void refreshNetworkListeners();
+    /// Validate the DTLS endpoints in the running tree the way a
+    /// commit would (validateSctpEndpoints). Called once after
+    /// the startup datastore is loaded, before listeners bind: a
+    /// startup tree that predates commit-time validation (or was
+    /// hand-edited) must be reported loudly instead of endpoints
+    /// silently never binding. The caller decides policy; the
+    /// daemon logs the error and keeps serving the UNIX socket,
+    /// with unresolvable endpoints unbound (fail closed).
+    Result<> validateStartupEndpoints();
     /// Accept at most one session, process at most one event, and
     /// service subscriptions (periodic/on-change push, stop-time).
     Result<> runOnce(int timeoutMs);
@@ -269,11 +291,17 @@ private:
     /// DTLS parameters last handed to libnetconf2.
     std::string m_appliedDtlsSignature;
     bool m_operationalChanged = false;
-    /// Bound DTLS-over-SCTP listeners by "address:port" key, with
-    /// the address/port kept apart for the removal API (an IPv6
-    /// address makes the key itself unparseable).
-    std::map<std::string, std::pair<std::string, std::uint16_t>>
-        m_boundSctpListeners;
+    /// One bound DTLS-over-SCTP listener: registry address/port
+    /// for the removal API, plus the signature of everything the
+    /// listener was registered with (addresses, streams,
+    /// material, PAM, cert-to-name) so a change re-registers it.
+    struct BoundSctpListener {
+        std::string address;
+        std::uint16_t port = 0;
+        std::string signature;
+    };
+    /// Bound listeners by endpoint name.
+    std::map<std::string, BoundSctpListener> m_boundSctpListeners;
     /// Endpoints already warned about serving bootstrap material
     /// (no tls-server-parameters), so the migration warning is
     /// logged once per endpoint, not on every refresh.

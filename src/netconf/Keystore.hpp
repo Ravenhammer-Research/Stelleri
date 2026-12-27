@@ -75,11 +75,11 @@ struct DtlsBootstrapEndpoint {
 /// keystore/truststore (and a material directory must be
 /// configured); without tls-server-parameters a bootstrap endpoint
 /// must match by name (or be the sole bootstrap endpoint); no two
-/// endpoints may bind the same address/port; and all endpoints must
-/// share one certificate/PAM parameter set, because the libnetconf2
-/// delta takes a single global DTLS parameter set -- endpoints with
-/// differing material would otherwise silently serve the first
-/// endpoint's identity. The error names the endpoint and the fix.
+/// endpoints may bind the same address/port; endpoints may carry differing material/PAM/cert-to-name
+/// (per-listener parameters in the libnetconf2 delta); cert-to-name
+/// entries are checked for a known map-type, name exactly for
+/// specified, and tls-fingerprint form. The error names the
+/// endpoint and the fix.
 /// Non-SCTP endpoints are ignored (never served). This is the
 /// commit/validate-time check; edit-config to candidate is not
 /// checked, so an endpoint and its keystore material can be built

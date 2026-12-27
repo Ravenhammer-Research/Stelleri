@@ -43,8 +43,8 @@ LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
     lyd_node* mountData = nullptr;
     rc = lyd_new_path(nullptr, rawCtx, "/ietf-yang-schema-mount:schema-mounts", nullptr, 0, &mountData);
     if (rc == LY_SUCCESS) {
-        const std::string mountPoint = std::string("mount-point[module='ietf-network-instance'][label='")
-            + ext->argument + "']";
+        const std::string mountPoint = std::string("mount-point[module='")
+            + ext->module->name + "'][label='" + ext->argument + "']";
         rc = lyd_new_path(mountData, rawCtx, mountPoint.c_str(), nullptr, 0, nullptr);
         if (rc == LY_SUCCESS) {
             rc = lyd_new_path(mountData, rawCtx, (mountPoint + "/inline").c_str(), nullptr, 0, nullptr);
@@ -135,7 +135,8 @@ LY_ERR provisionMissingInstance(lyd_node** operational, const lyd_node* parent)
         const auto* name = LYD_NAME(parentNode);
         if (std::strcmp(name, "vrf-root") != 0
             && std::strcmp(name, "vsi-root") != 0
-            && std::strcmp(name, "vv-root") != 0) {
+            && std::strcmp(name, "vv-root") != 0
+            && std::strcmp(name, "vnet-root") != 0) {
             continue;
         }
         candidateSeen = true;
@@ -232,6 +233,7 @@ void forEachMountPoint(libyang::Context& context, Callback callback)
              "/ietf-network-instance:network-instances/network-instance/vrf-root",
              "/ietf-network-instance:network-instances/network-instance/vsi-root",
              "/ietf-network-instance:network-instances/network-instance/vv-root",
+             "/stelleri-jail:jails/jail/stelleri-vnet:vnet-root",
          }) {
         const lysc_node* node = lys_find_path(ctx, nullptr, mountPath, 0);
         if (!node) {

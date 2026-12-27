@@ -33,12 +33,27 @@
 #include <utility>
 #include <vector>
 
-// libnetconf2 DTLS-over-SCTP delta (docs/libnetconf2-sctp-delta.md):
-// remove one listener registered with nc_server_add_sctp_listener().
-// Declared here because the delta's public header is part of the
-// libnetconf2 subtree; keep this in sync with it.
-extern "C" int nc_server_remove_sctp_listener(const char* address,
+// libnetconf2 DTLS-over-SCTP delta public API
+// (docs/libnetconf2-sctp-delta.md). These declarations belong in
+// the delta's nc_server.h; they are repeated here because the
+// subtree snapshot stelleri builds against does not carry the
+// updated header yet. Keep in sync with session_p.h.
+extern "C" {
+struct nc_sctp_cert_to_name {
+    const char* fingerprint;
+    const char* map_type;
+    const char* name;
+};
+int nc_server_remove_sctp_listener(const char* address,
     std::uint16_t port, NC_TRANSPORT_IMPL ti);
+int nc_server_add_sctp_listener_ex(const char* const* addresses,
+    std::size_t address_count, std::uint16_t port,
+    NC_TRANSPORT_IMPL ti, const char* endpt_name,
+    const char* cert_path, const char* key_path, const char* ca_path,
+    const char* pam_service, const nc_sctp_cert_to_name* maps,
+    std::size_t map_count, std::uint16_t outbound_streams,
+    std::uint16_t inbound_streams);
+}
 
 namespace stelleri {
 
@@ -465,6 +480,28 @@ std::vector<SctpEndpointConfig> NetconfServer::effectiveSctpEndpoints()
         if (auto pam = yang::value(*sctp, "pam-service", "stelleri-sctp-server")) {
             endpoint.pamService = *pam;
         }
+        // ietf-x509-cert-to-name mapping (RFC 7407) under the
+        // standard netconf-server-parameters grouping, in
+        // configured order (list key id; libyang keeps
+        // user-ordered list order).
+        if (auto params = yang::child(*sctp, "netconf-server-parameters",
+                "stelleri-sctp-server")) {
+            if (auto mappings = yang::child(*params,
+                    "client-identity-mappings", "ietf-netconf-server")) {
+                for (auto entry : yang::children(*mappings,
+                         "cert-to-name", "ietf-netconf-server")) {
+                    CertToNameEntry map;
+                    map.fingerprint = yang::value(entry, "fingerprint",
+                        "ietf-netconf-server");
+                    map.mapType = yang::identitySuffix(
+                        yang::value(entry, "map-type",
+                            "ietf-netconf-server").value_or(""));
+                    map.name = yang::value(entry, "name",
+                        "ietf-netconf-server");
+                    endpoint.certToName.push_back(std::move(map));
+                }
+            }
+        }
         endpoints.push_back(std::move(endpoint));
     }
     return endpoints;
@@ -484,6 +521,43 @@ Result<> NetconfServer::validateSctpEndpoints(
         m_options.dtlsMaterialDir.has_value(), bootstrap);
 }
 
+Result<> NetconfServer::validateStartupEndpoints()
+{
+    return validateSctpEndpoints(
+        m_datastore.getConfig(DatastoreType::Running));
+}
+
+namespace {
+
+/// Everything a listener registration depends on, as one comparable
+/// string: a change re-registers the listener.
+std::string endpointSignature(const SctpEndpointConfig& endpoint)
+{
+    std::string signature = endpoint.address + ":"
+        + std::to_string(endpoint.port);
+    for (const auto& address : endpoint.additionalAddresses) {
+        signature += "," + address;
+    }
+    signature += "|" + std::to_string(endpoint.outboundStreams) + "/"
+        + std::to_string(endpoint.inboundStreams) + "|"
+        + endpoint.certPath.value_or("") + "|"
+        + endpoint.keyPath.value_or("") + "|"
+        + endpoint.caPath.value_or("") + "|" + endpoint.materialDigest
+        + "|" + endpoint.pamService.value_or("");
+    for (const auto& entry : endpoint.certToName) {
+        signature += "|map:" + entry.fingerprint.value_or("") + ":"
+            + entry.mapType + ":" + entry.name.value_or("");
+    }
+    return signature;
+}
+
+bool hasMaterial(const SctpEndpointConfig& endpoint)
+{
+    return endpoint.certPath && endpoint.keyPath && endpoint.caPath;
+}
+
+} // namespace
+
 void NetconfServer::startNetworkListeners()
 {
     if (!m_started || m_networkListenersBound) {
@@ -498,58 +572,40 @@ void NetconfServer::startNetworkListeners()
     const bool throttled = m_lastNetworkAttempt != std::chrono::steady_clock::time_point{}
         && now - m_lastNetworkAttempt < std::chrono::seconds(5);
 
-    // The parameter set that will be served: the first endpoint
-    // whose material resolved. Endpoints with other material (or
-    // none) do not bind, so they cannot serve this endpoint's
-    // identity; commit-time validation rejects such a configuration
-    // outright, this is the fail-closed path for a startup tree
-    // that predates that check.
-    const SctpEndpointConfig* serving = nullptr;
+    // Desired listeners: one per endpoint whose material resolved,
+    // registered with that endpoint's own certificate material,
+    // PAM service, cert-to-name mapping, multihoming addresses
+    // (sctp_bindx on one socket) and INIT stream counts
+    // (nc_server_add_sctp_listener_ex). Endpoints whose material
+    // did not resolve do not bind: they cannot serve an identity
+    // they do not have.
+    std::map<std::string, const SctpEndpointConfig*> desired;
     for (const auto& endpoint : endpoints) {
-        if (endpoint.certPath && endpoint.keyPath && endpoint.caPath) {
-            serving = &endpoint;
-            break;
+        if (hasMaterial(endpoint)) {
+            desired[endpoint.name] = &endpoint;
+        } else {
+            std::fprintf(stderr,
+                "stellerid: warning: DTLS endpoint '%s' material did not "
+                "resolve; not binding it\n",
+                endpoint.name.c_str());
         }
     }
-    const auto sharesServingMaterial = [&serving](const SctpEndpointConfig& endpoint) {
-        return serving && endpoint.certPath == serving->certPath
-            && endpoint.keyPath == serving->keyPath
-            && endpoint.caPath == serving->caPath
-            && endpoint.materialDigest == serving->materialDigest
-            && endpoint.pamService == serving->pamService;
-    };
 
-    // Desired listeners: every bind of every endpoint sharing the
-    // serving material. Anything bound but not desired -- a removed
-    // endpoint, a changed address/port, an endpoint whose material
-    // stopped resolving or stopped matching -- is unbound, so a
-    // single removed listener stops accepting even while other
-    // endpoints keep serving.
-    std::map<std::string, std::pair<std::string, std::uint16_t>> desired;
-    for (const auto& endpoint : endpoints) {
-        if (!sharesServingMaterial(endpoint)) {
-            continue;
-        }
-        std::vector<std::string> addresses{endpoint.address};
-        addresses.insert(addresses.end(),
-            endpoint.additionalAddresses.begin(), endpoint.additionalAddresses.end());
-        for (const auto& address : addresses) {
-            desired[address + ":" + std::to_string(endpoint.port)]
-                = {address, endpoint.port};
-        }
-    }
     bool allBound = true;
     for (auto it = m_boundSctpListeners.begin(); it != m_boundSctpListeners.end();) {
-        if (desired.contains(it->first)) {
+        const auto want = desired.find(it->first);
+        if (want != desired.end()
+            && it->second.signature == endpointSignature(*want->second)) {
             ++it;
             continue;
         }
-        const auto& [address, port] = it->second;
-        if (nc_server_remove_sctp_listener(address.c_str(), port,
-                NC_TI_SCTP_DTLS)
+        // Removed endpoint, or one whose registration changed:
+        // unbind first (a changed endpoint re-registers below).
+        if (nc_server_remove_sctp_listener(it->second.address.c_str(),
+                it->second.port, NC_TI_SCTP_DTLS)
             != 0) {
             std::fprintf(stderr,
-                "stellerid: warning: cannot unbind the removed DTLS-over-SCTP listener on %s, will retry\n",
+                "stellerid: warning: cannot unbind the DTLS-over-SCTP listener for endpoint '%s', will retry\n",
                 it->first.c_str());
             allBound = false;
             ++it;
@@ -558,87 +614,106 @@ void NetconfServer::startNetworkListeners()
         it = m_boundSctpListeners.erase(it);
     }
 
-    if (!serving) {
-        if (m_dtlsParamsSet) {
-            // Every endpoint was removed (or none resolves any
-            // more): listeners are unbound above, and clearing the
-            // DTLS parameters fails closed anything that could not
-            // be unbound.
-            nc_server_sctp_set_dtls_params(nullptr, nullptr, nullptr,
-                nullptr);
-            m_dtlsParamsSet = false;
-            m_appliedDtlsSignature.clear();
-        }
-        m_networkListenersBound = allBound && endpoints.empty();
-        return;
-    }
-    if (throttled) {
-        return;
-    }
-    m_lastNetworkAttempt = now;
-
+    // Legacy global parameter set, for the accept dispatch that
+    // does not yet pass the bind-registry entry to
+    // nc_accept_dtls_session_ex(): it can only represent one
+    // material/PAM/mapping set. Set it when every serving endpoint
+    // shares that set; otherwise clear it so accepts fail closed
+    // instead of serving another endpoint's identity, and say so.
     {
-        // libnetconf2's SCTP delta takes one global DTLS parameter
-        // set; endpoints sharing it must share certificate material
-        // and PAM service. Say so instead of silently picking one,
-        // and do not bind the endpoints that differ.
-        // The setter validates/builds the new SSL config before
-        // swapping, so re-setting it on a keystore/truststore
-        // rotation is safe for live sessions.
-        const auto& first = *serving;
-        for (const auto& endpoint : endpoints) {
-            if (!sharesServingMaterial(endpoint)) {
-                std::fprintf(stderr,
-                    "stellerid: warning: DTLS endpoint '%s' does not share "
-                    "certificate/PAM parameters with endpoint '%s' "
-                    "(libnetconf2 limitation) or its material did not "
-                    "resolve; not binding it\n",
-                    endpoint.name.c_str(), first.name.c_str());
-                allBound = false;
+        const SctpEndpointConfig* first = desired.empty()
+            ? nullptr : desired.begin()->second;
+        bool uniform = first != nullptr;
+        for (const auto& [name, endpoint] : desired) {
+            if (endpoint->certPath != first->certPath
+                || endpoint->keyPath != first->keyPath
+                || endpoint->caPath != first->caPath
+                || endpoint->materialDigest != first->materialDigest
+                || endpoint->pamService != first->pamService
+                || endpoint->certToName != first->certToName) {
+                uniform = false;
             }
         }
-        const std::string signature = first.certPath.value_or("") + "|"
-            + first.keyPath.value_or("") + "|" + first.caPath.value_or("")
-            + "|" + first.materialDigest + "|"
-            + first.pamService.value_or("");
+        const std::string signature = uniform
+            ? endpointSignature(*first) : std::string{};
         if (!m_dtlsParamsSet || signature != m_appliedDtlsSignature) {
             const auto orNull = [](const std::optional<std::string>& value) -> const char* {
                 return value && !value->empty() ? value->c_str() : nullptr;
             };
-            if (nc_server_sctp_set_dtls_params(orNull(first.certPath), orNull(first.keyPath),
-                    orNull(first.caPath), orNull(first.pamService))
-                != 0) {
+            const int rc = uniform
+                ? nc_server_sctp_set_dtls_params(orNull(first->certPath),
+                      orNull(first->keyPath), orNull(first->caPath),
+                      orNull(first->pamService))
+                : nc_server_sctp_set_dtls_params(nullptr, nullptr,
+                      nullptr, nullptr);
+            if (rc != 0) {
                 std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
                 return;
             }
             m_dtlsParamsSet = true;
             m_appliedDtlsSignature = signature;
+            if (!uniform && desired.size() > 1) {
+                std::fprintf(stderr,
+                    "stellerid: warning: DTLS endpoints have differing "
+                    "certificate/PAM/cert-to-name parameters; per-endpoint "
+                    "material is registered, but accepts need the "
+                    "libnetconf2 accept dispatch to pass the bind entry "
+                    "to nc_accept_dtls_session_ex() (see "
+                    "docs/libnetconf2-sctp-delta.md); until then DTLS "
+                    "accepts fail closed\n");
+            }
         }
     }
 
-    for (const auto& [key, bind] : desired) {
-        const auto& [address, port] = bind;
-        if (m_boundSctpListeners.contains(key)) {
+    if (throttled) {
+        m_networkListenersBound = allBound
+            && m_boundSctpListeners.size() == desired.size();
+        return;
+    }
+    m_lastNetworkAttempt = now;
+
+    for (const auto& [name, endpoint] : desired) {
+        if (m_boundSctpListeners.contains(name)) {
             continue;
+        }
+        std::vector<std::string> addresses{endpoint->address};
+        addresses.insert(addresses.end(),
+            endpoint->additionalAddresses.begin(),
+            endpoint->additionalAddresses.end());
+        std::vector<const char*> addressPtrs;
+        for (const auto& address : addresses) {
+            addressPtrs.push_back(address.c_str());
+        }
+        std::vector<nc_sctp_cert_to_name> maps;
+        for (const auto& entry : endpoint->certToName) {
+            maps.push_back(nc_sctp_cert_to_name{
+                entry.fingerprint ? entry.fingerprint->c_str() : nullptr,
+                entry.mapType.c_str(),
+                entry.name ? entry.name->c_str() : nullptr});
         }
         // NC_TI_SCTP_DTLS is the only SCTP transport ever
         // registered; there is no plain-SCTP listener to fall
-        // back to. Multihoming addresses get their own listener
-        // socket each (the libnetconf2 delta has no sctp_bindx);
-        // stream counts are validated in the YANG model but the
-        // delta exposes no INIT parameter API yet.
-        if (nc_server_add_sctp_listener(address.c_str(), port,
-                NC_TI_SCTP_DTLS, "stelleri-unix")
+        // back to.
+        if (nc_server_add_sctp_listener_ex(addressPtrs.data(),
+                addressPtrs.size(), endpoint->port, NC_TI_SCTP_DTLS,
+                "stelleri-unix", endpoint->certPath->c_str(),
+                endpoint->keyPath->c_str(), endpoint->caPath->c_str(),
+                endpoint->pamService ? endpoint->pamService->c_str()
+                                      : nullptr,
+                maps.empty() ? nullptr : maps.data(), maps.size(),
+                endpoint->outboundStreams, endpoint->inboundStreams)
             != 0) {
             std::fprintf(stderr,
-                "stellerid: warning: cannot bind the DTLS-over-SCTP listener on %s yet, will retry\n",
-                key.c_str());
+                "stellerid: warning: cannot bind the DTLS-over-SCTP listener for endpoint '%s' on %s:%u yet, will retry\n",
+                name.c_str(), endpoint->address.c_str(), endpoint->port);
             allBound = false;
             continue;
         }
-        m_boundSctpListeners[key] = bind;
+        m_boundSctpListeners[name] = BoundSctpListener{endpoint->address,
+            endpoint->port, endpointSignature(*endpoint)};
     }
-    m_networkListenersBound = allBound;
+    m_networkListenersBound = allBound
+        && m_boundSctpListeners.size() == desired.size();
 }
 
 void NetconfServer::refreshNetworkListeners()

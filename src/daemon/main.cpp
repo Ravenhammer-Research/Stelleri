@@ -8,12 +8,15 @@
 #include "plugins/FirewallPlugin.hpp"
 #include "plugins/HardwarePlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
+#include "plugins/JailPlugin.hpp"
 #include "plugins/LldpPlugin.hpp"
 #include "plugins/NetgraphPlugin.hpp"
 #include "plugins/NetworkInstance.hpp"
 #include "plugins/RoutingPlugin.hpp"
 #include "plugins/SystemPlugin.hpp"
+#include "plugins/VmPlugin.hpp"
 #include "plugins/VnetPlugin.hpp"
+#include "plugins/ZfsPlugin.hpp"
 #include "plugins/WirelessPlugin.hpp"
 
 #include <array>
@@ -53,8 +56,8 @@ void usage(const char* program)
         "  --no-netconf               do not start the NETCONF server\n"
         "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
         "  --no-unix-socket           disable the NETCONF UNIX socket\n"
-        "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown (default /var/run/sparverius/control.sock)\n"
-        "  --no-sparverius-socket     refuse system-restart/shutdown (no sparverius IPC)\n"
+        "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown and jail/VM/ZFS lifecycle (default /var/run/sparverius/control.sock)\n"
+        "  --no-sparverius-socket     refuse system-restart/shutdown and jail/VM/ZFS lifecycle (no sparverius IPC)\n"
         "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n"
         "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap; superseded by ietf-keystore material once endpoints are configured in the datastore)\n"
         "  --dtls-key PATH            DTLS server private key PEM (bootstrap)\n"
@@ -155,6 +158,15 @@ int main(int argc, char** argv)
         // Hardware inventory only: no ordering dependency, alias/
         // asset-id/uri are stored configuration.
         stelleri::HardwarePlugin hardware;
+        // ZFS, then jails, before networking: datasets must exist
+        // before jail roots / zvol disks reference them, and
+        // sparverius must have created a prison before the vnet
+        // plugin loans interfaces into it. All three lifecycle
+        // plugins share the daemon's sparverius socket path with
+        // the NETCONF server, so they can never disagree about
+        // where the supervisor is.
+        stelleri::ZfsPlugin zfs(options.netconfOptions.sparveriusSocketPath);
+        stelleri::JailPlugin jail(options.netconfOptions.sparveriusSocketPath);
         stelleri::InterfacesPlugin interfaces;
         stelleri::RoutingPlugin routing;
         stelleri::FirewallPlugin firewall;
@@ -167,13 +179,18 @@ int main(int argc, char** argv)
         // ether nodes assumes the interfaces they pair with are
         // already reconciled, and nothing else depends on the graph.
         stelleri::NetgraphPlugin netgraph;
-        // Vnet last: loaning an interface into a jail removes it
-        // from the host stack, so every host-side plugin must have
-        // reconciled it first. Reclaiming is the mirror image: an
-        // interface reclaimed in a commit is configured host-side
-        // from the next commit on.
+        // Vnet after every host-side plugin: loaning an interface
+        // into a jail removes it from the host stack, so host
+        // configuration must reconcile first; the mounted
+        // vnet-root tree is then applied inside the jail.
+        // Reclaiming is the mirror image: an interface reclaimed
+        // in a commit is configured host-side from the next
+        // commit on.
         stelleri::VnetPlugin vnet;
-        std::array<stelleri::Plugin*, 9> plugins{&system, &hardware, &interfaces, &routing, &firewall, &lldp, &wireless, &netgraph, &vnet};
+        // VMs last: a guest may attach to a tap/epair interface
+        // the interfaces/vnet plugins created in the same commit.
+        stelleri::VmPlugin vm(options.netconfOptions.sparveriusSocketPath);
+        std::array<stelleri::Plugin*, 12> plugins{&system, &hardware, &zfs, &jail, &interfaces, &routing, &firewall, &lldp, &wireless, &netgraph, &vnet, &vm};
 
         // Loopback is owned by stelleri unconditionally (kernel state only,
         // nothing in the datastore); do it before anything might need it.
@@ -247,6 +264,21 @@ int main(int argc, char** argv)
             return report(res.error());
         }
         startupLoaded = true;
+
+        // Startup DTLS validation, same check as commit: a startup
+        // tree with unresolvable endpoint material is reported
+        // loudly here instead of endpoints silently never binding.
+        // The UNIX socket keeps serving (it is the recovery path);
+        // unresolvable endpoints stay unbound, fail closed.
+        if (server) {
+            if (auto res = server->validateStartupEndpoints(); !res) {
+                std::fprintf(stderr,
+                    "stellerid: error: startup DTLS configuration invalid: %s\n"
+                    "stellerid: affected DTLS endpoints will not bind; "
+                    "fix the configuration over the UNIX socket\n",
+                    res.error().message.c_str());
+            }
+        }
 
         // Network listeners reference addresses stelleri itself provides:
         // bind them now that the startup configuration has been applied.

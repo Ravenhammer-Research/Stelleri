@@ -94,7 +94,8 @@ bool hasMountedData(const std::optional<libyang::DataNode>& tree)
                 const auto path = node.path();
                 if (path.find("/vrf-root/") != std::string::npos
                     || path.find("/vsi-root/") != std::string::npos
-                    || path.find("/vv-root/") != std::string::npos) {
+                    || path.find("/vv-root/") != std::string::npos
+                    || path.find("/vnet-root/") != std::string::npos) {
                     return true;
                 }
             }
@@ -269,7 +270,8 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                         continue;
                     }
                     const auto ownerName = owner->schema().name();
-                    if (ownerName != "vrf-root" && ownerName != "vsi-root" && ownerName != "vv-root") {
+                    if (ownerName != "vrf-root" && ownerName != "vsi-root" && ownerName != "vv-root"
+                        && ownerName != "vnet-root") {
                         continue;
                     }
                     if (owner->path() == instancePath) {

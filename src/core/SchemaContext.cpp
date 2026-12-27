@@ -61,6 +61,11 @@ constexpr std::array kModules{
     "stelleri-routing",
     "stelleri-network-instance",
     "stelleri-ipfw",
+    // ZFS before jail/vm (both leafref datasets), jail before
+    // vnet (vnet-root augments the jail list).
+    "stelleri-zfs",
+    "stelleri-jail",
+    "stelleri-vm",
     "stelleri-vnet",
     "ietf-subscribed-notifications",
     "ietf-yang-push",
@@ -218,7 +223,8 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
              "ietf-tls-common", "ietf-tls-server", "ietf-netconf-server",
              "stelleri-sctp-server",
              "openconfig-wifi-types", "stelleri-wireless",
-             "stelleri-netgraph", "stelleri-vnet", "stelleri-system"}) {
+             "stelleri-netgraph", "stelleri-zfs", "stelleri-jail",
+             "stelleri-vm", "stelleri-vnet", "stelleri-system"}) {
         if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
             module->setImplemented();
         }

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -689,11 +690,8 @@ Result<> validateDtlsEndpoints(
         return {};
     }
 
-    // The single global DTLS parameter set every endpoint must
-    // share, as a comparable signature: resolved-material digest
-    // for configured material, file paths for bootstrap material.
-    std::string sharedSignature;
-    std::string sharedEndpoint;
+    // Per-endpoint material/PAM/cert-to-name is supported
+    // (nc_server_add_sctp_listener_ex); endpoints may differ.
     std::vector<std::pair<std::string, std::string>> bound; // key, endpoint
 
     for (auto endpointNode :
@@ -744,9 +742,6 @@ Result<> validateDtlsEndpoints(
             bound.emplace_back(key, name);
         }
 
-        const auto pam = yang::value(*sctp, "pam-service",
-            "stelleri-sctp-server");
-        std::string signature;
         if (auto tlsParams = yang::child(*sctp, "tls-server-parameters",
                 "stelleri-sctp-server")) {
             if (!hasMaterialDir) {
@@ -759,7 +754,7 @@ Result<> validateDtlsEndpoints(
             if (!resolved) {
                 return std::unexpected(resolved.error());
             }
-            signature = "material:" + resolved->digest;
+            (void)resolved;
         } else {
             // Migration path: bootstrap --dtls-* material of the
             // same-named (or sole) bootstrap endpoint. Without a
@@ -781,26 +776,55 @@ Result<> validateDtlsEndpoints(
                       "tls-server-parameters (server-identity and "
                       "client-authentication) or remove the endpoint");
             }
-            signature = "bootstrap:" + *match->certPath + "|"
-                + *match->keyPath + "|" + *match->caPath;
-            if (!pam && match->pamService) {
-                signature += "|pam:" + *match->pamService;
+        }
+        // cert-to-name entries must be usable: known map-type,
+        // name exactly for specified, fingerprint in
+        // tls-fingerprint hex form when present.
+        if (auto params = yang::child(*sctp, "netconf-server-parameters",
+                "stelleri-sctp-server")) {
+            if (auto mappings = yang::child(*params,
+                    "client-identity-mappings", "ietf-netconf-server")) {
+                for (auto entry : yang::children(*mappings,
+                         "cert-to-name", "ietf-netconf-server")) {
+                    const auto mapType = yang::identitySuffix(
+                        yang::value(entry, "map-type",
+                            "ietf-netconf-server").value_or(""));
+                    const auto nameLeaf = yang::value(entry, "name",
+                        "ietf-netconf-server");
+                    const auto fingerprint = yang::value(entry,
+                        "fingerprint", "ietf-netconf-server");
+                    const bool known = mapType == "specified"
+                        || mapType == "san-rfc822-name"
+                        || mapType == "san-dns-name"
+                        || mapType == "san-ip-address"
+                        || mapType == "san-any"
+                        || mapType == "common-name";
+                    if (!known) {
+                        return fail(what + ": cert-to-name map-type '"
+                            + mapType + "' is not an "
+                              "ietf-x509-cert-to-name identity");
+                    }
+                    if ((mapType == "specified") != nameLeaf.has_value()) {
+                        return fail(what
+                            + ": cert-to-name name is required exactly "
+                              "for map-type specified");
+                    }
+                    if (fingerprint) {
+                        const auto& fp = *fingerprint;
+                        bool ok = fp.size() >= 5 && (fp.size() % 3) == 2;
+                        for (std::size_t i = 0; ok && i < fp.size(); ++i) {
+                            ok = (i % 3 == 2) ? fp[i] == ':'
+                                : std::isxdigit(
+                                      static_cast<unsigned char>(fp[i])) != 0;
+                        }
+                        if (!ok) {
+                            return fail(what
+                                + ": cert-to-name fingerprint is not in "
+                                  "tls-fingerprint hex form");
+                        }
+                    }
+                }
             }
-        }
-        if (pam) {
-            signature += "|pam:" + *pam;
-        }
-        if (sharedSignature.empty()) {
-            sharedSignature = signature;
-            sharedEndpoint = name;
-        } else if (signature != sharedSignature) {
-            return fail(what
-                + ": certificate/PAM parameters differ from DTLS "
-                  "endpoint '"
-                + sharedEndpoint
-                + "'; all DTLS-over-SCTP endpoints must share one "
-                  "parameter set (libnetconf2 limitation), so this "
-                  "endpoint would serve the other endpoint's identity");
         }
     }
     return {};
