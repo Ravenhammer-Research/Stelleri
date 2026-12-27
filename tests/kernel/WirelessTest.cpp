@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <net80211/ieee80211_ioctl.h>
+#include <net80211/ieee80211_var.h>
 
 #include <cstring>
 #include <map>
@@ -283,4 +284,181 @@ TEST(WirelessTest, ChannelAndBand)
     EXPECT_EQ(operatingFrequencyFor(5180), "FREQ_5GHZ");
     EXPECT_EQ(operatingFrequencyFor(6100), "FREQ_6GHZ");
     EXPECT_EQ(operatingFrequencyFor(900), "");
+}
+
+TEST(WirelessTest, FastTransitionAndFilsFields)
+{
+    auto personal = personalNetwork("WPA2_PERSONAL");
+    personal.fastTransition = true;
+    EXPECT_EQ(fieldMap(personal).at("key_mgmt"), "WPA-PSK FT-PSK");
+
+    WirelessNetwork enterprise;
+    enterprise.ssid = "Corp";
+    enterprise.security = "WPA3_ENTERPRISE";
+    enterprise.eapMethod = "PEAP";
+    enterprise.identity = "user@example.com";
+    enterprise.password = "secret";
+    enterprise.fastTransition = true;
+    enterprise.fils = true;
+    const auto fields = fieldMap(enterprise);
+    EXPECT_EQ(fields.at("key_mgmt"), "FT-FILS-SHA256 FILS-SHA256 WPA-EAP");
+    EXPECT_EQ(fields.at("erp"), "1");
+
+    auto filsPersonal = personalNetwork("WPA3_SAE");
+    filsPersonal.fils = true;
+    EXPECT_FALSE(wpaNetworkFields(filsPersonal).has_value());
+}
+
+TEST(WirelessTest, EapSimAkaFastFields)
+{
+    WirelessNetwork sim;
+    sim.ssid = "Carrier";
+    sim.security = "WPA2_ENTERPRISE";
+    sim.eapMethod = "AKA_PRIME";
+    sim.identity = "0user@carrier.example";
+    sim.pin = "1234";
+    const auto simFields = fieldMap(sim);
+    EXPECT_EQ(simFields.at("eap"), "AKA'");
+    EXPECT_EQ(simFields.at("pin"), "\"1234\"");
+    EXPECT_EQ(simFields.count("password"), 0U);
+
+    WirelessNetwork fast;
+    fast.ssid = "Corp";
+    fast.security = "WPA2_ENTERPRISE";
+    fast.eapMethod = "FAST";
+    fast.identity = "user@example.com";
+    fast.phase1 = "fast_provisioning=2";
+    fast.pacFile = "/var/run/stelleri/fast.pac";
+    const auto fastFields = fieldMap(fast);
+    EXPECT_EQ(fastFields.at("eap"), "FAST");
+    EXPECT_EQ(fastFields.at("phase1"), "\"fast_provisioning=2\"");
+    EXPECT_EQ(fastFields.at("pac_file"), "\"/var/run/stelleri/fast.pac\"");
+    EXPECT_EQ(fastFields.count("password"), 0U);
+}
+
+TEST(WirelessTest, IbssMeshMonitorModes)
+{
+    WirelessNetwork ibss;
+    ibss.ssid = "adhoc";
+    ibss.security = "OPEN";
+    ibss.frequencies = {2437};
+    auto fields = wpaNetworkFields(ibss, "ibss");
+    ASSERT_TRUE(fields.has_value());
+    std::map<std::string, std::string> map(fields->begin(), fields->end());
+    EXPECT_EQ(map.at("mode"), "1");
+    EXPECT_EQ(map.at("frequency"), "2437");
+
+    WirelessNetwork mesh;
+    mesh.ssid = "meshnet";
+    mesh.security = "WPA3_SAE";
+    mesh.passphrase = "correct horse";
+    EXPECT_FALSE(wpaNetworkFields(mesh, "mesh").has_value()); // no frequency
+    mesh.frequencies = {5180};
+    fields = wpaNetworkFields(mesh, "mesh");
+    ASSERT_TRUE(fields.has_value());
+    map = std::map<std::string, std::string>(fields->begin(), fields->end());
+    EXPECT_EQ(map.at("mode"), "5");
+
+    // adhoc is the ifconfig spelling of the same IBSS mode.
+    fields = wpaNetworkFields(ibss, "adhoc");
+    ASSERT_TRUE(fields.has_value());
+    map = std::map<std::string, std::string>(fields->begin(), fields->end());
+    EXPECT_EQ(map.at("mode"), "1");
+
+    // Monitor/hostap/wds take no wpa_supplicant network block.
+    EXPECT_FALSE(wpaNetworkFields(ibss, "monitor").has_value());
+    EXPECT_FALSE(wpaNetworkFields(ibss, "hostap").has_value());
+    EXPECT_FALSE(wpaNetworkFields(ibss, "wds").has_value());
+    EXPECT_FALSE(wpaNetworkFields(ibss, "bogus").has_value());
+}
+
+TEST(WirelessTest, UnresolvedKeystoreRefRejected)
+{
+    auto network = personalNetwork("WPA2_PERSONAL");
+    network.passphrase.reset();
+    network.passphraseKeystoreRef = "home-psk";
+    auto fields = wpaNetworkFields(network);
+    ASSERT_FALSE(fields.has_value());
+    EXPECT_NE(fields.error().message.find("home-psk"), std::string::npos);
+}
+
+TEST(WirelessTest, SupplicantConfigGeneration)
+{
+    WirelessConfig config;
+    config.country = "US";
+    config.scanIntervalSeconds = 15;
+    config.bgscanThresholdDb = -70;
+    config.networks.push_back(personalNetwork("WPA2_PERSONAL"));
+    auto text = wpaSupplicantConfig("wlan0", config);
+    ASSERT_TRUE(text.has_value()) << text.error().message;
+    EXPECT_NE(text->find("ctrl_interface=/var/run/wpa_supplicant"),
+        std::string::npos);
+    EXPECT_NE(text->find("country=US"), std::string::npos);
+    EXPECT_NE(text->find("scan_interval=15"), std::string::npos);
+    EXPECT_NE(text->find("network={"), std::string::npos);
+    EXPECT_NE(text->find("bgscan=\"simple:30:-70:300\""), std::string::npos);
+    EXPECT_FALSE(wpaSupplicantConfig("wlan/0", config).has_value());
+}
+
+TEST(WirelessTest, ParseWlanDevices)
+{
+    EXPECT_EQ(parseWlanDevices("iwlwifi0 ath0\n"),
+        (std::vector<std::string>{"iwlwifi0", "ath0"}));
+    EXPECT_EQ(parseWlanDevices(""), std::vector<std::string>{});
+    EXPECT_EQ(parseWlanDevices("  rtwn0  rtwn0 iwn0 "),
+        (std::vector<std::string>{"rtwn0", "iwn0"}));
+    EXPECT_EQ(wirelessDriverName("iwlwifi0"), "iwlwifi");
+    EXPECT_EQ(wirelessDriverName("ath0"), "ath");
+    EXPECT_EQ(wirelessDriverName("urtwn1"), "urtwn");
+}
+
+TEST(WirelessTest, RadioCapabilityDecoding)
+{
+    const std::uint32_t caps = IEEE80211_C_STA | IEEE80211_C_IBSS
+        | IEEE80211_C_HOSTAP | IEEE80211_C_MONITOR;
+    EXPECT_EQ(wirelessSupportedModes(caps),
+        (std::vector<std::string>{"station", "adhoc", "monitor",
+            "hostap"}));
+    EXPECT_TRUE(wirelessSupportedModes(0).empty());
+#ifdef IEEE80211_C_BGSCAN
+    EXPECT_EQ(wirelessCapabilities(IEEE80211_C_BGSCAN),
+        (std::vector<std::string>{"background-scan"}));
+#endif
+#ifdef IEEE80211_CRYPTO_AES_CCM
+    EXPECT_EQ(wirelessCryptoCapabilities(IEEE80211_CRYPTO_AES_CCM),
+        (std::vector<std::string>{"aes-ccm"}));
+#endif
+}
+
+TEST(WirelessTest, RadioConfigValidation)
+{
+    WirelessRadioConfig config;
+    EXPECT_TRUE(validateWirelessRadioConfig("iwlwifi0", config)
+                    .has_value());
+    config.country = "US";
+    config.regdomain = "FCC";
+    config.txPowerMaxDb = 15.5;
+    EXPECT_TRUE(validateWirelessRadioConfig("iwlwifi0", config)
+                    .has_value());
+
+    config.country = "usa";
+    EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
+                     .has_value());
+    config.country = "US";
+    config.regdomain = "fcc";
+    EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
+                     .has_value());
+    config.regdomain = "FCC";
+    config.txPowerMaxDb = 15.3; // not a .5 dB step
+    EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
+                     .has_value());
+    config.txPowerMaxDb = 40.0;
+    EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
+                     .has_value());
+    EXPECT_FALSE(validateWirelessRadioConfig("", WirelessRadioConfig{})
+                     .has_value());
+    // Empty desired config applies as a no-op (no kernel unset).
+    EXPECT_TRUE(applyWirelessRadio("iwlwifi0", WirelessRadioConfig{},
+                    WirelessRadioConfig{})
+                    .has_value());
 }

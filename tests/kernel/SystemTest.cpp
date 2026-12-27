@@ -1,12 +1,18 @@
 #include "kernel/System.hpp"
+#include "kernel/UniqueFd.hpp"
 
 #include <gtest/gtest.h>
 
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+#include <cstring>
 #include <sstream>
+#include <thread>
 
 using namespace stelleri::kernel;
 
@@ -266,4 +272,135 @@ TEST_F(SystemTest, AtomicWriteAndRemove)
     auto missing = readFileIfExists(path);
     ASSERT_TRUE(missing.has_value());
     EXPECT_FALSE(missing->has_value());
+}
+
+TEST_F(SystemTest, SparveriusRequestEncodingAndReplyParsing)
+{
+    EXPECT_EQ(encodeSparveriusRequest(SystemPowerAction::Restart, "paige", 7),
+        "SPARVERIUS/1 RESTART source=stellerid user=paige session=7\n");
+    // A username cannot inject protocol fields.
+    EXPECT_EQ(encodeSparveriusRequest(SystemPowerAction::Shutdown, "a b\nRESTART", 1),
+        "SPARVERIUS/1 SHUTDOWN source=stellerid user=a%20b%0ARESTART session=1\n");
+    EXPECT_EQ(encodeSparveriusRequest(SystemPowerAction::Shutdown, "", 1),
+        "SPARVERIUS/1 SHUTDOWN source=stellerid session=1\n");
+
+    EXPECT_TRUE(parseSparveriusResponse("OK\n").has_value());
+    EXPECT_TRUE(parseSparveriusResponse("OK restart accepted\n").has_value());
+    auto refused = parseSparveriusResponse("ERR busy shutdown already in progress\n");
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_NE(refused.error().message.find("busy"), std::string::npos);
+    EXPECT_NE(refused.error().message.find("already in progress"), std::string::npos);
+    EXPECT_FALSE(parseSparveriusResponse("ERR\n").has_value());
+    EXPECT_FALSE(parseSparveriusResponse("WAT\n").has_value());
+    EXPECT_FALSE(parseSparveriusResponse("").has_value());
+    EXPECT_FALSE(parseSparveriusResponse("ERR BAD! nope\n").has_value());
+}
+
+TEST_F(SystemTest, SparveriusAbsentSocketRefusesPlainly)
+{
+    auto missing = requestSparveriusPowerAction(dir / "control.sock",
+        SystemPowerAction::Restart, "paige", 1);
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_NE(missing.error().message.find("does not exist"), std::string::npos)
+        << missing.error().message;
+
+    auto unconfigured = requestSparveriusPowerAction("",
+        SystemPowerAction::Shutdown, "paige", 1);
+    ASSERT_FALSE(unconfigured.has_value());
+    EXPECT_NE(unconfigured.error().message.find("no sparverius control socket"),
+        std::string::npos)
+        << unconfigured.error().message;
+
+    write(dir / "not-a-socket", "x");
+    EXPECT_FALSE(requestSparveriusPowerAction(dir / "not-a-socket",
+        SystemPowerAction::Restart, "paige", 1).has_value());
+}
+
+namespace {
+
+/// One-shot fake sparverius: accept one connection, capture the
+/// request line, reply with `reply`.
+struct FakeSparverius {
+    std::filesystem::path path;
+    std::string reply;
+    std::string request;
+    UniqueFd listener;
+    std::thread worker;
+
+    void start(const std::filesystem::path& socketPath, std::string replyLine)
+    {
+        path = socketPath;
+        reply = std::move(replyLine);
+        // Bind and listen synchronously so the client cannot race
+        // a socket file that is not accepting yet.
+        listener = UniqueFd(::socket(AF_UNIX, SOCK_STREAM, 0));
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
+        ASSERT_GE(::bind(listener.get(), reinterpret_cast<sockaddr*>(&address),
+                      sizeof(address)),
+            0);
+        ASSERT_GE(::listen(listener.get(), 1), 0);
+        worker = std::thread([this] {
+            UniqueFd connection(::accept(listener.get(), nullptr, nullptr));
+            if (!connection) {
+                return;
+            }
+            char buffer[256];
+            ssize_t received = 0;
+            while ((received = ::recv(connection.get(), buffer, sizeof(buffer), 0)) > 0) {
+                request.append(buffer, static_cast<std::size_t>(received));
+                if (request.find('\n') != std::string::npos) {
+                    break;
+                }
+            }
+            if (!reply.empty()) {
+                [[maybe_unused]] auto sent
+                    = ::send(connection.get(), reply.data(), reply.size(), 0);
+            }
+        });
+    }
+
+    void join()
+    {
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+};
+
+} // namespace
+
+TEST_F(SystemTest, SparveriusAcceptedAndRefusedReplies)
+{
+    FakeSparverius accepting;
+    accepting.start(dir / "control.sock", "OK restart accepted\n");
+    auto accepted = requestSparveriusPowerAction(dir / "control.sock",
+        SystemPowerAction::Restart, "paige", 7);
+    accepting.join();
+    ASSERT_TRUE(accepted.has_value()) << accepted.error().message;
+    EXPECT_EQ(accepting.request,
+        "SPARVERIUS/1 RESTART source=stellerid user=paige session=7\n");
+    std::filesystem::remove(dir / "control.sock");
+
+    FakeSparverius refusing;
+    refusing.start(dir / "control.sock", "ERR busy shutdown already in progress\n");
+    auto refused = requestSparveriusPowerAction(dir / "control.sock",
+        SystemPowerAction::Shutdown, "paige", 7);
+    refusing.join();
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_NE(refused.error().message.find("busy"), std::string::npos);
+    std::filesystem::remove(dir / "control.sock");
+
+    // No reply at all: an error, and it says the request may have
+    // been accepted (the client must not retry blindly).
+    FakeSparverius silent;
+    silent.start(dir / "control.sock", "");
+    auto unanswered = requestSparveriusPowerAction(dir / "control.sock",
+        SystemPowerAction::Restart, "paige", 7);
+    silent.join();
+    ASSERT_FALSE(unanswered.has_value());
+    EXPECT_NE(unanswered.error().message.find("may already have been accepted"),
+        std::string::npos)
+        << unanswered.error().message;
 }

@@ -5,6 +5,7 @@
 #include <netinet/ip_dummynet.h>
 #include <netinet/ip_fw.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 
 #include <algorithm>
 #include <array>
@@ -70,14 +71,24 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
             return fail("ipfw nat/pipe/queue argument must be 1..65534");
         }
     }
-    if (rule.natInstance && rule.family == AF_INET6) {
-        return fail("ipfw NAT44 action requires an IPv4 rule");
-    }
     if ((rule.sourcePort || rule.destinationPort) && !rule.protocol) {
         return fail("port matches require a protocol");
     }
+    for (const auto& range : {rule.sourcePort, rule.destinationPort}) {
+        if (range && range->first > range->second) {
+            return fail("port range lower bound exceeds upper bound");
+        }
+    }
     if (rule.source && rule.destination && rule.source->family != rule.destination->family) {
         return fail("source and destination address families differ");
+    }
+    if (rule.family != 0 && rule.family != AF_INET && rule.family != AF_INET6) {
+        return fail("unsupported address family");
+    }
+    if (rule.family != 0
+        && ((rule.source && rule.source->family != rule.family)
+            || (rule.destination && rule.destination->family != rule.family))) {
+        return fail("address family does not match the rule family");
     }
 
     int family = rule.family;
@@ -87,9 +98,26 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
     if (rule.destination) {
         family = rule.destination->family;
     }
+    if (rule.natInstance && family != AF_INET) {
+        // Also covers a pure layer-2 rule: NAT44 translates IPv4
+        // headers, an Ethernet-only match has none to translate.
+        return fail("ipfw NAT44 action requires an IPv4 rule");
+    }
 
     EncodedRule encoded;
     auto& words = encoded.words;
+
+    // Layer-2 matches only evaluate on the Ethernet invocation of
+    // ipfw (IPFW_ARGS_ETHER); O_LAYER2 keeps the rule from also
+    // matching the layer-3 pass, where the MAC/ethertype
+    // instructions would simply not match but an ACE with no header
+    // leaves otherwise would.
+    if (rule.layer2 || rule.sourceMac || rule.destinationMac || rule.etherType) {
+        ipfw_insn insn{};
+        insn.opcode = O_LAYER2;
+        insn.len = F_INSN_SIZE(ipfw_insn);
+        append(words, insn);
+    }
 
     if (family == AF_INET) {
         ipfw_insn insn{};
@@ -100,6 +128,44 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         ipfw_insn insn{};
         insn.opcode = O_IP6;
         insn.len = F_INSN_SIZE(ipfw_insn);
+        append(words, insn);
+    }
+
+    if (rule.sourceMac || rule.destinationMac) {
+        // One O_MACADDR2 carries both sides: addr/mask are
+        // dst[6] + src[6] (ipfw_insn_mac), a side with no match is
+        // addr 0 mask 0 ("any", as ipfw(8) add_mac encodes it), and
+        // addresses are pre-masked because the kernel compares
+        // want == hdr & mask.
+        ipfw_insn_mac insn{};
+        insn.o.opcode = O_MACADDR2;
+        insn.o.len = F_INSN_SIZE(ipfw_insn_mac);
+        const auto fillSide = [&insn](const std::optional<MacMatch>& match,
+                                  std::size_t offset) {
+            if (!match) {
+                return;
+            }
+            for (std::size_t i = 0; i < match->address.bytes.size(); ++i) {
+                insn.mask[offset + i] = match->mask.bytes[i];
+                insn.addr[offset + i] = static_cast<std::uint8_t>(
+                    match->address.bytes[i] & match->mask.bytes[i]);
+            }
+        };
+        fillSide(rule.destinationMac, 0);
+        fillSide(rule.sourceMac, 6);
+        append(words, insn);
+    }
+
+    if (rule.etherType) {
+        // O_MAC_TYPE is an ipfw_insn_u16 range list like the port
+        // instructions, and like them the values are host order:
+        // the kernel compares ntohs(ether_type) against p[0]..p[1]
+        // directly (sbin/ipfw fill_newports stores them unswapped).
+        ipfw_insn_u16 insn{};
+        insn.o.opcode = O_MAC_TYPE;
+        insn.o.len = F_INSN_SIZE(ipfw_insn_u16);
+        insn.ports[0] = *rule.etherType;
+        insn.ports[1] = *rule.etherType;
         append(words, insn);
     }
 
@@ -151,11 +217,15 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
     }
 
     auto appendPorts = [&](const std::pair<std::uint16_t, std::uint16_t>& range, bool source) {
+        // Host order, not htons(): the kernel extracts the packet
+        // port with ntohs() and compares it against ports[0..1]
+        // directly, and sbin/ipfw fill_newports stores the values
+        // unswapped. Byte-swapping here made e.g. 443 match 47873.
         ipfw_insn_u16 insn{};
         insn.o.opcode = source ? O_IP_SRCPORT : O_IP_DSTPORT;
         insn.o.len = F_INSN_SIZE(ipfw_insn_u16);
-        insn.ports[0] = htons(range.first);
-        insn.ports[1] = htons(range.second);
+        insn.ports[0] = range.first;
+        insn.ports[1] = range.second;
         append(words, insn);
     };
 
@@ -230,6 +300,37 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
     append(words, action);
 
     return encoded;
+}
+
+Result<int> etherIpfw()
+{
+    int value = 0;
+    std::size_t length = sizeof(value);
+    if (::sysctlbyname("net.link.ether.ipfw", &value, &length, nullptr, 0) < 0) {
+        return fail(errnoError("sysctl net.link.ether.ipfw").message, errno);
+    }
+    if (length != sizeof(value)) {
+        return fail("sysctl net.link.ether.ipfw returned an unexpected size");
+    }
+    return value;
+}
+
+Result<> setEtherIpfw(int value)
+{
+    if (::sysctlbyname("net.link.ether.ipfw", nullptr, nullptr,
+            &value, sizeof(value))
+        < 0) {
+        return fail(errnoError("sysctl net.link.ether.ipfw").message, errno);
+    }
+    auto actual = etherIpfw();
+    if (!actual) {
+        return std::unexpected(actual.error());
+    }
+    if (*actual != value) {
+        return fail("sysctl net.link.ether.ipfw is " + std::to_string(*actual)
+            + " after setting it to " + std::to_string(value));
+    }
+    return {};
 }
 
 Result<IpfwSocket> IpfwSocket::open()
@@ -407,6 +508,54 @@ Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
             decoded.direction = insn.opcode == O_RECV
                 ? IpfwDirection::Ingress : IpfwDirection::Egress;
             decoded.interface = ifInsn.name;
+            break;
+        }
+        case O_LAYER2:
+            decoded.layer2 = true;
+            break;
+        case O_MACADDR2: {
+            ipfw_insn_mac macInsn{};
+            if (length * sizeof(std::uint32_t) < sizeof(macInsn)) {
+                return fail("truncated ipfw MAC instruction");
+            }
+            std::memcpy(&macInsn, &words[offset], sizeof(macInsn));
+            MacMatch destination;
+            MacMatch source;
+            for (std::size_t i = 0; i < destination.address.bytes.size(); ++i) {
+                destination.address.bytes[i] = macInsn.addr[i];
+                destination.mask.bytes[i] = macInsn.mask[i];
+                source.address.bytes[i] = macInsn.addr[6 + i];
+                source.mask.bytes[i] = macInsn.mask[6 + i];
+            }
+            decoded.destinationMac = destination;
+            decoded.sourceMac = source;
+            break;
+        }
+        case O_MAC_TYPE: {
+            ipfw_insn_u16 typeInsn{};
+            if (length * sizeof(std::uint32_t) < sizeof(typeInsn)) {
+                return fail("truncated ipfw MAC type instruction");
+            }
+            std::memcpy(&typeInsn, &words[offset], sizeof(typeInsn));
+            decoded.etherType = typeInsn.ports[0]; // host order
+            break;
+        }
+        case O_IP_SRCPORT:
+        case O_IP_DSTPORT: {
+            ipfw_insn_u16 portInsn{};
+            if (length * sizeof(std::uint32_t) < sizeof(portInsn)) {
+                return fail("truncated ipfw port instruction");
+            }
+            if (!negated) {
+                std::memcpy(&portInsn, &words[offset], sizeof(portInsn));
+                // Host order, as encoded (see encodeIpfwRule). The
+                // encoder emits one range; foreign multi-range
+                // instructions decode to their first range.
+                auto& decodedPort = insn.opcode == O_IP_SRCPORT
+                    ? decoded.sourcePort
+                    : decoded.destinationPort;
+                decodedPort = std::pair{portInsn.ports[0], portInsn.ports[1]};
+            }
             break;
         }
         case O_LOG:

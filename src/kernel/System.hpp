@@ -173,4 +173,52 @@ Result<std::optional<std::string>> bootDateTime();
 /// date-and-time value. The ietf-system-set-current-datetime RPC.
 Result<> setCurrentDateTime(std::string_view text);
 
+/// ietf-system system-restart / system-shutdown, requested from
+/// sparverius (PID 1) over its control socket. stellerid never calls
+/// reboot(2) and never runs a shutdown command: sparverius owns the
+/// sequencing (service stop, sync, unmount, reboot/poweroff), this
+/// is only the request client. The wire protocol is documented in
+/// docs/sparverius-ipc.md: one LF-terminated request line per UNIX
+/// stream connection, one LF-terminated reply line ("OK ..." when
+/// sparverius accepted and has begun sequencing, "ERR <code> ..."
+/// when it refused).
+enum class SystemPowerAction {
+    Restart,
+    Shutdown,
+};
+
+/// Default sparverius control socket. The daemon's
+/// --sparverius-socket flag overrides it; --no-sparverius-socket
+/// disables the IPC, in which case restart/shutdown are refused.
+inline constexpr std::string_view kDefaultSparveriusSocket = "/var/run/sparverius/control.sock";
+
+/// Encode one sparverius request line, including its trailing LF.
+/// `user` is the
+/// authenticated NETCONF user the request is made for; it is
+/// percent-encoded so no username can inject protocol fields.
+/// Pure, for tests.
+std::string encodeSparveriusRequest(SystemPowerAction action,
+    std::string_view user,
+    std::uint32_t sessionId);
+
+/// Parse one sparverius reply line (LF optional). Success only for
+/// an "OK" reply; an "ERR <code> <message>" reply and any malformed
+/// reply are errors carrying sparverius's message when it sent one.
+/// Pure, for tests.
+Result<> parseSparveriusResponse(std::string_view line);
+
+/// Ask sparverius, at the UNIX stream socket `socketPath`, to
+/// restart or shut down the system. Refuses plainly, without
+/// sending anything, when the socket path is empty or the socket
+/// does not exist (sparverius is not running or does not offer the
+/// IPC): the caller reports that refusal, it never falls back to
+/// reboot(2) or a shell. Sends the request once and waits at most
+/// `timeoutMs` for the reply; it never retries, because a request
+/// whose reply was lost may already have been accepted.
+Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
+    SystemPowerAction action,
+    std::string_view user,
+    std::uint32_t sessionId,
+    int timeoutMs = 5000);
+
 } // namespace stelleri::kernel

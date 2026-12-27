@@ -4,6 +4,7 @@
 #include "kernel/Interface.hpp"
 #include "kernel/UniqueFd.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -25,6 +26,22 @@ enum class IpfwAction {
     Count,
 };
 
+/// One Ethernet MAC address, wire order.
+struct MacAddress {
+    std::array<std::uint8_t, 6> bytes{};
+    bool operator==(const MacAddress&) const = default;
+};
+
+/// MAC address match: the packet address masked with `mask` must
+/// equal `address` masked with `mask` (the encoder pre-masks, as
+/// O_MACADDR2 compares want == hdr & mask). The default mask matches
+/// the exact address; an all-zero mask matches any address.
+struct MacMatch {
+    MacAddress address;
+    MacAddress mask{{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
+    bool operator==(const MacMatch&) const = default;
+};
+
 /// Kernel-independent description of one ipfw rule.
 struct IpfwRule {
     std::uint32_t number = 0; // 0 lets the kernel assign one
@@ -39,6 +56,16 @@ struct IpfwRule {
     std::optional<Address> destination;
     std::optional<std::pair<std::uint16_t, std::uint16_t>> sourcePort;
     std::optional<std::pair<std::uint16_t, std::uint16_t>> destinationPort;
+    // Layer-2 (Ethernet header) matches. Any of these, or layer2
+    // itself, makes the encoder emit O_LAYER2 so the rule only
+    // matches on the layer-2 ipfw invocation (IPFW_ARGS_ETHER, i.e.
+    // net.link.ether.ipfw / bridge), never on the layer-3 pass over
+    // the same packet. layer2 alone is for an Ethernet ACE with no
+    // header leaves: it still must not match layer-3-only packets.
+    bool layer2 = false;
+    std::optional<MacMatch> sourceMac;
+    std::optional<MacMatch> destinationMac;
+    std::optional<std::uint16_t> etherType; // host order, e.g. 0x0800
     // Non-terminating ipfw actions, emitted before the forwarding
     // action in the same rule (O_NAT/O_PIPE/O_QUEUE continue rule
     // evaluation after translating/shaping). At most one of pipe/queue.
@@ -76,6 +103,21 @@ struct DecodedRule {
     std::optional<std::uint16_t> pipe;
     std::optional<std::uint16_t> queue;
     bool log = false;
+    bool layer2 = false; // O_LAYER2 present
+    // O_MACADDR2, addresses as stored (already masked). Absent when
+    // the rule has no MAC instruction; a present match with an
+    // all-zero mask is how "any" is stored for that side.
+    std::optional<MacMatch> sourceMac;
+    std::optional<MacMatch> destinationMac;
+    // First O_MAC_TYPE range's low end; the encoder emits a single
+    // exact value, foreign multi-range rules decode to their first.
+    std::optional<std::uint16_t> etherType;
+    // First O_IP_SRCPORT / O_IP_DSTPORT range, host order (the
+    // kernel compares ntohs() of the packet port against the stored
+    // values directly). Negated port instructions are not decoded:
+    // they match the complement of the range, not the range.
+    std::optional<std::pair<std::uint16_t, std::uint16_t>> sourcePort;
+    std::optional<std::pair<std::uint16_t, std::uint16_t>> destinationPort;
 };
 
 /// Decode direction/interface/action from instruction words. Unknown
@@ -116,6 +158,14 @@ Result<std::vector<std::uint8_t>> encodeDummynetPipe(const DummynetPipe& pipe);
 Result<std::vector<std::uint8_t>> encodeDummynetQueue(const DummynetQueue& queue);
 /// DN_CMD_DELETE for a pipe (DN_LINK) or queue (DN_FS).
 Result<std::vector<std::uint8_t>> encodeDummynetDelete(bool pipe, std::uint16_t number);
+
+/// net.link.ether.ipfw: nonzero subjects Ethernet frames to ipfw
+/// (the layer-2 invocation O_LAYER2 rules match on). Without it,
+/// layer-2 rules are installed but never evaluated. Read and set
+/// via sysctlbyname; setting reads the value back and fails when
+/// the kernel does not hold the requested value.
+Result<int> etherIpfw();
+Result<> setEtherIpfw(int value);
 
 /// ipfw control socket (raw socket + IP_FW3 opcodes).
 class IpfwSocket {

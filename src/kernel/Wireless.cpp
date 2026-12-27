@@ -7,13 +7,19 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <net/if.h>
+#include <net80211/ieee80211_freebsd.h>
 #include <net80211/ieee80211_ioctl.h>
+#include <net80211/ieee80211_regdomain.h>
+#include <net80211/ieee80211_var.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -178,6 +184,33 @@ bool enterprise(const std::string& security)
     return security == "WPA2_ENTERPRISE" || security == "WPA3_ENTERPRISE";
 }
 
+bool validMode(const std::string& mode)
+{
+    return mode.empty() || mode == "station" || mode == "adhoc"
+        || mode == "ibss" || mode == "mesh" || mode == "monitor"
+        || mode == "hostap" || mode == "wds";
+}
+
+int opmodeFor(const std::string& mode)
+{
+    if (mode == "adhoc" || mode == "ibss") {
+        return IEEE80211_M_IBSS;
+    }
+    if (mode == "wds") {
+        return IEEE80211_M_WDS;
+    }
+    if (mode == "mesh") {
+        return IEEE80211_M_MBSS;
+    }
+    if (mode == "monitor") {
+        return IEEE80211_M_MONITOR;
+    }
+    if (mode == "hostap") {
+        return IEEE80211_M_HOSTAP;
+    }
+    return IEEE80211_M_STA;
+}
+
 bool personal(const std::string& security)
 {
     return security == "WPA2_PERSONAL" || security == "WPA3_SAE"
@@ -240,7 +273,8 @@ std::string wpaQuote(const std::string& value)
 }
 
 Result<std::vector<std::pair<std::string, std::string>>>
-wpaNetworkFields(const WirelessNetwork& network)
+wpaNetworkFields(const WirelessNetwork& network,
+    const std::string& interfaceMode)
 {
     using Fields = std::vector<std::pair<std::string, std::string>>;
     if (network.ssid.empty() || network.ssid.size() > IEEE80211_NWID_LEN) {
@@ -256,6 +290,21 @@ wpaNetworkFields(const WirelessNetwork& network)
     if (!modes.contains(network.security)) {
         return fail("unknown wireless security mode '" + network.security
                 + "'",
+            EINVAL);
+    }
+    if (!validMode(interfaceMode)) {
+        return fail("unknown wireless operating mode '" + interfaceMode + "'",
+            EINVAL);
+    }
+    if (interfaceMode == "monitor" || interfaceMode == "hostap"
+        || interfaceMode == "wds") {
+        // Monitor VAPs take no network block; hostap needs hostapd,
+        // not wpa_supplicant. Reject instead of silently configuring
+        // a station network on a non-station VAP.
+        return fail("wireless network '" + network.ssid
+                + "' cannot be configured on a " + interfaceMode
+                + " interface (monitor/wds take no network; hostap is "
+                  "hostapd, not wpa_supplicant)",
             EINVAL);
     }
     if (!network.managementFrameProtection.empty()
@@ -281,6 +330,22 @@ wpaNetworkFields(const WirelessNetwork& network)
         }
     }
 
+    if (network.passphraseKeystoreRef && !network.passphrase) {
+        return fail("wireless network '" + network.ssid
+                + "' passphrase-keystore-ref '"
+                + *network.passphraseKeystoreRef
+                + "' did not resolve to a cleartext symmetric key "
+                  "in ietf-keystore",
+            EINVAL);
+    }
+    if (network.passwordKeystoreRef && !network.password) {
+        return fail("wireless network '" + network.ssid
+                + "' password-keystore-ref '"
+                + *network.passwordKeystoreRef
+                + "' did not resolve to a cleartext symmetric key "
+                  "in ietf-keystore",
+            EINVAL);
+    }
     Fields fields;
     fields.emplace_back("ssid", wpaQuote(network.ssid));
     fields.emplace_back("scan_ssid", network.hidden ? "1" : "0");
@@ -301,6 +366,39 @@ wpaNetworkFields(const WirelessNetwork& network)
     }
     fields.emplace_back("ieee80211w",
         std::to_string(managementFrameProtectionValue(network)));
+    if (interfaceMode == "ibss") {
+        fields.emplace_back("mode", "1"); // IBSS (adhoc)
+        if (!network.frequencies.empty()) {
+            fields.emplace_back("frequency",
+                std::to_string(network.frequencies.front()));
+        }
+    } else if (interfaceMode == "mesh") {
+        fields.emplace_back("mode", "5"); // IEEE 802.11s mesh point
+        if (network.frequencies.empty()) {
+            return fail("mesh network '" + network.ssid
+                    + "' needs a frequency (mesh point channel)",
+                EINVAL);
+        }
+        fields.emplace_back("frequency",
+            std::to_string(network.frequencies.front()));
+    }
+    if (network.proactiveKeyCaching) {
+        fields.emplace_back("proactive_key_caching",
+            *network.proactiveKeyCaching ? "1" : "0");
+    }
+    if (network.wpsDisabled) {
+        fields.emplace_back("wps_disabled", "1");
+    }
+    if (network.dppConnector) {
+        fields.emplace_back("dpp_connector", wpaQuote(*network.dppConnector));
+    }
+    if (network.dppCsign) {
+        fields.emplace_back("dpp_csign", wpaQuote(*network.dppCsign));
+    }
+    if (network.dppNetAccessKey) {
+        fields.emplace_back("dpp_netaccesskey",
+            wpaQuote(*network.dppNetAccessKey));
+    }
 
     if (network.security == "OPEN") {
         fields.emplace_back("key_mgmt", "NONE");
@@ -318,10 +416,22 @@ wpaNetworkFields(const WirelessNetwork& network)
         fields.emplace_back("proto", "RSN");
         fields.emplace_back("pairwise", "CCMP");
         fields.emplace_back("group", "CCMP");
-        fields.emplace_back("key_mgmt",
-            network.security == "WPA2_PERSONAL" ? "WPA-PSK"
-                : network.security == "WPA3_SAE" ? "SAE"
-                                                  : "SAE WPA-PSK");
+        std::string keyMgmt = network.security == "WPA2_PERSONAL"
+            ? "WPA-PSK"
+            : network.security == "WPA3_SAE" ? "SAE" : "SAE WPA-PSK";
+        if (network.fastTransition) {
+            // 802.11r: add the FT AKM alongside, so FT and non-FT
+            // BSSs of the same ESS both work.
+            keyMgmt += network.security == "WPA2_PERSONAL" ? " FT-PSK"
+                : network.security == "WPA3_SAE" ? " FT-SAE"
+                                                  : " FT-SAE FT-PSK";
+        }
+        if (network.fils) {
+            return fail("FILS is an enterprise AKM; network '"
+                    + network.ssid + "' is " + network.security,
+                EINVAL);
+        }
+        fields.emplace_back("key_mgmt", keyMgmt);
         fields.emplace_back("psk", wpaQuote(*network.passphrase));
         if (network.security != "WPA2_PERSONAL") {
             fields.emplace_back("sae_password",
@@ -333,10 +443,15 @@ wpaNetworkFields(const WirelessNetwork& network)
         fields.emplace_back("pairwise", "CCMP");
         fields.emplace_back("group", "CCMP");
     } else { // enterprise
+        const bool simMethod = network.eapMethod == "SIM"
+            || network.eapMethod == "AKA"
+            || network.eapMethod == "AKA_PRIME";
         if (network.eapMethod != "PEAP" && network.eapMethod != "TTLS"
-            && network.eapMethod != "TLS" && network.eapMethod != "PWD") {
+            && network.eapMethod != "TLS" && network.eapMethod != "PWD"
+            && network.eapMethod != "FAST" && !simMethod) {
             return fail("wireless network '" + network.ssid
-                    + "' needs an EAP method (PEAP/TTLS/TLS/PWD)",
+                    + "' needs an EAP method "
+                      "(PEAP/TTLS/TLS/PWD/FAST/SIM/AKA/AKA_PRIME)",
                 EINVAL);
         }
         if (!network.identity || network.identity->empty()) {
@@ -344,17 +459,30 @@ wpaNetworkFields(const WirelessNetwork& network)
                     + "' needs an EAP identity",
                 EINVAL);
         }
-        fields.emplace_back("key_mgmt", "WPA-EAP");
+        std::string keyMgmt = "WPA-EAP";
+        if (network.fils) {
+            keyMgmt = network.fastTransition
+                ? "FT-FILS-SHA256 FILS-SHA256 WPA-EAP"
+                : "FILS-SHA256 WPA-EAP";
+        } else if (network.fastTransition) {
+            keyMgmt = "FT-EAP WPA-EAP";
+        }
+        fields.emplace_back("key_mgmt", keyMgmt);
+        if (network.fils) {
+            fields.emplace_back("erp", "1");
+        }
         fields.emplace_back("proto", "RSN");
         fields.emplace_back("pairwise", "CCMP");
         fields.emplace_back("group", "CCMP");
-        fields.emplace_back("eap", network.eapMethod);
+        fields.emplace_back("eap",
+            network.eapMethod == "AKA_PRIME" ? "AKA'" : network.eapMethod);
         fields.emplace_back("identity", wpaQuote(*network.identity));
         if (network.anonymousIdentity) {
             fields.emplace_back("anonymous_identity",
                 wpaQuote(*network.anonymousIdentity));
         }
-        if (network.eapMethod != "TLS") {
+        if (network.eapMethod != "TLS" && !simMethod
+            && network.eapMethod != "FAST") {
             if (!network.password || network.password->empty()) {
                 return fail("wireless network '" + network.ssid
                         + "' needs an EAP password",
@@ -366,11 +494,35 @@ wpaNetworkFields(const WirelessNetwork& network)
             }
             fields.emplace_back("password", wpaQuote(*network.password));
         }
-        if (network.eapMethod == "PEAP" || network.eapMethod == "TTLS") {
+        if (network.eapMethod == "PEAP" || network.eapMethod == "TTLS"
+            || (network.eapMethod == "FAST" && network.phase2)) {
             fields.emplace_back("phase2",
                 wpaQuote(network.phase2.value_or(
                     network.eapMethod == "PEAP" ? "auth=MSCHAPV2"
                                                 : "auth=PAP")));
+        }
+        if (network.eapMethod == "FAST" && network.password) {
+            if (!controlSocketSafe(*network.password)) {
+                return fail("EAP password contains control characters",
+                    EINVAL);
+            }
+            fields.emplace_back("password", wpaQuote(*network.password));
+        }
+        if (simMethod && network.pin) {
+            fields.emplace_back("pin", wpaQuote(*network.pin));
+        }
+        if (network.phase1) {
+            fields.emplace_back("phase1", wpaQuote(*network.phase1));
+        } else if (network.eapMethod == "FAST") {
+            // Anonymous provisioning off by default is wpa's choice;
+            // only set phase1 when the operator asked. pac_file
+            // below is where provisioned PACs persist.
+        }
+        if (network.pacFile) {
+            fields.emplace_back("pac_file", wpaQuote(*network.pacFile));
+        }
+        if (network.keyId) {
+            fields.emplace_back("key_id", wpaQuote(*network.keyId));
         }
         if (network.caCertificate) {
             fields.emplace_back("ca_cert", wpaQuote(*network.caCertificate));
@@ -520,6 +672,8 @@ Result<WirelessState> parseWpaStatus(const std::string& reply)
             state.pairwiseCipher = value;
         } else if (key == "group_cipher") {
             state.groupCipher = value;
+        } else if (key == "mode") {
+            state.operatingMode = value;
         }
     }
     if (state.wpaState.empty()) {
@@ -791,6 +945,515 @@ bool isWirelessInterface(const std::string& name)
     return request.has_value();
 }
 
+
+// -- Parent radios ---------------------------------------------------
+//
+// A parent device (ath0, iwlwifi0, ...) is not an interface: no
+// ifnet, nothing in getifaddrs, not usable until a wlanN VAP is
+// cloned from it. Enumeration is the net.wlan.devices sysctl plus
+// the parents live VAPs report; capability/channel/regdomain/
+// tx-power state is ic-level but the SIOCG80211 ioctls are
+// dispatched by VAP name, so they are read through a VAP of the
+// radio and stay absent when the radio has none.
+
+std::vector<std::string> parseWlanDevices(const std::string& value)
+{
+    std::vector<std::string> devices;
+    std::string current;
+    const auto flush = [&devices, &current] {
+        if (!current.empty()
+            && std::find(devices.begin(), devices.end(), current)
+                == devices.end()) {
+            devices.push_back(current);
+        }
+        current.clear();
+    };
+    for (const char ch : value) {
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+            || ch == '\0') {
+            flush();
+        } else {
+            current.push_back(ch);
+        }
+    }
+    flush();
+    return devices;
+}
+
+std::string wirelessDriverName(const std::string& device)
+{
+    std::size_t length = 0;
+    while (length < device.size()
+        && std::isalpha(static_cast<unsigned char>(device[length]))) {
+        ++length;
+    }
+    return device.substr(0, length);
+}
+
+std::vector<std::string> wirelessSupportedModes(std::uint32_t driverCaps)
+{
+    std::vector<std::string> modes;
+    const auto add = [&modes, driverCaps](std::uint32_t bit,
+                         const char* mode) {
+        if ((driverCaps & bit) != 0) {
+            modes.emplace_back(mode);
+        }
+    };
+    add(IEEE80211_C_STA, "station");
+    add(IEEE80211_C_IBSS, "adhoc");
+#ifdef IEEE80211_C_MBSS
+    add(IEEE80211_C_MBSS, "mesh");
+#endif
+    add(IEEE80211_C_MONITOR, "monitor");
+    add(IEEE80211_C_HOSTAP, "hostap");
+#ifdef IEEE80211_C_WDS
+    add(IEEE80211_C_WDS, "wds");
+#endif
+    return modes;
+}
+
+std::vector<std::string> wirelessCapabilities(std::uint32_t driverCaps)
+{
+    std::vector<std::string> caps;
+    const auto add = [&caps, driverCaps](std::uint32_t bit,
+                         const char* name) {
+        if ((driverCaps & bit) != 0) {
+            caps.emplace_back(name);
+        }
+    };
+#ifdef IEEE80211_C_PMGT
+    add(IEEE80211_C_PMGT, "power-save");
+#endif
+#ifdef IEEE80211_C_BGSCAN
+    add(IEEE80211_C_BGSCAN, "background-scan");
+#endif
+#ifdef IEEE80211_C_AHDEMO
+    add(IEEE80211_C_AHDEMO, "adhoc-demo");
+#endif
+#ifdef IEEE80211_C_WPA1
+    add(IEEE80211_C_WPA1, "wpa1");
+#endif
+#ifdef IEEE80211_C_WPA2
+    add(IEEE80211_C_WPA2, "wpa2");
+#endif
+#ifdef IEEE80211_C_WME
+    add(IEEE80211_C_WME, "wme");
+#endif
+#ifdef IEEE80211_C_BURST
+    add(IEEE80211_C_BURST, "burst");
+#endif
+#ifdef IEEE80211_C_DFS
+    add(IEEE80211_C_DFS, "dfs");
+#endif
+#ifdef IEEE80211_C_SHSLOT
+    add(IEEE80211_C_SHSLOT, "short-slot-time");
+#endif
+#ifdef IEEE80211_C_SHPREAMBLE
+    add(IEEE80211_C_SHPREAMBLE, "short-preamble");
+#endif
+    return caps;
+}
+
+std::vector<std::string> wirelessCryptoCapabilities(
+    std::uint32_t cryptoCaps)
+{
+    std::vector<std::string> caps;
+    const auto add = [&caps, cryptoCaps](std::uint32_t bit,
+                         const char* name) {
+        if ((cryptoCaps & bit) != 0) {
+            caps.emplace_back(name);
+        }
+    };
+#ifdef IEEE80211_CRYPTO_WEP
+    add(IEEE80211_CRYPTO_WEP, "wep");
+#endif
+#ifdef IEEE80211_CRYPTO_TKIP
+    add(IEEE80211_CRYPTO_TKIP, "tkip");
+#endif
+#ifdef IEEE80211_CRYPTO_AES_CCM
+    add(IEEE80211_CRYPTO_AES_CCM, "aes-ccm");
+#endif
+#ifdef IEEE80211_CRYPTO_AES_CCM_256
+    add(IEEE80211_CRYPTO_AES_CCM_256, "aes-ccm-256");
+#endif
+#ifdef IEEE80211_CRYPTO_AES_GCM_128
+    add(IEEE80211_CRYPTO_AES_GCM_128, "aes-gcm-128");
+#endif
+#ifdef IEEE80211_CRYPTO_AES_GCM_256
+    add(IEEE80211_CRYPTO_AES_GCM_256, "aes-gcm-256");
+#endif
+    return caps;
+}
+
+namespace {
+
+/// wlanN VAPs grouped by parent device, from the interface list
+/// plus IEEE80211_IOC_IC_NAME per wireless interface.
+std::map<std::string, std::vector<std::string>> wirelessVapsByParent()
+{
+    std::map<std::string, std::vector<std::string>> byParent;
+    ifaddrs* ifap = nullptr;
+    if (::getifaddrs(&ifap) != 0) {
+        return byParent;
+    }
+    std::vector<std::string> names;
+    for (auto* ifa = ifap; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (std::find(names.begin(), names.end(), ifa->ifa_name)
+            == names.end()) {
+            names.emplace_back(ifa->ifa_name);
+        }
+    }
+    ::freeifaddrs(ifap);
+    for (const auto& name : names) {
+        std::array<char, IFNAMSIZ> parent{};
+        if (auto request = net80211Request(name, IEEE80211_IOC_IC_NAME,
+                false, 0, parent.data(),
+                static_cast<std::uint16_t>(parent.size()));
+            request && parent[0] != '\0') {
+            byParent[parent.data()].push_back(name);
+        }
+    }
+    return byParent;
+}
+
+std::uint32_t channelWidthMhz(const ieee80211_channel& channel)
+{
+    // Width from the ic_flags mode bits, widest first. The
+    // IEEE80211_IS_CHAN_* macros are the header's own decoding;
+    // a width the headers do not name stays 0 (absent in YANG).
+#ifdef IEEE80211_IS_CHAN_VHT160
+    if (IEEE80211_IS_CHAN_VHT160(&channel)) {
+        return 160;
+    }
+#endif
+#ifdef IEEE80211_IS_CHAN_VHT80P80
+    if (IEEE80211_IS_CHAN_VHT80P80(&channel)) {
+        return 160; // 80+80, reported as its total width
+    }
+#endif
+#ifdef IEEE80211_IS_CHAN_VHT80
+    if (IEEE80211_IS_CHAN_VHT80(&channel)) {
+        return 80;
+    }
+#endif
+#ifdef IEEE80211_IS_CHAN_HT40
+    if (IEEE80211_IS_CHAN_HT40(&channel)) {
+        return 40;
+    }
+#endif
+#ifdef IEEE80211_IS_CHAN_VHT40
+    if (IEEE80211_IS_CHAN_VHT40(&channel)) {
+        return 40;
+    }
+#endif
+    if ((channel.ic_flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ))
+        != 0) {
+        return 20;
+    }
+    return 0;
+}
+
+/// Read the ioctl-derived radio state through `vap` (a VAP of the
+/// radio). Every request is best-effort: a driver that does not
+/// answer one leaves those fields absent.
+void readRadioStateThroughVap(const std::string& vap,
+    WirelessRadioState& state)
+{
+    // i_len is int16, so cap the channel count the buffer asks
+    // for; a list that fills it is reported truncated, not
+    // silently complete.
+    constexpr std::size_t maxBytes = 30000;
+    const std::size_t maxChans
+        = (maxBytes - sizeof(ieee80211_devcaps_req))
+        / sizeof(ieee80211_channel);
+
+    {
+        std::vector<std::uint8_t> buffer(sizeof(ieee80211_devcaps_req)
+            + maxChans * sizeof(ieee80211_channel));
+        if (auto request = net80211Request(vap, IEEE80211_IOC_DEVCAPS,
+                false, 0, buffer.data(),
+                static_cast<std::uint16_t>(buffer.size()))) {
+            ieee80211_devcaps_req devcaps{};
+            std::memcpy(&devcaps, buffer.data(), sizeof(devcaps));
+            state.driverCaps = devcaps.dc_drivercaps;
+            state.cryptoCaps = devcaps.dc_cryptocaps;
+            state.htCaps = devcaps.dc_htcaps;
+            state.vhtCaps = devcaps.dc_vhtcaps;
+            state.supportedModes
+                = wirelessSupportedModes(devcaps.dc_drivercaps);
+            state.capabilities
+                = wirelessCapabilities(devcaps.dc_drivercaps);
+            state.cryptoCapabilities
+                = wirelessCryptoCapabilities(devcaps.dc_cryptocaps);
+        }
+    }
+    {
+        std::vector<std::uint8_t> buffer(sizeof(ieee80211req_chaninfo)
+            + maxChans * sizeof(ieee80211_channel));
+        if (auto request = net80211Request(vap, IEEE80211_IOC_CHANINFO,
+                false, 0, buffer.data(),
+                static_cast<std::uint16_t>(buffer.size()))) {
+            ieee80211req_chaninfo info{};
+            std::memcpy(&info, buffer.data(), sizeof(info));
+            const std::size_t count
+                = std::min<std::size_t>(info.ic_nchans, maxChans);
+            state.channelsTruncated = info.ic_nchans >= maxChans;
+            const std::size_t chansOffset
+                = offsetof(ieee80211req_chaninfo, ic_chans);
+            for (std::size_t i = 0; i < count; ++i) {
+                ieee80211_channel channel{};
+                std::memcpy(&channel,
+                    buffer.data() + chansOffset
+                        + i * sizeof(ieee80211_channel),
+                    sizeof(channel));
+                if (channel.ic_freq == 0) {
+                    continue;
+                }
+                WirelessRadioChannel entry;
+                entry.frequency = channel.ic_freq;
+                entry.channel = channel.ic_ieee;
+                entry.flags = channel.ic_flags;
+                if ((channel.ic_flags & IEEE80211_CHAN_2GHZ) != 0) {
+                    entry.operatingFrequency = "FREQ_2GHZ";
+                } else if ((channel.ic_flags & IEEE80211_CHAN_5GHZ)
+                    != 0) {
+                    entry.operatingFrequency = "FREQ_5GHZ";
+                } else {
+                    entry.operatingFrequency
+                        = operatingFrequencyFor(entry.frequency);
+                }
+                entry.widthMhz = channelWidthMhz(channel);
+                entry.maxTxPowerDb = channel.ic_maxpower / 2.0;
+                if (!entry.operatingFrequency.empty()
+                    && std::find(state.bands.begin(), state.bands.end(),
+                           entry.operatingFrequency)
+                        == state.bands.end()) {
+                    state.bands.push_back(entry.operatingFrequency);
+                }
+                state.channels.push_back(std::move(entry));
+            }
+            std::sort(state.channels.begin(), state.channels.end(),
+                [](const WirelessRadioChannel& a,
+                    const WirelessRadioChannel& b) {
+                    return std::tie(a.frequency, a.flags)
+                        < std::tie(b.frequency, b.flags);
+                });
+            state.channels.erase(
+                std::unique(state.channels.begin(), state.channels.end(),
+                    [](const WirelessRadioChannel& a,
+                        const WirelessRadioChannel& b) {
+                        return a.frequency == b.frequency
+                            && a.flags == b.flags;
+                    }),
+                state.channels.end());
+        }
+    }
+    {
+        ieee80211_regdomain regdomain{};
+        if (auto request = net80211Request(vap,
+                IEEE80211_IOC_REGDOMAIN, false, 0, &regdomain,
+                static_cast<std::uint16_t>(sizeof(regdomain)))) {
+            if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z'
+                && regdomain.isocc[1] >= 'A'
+                && regdomain.isocc[1] <= 'Z') {
+                state.country = std::string{regdomain.isocc[0],
+                    regdomain.isocc[1]};
+            }
+            state.regdomainSku
+                = static_cast<std::uint32_t>(regdomain.regdomain);
+        }
+    }
+    if (auto request = net80211Request(vap, IEEE80211_IOC_TXPOWER,
+            false)) {
+        state.txPowerDb = request->i_val / 2.0;
+    }
+    if (auto request = net80211Request(vap, IEEE80211_IOC_TXPOWMAX,
+            false)) {
+        state.txPowerMaxDb = request->i_val / 2.0;
+    }
+}
+
+} // namespace
+
+Result<std::vector<WirelessRadioState>> listWirelessRadios()
+{
+    std::vector<std::string> names;
+    std::size_t length = 0;
+    if (::sysctlbyname("net.wlan.devices", nullptr, &length, nullptr, 0)
+            == 0
+        && length > 0) {
+        std::string value(length, '\0');
+        if (::sysctlbyname("net.wlan.devices", value.data(), &length,
+                nullptr, 0)
+            == 0) {
+            value.resize(length);
+            names = parseWlanDevices(value);
+        }
+    }
+    const auto byParent = wirelessVapsByParent();
+    for (const auto& [parent, vaps] : byParent) {
+        [[maybe_unused]] const auto& unused = vaps;
+        if (std::find(names.begin(), names.end(), parent)
+            == names.end()) {
+            names.push_back(parent);
+        }
+    }
+    std::vector<WirelessRadioState> radios;
+    for (const auto& name : names) {
+        WirelessRadioState state;
+        state.name = name;
+        state.driver = wirelessDriverName(name);
+        state.present = true;
+        if (auto it = byParent.find(name); it != byParent.end()) {
+            state.vaps = it->second;
+            std::sort(state.vaps.begin(), state.vaps.end());
+            if (!state.vaps.empty()) {
+                readRadioStateThroughVap(state.vaps.front(), state);
+            }
+        }
+        radios.push_back(std::move(state));
+    }
+    return radios;
+}
+
+Result<> validateWirelessRadioConfig(const std::string& name,
+    const WirelessRadioConfig& config)
+{
+    if (name.empty() || name.size() >= IFNAMSIZ
+        || wirelessDriverName(name).empty()) {
+        return fail("invalid wireless radio name '" + name + "'", EINVAL);
+    }
+    if (config.country
+        && (config.country->size() != 2
+            || !std::isupper(
+                static_cast<unsigned char>((*config.country)[0]))
+            || !std::isupper(
+                static_cast<unsigned char>((*config.country)[1])))) {
+        return fail("invalid wireless radio country code '"
+                + config.country.value_or("") + "' for " + name,
+            EINVAL);
+    }
+    if (config.regdomain) {
+        const auto& regdomain = *config.regdomain;
+        const bool valid = !regdomain.empty()
+            && std::isupper(static_cast<unsigned char>(regdomain[0]))
+            && std::all_of(regdomain.begin(), regdomain.end(),
+                   [](char ch) {
+                       return std::isupper(
+                                  static_cast<unsigned char>(ch))
+                           || std::isdigit(
+                                  static_cast<unsigned char>(ch))
+                           || ch == '_' || ch == '-';
+                   });
+        if (!valid) {
+            return fail("invalid wireless radio regdomain '"
+                    + regdomain + "' for " + name,
+                EINVAL);
+        }
+    }
+    if (config.txPowerMaxDb) {
+        const double db = *config.txPowerMaxDb;
+        if (db < -10.0 || db > 30.0
+            || std::fabs(db * 2.0 - std::round(db * 2.0)) > 1e-9) {
+            return fail("wireless radio tx-power-max for " + name
+                    + " must be -10..30 dBm in .5 dB steps (the "
+                      "IEEE80211_IOC_TXPOWMAX resolution)",
+                EINVAL);
+        }
+    }
+    return {};
+}
+
+Result<> applyWirelessRadioTxPower(const std::string& name,
+    double txPowerMaxDb)
+{
+    WirelessRadioConfig config;
+    config.txPowerMaxDb = txPowerMaxDb;
+    if (auto valid = validateWirelessRadioConfig(name, config); !valid) {
+        return valid;
+    }
+    const auto byParent = wirelessVapsByParent();
+    const auto it = byParent.find(name);
+    if (it == byParent.end() || it->second.empty()) {
+        return fail("wireless radio " + name
+            + " has no wlan VAP to carry the tx-power-max cap "
+              "(IEEE80211_IOC_TXPOWMAX is per-VAP); clone a VAP "
+              "from it first");
+    }
+    const auto halfDb = static_cast<std::int16_t>(
+        std::round(txPowerMaxDb * 2.0));
+    for (const auto& vap : it->second) {
+        if (auto res = net80211Request(vap, IEEE80211_IOC_TXPOWMAX,
+                true, halfDb);
+            !res) {
+            return std::unexpected(res.error());
+        }
+    }
+    return {};
+}
+
+Result<> applyWirelessRadio(const std::string& name,
+    const WirelessRadioConfig& config,
+    const WirelessRadioConfig& previous)
+{
+    [[maybe_unused]] const auto& unused = previous;
+    if (auto valid = validateWirelessRadioConfig(name, config);
+        !valid) {
+        return valid;
+    }
+    if (config.empty()) {
+        // No unset exists for the cap/regdomain; removal leaves
+        // the kernel as-is (see the YANG leaf descriptions).
+        return {};
+    }
+    // Country/regdomain are checked before the tx-power cap is
+    // applied, so a commit that cannot take the regulatory part
+    // does not half-apply the rest.
+    if (config.regdomain) {
+        return fail("wireless radio " + name + " regdomain "
+            + *config.regdomain
+            + " cannot be set or verified yet: setting "
+              "IEEE80211_IOC_REGDOMAIN needs a channel list built "
+              "from the lib80211 regdata database (/etc/"
+              "regdomain.xml), which stelleri does not link, and "
+              "the kernel reports the domain only as a numeric "
+              "SKU with no name table here; set it with ifconfig "
+              "regdomain/country on a VAP, or configure country "
+              "once the kernel already has it");
+    }
+    if (config.country) {
+        const auto byParent = wirelessVapsByParent();
+        const auto it = byParent.find(name);
+        if (it == byParent.end() || it->second.empty()) {
+            return fail("wireless radio " + name + " country "
+                + *config.country
+                + " cannot be checked: the radio has no wlan VAP "
+                  "to read IEEE80211_IOC_REGDOMAIN through, and "
+                  "setting the kernel regdomain needs the "
+                  "lib80211 regdata database stelleri does not "
+                  "link yet");
+        }
+        WirelessRadioState state;
+        state.name = name;
+        readRadioStateThroughVap(it->second.front(), state);
+        if (!state.country || *state.country != *config.country) {
+            return fail("wireless radio " + name + " country "
+                + *config.country + " does not match the kernel "
+                + "regulatory country "
+                + state.country.value_or("(unreported)")
+                + "; setting it needs a channel list built from "
+                  "the lib80211 regdata database (/etc/"
+                  "regdomain.xml), which stelleri does not link "
+                  "yet -- set it with ifconfig country on a VAP "
+                  "first, then this leaf checks it");
+        }
+    }
+    if (config.txPowerMaxDb) {
+        return applyWirelessRadioTxPower(name, *config.txPowerMaxDb);
+    }
+    return {};
+}
+
 std::string wpaSupplicantControlDir()
 {
     return "/var/run/wpa_supplicant";
@@ -917,16 +1580,16 @@ public:
     }
 
     /// Command that must answer OK.
-    Result<> commandOk(const std::string& command)
+    Result<> commandOk(const std::string& commandText)
     {
-        auto reply = command(command);
+        auto reply = command(commandText);
         if (!reply) {
             return std::unexpected(reply.error());
         }
         if (trim(*reply) != "OK") {
             // Never echo the command: SET_NETWORK carries secrets.
             return fail("wpa_supplicant rejected '"
-                + command.substr(0, command.find(' ')) + "': "
+                + commandText.substr(0, commandText.find(' ')) + "': "
                 + trim(*reply));
         }
         return {};
@@ -1030,6 +1693,321 @@ bool wpaSupplicantAvailable(const std::string& interface)
     return reply && trim(*reply) == "PONG";
 }
 
+
+Result<> createWirelessVap(const std::string& interface,
+    const std::string& parentDevice, const std::string& mode,
+    const std::optional<std::string>& macAddress, bool uniqueBssid,
+    const std::optional<std::string>& vapBssid,
+    std::optional<bool> beacons)
+{
+    if (!validMode(mode)) {
+        return fail("unknown wireless operating mode '" + mode + "'", EINVAL);
+    }
+    if (interface.empty() || interface.size() >= IFNAMSIZ
+        || parentDevice.empty() || parentDevice.size() >= IFNAMSIZ) {
+        return fail("invalid wireless VAP/parent name '" + interface + "'/'"
+                + parentDevice + "'",
+            EINVAL);
+    }
+    if (isWirelessInterface(interface)) {
+        // Already exists: verify it hangs off the requested parent.
+        // Mode cannot be read back reliably without ifmedia parsing
+        // here; a mode change on an existing VAP requires destroy +
+        // recreate by the operator, which apply() will not do
+        // silently under a live association.
+        std::array<char, IFNAMSIZ> parent{};
+        if (auto request = net80211Request(interface, IEEE80211_IOC_IC_NAME,
+                false, 0, parent.data(),
+                static_cast<std::uint16_t>(parent.size()));
+            request && parentDevice != parent.data()) {
+            return fail(interface + " already exists on parent "
+                + std::string(parent.data()) + ", not " + parentDevice
+                + "; destroy it before re-cloning on another radio");
+        }
+        return {};
+    }
+    ieee80211_clone_params params{};
+    std::strncpy(params.icp_parent, parentDevice.c_str(), IFNAMSIZ - 1);
+    params.icp_opmode = static_cast<std::uint16_t>(opmodeFor(mode));
+    if (uniqueBssid) {
+        params.icp_flags |= IEEE80211_CLONE_BSSID;
+    }
+    if (beacons && !*beacons) {
+        params.icp_flags |= IEEE80211_CLONE_NOBEACONS;
+    }
+    if (vapBssid) {
+        std::array<std::uint8_t, 6> bssid{};
+        if (!parseMac(*vapBssid, bssid) || isZeroMac(bssid)) {
+            return fail("invalid wireless BSSID '" + *vapBssid + "'", EINVAL);
+        }
+        std::memcpy(params.icp_bssid, bssid.data(), bssid.size());
+    }
+    if (macAddress) {
+        std::array<std::uint8_t, 6> mac{};
+        if (!parseMac(*macAddress, mac) || isZeroMac(mac)) {
+            return fail("invalid wireless MAC address '" + *macAddress + "'",
+                EINVAL);
+        }
+        std::memcpy(params.icp_macaddr, mac.data(), mac.size());
+        params.icp_flags |= IEEE80211_CLONE_MACADDR;
+    }
+    UniqueFd socket(::socket(AF_LOCAL, SOCK_DGRAM, 0));
+    if (!socket) {
+        return std::unexpected(errnoError("cannot open socket"));
+    }
+    ifreq request{};
+    std::strncpy(request.ifr_name, interface.c_str(), IFNAMSIZ - 1);
+    request.ifr_data = reinterpret_cast<caddr_t>(&params);
+    if (::ioctl(socket.get(), SIOCIFCREATE2, &request) != 0) {
+        return std::unexpected(errnoError("SIOCIFCREATE2 " + interface
+            + " wlandev " + parentDevice + " wlanmode "
+            + (mode.empty() ? "station" : mode)));
+    }
+    return {};
+}
+
+Result<> destroyWirelessVap(const std::string& interface)
+{
+    if (interface.empty() || interface.size() >= IFNAMSIZ) {
+        return fail("invalid interface name '" + interface + "'", EINVAL);
+    }
+    UniqueFd socket(::socket(AF_LOCAL, SOCK_DGRAM, 0));
+    if (!socket) {
+        return std::unexpected(errnoError("cannot open socket"));
+    }
+    ifreq request{};
+    std::strncpy(request.ifr_name, interface.c_str(), IFNAMSIZ - 1);
+    if (::ioctl(socket.get(), SIOCIFDESTROY, &request) != 0) {
+        return std::unexpected(
+            errnoError("SIOCIFDESTROY " + interface));
+    }
+    return {};
+}
+
+Result<std::vector<WirelessScanResult>> triggerWirelessScan(
+    const std::string& interface)
+{
+    if (!isWirelessInterface(interface)) {
+        return fail(interface + " is not a wireless (net80211) interface",
+            ENOTTY);
+    }
+    if (auto control = WpaControl::connect(interface)) {
+        auto reply = control->command("SCAN");
+        if (reply && trim(*reply) == "OK") {
+            // wpa_supplicant scans asynchronously; return what the
+            // cache holds now. The scan RPC output is this snapshot,
+            // refreshed state arrives via operational data.
+            if (auto results = control->command("SCAN_RESULTS")) {
+                return parseWpaScanResults(*results);
+            }
+            return std::vector<WirelessScanResult>{};
+        }
+        if (reply && trim(*reply) != "FAIL-BUSY") {
+            return fail("wpa_supplicant SCAN on " + interface
+                + " failed: " + trim(*reply));
+        }
+        // FAIL-BUSY: a scan is already running; fall through to
+        // returning the kernel cache below.
+    } else {
+        // No wpa_supplicant: trigger via net80211 directly, the
+        // same IEEE80211_IOC_SCAN_REQ ifconfig scan uses.
+        ieee80211_scan_req scan{};
+        scan.sr_flags = IEEE80211_IOC_SCAN_ACTIVE
+            | IEEE80211_IOC_SCAN_BGSCAN | IEEE80211_IOC_SCAN_NOPICK
+            | IEEE80211_IOC_SCAN_ONCE;
+        scan.sr_duration = IEEE80211_IOC_SCAN_FOREVER;
+        scan.sr_nssid = 0;
+        if (auto res = net80211Request(interface, IEEE80211_IOC_SCAN_REQ,
+                true, 0, &scan, static_cast<std::uint16_t>(sizeof(scan)));
+            !res) {
+            return std::unexpected(res.error());
+        }
+    }
+    auto state = readWirelessState(interface);
+    if (!state) {
+        return std::unexpected(state.error());
+    }
+    return state->scanResults;
+}
+
+Result<std::string> wpsPushButton(const std::string& interface,
+    const std::optional<std::string>& bssid)
+{
+    auto control = WpaControl::connect(interface);
+    if (!control) {
+        return std::unexpected(control.error());
+    }
+    std::string command = "WPS_PBC";
+    if (bssid) {
+        std::array<std::uint8_t, 6> mac{};
+        if (!parseMac(*bssid, mac)) {
+            return fail("invalid BSSID '" + *bssid + "'", EINVAL);
+        }
+        command += " " + *bssid;
+    }
+    auto reply = control->command(command);
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    if (trim(*reply) != "OK") {
+        return fail("wpa_supplicant WPS_PBC on " + interface
+            + " failed: " + trim(*reply)
+            + " (WPS may not be compiled in: CONFIG_WPS)");
+    }
+    return std::string{"OK"};
+}
+
+Result<std::string> wpsPin(const std::string& interface,
+    const std::optional<std::string>& bssid,
+    const std::optional<std::string>& pin)
+{
+    auto control = WpaControl::connect(interface);
+    if (!control) {
+        return std::unexpected(control.error());
+    }
+    std::string command = "WPS_PIN "
+        + (bssid ? *bssid : std::string{"any"});
+    if (bssid) {
+        std::array<std::uint8_t, 6> mac{};
+        if (!parseMac(*bssid, mac)) {
+            return fail("invalid BSSID '" + *bssid + "'", EINVAL);
+        }
+    }
+    if (pin) {
+        if (!controlSocketSafe(*pin)
+            || pin->find_first_not_of("0123456789") != std::string::npos) {
+            return fail("WPS PIN must be digits", EINVAL);
+        }
+        command += " " + *pin;
+    }
+    auto reply = control->command(command);
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    if (trim(*reply) == "FAIL") {
+        return fail("wpa_supplicant WPS_PIN on " + interface
+            + " failed (WPS may not be compiled in: CONFIG_WPS)");
+    }
+    return trim(*reply); // the PIN in use (generated when not given)
+}
+
+Result<> dppBootstrapQrCode(const std::string& interface,
+    const std::string& uri)
+{
+    if (!controlSocketSafe(uri) || !uri.starts_with("DPP:")) {
+        return fail("DPP bootstrap URI must start with DPP:", EINVAL);
+    }
+    auto control = WpaControl::connect(interface);
+    if (!control) {
+        return std::unexpected(control.error());
+    }
+    auto id = control->command("DPP_QR_CODE " + uri);
+    if (!id || trim(*id) == "FAIL") {
+        return fail("wpa_supplicant DPP_QR_CODE on " + interface
+            + " failed (DPP may not be compiled in: CONFIG_DPP)");
+    }
+    // Enrollee: listen/authenticate against the bootstrapped peer.
+    // Configurator-issued connectors are not modeled (see header).
+    if (auto res = control->commandOk(
+            "DPP_AUTH_INIT peer=" + trim(*id) + " conf=sta-dpp");
+        !res) {
+        return res;
+    }
+    return {};
+}
+
+Result<std::string> wpaSupplicantConfig(const std::string& interface,
+    const WirelessConfig& config)
+{
+    if (interface.empty() || interface.find('/') != std::string::npos) {
+        return fail("invalid interface name '" + interface + "'", EINVAL);
+    }
+    std::string text = "# Generated by stelleri for " + interface
+        + ". Do not edit: regenerated on commit.\n"
+        + "# Launch owner: the service manager (sparverius), as with\n"
+        + "# lldpd; stellerid configures the running daemon over\n"
+        + "# ctrl_interface and never execs wpa_supplicant itself.\n"
+        + "ctrl_interface=" + wpaSupplicantControlDir() + "\n"
+        + "ctrl_interface_group=wheel\n"
+        + "update_config=0\n";
+    if (config.country) {
+        text += "country=" + *config.country + "\n";
+    }
+    if (config.scanIntervalSeconds) {
+        text += "scan_interval="
+            + std::to_string(*config.scanIntervalSeconds) + "\n";
+    }
+    for (const auto& network : config.networks) {
+        auto fields = wpaNetworkFields(network, config.mode);
+        if (!fields) {
+            return std::unexpected(fields.error());
+        }
+        text += "\nnetwork={\n\tid_str=\"stelleri\"\n";
+        for (const auto& [field, value] : *fields) {
+            text += "\t" + field + "=" + value + "\n";
+        }
+        if (config.bgscanThresholdDb) {
+            text += "\tbgscan=\"simple:"
+                + std::to_string(
+                      config.bgscanShortIntervalSeconds.value_or(30))
+                + ":" + std::to_string(*config.bgscanThresholdDb) + ":"
+                + std::to_string(
+                      config.bgscanLongIntervalSeconds.value_or(300))
+                + "\"\n";
+        }
+        text += "}\n";
+    }
+    return text;
+}
+
+Result<std::string> writeWpaSupplicantConfig(const std::string& interface,
+    const WirelessConfig& config, const std::string& directory)
+{
+    auto text = wpaSupplicantConfig(interface, config);
+    if (!text) {
+        return std::unexpected(text.error());
+    }
+    if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
+        return std::unexpected(
+            errnoError("cannot create " + directory));
+    }
+    const std::string path
+        = directory + "/wpa_supplicant-" + interface + ".conf";
+    const std::string temporary = path + ".tmp";
+    UniqueFd fd(::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600));
+    if (!fd) {
+        return std::unexpected(errnoError("cannot write " + temporary));
+    }
+    if (::fchmod(fd.get(), 0600) != 0
+        || ::write(fd.get(), text->data(), text->size())
+            != static_cast<ssize_t>(text->size())) {
+        return std::unexpected(errnoError("cannot write " + temporary));
+    }
+    fd.reset();
+    if (::rename(temporary.c_str(), path.c_str()) != 0) {
+        return std::unexpected(errnoError("cannot rename to " + path));
+    }
+    return path;
+}
+
+Result<> wpaSupplicantReconfigure(const std::string& interface)
+{
+    auto control = WpaControl::connect(interface);
+    if (!control) {
+        return std::unexpected(control.error());
+    }
+    return control->commandOk("RECONFIGURE");
+}
+
+Result<> wpaSupplicantTerminate(const std::string& interface)
+{
+    auto control = WpaControl::connect(interface);
+    if (!control) {
+        return std::unexpected(control.error());
+    }
+    return control->commandOk("TERMINATE");
+}
+
 Result<> applyWireless(const std::string& interface,
     const WirelessConfig& config, const WirelessConfig& previous)
 {
@@ -1037,7 +2015,7 @@ Result<> applyWireless(const std::string& interface,
     std::map<std::string, std::vector<std::pair<std::string, std::string>>>
         fieldsBySsid;
     for (const auto& network : config.networks) {
-        auto fields = wpaNetworkFields(network);
+        auto fields = wpaNetworkFields(network, config.mode);
         if (!fields) {
             return std::unexpected(fields.error());
         }
@@ -1056,15 +2034,72 @@ Result<> applyWireless(const std::string& interface,
                 + config.country.value_or("") + "'",
             EINVAL);
     }
+    if (!validMode(config.mode)) {
+        return fail("unknown wireless operating mode '" + config.mode + "'",
+            EINVAL);
+    }
+    if (config.relativeRssi
+        && (*config.relativeRssi < -1 || *config.relativeRssi > 100)) {
+        return fail("relative-rssi must be -1 (disable) or 0..100", EINVAL);
+    }
+    // Removing the whole wireless container for a VAP stelleri
+    // cloned (previous config named a parent) destroys the VAP;
+    // a pre-existing VAP (no parent in previous config) is left.
+    if (config.empty() && previous.parentDevice
+        && isWirelessInterface(interface)) {
+        if (wpaSupplicantAvailable(interface)) {
+            // Best-effort: stop the per-interface supplicant the
+            // service manager started for this VAP. If it is not
+            // ours to terminate the service manager restarts it
+            // against a now-missing interface and fails visibly.
+            [[maybe_unused]] auto terminated
+                = wpaSupplicantTerminate(interface);
+        }
+        return destroyWirelessVap(interface);
+    }
     if (!isWirelessInterface(interface)) {
-        return fail(interface
-            + " is not a wireless (net80211) interface; wireless "
-              "configuration needs an existing wlan VAP on a parent "
-              "radio; stelleri does not create wlan VAPs yet)");
+        if (!config.parentDevice) {
+            return fail(interface
+                + " is not a wireless (net80211) interface and no "
+                  "parent-device is configured to clone a wlan VAP "
+                  "from");
+        }
+        if (auto res = createWirelessVap(interface, *config.parentDevice,
+                config.mode, config.macAddress, config.uniqueBssid,
+                config.vapBssid, config.beacons);
+            !res) {
+            return res;
+        }
+    } else if (config.parentDevice) {
+        // Exists: verify parent matches (mode is creation-fixed).
+        if (auto res = createWirelessVap(interface, *config.parentDevice,
+                config.mode, config.macAddress, config.uniqueBssid,
+                config.vapBssid, config.beacons);
+            !res) {
+            return res;
+        }
+    }
+    // Regenerate the service-manager config file so a (re)started
+    // wpa_supplicant comes up with the desired networks even
+    // before stellerid reconciles over the control socket. A
+    // missing/unwritable runtime dir is not fatal to applying to
+    // an already-running supplicant, but is named in the error
+    // path below when no supplicant answers.
+    std::string configWriteError;
+    if (!config.networks.empty() || config.country) {
+        if (auto written = writeWpaSupplicantConfig(interface, config);
+            !written) {
+            configWriteError = written.error().message;
+        }
     }
 
-    const bool needsWpa = !config.networks.empty()
-        || !previous.networks.empty() || config.country.has_value();
+    const bool stationLike = config.mode.empty() || config.mode == "station"
+        || config.mode == "adhoc" || config.mode == "ibss"
+        || config.mode == "mesh";
+    const bool needsWpa = stationLike
+        && (!config.networks.empty() || !previous.networks.empty()
+            || config.country.has_value() || config.scanIntervalSeconds
+            || config.relativeRssi || config.bgscanThresholdDb);
     std::optional<WpaControl> control;
     if (needsWpa) {
         auto connected = WpaControl::connect(interface);
@@ -1072,11 +2107,17 @@ Result<> applyWireless(const std::string& interface,
             return fail("wireless networks are configured on " + interface
                 + " but no wpa_supplicant control socket answers at "
                 + wpaSupplicantControlDir() + "/" + interface
-                + " (stelleri does not start wpa_supplicant yet; run "
-                  "wpa_supplicant for this interface with "
-                  "ctrl_interface="
-                + wpaSupplicantControlDir() + "): "
-                + connected.error().message);
+                + " (launch owner is the service manager, as with "
+                  "lldpd: start wpa_supplicant for this interface "
+                  "with the generated "
+                  "/var/run/stelleri/wpa_supplicant-" + interface
+                + ".conf and ctrl_interface="
+                + wpaSupplicantControlDir()
+                + (configWriteError.empty()
+                        ? ""
+                        : "; config file write also failed: "
+                            + configWriteError)
+                + "): " + connected.error().message);
         }
         control.emplace(std::move(*connected));
         if (auto reply = control->command("PING");
@@ -1100,6 +2141,27 @@ Result<> applyWireless(const std::string& interface,
         }
     }
 
+    if (config.scanIntervalSeconds) {
+        if (auto res = control->commandOk("SCAN_INTERVAL "
+                + std::to_string(*config.scanIntervalSeconds));
+            !res) {
+            return res;
+        }
+    }
+    if (config.relativeRssi) {
+        if (auto res = control->commandOk("SET relative_rssi "
+                + (*config.relativeRssi < 0
+                        ? std::string{"disable"}
+                        : std::to_string(*config.relativeRssi)));
+            !res) {
+            return res;
+        }
+    }
+    // Country removal: wpa_supplicant has no SET country unset
+    // (empty value is rejected); removing the leaf therefore
+    // leaves the running supplicant's country until restart with
+    // the regenerated config file, which no longer sets it. The
+    // kernel regdomain is likewise not unset here (see yang).
     auto ours = stelleriNetworks(*control);
     if (!ours) {
         return std::unexpected(ours.error());
@@ -1148,6 +2210,20 @@ Result<> applyWireless(const std::string& interface,
                     + interface + ": " + res.error().message);
             }
         }
+        if (config.bgscanThresholdDb) {
+            const std::string bgscan = "\"simple:"
+                + std::to_string(
+                      config.bgscanShortIntervalSeconds.value_or(30))
+                + ":" + std::to_string(*config.bgscanThresholdDb) + ":"
+                + std::to_string(
+                      config.bgscanLongIntervalSeconds.value_or(300))
+                + "\"";
+            if (auto res = control->commandOk("SET_NETWORK "
+                    + std::to_string(id) + " bgscan " + bgscan);
+                !res) {
+                return res;
+            }
+        }
         if (auto res = control->commandOk(
                 std::string(network.enabled ? "ENABLE_NETWORK "
                                             : "DISABLE_NETWORK ")
@@ -1176,6 +2252,25 @@ Result<WirelessState> readWirelessState(const std::string& interface)
             false, 0, parent.data(),
             static_cast<std::uint16_t>(parent.size()))) {
         state.parentDevice = parent.data();
+    }
+
+    // Kernel regulatory state (read-only here: setting it needs
+    // the lib80211 regdata database to build a channel list for
+    // IEEE80211_IOC_REGDOMAIN; a bare country write would leave
+    // the channel table inconsistent, so stelleri does not fake
+    // it -- country config goes to wpa_supplicant, and this state
+    // shows what the kernel actually has).
+    ieee80211_regdomain regdomain{};
+    if (auto request = net80211Request(interface, IEEE80211_IOC_REGDOMAIN,
+            false, 0, &regdomain,
+            static_cast<std::uint16_t>(sizeof(regdomain)))) {
+        if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z'
+            && regdomain.isocc[1] >= 'A' && regdomain.isocc[1] <= 'Z') {
+            state.country = std::string{regdomain.isocc[0],
+                regdomain.isocc[1]};
+        }
+        state.regdomainSku
+            = static_cast<std::uint32_t>(regdomain.regdomain);
     }
 
     // Current channel (frequency + band from the kernel, not derived).
@@ -1271,6 +2366,7 @@ Result<WirelessState> readWirelessState(const std::string& interface)
                 state.keyManagement = status->keyManagement;
                 state.pairwiseCipher = status->pairwiseCipher;
                 state.groupCipher = status->groupCipher;
+                state.operatingMode = status->operatingMode;
                 if (status->ssid) {
                     state.ssid = status->ssid;
                 }

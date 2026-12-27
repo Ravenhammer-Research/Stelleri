@@ -75,6 +75,18 @@ TEST(IpfwEncoder, BasicTcpRule)
 
     const auto* action = reinterpret_cast<const ipfw_insn*>(encoded->words.data() + encoded->actionOffset);
     EXPECT_EQ(action->opcode, O_ACCEPT);
+
+    // Port instructions are host order: the kernel compares them
+    // against the host-order port, so 443 must encode as 443, not
+    // htons(443). Decode round-trips the same values.
+    auto decoded = decodeIpfwRule(encoded->words);
+    ASSERT_TRUE(decoded.has_value());
+    ASSERT_TRUE(decoded->sourcePort.has_value());
+    EXPECT_EQ(decoded->sourcePort->first, 1024);
+    EXPECT_EQ(decoded->sourcePort->second, 65535);
+    ASSERT_TRUE(decoded->destinationPort.has_value());
+    EXPECT_EQ(decoded->destinationPort->first, 443);
+    EXPECT_EQ(decoded->destinationPort->second, 443);
 }
 
 TEST(IpfwEncoder, DenyWithLog)
@@ -305,4 +317,135 @@ TEST(DummynetEncoder, QueueAndDeleteLayout)
     std::memcpy(&header, del->data(), sizeof(header));
     EXPECT_EQ(header.subtype, DN_FS);
     EXPECT_FALSE(encodeDummynetDelete(true, 0).has_value());
+}
+
+TEST(IpfwEncoder, EthMacAndEtherType)
+{
+    IpfwRule rule;
+    rule.action = IpfwAction::Deny;
+    rule.destinationMac = MacMatch{MacAddress{{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}}};
+    rule.sourceMac = MacMatch{MacAddress{{0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb}},
+        MacAddress{{0xff, 0xff, 0xff, 0x00, 0x00, 0x00}}};
+    rule.etherType = 0x0806; // arp
+
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    const auto ops = opcodes(*encoded);
+    ASSERT_EQ(ops.size(), 4u);
+    EXPECT_EQ(ops[0], O_LAYER2);
+    EXPECT_EQ(ops[1], O_MACADDR2);
+    EXPECT_EQ(ops[2], O_MAC_TYPE);
+    EXPECT_EQ(ops[3], O_DENY);
+    // No O_IP4/O_IP6: a pure Ethernet rule matches non-IP frames.
+    EXPECT_EQ(std::find(ops.begin(), ops.end(), O_IP4), ops.end());
+
+    // ipfw_insn_mac addr/mask are dst[6] + src[6], pre-masked.
+    const auto* mac = reinterpret_cast<const ipfw_insn_mac*>(encoded->words.data() + 1);
+    EXPECT_EQ(mac->o.len, F_INSN_SIZE(ipfw_insn_mac));
+    EXPECT_EQ(mac->addr[0], 0x00);
+    EXPECT_EQ(mac->addr[5], 0x55);
+    EXPECT_EQ(mac->mask[0], 0xff);
+    EXPECT_EQ(mac->addr[6], 0x66);
+    EXPECT_EQ(mac->addr[8], 0x88);
+    EXPECT_EQ(mac->addr[9], 0x00); // masked off
+    EXPECT_EQ(mac->mask[9], 0x00);
+
+    // O_MAC_TYPE values are host order (kernel compares against
+    // ntohs(ether_type)), like the port instructions.
+    const auto* type = reinterpret_cast<const ipfw_insn_u16*>(
+        encoded->words.data() + 1 + F_INSN_SIZE(ipfw_insn_mac));
+    EXPECT_EQ(type->ports[0], 0x0806);
+    EXPECT_EQ(type->ports[1], 0x0806);
+
+    auto decoded = decodeIpfwRule(encoded->words);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_TRUE(decoded->layer2);
+    EXPECT_EQ(decoded->etherType, 0x0806);
+    ASSERT_TRUE(decoded->destinationMac.has_value());
+    EXPECT_EQ(decoded->destinationMac->address.bytes[5], 0x55);
+    ASSERT_TRUE(decoded->sourceMac.has_value());
+    EXPECT_EQ(decoded->sourceMac->mask.bytes[3], 0x00);
+    EXPECT_EQ(decoded->action, IpfwAction::Deny);
+}
+
+TEST(IpfwEncoder, EthOneSidedMacAndLayer2Only)
+{
+    IpfwRule rule;
+    rule.sourceMac = MacMatch{MacAddress{{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}}};
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    const auto* mac = reinterpret_cast<const ipfw_insn_mac*>(encoded->words.data() + 1);
+    // Unmatched destination side is addr 0 mask 0 ("any").
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_EQ(mac->addr[i], 0);
+        EXPECT_EQ(mac->mask[i], 0);
+    }
+    EXPECT_EQ(mac->addr[11], 0x01);
+
+    // layer2 alone (eth ACE with no header leaves) still emits
+    // O_LAYER2 and nothing else before the action.
+    IpfwRule bare;
+    bare.layer2 = true;
+    encoded = encodeIpfwRule(bare);
+    ASSERT_TRUE(encoded.has_value());
+    EXPECT_EQ(opcodes(*encoded),
+        (std::vector<std::uint8_t>{O_LAYER2, O_ACCEPT}));
+    auto decoded = decodeIpfwRule(encoded->words);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_TRUE(decoded->layer2);
+    EXPECT_FALSE(decoded->sourceMac.has_value());
+    EXPECT_FALSE(decoded->etherType.has_value());
+}
+
+TEST(IpfwEncoder, MixedEthIpv6)
+{
+    IpfwRule rule;
+    rule.family = AF_INET6;
+    rule.layer2 = true;
+    rule.sourceMac = MacMatch{MacAddress{{0x02, 0x00, 0x00, 0x00, 0x00, 0x02}}};
+    rule.etherType = 0x86dd;
+    rule.protocol = IPPROTO_TCP;
+    rule.destination = v6("2001:db8::1", 128);
+    rule.destinationPort = std::pair<std::uint16_t, std::uint16_t>{443, 443};
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    const auto ops = opcodes(*encoded);
+    EXPECT_EQ(ops.front(), O_LAYER2);
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_IP6), ops.end());
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_MACADDR2), ops.end());
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_MAC_TYPE), ops.end());
+    EXPECT_NE(std::find(ops.begin(), ops.end(), O_IP6_DST_MASK), ops.end());
+    EXPECT_EQ(ops.back(), O_ACCEPT);
+    const auto* action = reinterpret_cast<const ipfw_insn*>(
+        encoded->words.data() + encoded->actionOffset);
+    EXPECT_EQ(action->opcode, O_ACCEPT);
+}
+
+TEST(IpfwEncoder, EthValidation)
+{
+    IpfwRule rule;
+    rule.layer2 = true;
+    rule.natInstance = 7;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value()); // NAT44 needs IPv4
+
+    rule.natInstance.reset();
+    rule.family = AF_INET6;
+    rule.source = v4("192.0.2.1", 32);
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value()); // family mismatch
+
+    rule.family = 0;
+    rule.source.reset();
+    rule.family = 99;
+    EXPECT_FALSE(encodeIpfwRule(rule).has_value());
+}
+
+TEST(IpfwDecoder, TruncatedMac)
+{
+    IpfwRule rule;
+    rule.destinationMac = MacMatch{MacAddress{{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}}};
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value());
+    auto truncated = encoded->words;
+    truncated.resize(3); // O_LAYER2 + partial O_MACADDR2
+    EXPECT_FALSE(decodeIpfwRule(truncated).has_value());
 }

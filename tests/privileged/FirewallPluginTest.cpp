@@ -284,4 +284,163 @@ TEST(PrivilegedFirewall, FirewallSetOnlyChangeMovesRules)
     EXPECT_TRUE(socket->deleteSet(23).has_value());
 }
 
+
+// Eth/mixed ACL rejection tests need no privilege: apply() plans
+// (and rejects) before opening the ipfw socket, and the error
+// message distinguishes a plan rejection from a socket failure.
+// Building the candidate trees needs the match-on-eth/eth/mixed-*
+// features advertised in SchemaContext.
+void expectPlanFails(const std::vector<std::pair<std::string, std::string>>& leaves,
+    const std::string& messagePart)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto candidate = build(schema, leaves);
+    ASSERT_TRUE(candidate.has_value())
+        << "candidate did not build (eth features advertised?)";
+    FirewallPlugin plugin;
+    auto applied = plugin.apply(candidate, std::nullopt);
+    ASSERT_FALSE(applied.has_value());
+    EXPECT_NE(applied.error().message.find(messagePart), std::string::npos)
+        << applied.error().message;
+}
+
+std::vector<std::pair<std::string, std::string>> aclLeaves(
+    const std::string& type,
+    const std::vector<std::pair<std::string, std::string>>& aceLeaves)
+{
+    const std::string acl = "/ietf-access-control-list:acls/acl[name='a']";
+    std::vector<std::pair<std::string, std::string>> leaves = {
+        {acl + "/type", "ietf-access-control-list:" + type},
+        {acl + "/stelleri-ipfw:ipfw-set", "22"},
+        {acl + "/aces/ace[name='e']/actions/forwarding",
+            "ietf-access-control-list:accept"},
+    };
+    for (const auto& [path, value] : aceLeaves) {
+        leaves.emplace_back(acl + "/aces/ace[name='e']/matches/" + path, value);
+    }
+    return leaves;
+}
+
+TEST(FirewallEth, RejectsEthInIpv4Acl)
+{
+    expectPlanFails(aclLeaves("ipv4-acl-type",
+        {{"eth/source-mac-address", "02:00:00:00:00:01"}}),
+        "eth matches in an ACL type without eth");
+}
+
+TEST(FirewallEth, RejectsIpAndL4InEthAcl)
+{
+    expectPlanFails(aclLeaves("eth-acl-type",
+        {{"ipv4/source-ipv4-network", "192.0.2.0/24"}}),
+        "ipv4 matches in an ACL type without ipv4");
+    expectPlanFails(aclLeaves("eth-acl-type",
+        {{"tcp/destination-port/port", "443"}}),
+        "tcp matches in an eth ACL");
+}
+
+TEST(FirewallEth, RejectsMaskWithoutAddress)
+{
+    expectPlanFails(aclLeaves("eth-acl-type",
+        {{"eth/source-mac-address-mask", "ff:ff:ff:00:00:00"}}),
+        "without source-mac-address");
+}
+
+TEST(FirewallEth, RejectsWrongFamilyInMixed)
+{
+    expectPlanFails(aclLeaves("mixed-eth-ipv4-acl-type",
+        {{"ipv6/source-ipv6-network", "2001:db8::/32"}}),
+        "ipv6 matches in an ACL type without ipv6");
+    expectPlanFails(aclLeaves("mixed-eth-ipv4-ipv6-acl-type",
+        {{"ipv4/source-ipv4-network", "192.0.2.0/24"},
+            {"ipv6/source-ipv6-network", "2001:db8::/32"}}),
+        "both ipv4 and ipv6");
+}
+
+TEST(FirewallEth, RejectsContradictoryEtherType)
+{
+    expectPlanFails(aclLeaves("mixed-eth-ipv4-acl-type",
+        {{"eth/ethertype", "arp"},
+            {"ipv4/source-ipv4-network", "192.0.2.0/24"}}),
+        "ethertype does not match");
+}
+
+TEST(FirewallEth, RejectsPipeInEthAcl)
+{
+    auto leaves = aclLeaves("eth-acl-type",
+        {{"eth/ethertype", "lldp"}});
+    leaves.emplace_back(
+        "/ietf-access-control-list:acls/acl[name='a']/aces/ace[name='e']"
+        "/actions/stelleri-ipfw:pipe", "3");
+    expectPlanFails(leaves, "pipe/queue action in an eth ACL");
+}
+
+TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
+    }
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string ethAcl = "/ietf-access-control-list:acls/acl[name='l2']";
+    const std::string mixedAcl = "/ietf-access-control-list:acls/acl[name='mix']";
+    auto candidate = build(schema, {
+        {ethAcl + "/type", "ietf-access-control-list:eth-acl-type"},
+        {ethAcl + "/stelleri-ipfw:ipfw-set", "21"},
+        {ethAcl + "/aces/ace[name='arp']/matches/eth/ethertype", "arp"},
+        {ethAcl + "/aces/ace[name='arp']/matches/eth/source-mac-address",
+            "02:00:00:00:00:01"},
+        {ethAcl + "/aces/ace[name='arp']/actions/forwarding",
+            "ietf-access-control-list:accept"},
+        {ethAcl + "/aces/ace[name='rest']/actions/forwarding",
+            "ietf-access-control-list:drop"},
+        {mixedAcl + "/type",
+            "ietf-access-control-list:mixed-eth-ipv4-acl-type"},
+        {mixedAcl + "/stelleri-ipfw:ipfw-set", "20"},
+        {mixedAcl + "/aces/ace[name='web']/matches/eth/destination-mac-address",
+            "02:00:00:00:00:02"},
+        {mixedAcl + "/aces/ace[name='web']/matches/ipv4/destination-ipv4-network",
+            "192.0.2.2/32"},
+        {mixedAcl + "/aces/ace[name='web']/matches/tcp/destination-port/port",
+            "443"},
+        {mixedAcl + "/aces/ace[name='web']/actions/forwarding",
+            "ietf-access-control-list:accept"},
+        // Ethertype-only ACE in a mixed ACL: no O_IP4 may be added.
+        {mixedAcl + "/aces/ace[name='lldp']/matches/eth/ethertype", "35020"},
+        {mixedAcl + "/aces/ace[name='lldp']/actions/forwarding",
+            "ietf-access-control-list:accept"},
+    });
+    ASSERT_TRUE(candidate.has_value())
+        << "candidate did not build (eth features advertised?)";
+
+    FirewallPlugin plugin;
+    auto applied = plugin.apply(candidate, std::nullopt);
+    if (!applied && applied.error().code == ENOPROTOOPT) {
+        GTEST_SKIP() << "ipfw kernel module is not loaded";
+    }
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto socket = kernel::IpfwSocket::open();
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    // Two ACEs per ACL, count + action rule each.
+    EXPECT_EQ(countSetRules(*socket, 21), 4);
+    EXPECT_EQ(countSetRules(*socket, 20), 4);
+    auto rules = socket->listRules();
+    ASSERT_TRUE(rules.has_value()) << rules.error().message;
+    bool sawArp = false;
+    bool sawLldp = false;
+    for (const auto& rule : *rules) {
+        if ((rule.set != 21 && rule.set != 20) || rule.number == 65535) {
+            continue;
+        }
+        auto decoded = kernel::decodeIpfwRule(rule.words);
+        ASSERT_TRUE(decoded.has_value());
+        EXPECT_TRUE(decoded->layer2);
+        sawArp = sawArp || decoded->etherType == std::optional<std::uint16_t>(0x0806);
+        sawLldp = sawLldp || decoded->etherType == std::optional<std::uint16_t>(35020);
+    }
+    EXPECT_TRUE(sawArp);
+    EXPECT_TRUE(sawLldp);
+    EXPECT_TRUE(socket->deleteSet(21).has_value());
+    EXPECT_TRUE(socket->deleteSet(20).has_value());
+}
+
 } // namespace

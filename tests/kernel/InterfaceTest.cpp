@@ -164,3 +164,127 @@ TEST(InterfaceTypes, IanaAndCloneMapping)
     EXPECT_EQ(stelleriIfType("vlan12"), "vlan");
     EXPECT_EQ(stelleriIfType("em0"), "em");
 }
+
+TEST(InterfaceCounters, UnicastIsTotalMinusMulticast)
+{
+    // ifi_ipackets includes multicast and broadcast; unicast is the
+    // remainder, saturating at 0 on inconsistent counters.
+    EXPECT_EQ(unicastPackets(100, 30), 70u);
+    EXPECT_EQ(unicastPackets(30, 30), 0u);
+    EXPECT_EQ(unicastPackets(10, 30), 0u);
+    EXPECT_EQ(unicastPackets(0, 0), 0u);
+}
+
+TEST(InterfaceTypes, AllCloneDrivers)
+{
+    // Every FreeBSD clone driver maps to a type identity and back.
+    EXPECT_EQ(cloneDriverForIanaType("bridge"), std::optional<std::string>("bridge"));
+    EXPECT_EQ(cloneDriverForIanaType("ieee8023adLag"), std::optional<std::string>("lagg"));
+    EXPECT_EQ(cloneDriverForIanaType("softwareLoopback"), std::optional<std::string>("lo"));
+    EXPECT_EQ(cloneDriverForIanaType("sixToFour"), std::optional<std::string>("stf"));
+    for (const char* driver : {"epair", "tap", "tun", "gif", "gre", "vxlan",
+             "geneve", "wg", "ovpn", "me", "disc", "enc", "faith", "pflog",
+             "pfsync"}) {
+        EXPECT_TRUE(isStelleriIfType(driver)) << driver;
+        EXPECT_EQ(cloneDriverForIanaType(driver),
+            std::optional<std::string>(driver)) << driver;
+        EXPECT_EQ(ianaTypeForCloneDriver(driver),
+            std::optional<std::string>(driver)) << driver;
+    }
+    EXPECT_EQ(ianaTypeForCloneDriver("stf"), std::optional<std::string>("sixToFour"));
+    EXPECT_EQ(ianaTypeForCloneDriver("wlan"), std::optional<std::string>("ieee80211"));
+    // Not clone types: carp is vhids on an interface, pppoe/sppp have
+    // no FreeBSD if_clone cloner, ieee8021dBridge is not an
+    // iana-if-type identity.
+    EXPECT_FALSE(isStelleriIfType("carp"));
+    EXPECT_FALSE(cloneDriverForIanaType("ieee8021dBridge").has_value());
+    EXPECT_FALSE(ianaTypeForCloneDriver("carp").has_value());
+    EXPECT_FALSE(ianaTypeForCloneDriver("pppoe").has_value());
+    EXPECT_FALSE(ianaTypeForCloneDriver("sppp").has_value());
+    EXPECT_FALSE(cloneDriverForIanaType("ieee80211").has_value());
+}
+
+TEST(InterfaceTypes, EpairPeer)
+{
+    EXPECT_EQ(epairPeer("epair0a"), std::optional<std::string>("epair0b"));
+    EXPECT_EQ(epairPeer("epair12b"), std::optional<std::string>("epair12a"));
+    EXPECT_FALSE(epairPeer("epair0").has_value());
+    EXPECT_FALSE(epairPeer("em0").has_value());
+    EXPECT_FALSE(epairPeer("epairxa").has_value());
+}
+
+TEST(InterfaceFlags, Names)
+{
+    const auto names = interfaceFlagNames();
+    for (const char* flag : {"arp", "allmulti", "promisc", "debug",
+             "link0", "link1", "link2", "pointopoint", "broadcast"}) {
+        EXPECT_NE(std::find(names.begin(), names.end(), flag), names.end())
+            << flag;
+    }
+    // arp is inverted: on when IFF_NOARP is clear.
+    const auto on = interfaceFlagsOn(IFF_UP | IFF_BROADCAST | IFF_MULTICAST);
+    EXPECT_NE(std::find(on.begin(), on.end(), "arp"), on.end());
+    const auto noArp = interfaceFlagsOn(IFF_NOARP);
+    EXPECT_EQ(std::find(noArp.begin(), noArp.end(), "arp"), noArp.end());
+    const auto memberFlags = bridgeMemberFlagNames();
+    for (const char* flag : {"discover", "learn", "sticky", "private",
+             "stp", "edge", "ptp", "qinq", "span"}) {
+        EXPECT_NE(std::find(memberFlags.begin(), memberFlags.end(), flag),
+            memberFlags.end()) << flag;
+    }
+}
+
+TEST(InterfaceMedia, InstancePreservedAndSet)
+{
+    const std::uint32_t current =
+        IFM_ETHER | IFM_100_TX | IFM_FDX | (3u << IFM_ISHIFT);
+    EXPECT_EQ(mediaInstance(current), 3);
+    // Subtype change preserves the instance (ifconfig setmedia).
+    auto word = composeMedia(current, std::string("1000baseT"), {});
+    ASSERT_TRUE(word.has_value()) << word.error().message;
+    EXPECT_EQ(mediaInstance(*word), 3);
+    // Explicit instance replaces it; out of range is an error.
+    auto moved = composeMedia(current, std::nullopt, {},
+        std::optional<std::uint8_t>(5));
+    ASSERT_TRUE(moved.has_value()) << moved.error().message;
+    EXPECT_EQ(mediaInstance(*moved), 5);
+    EXPECT_FALSE(composeMedia(current, std::nullopt, {},
+        std::optional<std::uint8_t>(16)).has_value());
+}
+
+TEST(InterfaceAddress, Eui64AndMulticast)
+{
+    Address prefix;
+    prefix.family = AF_INET6;
+    prefix.prefixLength = 64;
+    prefix.bytes[0] = 0x20;
+    prefix.bytes[1] = 0x01;
+    prefix.bytes[2] = 0x0d;
+    prefix.bytes[3] = 0xb8;
+    const std::array<std::uint8_t, 6> mac = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
+    const auto address = eui64Address(prefix, mac);
+    EXPECT_EQ(formatAddress(address), "2001:db8::211:22ff:fe33:4455/64");
+
+    Address group4;
+    group4.family = AF_INET;
+    group4.bytes[0] = 239;
+    EXPECT_TRUE(isMulticastAddress(group4));
+    group4.bytes[0] = 192;
+    EXPECT_FALSE(isMulticastAddress(group4));
+    Address group6;
+    group6.family = AF_INET6;
+    group6.bytes[0] = 0xff;
+    EXPECT_TRUE(isMulticastAddress(group6));
+}
+
+TEST(InterfaceCapabilities, TxtlsRtlmtSpelling)
+{
+    // ifconfig(8) spells it txtlsrtlmt; the table name is txtls_rtlmt.
+    EXPECT_EQ(parseCapabilityName("txtlsrtlmt"),
+        std::optional<int>(IFCAP_TXTLS_RTLMT));
+    EXPECT_EQ(parseCapabilityName("txtls_rtlmt"),
+        std::optional<int>(IFCAP_TXTLS_RTLMT));
+    // Geneve hardware caps stay IFCAP2-rejected, explicitly.
+    EXPECT_TRUE(isCap2Name("genevehwcsum"));
+    EXPECT_FALSE(applyCapabilityChanges(0, ~0, {"genevehwtso"}).has_value());
+}

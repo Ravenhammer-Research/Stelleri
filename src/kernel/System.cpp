@@ -5,10 +5,13 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -801,6 +804,220 @@ Result<> setCurrentDateTime(std::string_view text)
         return errnoFail("clock_settime");
     }
     return {};
+}
+
+namespace {
+
+constexpr std::size_t kSparveriusMaxLine = 1024;
+
+std::string percentEncode(std::string_view value)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string encoded;
+    for (const unsigned char c : value) {
+        const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '@' || c == '-';
+        if (plain) {
+            encoded.push_back(static_cast<char>(c));
+        } else {
+            encoded.push_back('%');
+            encoded.push_back(kHex[c >> 4]);
+            encoded.push_back(kHex[c & 0x0f]);
+        }
+    }
+    return encoded;
+}
+
+std::string printableOnly(std::string_view text)
+{
+    std::string clean;
+    for (const unsigned char c : text) {
+        clean.push_back(c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '?');
+    }
+    return clean;
+}
+
+const char* powerActionName(SystemPowerAction action)
+{
+    return action == SystemPowerAction::Restart ? "system-restart" : "system-shutdown";
+}
+
+} // namespace
+
+std::string encodeSparveriusRequest(SystemPowerAction action,
+    std::string_view user,
+    std::uint32_t sessionId)
+{
+    std::string request = "SPARVERIUS/1 ";
+    request += action == SystemPowerAction::Restart ? "RESTART" : "SHUTDOWN";
+    request += " source=stellerid";
+    if (!user.empty()) {
+        request += " user=" + percentEncode(user);
+    }
+    request += " session=" + std::to_string(sessionId);
+    request += '\n';
+    return request;
+}
+
+Result<> parseSparveriusResponse(std::string_view line)
+{
+    const std::string text = trim(line);
+    if (text == "OK" || text.starts_with("OK ")) {
+        return {};
+    }
+    if (text == "ERR" || text.starts_with("ERR ")) {
+        const auto rest = trim(std::string_view(text).substr(3));
+        if (rest.empty()) {
+            return fail("sparverius refused the request");
+        }
+        const auto split = rest.find(' ');
+        const std::string code = rest.substr(0, split);
+        const bool codeShape = !code.empty()
+            && std::all_of(code.begin(), code.end(), [](unsigned char c) {
+                   return (c >= 'a' && c <= 'z') || c == '-';
+               });
+        if (!codeShape) {
+            return fail("malformed reply from the sparverius control socket");
+        }
+        const std::string message = split == std::string::npos
+            ? std::string{}
+            : printableOnly(trim(std::string_view(rest).substr(split + 1)));
+        return fail("sparverius refused the request (" + code + ")"
+            + (message.empty() ? std::string{} : ": " + message));
+    }
+    return fail("malformed reply from the sparverius control socket");
+}
+
+Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
+    SystemPowerAction action,
+    std::string_view user,
+    std::uint32_t sessionId,
+    int timeoutMs)
+{
+    const std::string name = powerActionName(action);
+    if (socketPath.empty()) {
+        return fail(name + " is not available: no sparverius control socket is configured "
+                           "(PID 1 owns shutdown sequencing)");
+    }
+    if (timeoutMs <= 0) {
+        return fail(name + ": invalid sparverius IPC timeout");
+    }
+    struct stat st {};
+    if (::stat(socketPath.c_str(), &st) < 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            return fail(name + " is not available: sparverius control socket "
+                + socketPath.string()
+                + " does not exist (PID 1 owns shutdown sequencing and no "
+                  "sparverius IPC is present)");
+        }
+        return errnoFail("stat sparverius control socket " + socketPath.string());
+    }
+    if (!S_ISSOCK(st.st_mode)) {
+        return fail(name + " is not available: " + socketPath.string()
+            + " is not a UNIX socket");
+    }
+
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (socketPath.string().size() >= sizeof(address.sun_path)) {
+        return fail(name + ": sparverius control socket path is too long: "
+            + socketPath.string());
+    }
+    std::strncpy(address.sun_path, socketPath.c_str(), sizeof(address.sun_path) - 1);
+
+    UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+    if (!fd) {
+        return errnoFail("socket for sparverius control connection");
+    }
+    const int flags = ::fcntl(fd.get(), F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
+        return errnoFail("fcntl sparverius control socket");
+    }
+    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0
+        && errno != EINPROGRESS) {
+        return errnoFail("connect to sparverius control socket " + socketPath.string());
+    }
+    pollfd pfd{.fd = fd.get(), .events = POLLOUT, .revents = 0};
+    int polled = 0;
+    do {
+        polled = ::poll(&pfd, 1, timeoutMs);
+    } while (polled < 0 && errno == EINTR);
+    if (polled == 0) {
+        return fail(name + ": timed out connecting to the sparverius control socket "
+            + socketPath.string());
+    }
+    if (polled < 0) {
+        return errnoFail("poll sparverius control socket");
+    }
+    int socketError = 0;
+    socklen_t errorLength = sizeof(socketError);
+    if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &socketError, &errorLength) < 0) {
+        return errnoFail("getsockopt sparverius control socket");
+    }
+    if (socketError != 0) {
+        errno = socketError;
+        return errnoFail("connect to sparverius control socket " + socketPath.string());
+    }
+    if (::fcntl(fd.get(), F_SETFL, flags) < 0) {
+        return errnoFail("fcntl sparverius control socket");
+    }
+    timeval timeout{};
+    timeout.tv_sec = timeoutMs / 1000;
+    timeout.tv_usec = (timeoutMs % 1000) * 1000;
+    if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
+        || ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
+        return errnoFail("setsockopt sparverius control socket");
+    }
+
+    const std::string request = encodeSparveriusRequest(action, user, sessionId);
+    std::size_t sent = 0;
+    while (sent < request.size()) {
+#ifdef MSG_NOSIGNAL
+        const auto written = ::send(fd.get(), request.data() + sent,
+            request.size() - sent, MSG_NOSIGNAL);
+#else
+        const auto written = ::send(fd.get(), request.data() + sent,
+            request.size() - sent, 0);
+#endif
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written <= 0) {
+            return errnoFail("send to sparverius control socket");
+        }
+        sent += static_cast<std::size_t>(written);
+    }
+    // One request per connection: half-close so sparverius sees the
+    // request is complete even if it reads to EOF.
+    ::shutdown(fd.get(), SHUT_WR);
+
+    std::string reply;
+    std::array<char, 256> buffer{};
+    while (reply.find('\n') == std::string::npos) {
+        const auto received = ::recv(fd.get(), buffer.data(), buffer.size(), 0);
+        if (received < 0 && errno == EINTR) {
+            continue;
+        }
+        if (received < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return fail(name + ": timed out waiting for sparverius to reply; "
+                                   "the request may already have been accepted");
+            }
+            return errnoFail("recv from sparverius control socket");
+        }
+        if (received == 0) {
+            break;
+        }
+        reply.append(buffer.data(), static_cast<std::size_t>(received));
+        if (reply.size() > kSparveriusMaxLine) {
+            return fail("malformed reply from the sparverius control socket (too long)");
+        }
+    }
+    if (trim(reply).empty()) {
+        return fail(name + ": sparverius closed the control connection without "
+                           "replying; the request may already have been accepted");
+    }
+    return parseSparveriusResponse(reply.substr(0, reply.find('\n')));
 }
 
 } // namespace stelleri::kernel

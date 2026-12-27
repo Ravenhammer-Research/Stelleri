@@ -26,11 +26,15 @@ struct WirelessNetwork {
     std::optional<std::string> bssid; // "aa:bb:cc:dd:ee:ff"
     std::vector<std::uint32_t> frequencies; // MHz, empty = any
     std::optional<std::string> passphrase;
+    /// Unresolved ietf-keystore ref (plugin resolves it into
+    /// passphrase; if it reaches the encoder, resolution failed).
+    std::optional<std::string> passphraseKeystoreRef;
+    std::optional<std::string> passwordKeystoreRef;
     /// disabled / optional / required; empty = security-mode default.
     std::string managementFrameProtection;
 
     // EAP supplicant fields (enterprise modes only).
-    std::string eapMethod; // PEAP, TTLS, TLS, PWD
+    std::string eapMethod; // PEAP, TTLS, TLS, PWD, SIM, AKA, AKA_PRIME, FAST
     std::optional<std::string> identity;
     std::optional<std::string> anonymousIdentity;
     std::optional<std::string> password;
@@ -40,6 +44,21 @@ struct WirelessNetwork {
     std::optional<std::string> privateKey;
     std::optional<std::string> privateKeyPassphrase;
     std::optional<std::string> domainSuffixMatch;
+    std::optional<std::string> phase1; // outer tunnel params (FAST/PEAP/TTLS)
+    std::optional<std::string> pacFile; // EAP-FAST PAC file / blob:// name
+    std::optional<std::string> pin; // SIM/USIM PIN (EAP-SIM/AKA)
+    std::optional<std::string> keyId; // engine/smartcard key id (EAP-TLS)
+
+    // 802.11r FT / FILS AKM selection and provisioning knobs. These
+    // only change the key_mgmt list / network-block fields handed to
+    // wpa_supplicant; the driver must still advertise the AKM.
+    bool fastTransition{false};
+    std::optional<bool> proactiveKeyCaching;
+    bool fils{false}; // FILS-SHA256 AKM instead of plain WPA-EAP (enterprise)
+    bool wpsDisabled{false};
+    std::optional<std::string> dppConnector;
+    std::optional<std::string> dppCsign;
+    std::optional<std::string> dppNetAccessKey;
 
     bool operator==(const WirelessNetwork&) const = default;
 };
@@ -49,7 +68,32 @@ struct WirelessNetwork {
 /// and networks stelleri previously installed that are no longer in
 /// the set are removed from wpa_supplicant.
 struct WirelessConfig {
+    /// station / adhoc / ibss / mesh / monitor / hostap / wds.
+    /// Empty = station. adhoc and ibss are the same kernel mode.
+    /// The mode is fixed at VAP creation time by net80211; changing
+    /// it on an existing VAP is an error, not a reconfiguration.
+    std::string mode;
+    /// Parent radio (e.g. iwn0) used to clone the wlan VAP when the
+    /// interface does not exist yet. Empty = VAP must already exist.
+    std::optional<std::string> parentDevice;
+    std::optional<std::string> macAddress; // VAP MAC at creation
+    bool uniqueBssid{false}; // IEEE80211_CLONE_BSSID at creation
+    std::optional<std::string> vapBssid; // icp_bssid at creation
+    std::optional<bool> beacons; // false = IEEE80211_CLONE_NOBEACONS
     std::optional<std::string> country; // ISO alpha-2
+    /// net80211 regulatory-domain name/SKU is read back in state;
+    /// setting the kernel regdomain needs the lib80211 regdata
+    /// database to build a channel list (see applyWireless), so
+    /// there is deliberately no config field for it here.
+    std::optional<std::uint32_t> scanIntervalSeconds;
+    /// bgscan simple-module thresholds: scan when signal drops
+    /// below thresholdDb, every shortIntervalSeconds while below
+    /// and longIntervalSeconds while above. Mapped to the
+    /// per-network bgscan field + SET relative_rssi is separate.
+    std::optional<std::int32_t> bgscanThresholdDb;
+    std::optional<std::uint32_t> bgscanShortIntervalSeconds;
+    std::optional<std::uint32_t> bgscanLongIntervalSeconds;
+    std::optional<std::int32_t> relativeRssi; // SET relative_rssi (0..100, -1 = disable)
     /// auto / manual / device; empty = manual when networks exist.
     std::string roaming;
     std::optional<bool> powerSave;
@@ -58,9 +102,14 @@ struct WirelessConfig {
 
     bool empty() const
     {
-        return !country && roaming.empty() && !powerSave && !backgroundScan
-            && networks.empty();
+        return mode.empty() && !parentDevice && !macAddress && !uniqueBssid
+            && !vapBssid && !beacons
+            && !country && roaming.empty() && !powerSave && !backgroundScan
+            && !scanIntervalSeconds && !bgscanThresholdDb
+            && !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds
+            && !relativeRssi && networks.empty();
     }
+    bool operator==(const WirelessConfig&) const = default;
 };
 
 /// One scanned BSS. Sources: the net80211 scan cache
@@ -103,11 +152,179 @@ struct WirelessState {
     std::string pairwiseCipher;
     std::string groupCipher;
     std::string parentDevice; // IEEE80211_IOC_IC_NAME, e.g. iwn0
+    std::string operatingMode; // wpa STATUS mode=, empty if unknown
+    std::optional<std::string> country; // net80211 regdomain isocc
+    std::optional<std::uint32_t> regdomainSku;
     std::vector<WirelessScanResult> scanResults;
 };
 
+/// One usable channel of a parent radio (IEEE80211_IOC_CHANINFO,
+/// the regdomain-filtered ieee80211_channel list). One frequency
+/// can appear several times at different widths/modes; `flags` is
+/// the raw ic_flags word that distinguishes those entries.
+struct WirelessRadioChannel {
+    std::uint32_t frequency{0}; // MHz
+    std::uint32_t channel{0}; // IEEE channel number, 0 = unknown
+    std::uint32_t flags{0}; // raw ic_flags
+    /// openconfig-wifi-types OPERATING_FREQUENCY suffix, empty =
+    /// unknown band.
+    std::string operatingFrequency;
+    std::uint32_t widthMhz{0}; // 20/40/80/160, 0 = not decoded
+    std::optional<double> maxTxPowerDb; // ic_maxpower, .5 dBm units
+    bool operator==(const WirelessRadioChannel&) const = default;
+};
+
+/// Operational state of one parent radio device (ath0, iwlwifi0,
+/// ...). The parent is not an interface: it is named by the
+/// net.wlan.devices sysctl and only becomes usable through wlanN
+/// VAPs cloned from it. Bands/channels/capabilities come from
+/// net80211 SIOCG80211 ioctls (IEEE80211_IOC_DEVCAPS/CHANINFO/
+/// REGDOMAIN/TXPOWER/TXPOWMAX) issued through a VAP of the radio,
+/// because the ioctls are ic-level but dispatched by VAP name; a
+/// radio with no VAP therefore reports name/driver/present only
+/// and the ioctl-derived fields stay empty, never fabricated.
+struct WirelessRadioState {
+    std::string name; // parent device, e.g. iwlwifi0
+    std::string driver; // alphabetic prefix of name, e.g. iwlwifi
+    bool present{false}; // named by net.wlan.devices or a live VAP
+    std::vector<std::string> vaps; // wlanN interfaces on this radio
+    /// station/adhoc/mesh/monitor/hostap/wds modes the driver
+    /// advertises (dc_drivercaps mode bits).
+    std::vector<std::string> supportedModes;
+    /// OPERATING_FREQUENCY suffixes present in the channel list.
+    std::vector<std::string> bands;
+    std::vector<std::string> capabilities; // named dc_drivercaps bits
+    std::vector<std::string> cryptoCapabilities; // named dc_cryptocaps
+    std::optional<std::uint32_t> driverCaps; // raw dc_drivercaps
+    std::optional<std::uint32_t> cryptoCaps; // raw dc_cryptocaps
+    std::optional<std::uint32_t> htCaps; // raw dc_htcaps
+    std::optional<std::uint32_t> vhtCaps; // raw dc_vhtcaps
+    std::optional<std::string> country; // kernel regdomain isocc
+    std::optional<std::uint32_t> regdomainSku;
+    std::optional<double> txPowerDb; // effective limit, TXPOWER
+    std::optional<double> txPowerMaxDb; // user cap, TXPOWMAX
+    std::vector<WirelessRadioChannel> channels;
+    bool channelsTruncated{false};
+};
+
+/// Desired parent-radio configuration. txPowerMaxDb is applied
+/// (SIOCS80211 IEEE80211_IOC_TXPOWMAX to every VAP of the radio;
+/// the kernel cap is per-VAP, so no VAP means it cannot be
+/// applied yet and apply fails naming that). country/regdomain
+/// are checked against kernel state only: setting the kernel
+/// regdomain needs a channel list built from the lib80211 regdata
+/// database, which is not linked yet, so a mismatch fails naming
+/// that gap instead of storing a value the kernel does not have.
+struct WirelessRadioConfig {
+    std::optional<std::string> country; // ISO alpha-2
+    std::optional<std::string> regdomain; // e.g. FCC, ETSI
+    std::optional<double> txPowerMaxDb; // dBm, .5 dB resolution
+    bool empty() const
+    {
+        return !country && !regdomain && !txPowerMaxDb;
+    }
+    bool operator==(const WirelessRadioConfig&) const = default;
+};
+
+/// Every parent radio on the host: net.wlan.devices union the
+/// parents live VAPs report (IEEE80211_IOC_IC_NAME), each with the
+/// state a VAP of it can read. Best-effort per radio.
+Result<std::vector<WirelessRadioState>> listWirelessRadios();
+
+/// Pure validation of a radio config (country/regdomain form,
+/// tx-power range/resolution). No I/O; applyWirelessRadio runs it
+/// first, and the plugin runs it before touching VAPs so a bad
+/// radio leaf fails before a same-commit VAP is cloned.
+Result<> validateWirelessRadioConfig(const std::string& name,
+    const WirelessRadioConfig& config);
+
+/// Reconcile one parent radio with `config` (see
+/// WirelessRadioConfig for what is applied vs checked). An empty
+/// desired config is a no-op: net80211 has no unset for the
+/// tx-power cap or regdomain, so removal leaves the kernel as-is
+/// (documented in the YANG), it does not pretend to clear it.
+Result<> applyWirelessRadio(const std::string& name,
+    const WirelessRadioConfig& config,
+    const WirelessRadioConfig& previous);
+
+/// Apply only the tx-power cap to the radio's current VAPs.
+/// Used when a VAP of the radio changed in the same commit (a
+/// freshly cloned VAP starts at the kernel default cap). Fails
+/// when the radio has no VAP to carry the per-VAP cap.
+Result<> applyWirelessRadioTxPower(const std::string& name,
+    double txPowerMaxDb);
+
 /// True when `name` answers net80211 ioctls (i.e. is a wireless VAP).
 bool isWirelessInterface(const std::string& name);
+
+/// Clone a wlan VAP: SIOCIFCREATE2 on "wlan<N>" with
+/// ieee80211_clone_params {icp_parent, icp_opmode, icp_flags,
+/// icp_bssid, icp_macaddr}. `mode` is station/adhoc/ibss/mesh/
+/// monitor/hostap/wds (empty = station; adhoc == ibss). The kernel rejects modes the parent
+/// driver does not advertise (EOPNOTSUPP) -- that error is surfaced,
+/// never retried as station. No-op success if the VAP already
+/// exists as a wireless interface on the same parent.
+Result<> createWirelessVap(const std::string& interface,
+    const std::string& parentDevice, const std::string& mode,
+    const std::optional<std::string>& macAddress = std::nullopt,
+    bool uniqueBssid = false,
+    const std::optional<std::string>& vapBssid = std::nullopt,
+    std::optional<bool> beacons = std::nullopt);
+
+/// Destroy a wlan VAP (SIOCIFDESTROY). Only call for VAPs stelleri
+/// created from configuration that is being removed.
+Result<> destroyWirelessVap(const std::string& interface);
+
+/// Trigger an on-demand scan and return the resulting scan cache.
+/// Prefers wpa_supplicant SCAN (it owns selection in manual
+/// roaming); falls back to the net80211 IEEE80211_IOC_SCAN_REQ
+/// ioctl. Does not wait for scan completion beyond the control
+/// socket reply: callers re-read state / scan-results.
+Result<std::vector<WirelessScanResult>> triggerWirelessScan(
+    const std::string& interface);
+
+/// WPS push-button / PIN enrolment via the wpa_supplicant control
+/// socket (WPS_PBC / WPS_PIN). PIN enrolment returns the generated
+/// PIN when `pin` is empty (wpa_supplicant picks one); the
+/// resulting credential arrives as a new wpa_supplicant network,
+/// it is NOT written back into YANG configuration by stelleri.
+Result<std::string> wpsPushButton(const std::string& interface,
+    const std::optional<std::string>& bssid = std::nullopt);
+Result<std::string> wpsPin(const std::string& interface,
+    const std::optional<std::string>& bssid,
+    const std::optional<std::string>& pin);
+
+/// DPP bootstrap via control socket: DPP_QR_CODE <uri> enrollee, or
+/// DPP_NFC_URI / DPP_PKEX. Only the QR-code enrollee path is
+/// exposed; configurator role (issuing connectors) is a gap: it
+/// needs persistent DPP key/connector state stelleri does not own.
+Result<> dppBootstrapQrCode(const std::string& interface,
+    const std::string& uri);
+
+/// Render the per-interface wpa_supplicant.conf a service manager
+/// (sparverius, like etc/lldpd.service for lldpd) would start
+/// wpa_supplicant with: ctrl_interface, country, and one network
+/// block per desired network, from the same field encoder the
+/// control socket uses. Pure function; secrets are in the output,
+/// so the file form below is 0600. stellerid itself never execs
+/// wpa_supplicant (AGENTS.md bans exec*/posix_spawn): launch and
+/// restart are the service manager's, configuration and the
+/// control socket are stelleri's -- exactly the lldpd split.
+Result<std::string> wpaSupplicantConfig(const std::string& interface,
+    const WirelessConfig& config);
+
+/// Write wpaSupplicantConfig() to <dir>/wpa_supplicant-<iface>.conf
+/// (0600, atomic rename) and return the path. Default dir is the
+/// runtime dir the service unit points wpa_supplicant at.
+Result<std::string> writeWpaSupplicantConfig(const std::string& interface,
+    const WirelessConfig& config,
+    const std::string& directory = "/var/run/stelleri");
+
+/// Ask a running wpa_supplicant to re-read its config file
+/// (RECONFIGURE) / terminate (TERMINATE). Lifecycle helpers for
+/// the service-manager-owned daemon; stelleri does not start it.
+Result<> wpaSupplicantReconfigure(const std::string& interface);
+Result<> wpaSupplicantTerminate(const std::string& interface);
 
 /// Control-socket directory wpa_supplicant is expected in. The socket
 /// for an interface is <dir>/<interface>; FreeBSD's wpa_supplicant
@@ -119,8 +336,10 @@ std::string wpaSupplicantControlDir();
 /// exists and answers PING.
 bool wpaSupplicantAvailable(const std::string& interface);
 
-/// Reconcile one interface with `config`: net80211 ioctls for
-/// roaming/power-save/background-scan, and the wpa_supplicant control
+/// Reconcile one interface with `config`: create the wlan VAP
+/// first when parentDevice is set and it does not exist, net80211
+/// ioctls for roaming/power-save/background-scan, and the
+/// wpa_supplicant control
 /// socket (ADD_NETWORK/SET_NETWORK/ENABLE_NETWORK/DISABLE_NETWORK/
 /// REMOVE_NETWORK, SET country, SCAN) for the network list.
 /// `previous` is the configuration stelleri last applied, used to
@@ -147,7 +366,8 @@ Result<WirelessState> readWirelessState(const std::string& interface);
 /// verbatim. Fails on an inconsistent network (missing passphrase,
 /// EAP fields on a non-enterprise network, bad BSSID, ...).
 Result<std::vector<std::pair<std::string, std::string>>>
-wpaNetworkFields(const WirelessNetwork& network);
+wpaNetworkFields(const WirelessNetwork& network,
+    const std::string& interfaceMode = "");
 
 /// Parse a wpa_supplicant STATUS reply (key=value lines).
 /// Unknown keys are ignored; a reply without wpa_state is an error.
@@ -179,6 +399,24 @@ std::uint32_t channelForFrequency(std::uint32_t frequencyMhz);
 /// openconfig-wifi-types OPERATING_FREQUENCY suffix for a frequency
 /// (empty = unknown band).
 std::string operatingFrequencyFor(std::uint32_t frequencyMhz);
+
+/// Parse the net.wlan.devices sysctl value (whitespace-separated
+/// parent device names, e.g. "iwlwifi0 ath0"). Pure; duplicates
+/// and empty fields are dropped, order is kept.
+std::vector<std::string> parseWlanDevices(const std::string& value);
+
+/// Driver name of a parent device: its alphabetic prefix
+/// ("iwlwifi0" -> "iwlwifi"). Pure.
+std::string wirelessDriverName(const std::string& device);
+
+/// Named capabilities / supported modes decoded from a
+/// dc_drivercaps word, and named ciphers from dc_cryptocaps.
+/// Only bits stelleri names are returned; the raw word is
+/// reported alongside in WirelessRadioState. Pure.
+std::vector<std::string> wirelessSupportedModes(std::uint32_t driverCaps);
+std::vector<std::string> wirelessCapabilities(std::uint32_t driverCaps);
+std::vector<std::string> wirelessCryptoCapabilities(
+    std::uint32_t cryptoCaps);
 
 /// Quote a value the way wpa_supplicant's config parser expects for
 /// string fields: double quotes, backslash-escaping quotes,
