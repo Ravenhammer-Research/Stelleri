@@ -339,7 +339,7 @@ TEST(DtlsEndpointValidation, DuplicateBindRejected)
         std::string::npos);
 }
 
-TEST(DtlsEndpointValidation, DifferingMaterialRejected)
+TEST(DtlsEndpointValidation, DifferingMaterialAccepted)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
@@ -351,10 +351,41 @@ TEST(DtlsEndpointValidation, DifferingMaterialRejected)
     leaves.insert(leaves.end(), tls2.begin(), tls2.end());
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
+    // Per-listener parameters: differing material/PAM per
+    // endpoint is supported now, not a commit error.
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    EXPECT_TRUE(valid.has_value())
+        << (valid ? "" : valid.error().message);
+}
+
+TEST(DtlsEndpointValidation, CertToNameEntriesValidated)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string sctp = sctpEndpoint("dtls1");
+    const std::string map = sctp
+        + "/netconf-server-parameters/client-identity-mappings"
+          "/cert-to-name[id='1']";
+    auto leaves = bindLeaves("dtls1", "127.0.0.1");
+    auto tls = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    leaves.insert(leaves.end(), tls.begin(), tls.end());
+    leaves.emplace_back(map + "/id", "1");
+    leaves.emplace_back(map + "/map-type",
+        "ietf-x509-cert-to-name:specified");
+    leaves.emplace_back(map + "/name", "tester");
+    leaves.emplace_back(map + "/fingerprint", "04:aa:bb:cc");
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+    EXPECT_TRUE(netconf::validateDtlsEndpoints(config, true, {})
+                    .has_value());
+
+    // Bad fingerprint form is rejected naming the endpoint.
+    leaves.back().second = "not-hex";
+    config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
     auto valid = netconf::validateDtlsEndpoints(config, true, {});
     ASSERT_FALSE(valid.has_value());
-    EXPECT_NE(valid.error().message.find("dtls2"), std::string::npos);
-    EXPECT_NE(valid.error().message.find("share"), std::string::npos);
+    EXPECT_NE(valid.error().message.find("fingerprint"),
+        std::string::npos);
 }
 
 TEST_F(SctpDtlsPamTest, WrongPasswordIsRejected)

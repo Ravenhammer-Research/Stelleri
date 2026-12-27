@@ -277,3 +277,161 @@ TEST(NetgraphTyped, EtfFilterAndCiscoConfig)
     EXPECT_FALSE(encodeNetgraphCiscoConfig({ "example.com", "255.0.0.0" })
                      .has_value());
 }
+
+TEST(NetgraphNames, PipeAndTcpmssCreationHooks)
+{
+    EXPECT_EQ(netgraphCreationHook("pipe"),
+        std::optional<std::string>("upper"));
+    EXPECT_EQ(netgraphCreationHook("tcpmss"),
+        std::optional<std::string>("hook"));
+    // ether_echo/split hooks are not guessed.
+    EXPECT_FALSE(netgraphCreationHook("ether_echo").has_value());
+    EXPECT_FALSE(netgraphCreationHook("split").has_value());
+}
+
+TEST(NetgraphTyped, L2tpSeqRoundTrip)
+{
+    const NetgraphL2tpSeqConfig config { 10, 20, 10, 20 };
+    auto bytes = encodeNetgraphL2tpSeq(config);
+    auto parsed = parseNetgraphL2tpSeq(bytes);
+    ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+    EXPECT_EQ(*parsed, config);
+    EXPECT_FALSE(parseNetgraphL2tpSeq({}).has_value());
+}
+
+TEST(NetgraphTyped, EifaceIfaddrsParse)
+{
+    // One AF_INET entry (skipped) and one AF_LINK entry with a
+    // 5-byte interface name before the MAC, SA_SIZE stride.
+    std::vector<std::uint8_t> payload;
+    const auto append = [&payload](const std::vector<std::uint8_t>& entry) {
+        payload.insert(payload.end(), entry.begin(), entry.end());
+    };
+    std::vector<std::uint8_t> inet(16, 0);
+    inet[0] = 16; // sa_len
+    inet[1] = 2; // AF_INET
+    append(inet);
+    // struct sockaddr_dl: len, family, index(2), type, nlen, alen,
+    // slen, data[nlen + alen]
+    std::vector<std::uint8_t> link(8 + 5 + 6, 0);
+    link[0] = static_cast<std::uint8_t>(link.size());
+    link[1] = 18; // AF_LINK on FreeBSD
+    link[5] = 5; // sdl_nlen
+    link[6] = 6; // sdl_alen
+    std::memcpy(link.data() + 8, "ngeth", 5);
+    const std::uint8_t mac[] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    std::memcpy(link.data() + 13, mac, sizeof(mac));
+    append(link);
+
+    auto parsed = parseNetgraphEifaceIfaddrs(payload);
+    ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+    ASSERT_EQ(parsed->size(), 1u);
+    EXPECT_EQ((*parsed)[0], "00:11:22:33:44:55");
+
+    payload.resize(payload.size() - 2);
+    EXPECT_FALSE(parseNetgraphEifaceIfaddrs(payload).has_value());
+    auto empty = parseNetgraphEifaceIfaddrs({});
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_TRUE(empty->empty());
+}
+
+TEST(NetgraphTyped, AtmCpcsEncodeAndVccParse)
+{
+    NetgraphAtmCpcsConfig config;
+    config.hook = "vcc0";
+    config.flags = { "aal5", "llc-snap", "pvc" };
+    config.vpi = 0;
+    config.vci = 35;
+    config.receiveMtu = 9180;
+    config.transmitMtu = 9180;
+    config.aal = "aal5";
+    config.traffic = "ubr";
+    config.params.pcr = 1000;
+    auto bytes = encodeNetgraphAtmCpcsInit(config);
+    ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+    EXPECT_EQ(fixedAt(*bytes, 0), "vcc0");
+
+    config.flags = { "bogus" };
+    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
+    config.flags = {};
+    config.aal = "bogus";
+    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
+    config.aal = "aal5";
+    config.traffic = "bogus";
+    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
+
+    // struct atmio_vcctable { uint32 count; struct atmio_vcc[]; }
+    // with a count claiming more entries than the payload holds.
+    std::vector<std::uint8_t> truncated(4, 0);
+    putU32(truncated, 0, 1);
+    EXPECT_FALSE(parseNetgraphAtmVccs(truncated).has_value());
+    auto empty = parseNetgraphAtmVccs(std::vector<std::uint8_t>(4, 0));
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_TRUE(empty->empty());
+}
+
+TEST(NetgraphTyped, PipeConfigRoundTrip)
+{
+    NetgraphPipeConfig config;
+    config.bandwidth = 1000000;
+    config.delayUsec = 5000;
+    config.headerOffset = 14;
+    config.overhead = 20;
+    config.downstream.bandwidth = 500000;
+    config.downstream.duplicate = 5;
+    config.downstream.fifo = true;
+    config.upstream.ber = 100000;
+    config.upstream.droptail = true;
+    auto bytes = encodeNetgraphPipeConfig(config);
+    auto parsed = parseNetgraphPipeConfig(bytes);
+    ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+    EXPECT_EQ(*parsed, config);
+    EXPECT_FALSE(parseNetgraphPipeConfig({}).has_value());
+}
+
+TEST(NetgraphTyped, TcpmssConfigEncode)
+{
+    auto bytes = encodeNetgraphTcpmssConfig({ "in", "out", 1452 });
+    // struct ng_tcpmss_config { char inHook[32]; char outHook[32];
+    // uint16_t maxMSS; }
+    ASSERT_GE(bytes.size(), 66u);
+    EXPECT_EQ(fixedAt(bytes, 0), "in");
+    EXPECT_EQ(fixedAt(bytes, 32), "out");
+    std::uint16_t maxMss = 0;
+    std::memcpy(&maxMss, bytes.data() + 64, sizeof(maxMss));
+    EXPECT_EQ(maxMss, 1452);
+}
+
+TEST(PppDaemonProtocol, RequestEncodingAndReplyParsing)
+{
+    const std::string request = encodePppDaemonRequest("UPSERT",
+        { { "node", "ppp0" },
+            { "auth_secret", "p@ss word/%" },
+            { "auth_local_name", "paige@example" } });
+    EXPECT_EQ(request,
+        "STELLERI-PPP/1 UPSERT\n"
+        "node=ppp0\n"
+        "auth_secret=p%40ss%20word%2F%25\n"
+        "auth_local_name=paige%40example\n"
+        "END\n");
+
+    auto reply = parsePppDaemonReply(
+        "OK\nphase=open\nlocal_address=192.0.2.2\nEND\n");
+    ASSERT_TRUE(reply.has_value()) << reply.error().message;
+    EXPECT_TRUE(reply->ok);
+    EXPECT_EQ(reply->field("phase"), std::optional<std::string>("open"));
+    EXPECT_FALSE(reply->field("missing").has_value());
+
+    auto error = parsePppDaemonReply(
+        "ERR auth-failed peer%20rejected\nEND\n");
+    ASSERT_TRUE(error.has_value()) << error.error().message;
+    EXPECT_FALSE(error->ok);
+    EXPECT_EQ(error->errorCode, "auth-failed");
+    EXPECT_EQ(error->errorMessage, "peer rejected");
+
+    EXPECT_FALSE(parsePppDaemonReply("").has_value());
+    EXPECT_FALSE(parsePppDaemonReply("OK\nno-equals-here\nEND\n")
+                     .has_value());
+    EXPECT_FALSE(parsePppDaemonReply("OK\nphase=%zz\nEND\n").has_value());
+    EXPECT_FALSE(parsePppDaemonReply("WHAT\nEND\n").has_value());
+}

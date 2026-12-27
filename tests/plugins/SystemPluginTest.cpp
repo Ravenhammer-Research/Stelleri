@@ -50,8 +50,10 @@ protected:
             }
             return Result<std::vector<kernel::ChronySource>>(sources);
         };
-        daemonBackend.setGpsDevice = [this](const std::string& device, bool add) {
-            gpsDevices.emplace_back(device, add);
+        daemonBackend.applyGpsDevices = [this](
+                                            const std::vector<std::string>& desired,
+                                            const std::vector<std::string>& previous) {
+            gpsReconciles.emplace_back(desired, previous);
             return Result<>{};
         };
         daemonBackend.readGpsFix = [] {
@@ -107,7 +109,9 @@ protected:
     SystemPlugin::DaemonBackend daemonBackend;
     std::vector<std::string> dnsForwarders{"192.0.2.1"};
     std::vector<kernel::NtpServer> ntpSources{{"192.0.2.10", "server", false, false}};
-    std::vector<std::pair<std::string, bool>> gpsDevices;
+    std::vector<std::pair<std::vector<std::string>,
+        std::vector<std::string>>>
+        gpsReconciles;
 };
 
 } // namespace
@@ -308,4 +312,28 @@ TEST_F(SystemPluginTest, RestartShutdownRefusedWithoutSparveriusSocket)
     ASSERT_FALSE(absent.has_value());
     EXPECT_NE(absent.error().message.find("does not exist"), std::string::npos)
         << absent.error().message;
+}
+
+TEST_F(SystemPluginTest, GpsDevicesReconcileDesiredAgainstPool)
+{
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
+    auto tree = build({
+        {"/ietf-system:system/stelleri-system:gps/device[name='gps0']/path",
+            "/dev/cuaU0"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    // Unchanged desired set still reconciles (gpsd restart
+    // empties the pool; the backend plans against the pool).
+    ASSERT_TRUE(plugin.apply(tree, tree).has_value());
+    ASSERT_EQ(gpsReconciles.size(), 1u);
+    EXPECT_EQ(gpsReconciles.front().first,
+        (std::vector<std::string>{"/dev/cuaU0"}));
+    EXPECT_EQ(gpsReconciles.front().second,
+        (std::vector<std::string>{"/dev/cuaU0"}));
+    // Removing the gps container reconciles to an empty pool.
+    ASSERT_TRUE(plugin.apply(std::nullopt, tree).has_value());
+    ASSERT_EQ(gpsReconciles.size(), 2u);
+    EXPECT_TRUE(gpsReconciles.back().first.empty());
+    EXPECT_EQ(gpsReconciles.back().second,
+        (std::vector<std::string>{"/dev/cuaU0"}));
 }

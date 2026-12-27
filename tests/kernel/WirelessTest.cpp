@@ -5,6 +5,7 @@
 #include <net80211/ieee80211_var.h>
 
 #include <cstring>
+#include <net/route.h>
 #include <map>
 
 using namespace stelleri::kernel;
@@ -382,22 +383,69 @@ TEST(WirelessTest, UnresolvedKeystoreRefRejected)
     EXPECT_NE(fields.error().message.find("home-psk"), std::string::npos);
 }
 
-TEST(WirelessTest, SupplicantConfigGeneration)
+TEST(WirelessTest, CredentialBlobs)
 {
+    // Resolved EAP PEM travels as named configuration blobs
+    // (SET blob <name> <hexdump>), referenced blob://<name>;
+    // no credential files, no generated supplicant config.
     WirelessConfig config;
-    config.country = "US";
-    config.scanIntervalSeconds = 15;
-    config.bgscanThresholdDb = -70;
+    WirelessNetwork network;
+    network.ssid = "Corp";
+    network.security = "WPA2_ENTERPRISE";
+    network.eapMethod = "TLS";
+    network.identity = "host.example.com";
+    network.caCertificatePem = "CA-PEM";
+    network.clientCertificatePem = "CERT-PEM";
+    network.privateKeyPem = "KEY-PEM";
+    config.networks.push_back(network);
     config.networks.push_back(personalNetwork("WPA2_PERSONAL"));
-    auto text = wpaSupplicantConfig("wlan0", config);
-    ASSERT_TRUE(text.has_value()) << text.error().message;
-    EXPECT_NE(text->find("ctrl_interface=/var/run/wpa_supplicant"),
-        std::string::npos);
-    EXPECT_NE(text->find("country=US"), std::string::npos);
-    EXPECT_NE(text->find("scan_interval=15"), std::string::npos);
-    EXPECT_NE(text->find("network={"), std::string::npos);
-    EXPECT_NE(text->find("bgscan=\"simple:30:-70:300\""), std::string::npos);
-    EXPECT_FALSE(wpaSupplicantConfig("wlan/0", config).has_value());
+
+    EXPECT_EQ(wpaBlobPrefix("wlan0", 0), "stelleri-wlan0-net0");
+    auto blobs = wpaCredentialBlobs("wlan0", config);
+    ASSERT_TRUE(blobs.has_value()) << blobs.error().message;
+    ASSERT_EQ(blobs->size(), 3U);
+    EXPECT_EQ(blobs->at(0).name, "stelleri-wlan0-net0-ca");
+    EXPECT_EQ(blobs->at(0).data, "CA-PEM");
+    EXPECT_EQ(blobs->at(1).name, "stelleri-wlan0-net0-client-cert");
+    EXPECT_EQ(blobs->at(2).name, "stelleri-wlan0-net0-private-key");
+
+    // Exact control-socket form: SET blob, hex-encoded data.
+    auto command = wpaBlobCommand(blobs->at(0));
+    ASSERT_TRUE(command.has_value());
+    EXPECT_EQ(*command, "SET blob stelleri-wlan0-net0-ca 43412d50454d");
+    EXPECT_FALSE(wpaBlobCommand(WpaBlob{"bad name", "x"}).has_value());
+    EXPECT_FALSE(wpaBlobCommand(WpaBlob{"ok", ""}).has_value());
+    EXPECT_FALSE(wpaCredentialBlobs("wlan/0", config).has_value());
+
+    // Fields reference the blobs the apply path installs first.
+    auto fields = wpaNetworkFields(network, "station",
+        wpaBlobPrefix("wlan0", 0));
+    ASSERT_TRUE(fields.has_value()) << fields.error().message;
+    std::map<std::string, std::string> byName;
+    for (const auto& [name, value] : *fields) {
+        byName[name] = value;
+    }
+    EXPECT_EQ(byName.at("ca_cert"),
+        "\"blob://stelleri-wlan0-net0-ca\"");
+    EXPECT_EQ(byName.at("client_cert"),
+        "\"blob://stelleri-wlan0-net0-client-cert\"");
+    EXPECT_EQ(byName.at("private_key"),
+        "\"blob://stelleri-wlan0-net0-private-key\"");
+
+    // An explicit path wins over resolved PEM and needs no blob.
+    network.caCertificate = "/etc/ssl/ca.pem";
+    config.networks[0] = network;
+    blobs = wpaCredentialBlobs("wlan0", config);
+    ASSERT_TRUE(blobs.has_value());
+    EXPECT_EQ(blobs->size(), 2U);
+    fields = wpaNetworkFields(network, "station",
+        wpaBlobPrefix("wlan0", 0));
+    ASSERT_TRUE(fields.has_value());
+    byName.clear();
+    for (const auto& [name, value] : *fields) {
+        byName[name] = value;
+    }
+    EXPECT_EQ(byName.at("ca_cert"), "\"/etc/ssl/ca.pem\"");
 }
 
 TEST(WirelessTest, ParseWlanDevices)
@@ -455,6 +503,17 @@ TEST(WirelessTest, RadioConfigValidation)
     config.txPowerMaxDb = 40.0;
     EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
                      .has_value());
+    config.txPowerMaxDb = 15.5;
+    config.location = "indoor";
+    config.ecm = true;
+    EXPECT_TRUE(validateWirelessRadioConfig("iwlwifi0", config)
+                    .has_value());
+    config.location = "inside";
+    EXPECT_FALSE(validateWirelessRadioConfig("iwlwifi0", config)
+                     .has_value());
+    config.location = "unrestricted";
+    EXPECT_TRUE(validateWirelessRadioConfig("iwlwifi0", config)
+                    .has_value());
     EXPECT_FALSE(validateWirelessRadioConfig("", WirelessRadioConfig{})
                      .has_value());
     // Empty desired config applies as a no-op (no kernel unset).
@@ -477,9 +536,13 @@ TEST(WirelessTest, NonUtf8SsidHexEncoding)
     WirelessConfig config;
     config.mode = "hostap";
     config.networks.push_back(network);
-    auto text = hostapdConfig("wlan0", config);
-    ASSERT_TRUE(text.has_value()) << text.error().message;
-    EXPECT_NE(text->find("ssid2=fffe41\n"), std::string::npos);
+    auto fields = hostapdSetFields("wlan0", config);
+    ASSERT_TRUE(fields.has_value()) << fields.error().message;
+    bool sawSsid2 = false;
+    for (const auto& [name, value] : *fields) {
+        sawSsid2 = sawSsid2 || (name == "ssid2" && value == "fffe41");
+    }
+    EXPECT_TRUE(sawSsid2);
 
     // Oversize octets are rejected, not truncated.
     network.ssidOctets = std::string(33, 'x');
@@ -504,21 +567,42 @@ TEST(WirelessTest, PemEncodeAndUnresolvedAsymmetricRef)
     EXPECT_NE(fields.error().message.find("host-key"),
         std::string::npos);
 
-    // Resolved PEM without materialized paths is also an error:
-    // PEM never goes over the control socket inline.
+    // Resolved PEM without a blob prefix is an error: the
+    // blobs must be SET first (apply path), PEM is never sent
+    // inline as a field value and never written to a file.
     network.privateKeyPem = "pem";
     network.clientCertificatePem = "pem";
     EXPECT_FALSE(wpaNetworkFields(network).has_value());
-    network.privateKey = "/var/run/stelleri/wlan0-net0-private-key.pem";
-    network.clientCertificate
-        = "/var/run/stelleri/wlan0-net0-client-cert.pem";
-    const auto resolved = fieldMap(network);
+    auto blobFields = wpaNetworkFields(network, "station",
+        wpaBlobPrefix("wlan0", 0));
+    ASSERT_TRUE(blobFields.has_value());
+    std::map<std::string, std::string> resolved;
+    for (const auto& [name, value] : *blobFields) {
+        resolved[name] = value;
+    }
     EXPECT_EQ(resolved.at("private_key"),
-        "\"/var/run/stelleri/wlan0-net0-private-key.pem\"");
+        "\"blob://stelleri-wlan0-net0-private-key\"");
+    // Explicit paths still work unchanged.
+    network.privateKey = "/etc/ssl/host-key.pem";
+    network.clientCertificate = "/etc/ssl/host-cert.pem";
+    EXPECT_EQ(fieldMap(network).at("private_key"),
+        "\"/etc/ssl/host-key.pem\"");
 }
 
-TEST(WirelessTest, HostapdConfigGeneration)
+TEST(WirelessTest, HostapdSetFields)
 {
+    const auto setMap = [](const WirelessConfig& config) {
+        auto fields = hostapdSetFields("wlan0", config);
+        EXPECT_TRUE(fields.has_value())
+            << (fields ? "" : fields.error().message);
+        std::map<std::string, std::string> result;
+        if (fields) {
+            for (const auto& [name, value] : *fields) {
+                result[name] = value;
+            }
+        }
+        return result;
+    };
     WirelessConfig config;
     config.mode = "hostap";
     config.country = "US";
@@ -531,59 +615,273 @@ TEST(WirelessTest, HostapdConfigGeneration)
     config.hostap = WirelessHostapConfig{};
     config.hostap->channel = 36;
     config.hostap->maxNumSta = 16;
-    auto text = hostapdConfig("wlan0", config);
-    ASSERT_TRUE(text.has_value()) << text.error().message;
-    EXPECT_NE(text->find("interface=wlan0\n"), std::string::npos);
-    EXPECT_NE(text->find("driver=bsd\n"), std::string::npos);
-    EXPECT_NE(text->find("ctrl_interface=/var/run/hostapd\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("ssid2=\"Home AP\"\n"), std::string::npos);
-    EXPECT_NE(text->find("hw_mode=a\n"), std::string::npos);
-    EXPECT_NE(text->find("channel=36\n"), std::string::npos);
-    EXPECT_NE(text->find("country_code=US\n"), std::string::npos);
-    EXPECT_NE(text->find("ieee80211n=1\n"), std::string::npos);
-    EXPECT_NE(text->find("ieee80211ac=1\n"), std::string::npos);
-    EXPECT_NE(text->find("ignore_broadcast_ssid=1\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("max_num_sta=16\n"), std::string::npos);
-    EXPECT_NE(text->find("wpa_key_mgmt=WPA-PSK SAE\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("wpa_passphrase=correct horse\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("sae_password=correct horse\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("ieee80211w=2\n"), std::string::npos);
+    const auto fields = setMap(config);
+    // Bootstrap start_disabled is cleared by SET; interface and
+    // driver come from the bootstrap file + -i, never SET.
+    EXPECT_EQ(fields.at("start_disabled"), "0");
+    EXPECT_EQ(fields.count("interface"), 0U);
+    EXPECT_EQ(fields.count("driver"), 0U);
+    EXPECT_EQ(fields.count("ctrl_interface"), 0U);
+    EXPECT_EQ(fields.at("ssid2"), "\"Home AP\"");
+    EXPECT_EQ(fields.at("hw_mode"), "a");
+    EXPECT_EQ(fields.at("channel"), "36");
+    EXPECT_EQ(fields.at("country_code"), "US");
+    EXPECT_EQ(fields.at("ieee80211n"), "1");
+    EXPECT_EQ(fields.at("ieee80211ac"), "1");
+    EXPECT_EQ(fields.at("ignore_broadcast_ssid"), "1");
+    EXPECT_EQ(fields.at("max_num_sta"), "16");
+    EXPECT_EQ(fields.at("wpa_key_mgmt"), "WPA-PSK SAE");
+    EXPECT_EQ(fields.at("wpa_passphrase"), "correct horse");
+    EXPECT_EQ(fields.at("sae_password"), "correct horse");
+    EXPECT_EQ(fields.at("ieee80211w"), "2");
+    EXPECT_EQ(fields.at("eap_server"), "0");
 
-    // Enterprise authenticator needs RADIUS server + secret.
+    // Enterprise authenticator needs RADIUS server + secret, or
+    // the integrated EAP server.
     config.networks[0].security = "WPA2_ENTERPRISE";
     config.networks[0].passphrase.reset();
-    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
     config.hostap->radiusAuthServer = "192.0.2.1";
     config.hostap->radiusAuthSecret = "radius-secret";
-    text = hostapdConfig("wlan0", config);
-    ASSERT_TRUE(text.has_value()) << text.error().message;
-    EXPECT_NE(text->find("wpa_key_mgmt=WPA-EAP\n"), std::string::npos);
-    EXPECT_NE(text->find("ieee8021x=1\n"), std::string::npos);
-    EXPECT_NE(text->find("auth_server_addr=192.0.2.1\n"),
-        std::string::npos);
-    EXPECT_NE(text->find("auth_server_port=1812\n"),
-        std::string::npos);
+    const auto radius = setMap(config);
+    EXPECT_EQ(radius.at("wpa_key_mgmt"), "WPA-EAP");
+    EXPECT_EQ(radius.at("ieee8021x"), "1");
+    EXPECT_EQ(radius.at("auth_server_addr"), "192.0.2.1");
+    EXPECT_EQ(radius.at("auth_server_port"), "1812");
+    EXPECT_EQ(radius.at("auth_server_shared_secret"), "radius-secret");
 
-    // Exactly one BSS; station mode and multi-network rejected.
-    config.networks.push_back(config.networks[0]);
-    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
-    config.networks.pop_back();
-    config.mode = "station";
-    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
-
-    // Open AP carries no wpa lines.
-    config.mode = "hostap";
-    config.networks[0].security = "OPEN";
+    // Integrated EAP server: user file + server cert/key.
+    // Resolved PEM is SET by its deterministic credential-file
+    // path (hostapd has no blobs).
     config.hostap->radiusAuthServer.reset();
     config.hostap->radiusAuthSecret.reset();
-    text = hostapdConfig("wlan0", config);
-    ASSERT_TRUE(text.has_value()) << text.error().message;
-    EXPECT_EQ(text->find("wpa="), std::string::npos);
+    config.hostap->eapServer = true;
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.hostap->eapUserFile = "/etc/hostapd/eap_users";
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.hostap->eapServerCertificatePem = "CERT-PEM";
+    config.hostap->eapPrivateKeyPem = "KEY-PEM";
+    config.hostap->eapCaPem = "CA-PEM";
+    config.hostap->eapServerId = "ap.example.com";
+    const auto integrated = setMap(config);
+    EXPECT_EQ(integrated.at("eap_server"), "1");
+    EXPECT_EQ(integrated.at("eap_user_file"), "/etc/hostapd/eap_users");
+    EXPECT_EQ(integrated.at("ca_cert"),
+        "/var/run/stelleri/wlan0-eap-ca.pem");
+    EXPECT_EQ(integrated.at("server_cert"),
+        "/var/run/stelleri/wlan0-eap-server-cert.pem");
+    EXPECT_EQ(integrated.at("private_key"),
+        "/var/run/stelleri/wlan0-eap-private-key.pem");
+    EXPECT_EQ(integrated.at("server_id"), "ap.example.com");
+    EXPECT_EQ(integrated.count("auth_server_addr"), 0U);
+
+    // Unresolved EAP keystore ref fails naming it.
+    config.hostap->eapServerCertificatePem.reset();
+    config.hostap->eapPrivateKeyPem.reset();
+    config.hostap->eapAsymmetricKeyRef = "ap-key";
+    auto unresolved = hostapdSetFields("wlan0", config);
+    ASSERT_FALSE(unresolved.has_value());
+    EXPECT_NE(unresolved.error().message.find("ap-key"),
+        std::string::npos);
+    config.hostap->eapAsymmetricKeyRef.reset();
+    config.hostap->eapServer = false;
+
+    // Exactly one BSS per VAP; station mode, multi-network and
+    // a disabled network are rejected.
+    config.networks.push_back(config.networks[0]);
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.networks.pop_back();
+    config.mode = "station";
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.mode = "hostap";
+    config.networks[0].enabled = false;
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.networks[0].enabled = true;
+
+    // Open AP explicitly SETs wpa=0 so a previous secured
+    // config does not linger in the running hostapd.
+    config.networks[0].security = "OPEN";
+    const auto open = setMap(config);
+    EXPECT_EQ(open.at("wpa"), "0");
+    EXPECT_EQ(open.at("ieee8021x"), "0");
+    EXPECT_EQ(open.count("wpa_key_mgmt"), 0U);
+}
+
+TEST(WirelessTest, HostapdFtFilsDppAndCapabFields)
+{
+    WirelessConfig config;
+    config.mode = "hostap";
+    WirelessNetwork network;
+    network.ssid = "Corp AP";
+    network.security = "WPA3_ENTERPRISE";
+    network.fastTransition = true;
+    network.fils = true;
+    network.dppConnector = "connector-jws";
+    network.dppCsign = "csign-jwk";
+    network.dppNetAccessKey = "netaccesskey-jwk";
+    config.networks.push_back(network);
+    config.hostap = WirelessHostapConfig{};
+    config.hostap->channel = 36;
+    config.hostap->htCapab = {"HT40+", "SHORT-GI-40", "RX-STBC1"};
+    config.hostap->vhtCapab = {"SHORT-GI-80", "RXLDPC"};
+    config.hostap->radiusAuthServer = "192.0.2.1";
+    config.hostap->radiusAuthSecret = "radius-secret";
+    config.hostap->mobilityDomain = "a1b2";
+    config.hostap->nasIdentifier = "ap1.example.com";
+    config.hostap->r0KeyLifetimeMinutes = 10080;
+    config.hostap->r1KeyHolder = "aabbccddeeff";
+    config.hostap->reassociationDeadlineMs = 1000;
+    config.hostap->ftOverDs = true;
+    config.hostap->pmkR1Push = true;
+    config.hostap->r0kh.push_back(WirelessFtKeyHolder{
+        "aa:bb:cc:dd:ee:01", "ap2.example.com",
+        "0123456789abcdef0123456789abcdef"});
+    config.hostap->r1kh.push_back(WirelessFtKeyHolder{
+        "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02",
+        "0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef"});
+    config.hostap->filsRealm = "example.com";
+    config.hostap->filsCacheId = "1234";
+    config.hostap->filsDhGroup = 19;
+    config.hostap->dppConfiguratorConnectivity = "sta-dpp";
+    config.hostap->dppMudUrl = "https://example.com/mud.json";
+
+    auto fields = hostapdSetFields("wlan0", config);
+    ASSERT_TRUE(fields.has_value()) << fields.error().message;
+    std::map<std::string, std::string> byName;
+    for (const auto& [name, value] : *fields) {
+        byName[name] = value;
+    }
+    EXPECT_EQ(byName.at("wpa_key_mgmt"),
+        "FT-FILS-SHA256 FILS-SHA256 WPA-EAP");
+    EXPECT_EQ(byName.at("ieee80211r"), "1");
+    EXPECT_EQ(byName.at("mobility_domain"), "a1b2");
+    EXPECT_EQ(byName.at("nas_identifier"), "ap1.example.com");
+    EXPECT_EQ(byName.at("r0_key_lifetime"), "10080");
+    EXPECT_EQ(byName.at("r1_key_holder"), "aabbccddeeff");
+    EXPECT_EQ(byName.at("reassociation_deadline"), "1000");
+    EXPECT_EQ(byName.at("ft_over_ds"), "1");
+    EXPECT_EQ(byName.at("pmk_r1_push"), "1");
+    EXPECT_EQ(byName.at("r0kh"),
+        "aa:bb:cc:dd:ee:01 ap2.example.com "
+        "0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(byName.at("r1kh"),
+        "aa:bb:cc:dd:ee:01 aa:bb:cc:dd:ee:02 "
+        "0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(byName.at("fils_realm"), "example.com");
+    EXPECT_EQ(byName.at("fils_cache_id"), "1234");
+    EXPECT_EQ(byName.at("fils_dh_group"), "19");
+    EXPECT_EQ(byName.at("dpp_connector"), "connector-jws");
+    EXPECT_EQ(byName.at("dpp_csign"), "csign-jwk");
+    EXPECT_EQ(byName.at("dpp_netaccesskey"), "netaccesskey-jwk");
+    EXPECT_EQ(byName.at("dpp_configurator_connectivity"), "sta-dpp");
+    EXPECT_EQ(byName.at("dpp_mud_url"), "https://example.com/mud.json");
+    EXPECT_EQ(byName.at("ht_capab"), "[HT40+][SHORT-GI-40][RX-STBC1]");
+    EXPECT_EQ(byName.at("vht_capab"), "[SHORT-GI-80][RXLDPC]");
+
+    // Unknown capab flag, bad mobility domain and a short FT
+    // key fail naming the problem, not at hostapd.
+    config.hostap->htCapab = {"HT40+", "BOGUS"};
+    auto bad = hostapdSetFields("wlan0", config);
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_NE(bad.error().message.find("BOGUS"), std::string::npos);
+    config.hostap->htCapab.clear();
+    config.hostap->mobilityDomain = "xyz";
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+    config.hostap->mobilityDomain = "a1b2";
+    config.hostap->r0kh[0].key = "abcd";
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+
+    // FT-PSK on a personal BSS; FILS on personal is rejected.
+    config.hostap->r0kh.clear();
+    config.hostap->r1kh.clear();
+    config.networks[0].security = "WPA2_PERSONAL";
+    config.networks[0].passphrase = "correct horse";
+    config.networks[0].fils = false;
+    fields = hostapdSetFields("wlan0", config);
+    ASSERT_TRUE(fields.has_value()) << fields.error().message;
+    byName.clear();
+    for (const auto& [name, value] : *fields) {
+        byName[name] = value;
+    }
+    EXPECT_EQ(byName.at("wpa_key_mgmt"), "WPA-PSK FT-PSK");
+    config.networks[0].fils = true;
+    EXPECT_FALSE(hostapdSetFields("wlan0", config).has_value());
+}
+
+TEST(WirelessTest, HostapBssSetValidation)
+{
+    const auto bss = [](const std::string& ssid,
+                         const std::string& parent,
+                         std::uint32_t channel) {
+        WirelessConfig config;
+        config.mode = "hostap";
+        config.parentDevice = parent;
+        WirelessNetwork network;
+        network.ssid = ssid;
+        network.security = "WPA2_PERSONAL";
+        network.passphrase = "correct horse";
+        config.networks.push_back(network);
+        config.hostap = WirelessHostapConfig{};
+        config.hostap->channel = channel;
+        return config;
+    };
+    // Two BSSs of one radio agreeing on the channel: multi-BSS.
+    EXPECT_TRUE(validateHostapBssSet({
+        {"wlan0", bss("Home", "ath0", 36)},
+        {"wlan1", bss("Guest", "ath0", 36)},
+    }).has_value());
+    // Different channels on one radio cannot both hold.
+    auto conflict = validateHostapBssSet({
+        {"wlan0", bss("Home", "ath0", 36)},
+        {"wlan1", bss("Guest", "ath0", 44)},
+    });
+    ASSERT_FALSE(conflict.has_value());
+    EXPECT_NE(conflict.error().message.find("wlan1"),
+        std::string::npos);
+    // Different radios, and a station VAP, are not compared.
+    EXPECT_TRUE(validateHostapBssSet({
+        {"wlan0", bss("Home", "ath0", 36)},
+        {"wlan1", bss("Guest", "iwn0", 44)},
+    }).has_value());
+    WirelessConfig station;
+    station.mode = "station";
+    station.parentDevice = "ath0";
+    EXPECT_TRUE(validateHostapBssSet({
+        {"wlan0", bss("Home", "ath0", 36)},
+        {"wlan1", station},
+    }).has_value());
+    // Same SSID, different security, one radio: rejected.
+    auto other = bss("Home", "ath0", 36);
+    other.networks[0].security = "OPEN";
+    other.networks[0].passphrase.reset();
+    EXPECT_FALSE(validateHostapBssSet({
+        {"wlan0", bss("Home", "ath0", 36)},
+        {"wlan1", other},
+    }).has_value());
+}
+
+TEST(WirelessTest, RouteScanEventParsing)
+{
+#ifdef RTM_IEEE80211_SCAN
+    if_msghdr header{};
+    header.ifm_msglen = sizeof(header);
+    header.ifm_version = RTM_VERSION;
+    header.ifm_type = RTM_IEEE80211_SCAN;
+    header.ifm_index = 7;
+    std::vector<std::uint8_t> bytes(sizeof(header));
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    EXPECT_TRUE(isRouteScanEvent(bytes.data(), bytes.size(), 7));
+    EXPECT_FALSE(isRouteScanEvent(bytes.data(), bytes.size(), 8));
+    EXPECT_FALSE(isRouteScanEvent(bytes.data(), 4, 7));
+    EXPECT_FALSE(isRouteScanEvent(nullptr, bytes.size(), 7));
+    header.ifm_type = RTM_IFINFO;
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    EXPECT_FALSE(isRouteScanEvent(bytes.data(), bytes.size(), 7));
+#else
+    EXPECT_FALSE(isRouteScanEvent(nullptr, 0, 7));
+#endif
 }
 
 TEST(WirelessTest, ScanResultSsidOctets)

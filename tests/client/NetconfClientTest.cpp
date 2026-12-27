@@ -993,3 +993,48 @@ TEST(ClientLeafEdit, BuildsSctpServerIdentityCertificateLeaves)
     EXPECT_EQ(leafValue(forest->front(), identity + "/certificate"),
         "ee");
 }
+
+TEST(NetconfClient, WirelessLongTailLeafEdits)
+{
+    client::WirelessEdit edit;
+    edit.interface = "wlan0";
+    edit.mode = "ahdemo";
+    edit.longTail = {
+        {"ampdu-tx", "true"},
+        {"desired-channel/channel", "36"},
+        {"tx-params[mode='ieee11a']/unicast-rate", "54.0"},
+    };
+    edit.longTailLists = {{"chan-list", {"36", "40"}}};
+    edit.removeLongTailFields = {"hide-ssid"};
+    auto edits = client::wirelessLeafEdits({edit});
+    ASSERT_TRUE(edits.has_value()) << edits.error().message;
+    const std::string base
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
+          "/stelleri-wireless:wireless/long-tail";
+    bool sawAmpdu = false;
+    bool sawTxParams = false;
+    int chanList = 0;
+    bool sawDelete = false;
+    for (const auto& leafEdit : *edits) {
+        sawAmpdu |= leafEdit.path == base + "/ampdu-tx"
+            && leafEdit.value == "true";
+        sawTxParams |= leafEdit.path
+            == base + "/tx-params[mode='ieee11a']/unicast-rate";
+        chanList += leafEdit.path == base + "/chan-list" ? 1 : 0;
+        sawDelete |= leafEdit.path == base + "/hide-ssid"
+            && !leafEdit.value.has_value()
+            && leafEdit.operation == "delete";
+    }
+    EXPECT_TRUE(sawAmpdu);
+    EXPECT_TRUE(sawTxParams);
+    EXPECT_EQ(chanList, 2);
+    EXPECT_TRUE(sawDelete);
+
+    edit.longTail = {{"../country", "US"}};
+    EXPECT_FALSE(client::wirelessLeafEdits({edit}).has_value());
+    edit.longTail = {{"not-a-leaf", "true"}};
+    EXPECT_FALSE(client::wirelessLeafEdits({edit}).has_value());
+    edit.longTail.clear();
+    edit.longTailLists = {{"ampdu-tx", {"true"}}};
+    EXPECT_FALSE(client::wirelessLeafEdits({edit}).has_value());
+}

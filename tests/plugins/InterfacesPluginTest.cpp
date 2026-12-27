@@ -1,6 +1,7 @@
 #include "core/SchemaContext.hpp"
 #include "core/YangUtils.hpp"
 #include "plugins/InterfacesPlugin.hpp"
+#include "kernel/Interface.hpp"
 #include "plugins/LocalYang.hpp"
 
 #include <gtest/gtest.h>
@@ -93,6 +94,22 @@ TEST(InterfacesOperational, AddsKernelState)
     // multicast counters), so both leaves stay absent.
     EXPECT_FALSE(iface->findPath("ietf-interfaces:statistics/in-broadcast-pkts").has_value());
     EXPECT_FALSE(iface->findPath("ietf-interfaces:statistics/out-broadcast-pkts").has_value());
+    // ietf-ip operational leaves: enabled/mtu from the interface,
+    // forwarding from the global sysctls (FreeBSD has no
+    // per-interface forwarding switch to report instead).
+    auto ipv4 = yang::child(*iface, "ipv4", "ietf-ip");
+    ASSERT_TRUE(ipv4.has_value());
+    EXPECT_EQ(yang::value(*ipv4, "enabled", "ietf-ip"),
+        std::optional<std::string>("true"));
+    EXPECT_TRUE(yang::value(*ipv4, "mtu", "ietf-ip").has_value());
+    if (auto global = kernel::globalIpForwarding()) {
+        EXPECT_EQ(yang::value(*ipv4, "forwarding", "ietf-ip"),
+            std::optional<std::string>(global->ipv4 ? "true" : "false"));
+        auto ipv6 = yang::child(*iface, "ipv6", "ietf-ip");
+        ASSERT_TRUE(ipv6.has_value());
+        EXPECT_EQ(yang::value(*ipv6, "forwarding", "ietf-ip"),
+            std::optional<std::string>(global->ipv6 ? "true" : "false"));
+    }
 }
 
 TEST(InterfacesApply, RejectsUnsupportedConfig)
@@ -109,8 +126,16 @@ TEST(InterfacesApply, RejectsUnsupportedConfig)
         {base + "/link-up-down-trap-enable", "true"}}).has_value());
     EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
         {base + "/ietf-ip:ipv4/enabled", "false"}}).has_value());
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/ietf-ip:ipv4/forwarding", "true"}}).has_value());
+    if (auto global = kernel::globalIpForwarding(); global && !global->ipv4) {
+        // Differs from net.inet.ip.forwarding: no per-interface
+        // switch exists, so this is refused naming the sysctl.
+        auto rejected = apply({{base + "/type",
+                                    "iana-if-type:softwareLoopback"},
+            {base + "/ietf-ip:ipv4/forwarding", "true"}});
+        ASSERT_FALSE(rejected.has_value());
+        EXPECT_NE(rejected.error().message.find("net.inet.ip.forwarding"),
+            std::string::npos);
+    }
     EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
         {base + "/ietf-ip:ipv6/dup-addr-detect-transmits", "3"}}).has_value());
     EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
@@ -400,4 +425,50 @@ TEST(InterfacesApply, RejectsWgOvpnPppAndBadCarp)
         {lo + "/stelleri-interfaces:wg/peer[public-key="
               "'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']"
               "/endpoint-address", "192.0.2.1"}}).has_value());
+}
+
+TEST(InterfacesOperational, WgStateBinaryKeyPredicate)
+{
+    // A 32-byte key whose base64 contains '+', '/' and '=' padding:
+    // the wg-state peer list is keyed by the binary public-key, so
+    // the operational fill addresses it as
+    // peer[public-key='<base64>']. That predicate form (and the
+    // create-entry-first fallback) must round-trip through libyang.
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto parsed = build(schema, {
+        {"/ietf-interfaces:interfaces/interface[name='wg0']/type",
+            "iana-if-type:other"},
+    });
+    ASSERT_TRUE(parsed.has_value());
+    auto iface = parsed->findPath(
+        "/ietf-interfaces:interfaces/interface[name='wg0']");
+    ASSERT_TRUE(iface.has_value());
+
+    std::vector<std::uint8_t> keyBytes(32, 0);
+    keyBytes[0] = 0xfb;
+    keyBytes[1] = 0xff;
+    keyBytes[2] = 0xfe;
+    const std::string key = kernel::base64Encode(keyBytes.data(),
+        keyBytes.size());
+    ASSERT_NE(key.find('+'), std::string::npos) << key;
+    ASSERT_NE(key.find('/'), std::string::npos) << key;
+    ASSERT_EQ(key.back(), '=') << key;
+
+    const std::string peer = "wg-state/peer[public-key='" + key + "']";
+    bool added = localyang::add(*iface, peer + "/rx-bytes", "1234", true);
+    if (!added) {
+        // Same fallback the plugin uses: create the entry through
+        // its key leaf, then address it by predicate.
+        ASSERT_TRUE(localyang::add(*iface, "wg-state/peer/public-key",
+            key, true));
+        added = localyang::add(*iface, peer + "/rx-bytes", "1234", true);
+    }
+    ASSERT_TRUE(added);
+    ASSERT_TRUE(localyang::add(*iface, peer + "/tx-bytes", "5678", true));
+
+    auto found = iface->findPath(
+        "stelleri-interfaces:wg-state/peer[public-key='" + key
+        + "']/rx-bytes");
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(found->asTerm().valueStr(), "1234");
 }

@@ -615,3 +615,39 @@ TEST_F(SystemTest, UnboundReconcileForwarders)
     unbound.join();
     EXPECT_FALSE(unboundReconcileForwarders(paths, {"not-an-ip"}).has_value());
 }
+
+TEST_F(SystemTest, GpsdReconcilePlanDesiredVsPool)
+{
+    // gpsd restarted: pool empty, desired unchanged -> re-add.
+    auto plan = gpsdReconcilePlan({}, {"/dev/cuaU0"}, {"/dev/cuaU0"});
+    EXPECT_EQ(plan.add, (std::vector<std::string>{"/dev/cuaU0"}));
+    EXPECT_TRUE(plan.remove.empty());
+
+    // Pool matches desired: nothing to do; foreign entries go.
+    plan = gpsdReconcilePlan({"/dev/cuaU0", "/dev/foreign"},
+        {"/dev/cuaU0"}, {"/dev/cuaU0"});
+    EXPECT_TRUE(plan.add.empty());
+    EXPECT_EQ(plan.remove, (std::vector<std::string>{"/dev/foreign"}));
+
+    // Removal of the gps container clears the pool.
+    plan = gpsdReconcilePlan({"/dev/cuaU0"}, {}, {"/dev/cuaU0"});
+    EXPECT_TRUE(plan.add.empty());
+    EXPECT_EQ(plan.remove, (std::vector<std::string>{"/dev/cuaU0"}));
+
+    // Credentialed ntrip source sits in the pool masked:
+    // unchanged desired keeps it, changed password removes by
+    // the old configured name and re-adds, removal removes by
+    // the configured name (never the masked pool name).
+    const std::string masked = "ntrip://user:***@caster.example/stream";
+    const std::string oldName = "ntrip://user:old@caster.example/stream";
+    const std::string newName = "ntrip://user:new@caster.example/stream";
+    plan = gpsdReconcilePlan({masked}, {oldName}, {oldName});
+    EXPECT_TRUE(plan.add.empty());
+    EXPECT_TRUE(plan.remove.empty());
+    plan = gpsdReconcilePlan({masked}, {newName}, {oldName});
+    EXPECT_EQ(plan.remove, (std::vector<std::string>{oldName}));
+    EXPECT_EQ(plan.add, (std::vector<std::string>{newName}));
+    plan = gpsdReconcilePlan({masked}, {}, {oldName});
+    EXPECT_EQ(plan.remove, (std::vector<std::string>{oldName}));
+    EXPECT_TRUE(plan.add.empty());
+}

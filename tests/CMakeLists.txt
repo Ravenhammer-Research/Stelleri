@@ -10,6 +10,7 @@ add_executable(stelleri-tests
     client/LldpTest.cpp
     client/NetgraphTest.cpp
     client/NetconfClientTest.cpp
+    client/JailVmZfsTest.cpp
     client/VnetTest.cpp
     core/DatastoreTest.cpp
     core/ModInfoTest.cpp
@@ -19,12 +20,14 @@ add_executable(stelleri-tests
     core/YangLibraryTest.cpp
     kernel/HardwareTest.cpp
     kernel/JailTest.cpp
+    kernel/SparveriusTest.cpp
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
     kernel/NetgraphTest.cpp
     kernel/RouteTest.cpp
     kernel/SystemTest.cpp
     kernel/WirelessTest.cpp
+    kernel/WlanLongTailTest.cpp
     netconf/ConfigChangeTest.cpp
     netconf/FilterTest.cpp
     netconf/NetconfE2ETest.cpp
@@ -33,6 +36,7 @@ add_executable(stelleri-tests
     netconf/NotificationsTest.cpp
     netconf/SctpE2ETest.cpp
     plugins/HardwarePluginTest.cpp
+    plugins/JailVmZfsPluginTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/LldpPluginTest.cpp
     plugins/NetgraphPluginTest.cpp
