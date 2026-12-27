@@ -134,7 +134,11 @@ class Shell:
             if not rest:
                 output.print_error(f"usage: {tokens[0]} <path> [value]")
                 return
-            if not self.translate_set(rest, tokens[0] == "delete"):
+            delete = tokens[0] == "delete"
+            if tokens[0] == "set" and len(rest) > 1 and rest[-1] == "delete":
+                delete = True
+                rest = rest[:-1]
+            if not self.translate_set(rest, delete):
                 output.print_error(f"unknown command: {' '.join(tokens)}")
             return
         # Hierarchical form: the current context prefixes the path.
