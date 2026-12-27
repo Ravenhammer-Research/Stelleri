@@ -97,7 +97,13 @@ void provisionMissingInstance(lyd_node* operational, const lyd_node* parent)
     }
     for (uint32_t i = 0; i < set->count; ++i) {
         lyd_node* parentNode = lyd_parent(set->dnodes[i]);
-        if (!parentNode || std::strcmp(LYD_NAME(parentNode), "vrf-root")) {
+        if (!parentNode) {
+            continue;
+        }
+        const auto* name = LYD_NAME(parentNode);
+        if (std::strcmp(name, "vrf-root") != 0
+            && std::strcmp(name, "vsi-root") != 0
+            && std::strcmp(name, "vv-root") != 0) {
             continue;
         }
         lyd_node* duplicate = nullptr;
