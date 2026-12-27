@@ -51,7 +51,7 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     }
 
     const std::string ifName = "epair201";
-    (void)kernel::Interface(ifName + "a").destroy();
+    [[maybe_unused]] auto unused_1 =kernel::Interface(ifName + "a").destroy();
     auto created = kernel::Interface::create(ifName);
     ASSERT_TRUE(created.has_value()) << created.error().message;
     kernel::Interface a(ifName + "a");
@@ -110,5 +110,5 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     EXPECT_TRUE(installed);
     EXPECT_FALSE(hasRoute(10, "203.0.113.0"));
 
-    (void)a.destroy();
+    [[maybe_unused]] auto unused_2 =a.destroy();
 }

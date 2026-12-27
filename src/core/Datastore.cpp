@@ -271,7 +271,7 @@ std::optional<libyang::DataNode> Datastore::consolidateOperational() const
     std::vector<std::string> modules;
     modules.reserve(m_operationalModules.size());
     for (const auto& [module, tree] : m_operationalModules) {
-        (void)tree;
+        [[maybe_unused]] const auto& moduleTree = tree;
         modules.push_back(module);
     }
 
@@ -1032,7 +1032,7 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
 
     std::vector<std::uint32_t> changed;
     if (auto res = deliverEvent(ChangeEvent::Change, info, subscriptions, &changed); !res) {
-        (void)deliverEvent(ChangeEvent::Abort, info, subscriptions, &changed);
+        [[maybe_unused]] auto delivered_1 = deliverEvent(ChangeEvent::Abort, info, subscriptions, &changed);
         return res;
     }
 
@@ -1129,7 +1129,7 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
     }
 
     if (!committed) {
-        (void)deliverEvent(ChangeEvent::Abort, info, subscriptions, &changed);
+        [[maybe_unused]] auto delivered_2 = deliverEvent(ChangeEvent::Abort, info, subscriptions, &changed);
         return outcome;
     }
 
@@ -1138,7 +1138,7 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
     if (commitNotification && info.notifyDiff()) {
         commitNotification(info, session);
     }
-    (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
+    [[maybe_unused]] auto delivered_3 = deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     return outcome;
 }
 
@@ -1173,7 +1173,7 @@ Result<> Datastore::cancelCommit(SessionId session, const std::optional<std::str
     if (commitNotification && info.notifyDiff()) {
         commitNotification(info, session);
     }
-    (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
+    [[maybe_unused]] auto delivered_4 = deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     return {};
 }
 
@@ -1205,7 +1205,7 @@ Result<bool> Datastore::tick()
     if (commitNotification && info.notifyDiff()) {
         commitNotification(info, 0);
     }
-    (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
+    [[maybe_unused]] auto delivered_5 = deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     return true;
 }
 
@@ -1311,7 +1311,7 @@ Result<> Datastore::sessionClosed(SessionId session)
         if (commitNotification && info.notifyDiff()) {
             commitNotification(info, session);
         }
-        (void)deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
+        [[maybe_unused]] auto delivered_6 = deliverEvent(ChangeEvent::Done, info, subscriptions, nullptr);
     }
     return {};
 }

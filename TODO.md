@@ -72,7 +72,7 @@
 
 ## Kernel and plugins
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
-  - [ ] Revert kernel state when leaves are removed from config (mtu/description/enabled/media/capabilities/FIB currently only applied when present)
+  - [ ] Revert kernel state when leaves are removed from config (mtu/capabilities still not fully reverted on removal; description/FIB/enabled/media default/reset handling exists, but media revert needs hardware/media-support validation)
   - [x] Clean up addresses and neighbors when an interface entry is removed from config (currently only removals for still-present interfaces)
   - [x] Destroy mounted clones (currently global-tree scan only)
   - [ ] Clone types beyond VLAN: `bridge/tap/tun/lagg/gif/...` are bare creates with no member/parent config; support all FreeBSD clone/interface types, prefer ietf-interfaces/ietf-ip schema before stelleri augments, and configure type-specific members/parents (not just create)
@@ -88,7 +88,7 @@
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules (subset encoder)
   - [x] Attachment points must carry `interface-id` into rules (currently discarded; ingress/egress ACL matches traffic on every interface — README "interface direction" claim overstates)
   - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); populate mounted-ACL statistics; populate `interface-stats`
-  - [ ] Include `/ietf-network-instance:network-instances` in `roots()` trigger (changing only `stelleri:firewall-set` never re-applies today; two mounted ACLs in one instance also collide on the shared set)
+  - [ ] Firewall ACL set-collision/ownership: two mounted ACLs in one instance collide on the shared in/out set names (currently rejected explicitly); changing `stelleri:firewall-set` now triggers via network-instances root
   - [x] Per-instance direction maps (currently global-by-name; mounted attachments arrive too late / cross-contaminate same-named ACLs across instances)
   - [x] `plans(running)` must not wedge all future commits on a legacy ACL missing `ipfw-set`
   - [ ] Decide ignore-vs-reject for unsupported ACE fields/actions/operators (currently most match fields silently ignored; unsupported actions/operators fail). Partial: reject unsupported match containers `eth`/`icmp`/`mpls` explicitly.

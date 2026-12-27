@@ -40,7 +40,7 @@ public:
     ~FibScope()
     {
         if (m_previous >= 0) {
-            (void)::setfib(m_previous);
+            [[maybe_unused]] const auto restored = ::setfib(m_previous);
         }
     }
 

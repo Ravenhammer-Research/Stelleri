@@ -84,8 +84,8 @@ void provisionMissingInstance(lyd_node* operational, const lyd_node* parent)
         // The instance is not in operational data yet; add its mount chain.
         lyd_node* created = nullptr;
         if (lyd_new_path(nullptr, LYD_CTX(operational), parentPath, nullptr, 0, &created) == LY_SUCCESS) {
-            (void)lyd_merge_siblings(&operational, created, LYD_MERGE_DESTRUCT);
-            (void)lyd_find_path(operational, parentPath, 0, &target);
+            [[maybe_unused]] const auto merged = lyd_merge_siblings(&operational, created, LYD_MERGE_DESTRUCT);
+            [[maybe_unused]] const auto found = lyd_find_path(operational, parentPath, 0, &target);
         }
     }
     free(parentPath);

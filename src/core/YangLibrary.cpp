@@ -37,7 +37,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
             &set)
         == LY_SUCCESS) {
         for (uint32_t i = 0; i < set->count; ++i) {
-            (void)lyd_new_term(set->dnodes[i], nullptr, "location", "file://@internal", 0, nullptr);
+            [[maybe_unused]] const auto added = lyd_new_term(set->dnodes[i], nullptr, "location", "file://@internal", 0, nullptr);
         }
         ly_set_free(set, nullptr);
     }

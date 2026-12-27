@@ -339,7 +339,7 @@ Result<> NetconfServer::runOnce(int timeoutMs)
 
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
         const auto id = nc_session_get_id(session);
-        (void)m_datastore.sessionClosed(id);
+        [[maybe_unused]] auto closed_1 = m_datastore.sessionClosed(id);
         if (const auto count = m_subscriptions.erase(id); count > 0) {
             for (std::size_t i = 0; i < count; ++i) {
                 nc_session_dec_notif_status(session);
@@ -449,7 +449,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
                     NC_ERR_INVALID_VALUE);
             }
             nc_session_set_status(it->second, NC_STATUS_INVALID);
-            (void)m_datastore.sessionClosed(*id);
+            [[maybe_unused]] auto closed_2 = m_datastore.sessionClosed(*id);
             if (const auto count = m_subscriptions.erase(*id); count > 0) {
                 for (std::size_t i = 0; i < count; ++i) {
                     nc_session_dec_notif_status(it->second);
@@ -615,7 +615,7 @@ void NetconfServer::checkIdleTimeout()
             const auto id = it->first;
             if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
                 nc_session_set_status(session->second, NC_STATUS_INVALID);
-                (void)m_datastore.sessionClosed(id);
+                [[maybe_unused]] auto closed_3 = m_datastore.sessionClosed(id);
                 if (const auto count = m_subscriptions.erase(id); count > 0) {
                     for (std::size_t i = 0; i < count; ++i) {
                         nc_session_dec_notif_status(session->second);

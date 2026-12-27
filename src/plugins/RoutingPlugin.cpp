@@ -16,8 +16,6 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <optional>
-#include <string>
 #include <vector>
 
 namespace stelleri {
@@ -31,7 +29,7 @@ struct DesiredRoute {
     bool operator==(const DesiredRoute&) const = default;
 };
 
-std::optional<kernel::Address> parseAddress(const std::string& text, int family, bool prefix)
+std::optional<kernel::Address> parseAddress(const std::string& text, int family, [[maybe_unused]] bool prefix)
 {
     kernel::Address address;
     address.family = family;
@@ -46,7 +44,6 @@ std::optional<kernel::Address> parseAddress(const std::string& text, int family,
     } else {
         address.prefixLength = family == AF_INET ? 32 : 128;
     }
-    (void)prefix;
 
     if (family == AF_INET) {
         in_addr parsed{};
@@ -255,7 +252,7 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
 {
     std::set<int> fibs{0};
     for (const auto& [name, fib] : networkInstanceFibs(root)) {
-        (void)name;
+        [[maybe_unused]] const auto& instanceName = name;
         fibs.insert(static_cast<int>(fib));
     }
 

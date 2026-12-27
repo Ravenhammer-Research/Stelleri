@@ -92,7 +92,7 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
     }
 
     const std::string name = "epair200";
-    (void)Interface(name + "a").destroy();
+    [[maybe_unused]] auto unused_1 =Interface(name + "a").destroy();
     auto created = Interface::create(name);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
@@ -134,7 +134,7 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
     ASSERT_TRUE(added.has_value()) << added.error().message;
     EXPECT_TRUE(socket->remove(route).has_value());
 
-    (void)a.destroy();
+    [[maybe_unused]] auto unused_2 =a.destroy();
 }
 
 TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
@@ -158,7 +158,7 @@ TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
     }
 
     const std::string name = "vlan4094";
-    (void)Interface(name).destroy();
+    [[maybe_unused]] auto unused_3 =Interface(name).destroy();
 
     auto created = Interface::create(name);
     ASSERT_TRUE(created.has_value()) << created.error().message;
@@ -212,7 +212,7 @@ TEST(PrivilegedKernel, NeighborRoundTrip)
     struct AliasGuard {
         std::string name;
         Address address;
-        ~AliasGuard() { (void)Interface(name).removeAddress(address); }
+        ~AliasGuard() { [[maybe_unused]] auto unused_4 =Interface(name).removeAddress(address); }
     } aliasGuard{interface, testAddress};
 
     Address target;
@@ -236,7 +236,7 @@ TEST(PrivilegedKernel, NeighborRoundTrip)
         ~NeighborGuard()
         {
             if (active) {
-                (void)socket->remove(name, address);
+                [[maybe_unused]] auto unused_5 =socket->remove(name, address);
             }
         }
     } neighborGuard{&*socket, interface, target};

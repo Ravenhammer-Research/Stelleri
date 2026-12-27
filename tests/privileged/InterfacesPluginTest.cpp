@@ -96,7 +96,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
     }
 
     const std::string name = "vlan4093";
-    (void)kernel::Interface(name).destroy();
+    [[maybe_unused]] auto unused_1 =kernel::Interface(name).destroy();
 
     auto created = kernel::Interface::create(name);
     ASSERT_TRUE(created.has_value()) << created.error().message;
@@ -139,7 +139,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
         fib = *readFib;
     }
 
-    (void)kernel::Interface(name).destroy();
+    [[maybe_unused]] auto unused_2 =kernel::Interface(name).destroy();
 
     EXPECT_TRUE(applied.has_value()) << (applied ? "" : applied.error().message);
     EXPECT_EQ(description, "mounted");

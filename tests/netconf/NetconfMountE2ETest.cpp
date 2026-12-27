@@ -101,7 +101,7 @@ protected:
 
         worker = std::thread([this] {
             while (!stop) {
-                (void)server->runOnce(20);
+                [[maybe_unused]] auto unused_1 =server->runOnce(20);
             }
         });
     }
