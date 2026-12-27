@@ -260,6 +260,10 @@ class StelleriClient:
         try:
             session.apply_interface_edit(name, description, enabled, mtu)
         except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
             raise ClientError(str(error)) from error
 
     def apply_lldp_edit(self, enabled=None, system_name=None, system_description=None,
@@ -272,4 +276,8 @@ class StelleriClient:
                                     hello_timer, ttl, interface_name,
                                     interface_enabled, remove)
         except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
             raise ClientError(str(error)) from error
