@@ -143,6 +143,30 @@ kernel::LldpSettings LldpPlugin::desiredSettings(
 Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>&)
 {
+    auto lldp = yang::subtree(candidate, kRootPath);
+    if (lldp) {
+        if (auto config = yang::child(*lldp, "config", kModule)) {
+            for (const char* name : {"chassis-id", "chassis-id-type", "suppress-tlv-advertisement"}) {
+                if (yang::value(*config, name, kModule)) {
+                    return fail(std::string("LLDP config leaf '") + name + "' is not supported");
+                }
+            }
+        }
+        if (yang::child(*lldp, "custom-tlvs", kModule)) {
+            return fail("LLDP custom-tlvs is not supported");
+        }
+        if (auto interfaces = yang::child(*lldp, "interfaces", kModule)) {
+            for (auto entry : yang::children(*interfaces, "interface", kModule)) {
+                if (auto config = yang::child(entry, "config", kModule)) {
+                    for (const char* name : {"management-address", "suppress-tlv-advertisement"}) {
+                        if (yang::value(*config, name, kModule)) {
+                            return fail(std::string("LLDP interface config leaf '") + name + "' is not supported");
+                        }
+                    }
+                }
+            }
+        }
+    }
     return kernel::applyLldpSettings(desiredSettings(candidate));
 }
 
