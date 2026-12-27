@@ -242,7 +242,7 @@ TEST(WlanLongTail, TxRoamParamsValidated)
     config.roamParams = {roam};
     EXPECT_TRUE(validateWlanLongTail(config).has_value());
     EXPECT_EQ(wlanPhyModeIndex("11ng"), IEEE80211_MODE_11NG);
-    EXPECT_EQ(wlanPhyModeName(IEEE80211_MODE_11AC), "11ac");
+    EXPECT_EQ(wlanPhyModeName(IEEE80211_MODE_VHT_5GHZ), "11ac");
     config.txParams[0].unicastRateMbps = 54;
     EXPECT_FALSE(validateWlanLongTail(config).has_value());
     config.txParams[0].unicastRateMbps.reset();

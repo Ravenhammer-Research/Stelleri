@@ -1,8 +1,8 @@
 #include "kernel/Wireless.hpp"
 
 #include <gtest/gtest.h>
+#include <net/if.h>
 #include <net80211/ieee80211_ioctl.h>
-#include <net80211/ieee80211_var.h>
 
 #include <cstring>
 #include <net/route.h>

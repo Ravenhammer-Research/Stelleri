@@ -1435,6 +1435,54 @@ nc_tls_peer_cert_matches_username_wrap(void *tls_session, const char *username)
     return matched;
 }
 
+char *
+nc_tls_peer_cert_to_name_wrap(void *tls_session,
+        const struct nc_sctp_cert_to_name *maps, size_t map_count)
+{
+    X509 *cert;
+    size_t i;
+
+    if (!tls_session || !maps || !map_count) {
+        return NULL;
+    }
+    cert = SSL_get_peer_certificate((SSL *)tls_session);
+    if (!cert) {
+        return NULL;
+    }
+    for (i = 0; i < map_count; i++) {
+        const struct nc_sctp_cert_to_name *map = &maps[i];
+
+        /* Fingerprint-constrained entries: fingerprint matching is not
+         * implemented here; skip to avoid a false positive match. */
+        if (map->fingerprint && map->fingerprint[0]) {
+            continue;
+        }
+        if (!map->map_type) {
+            continue;
+        }
+        if (!strcmp(map->map_type, "specified")) {
+            char *name = map->name ? strdup(map->name) : NULL;
+
+            X509_free(cert);
+            return name;
+        }
+        if (!strcmp(map->map_type, "common-name")) {
+            char cn[256];
+            int length = X509_NAME_get_text_by_NID(X509_get_subject_name(cert),
+                    NID_commonName, cn, sizeof cn);
+
+            if (length > 0) {
+                X509_free(cert);
+                return strndup(cn, (size_t)length);
+            }
+            continue;
+        }
+        /* SAN-based map types are not implemented in this minimal delta. */
+    }
+    X509_free(cert);
+    return NULL;
+}
+
 uint32_t
 nc_tls_get_verify_result_wrap(void *tls_session)
 {

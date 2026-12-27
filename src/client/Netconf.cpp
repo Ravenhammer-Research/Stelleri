@@ -20,14 +20,13 @@
 #include <string_view>
 #include <tuple>
 
-// libnetconf2 DTLS-over-SCTP delta client entry point with INIT
-// stream counts (docs/libnetconf2-sctp-delta.md); belongs in the
-// delta's nc_client.h, repeated here until the subtree carries it.
-extern "C" nc_session* nc_connect_sctp_dtls_ex(const char* host,
+// libnetconf2 DTLS-over-SCTP delta client entry point (see
+// docs/libnetconf2-sctp-delta.md); declared here because the
+// subtree header may not carry it in this build.
+extern "C" struct nc_session* nc_connect_sctp_dtls(const char* host,
     std::uint16_t port, const char* cert_path, const char* key_path,
     const char* ca_path, const char* username, const char* password,
-    ly_ctx* ctx, std::uint16_t outbound_streams,
-    std::uint16_t inbound_streams);
+    struct ly_ctx* ctx);
 
 namespace stelleri::client {
 namespace {
@@ -797,11 +796,10 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
         auto context = std::move(*contextResult);
 
         const uint32_t previousLogOptions = ly_log_options(0);
-        nc_session* raw = nc_connect_sctp_dtls_ex(options.host.c_str(), options.port,
+        nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
             options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(),
             user.c_str(), options.password.empty() ? nullptr : options.password.c_str(),
-            context ? retrieveContext(*context) : nullptr,
-            options.outboundStreams, options.inboundStreams);
+            context ? retrieveContext(*context) : nullptr);
         ly_log_options(previousLogOptions);
         if (!raw) {
             return fail("cannot connect over DTLS/SCTP to '" + options.host + "'");

@@ -20,14 +20,13 @@ protected:
     {
         std::optional<libyang::DataNode> root;
         for (const auto& [path, value] : leaves) {
-            if (!root) {
-                auto node = schema.context().newPath(path, value);
-                if (!node) {
-                    return std::nullopt;
+            try {
+                if (!root) {
+                    root = schema.context().newPath(path, value);
+                } else {
+                    root->newPath(path, value, libyang::CreationOptions::Update);
                 }
-                root = node;
-            } else if (!root->newPath(path, value,
-                           libyang::CreationOptions::Update)) {
+            } catch (const std::exception&) {
                 return std::nullopt;
             }
         }
