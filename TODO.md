@@ -103,7 +103,7 @@
 - [x] Neighbor (ARP/NDP) configuration via netlink (global add/remove)
   - [x] Mounted-neighbor removals and cleanup on interface-entry removal (currently leaked permanent entries)
   - [ ] Operational neighbor state: populate dynamic cache, `origin`, IPv6 `state`/`is-router` (`NeighborSocket::list()` currently dedupe-only; `NeighborEntry` lacks state fields)
-  - [ ] Strict IP/MAC parsing (bad entries silently skipped; MAC parser accepts trailing garbage)
+  - [x] Strict IP/MAC parsing (bad entries silently skipped; MAC parser accepts trailing garbage)
 - [x] Interface media and capabilities configuration (finite tables, silent masking — see Interfaces above)
 - [x] Notification subtree filters for subscriptions
 - [x] XPath filters on create-subscription

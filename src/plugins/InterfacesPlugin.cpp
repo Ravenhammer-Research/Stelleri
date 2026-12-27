@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -112,29 +114,31 @@ struct Neighbor {
 std::optional<std::array<std::uint8_t, 6>> parseMac(const std::string &text) {
   std::array<std::uint8_t, 6> mac{};
   int index = 0;
-  for (std::size_t i = 0; i < text.size() && index < 6;) {
-    if (text[i] == ':' || text[i] == '-') {
+  std::size_t i = 0;
+  while (i < text.size() && index < 6) {
+    if ((text[i] == ':' || text[i] == '-') && index > 0) {
       ++i;
       continue;
     }
-    if (i + 1 >= text.size()) {
+    if (i + 1 >= text.size() || !std::isxdigit(static_cast<unsigned char>(text[i])) ||
+        !std::isxdigit(static_cast<unsigned char>(text[i + 1]))) {
       return std::nullopt;
     }
-    try {
-      mac[index++] =
-          static_cast<std::uint8_t>(std::stoul(text.substr(i, 2), nullptr, 16));
-    } catch (...) {
+    char* end = nullptr;
+    const auto value = std::strtoul(text.substr(i, 2).c_str(), &end, 16);
+    if (!end || *end != '\0' || value > 255) {
       return std::nullopt;
     }
+    mac[index++] = static_cast<std::uint8_t>(value);
     i += 2;
   }
-  if (index != 6) {
+  if (index != 6 || i != text.size()) {
     return std::nullopt;
   }
   return mac;
 }
 
-std::vector<Neighbor> interfaceNeighbors(const libyang::DataNode &iface) {
+Result<std::vector<Neighbor>> interfaceNeighbors(const libyang::DataNode &iface) {
   std::vector<Neighbor> result;
   for (const auto *familyName : {"ipv4", "ipv6"}) {
     const int family =
@@ -147,15 +151,17 @@ std::vector<Neighbor> interfaceNeighbors(const libyang::DataNode &iface) {
       auto ip = yang::value(neighbor, "ip", "ietf-ip");
       auto mac = yang::value(neighbor, "link-layer-address", "ietf-ip");
       if (!ip || !mac) {
-        continue;
+        return fail("neighbor entry missing ip or link-layer-address");
       }
       auto parsedMac = parseMac(*mac);
       Neighbor entry;
       entry.ip.family = family;
       entry.ip.prefixLength = family == AF_INET ? 32 : 128;
-      if (::inet_pton(family, ip->c_str(), entry.ip.bytes.data()) != 1 ||
-          !parsedMac) {
-        continue;
+      if (::inet_pton(family, ip->c_str(), entry.ip.bytes.data()) != 1) {
+        return fail("invalid neighbor ip '" + *ip + "'");
+      }
+      if (!parsedMac) {
+        return fail("invalid neighbor link-layer-address '" + *mac + "'");
       }
       entry.mac = *parsedMac;
       result.push_back(entry);
@@ -167,14 +173,35 @@ std::vector<Neighbor> interfaceNeighbors(const libyang::DataNode &iface) {
 std::map<std::string, std::vector<Neighbor>>
 configuredNeighbors(const std::optional<libyang::DataNode> &tree) {
   std::map<std::string, std::vector<Neighbor>> result;
-  auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces");
-  if (!interfaces) {
-    return result;
+  auto collect = [&result](const libyang::DataNode &container) {
+    for (auto iface :
+         yang::children(container, "interface", "ietf-interfaces")) {
+      auto name = yang::value(iface, "name", "ietf-interfaces");
+      if (!name) {
+        continue;
+      }
+      auto parsed = interfaceNeighbors(iface);
+      if (parsed) {
+        auto &neighbors = result[*name];
+        neighbors.insert(neighbors.end(), parsed->begin(), parsed->end());
+      }
+    }
+  };
+
+  if (auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces")) {
+    collect(*interfaces);
   }
-  for (auto iface :
-       yang::children(*interfaces, "interface", "ietf-interfaces")) {
-    if (auto name = yang::value(iface, "name", "ietf-interfaces")) {
-      result[*name] = interfaceNeighbors(iface);
+  if (auto instances =
+          yang::subtree(tree, "/ietf-network-instance:network-instances")) {
+    for (auto instance : yang::children(*instances, "network-instance",
+                                        "ietf-network-instance")) {
+      auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+      if (!vrf) {
+        continue;
+      }
+      if (auto mounted = yang::child(*vrf, "interfaces", "ietf-interfaces")) {
+        collect(*mounted);
+      }
     }
   }
   return result;
@@ -512,8 +539,11 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
     const auto desiredNeighbors = interfaceNeighbors(iface);
-    if (!desiredNeighbors.empty() || (previousNeighbors.contains(*name) &&
-                                      !previousNeighbors.at(*name).empty())) {
+    if (!desiredNeighbors) {
+      return fail("interface " + *name + ": " + desiredNeighbors.error().message);
+    }
+    if (!desiredNeighbors->empty() || (previousNeighbors.contains(*name) &&
+                                       !previousNeighbors.at(*name).empty())) {
       auto neighbors = kernel::NeighborSocket::open();
       if (!neighbors) {
         return fail(neighbors.error().message);
@@ -522,7 +552,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (!currentNeighbors) {
         return fail(currentNeighbors.error().message);
       }
-      for (const auto &neighbor : desiredNeighbors) {
+      for (const auto &neighbor : *desiredNeighbors) {
         const auto present = std::find_if(
             currentNeighbors->begin(), currentNeighbors->end(),
             [&](const kernel::NeighborEntry &entry) {
@@ -538,7 +568,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       if (auto it = previousNeighbors.find(*name);
           it != previousNeighbors.end()) {
         for (const auto &neighbor : it->second) {
-          if (!contains(desiredNeighbors, neighbor)) {
+          if (!contains(*desiredNeighbors, neighbor)) {
             if (auto res = neighbors->remove(*name, neighbor.ip);
                 !res && res.error().code != ESRCH &&
                 res.error().code != ENOENT) {
