@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 
@@ -66,6 +67,56 @@ std::string rpcXml(libyang::Context& ctx, const std::string& path,
 {
     auto node = value ? ctx.newPath(path, *value) : ctx.newPath(path);
     return serialize(node.firstSibling());
+}
+
+/// Commit one NACM deny rule for group "*" into rule-list "r1",
+/// built as libyang data nodes. Exactly one of `path` (data rule)
+/// and `notificationName` (notification rule) is set, matching
+/// the rule-type choice in ietf-netconf-acm. The read/write/exec
+/// defaults are pinned to permit so the deny rule is the only
+/// restriction: write-default otherwise defaults to deny once
+/// NACM is configured, which would block the test's own later
+/// edits (and the second commitNacmRule call) for any user
+/// outside the administrator group.
+void commitNacmRule(libyang::Context& ctx,
+    libnetconf::client::Session& session,
+    const std::string& ruleName,
+    const std::string& moduleName,
+    const std::optional<std::string>& path,
+    const std::optional<std::string>& notificationName,
+    const std::string& accessOperations)
+{
+    if (path.has_value() == notificationName.has_value()) {
+        throw std::invalid_argument(
+            "commitNacmRule needs exactly one of path/notificationName");
+    }
+    const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
+    const std::string rule = list + "/rule[name='" + ruleName + "']";
+    auto root = ctx.newPath("/ietf-netconf-acm:nacm/read-default", "permit");
+    const std::vector<std::pair<std::string, std::string>> leaves{
+        {"/ietf-netconf-acm:nacm/write-default", "permit"},
+        {"/ietf-netconf-acm:nacm/exec-default", "permit"},
+        {list + "/group", "*"},
+        {rule + "/module-name", moduleName},
+        {rule + "/access-operations", accessOperations},
+        {rule + "/action", "deny"},
+    };
+    for (const auto& [leafPath, value] : leaves) {
+        root.newPath(leafPath, value, libyang::CreationOptions::Update);
+    }
+    if (path) {
+        root.newPath(rule + "/path", *path,
+            libyang::CreationOptions::Update);
+    } else {
+        root.newPath(rule + "/notification-name", *notificationName,
+            libyang::CreationOptions::Update);
+    }
+    session.editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        serialize(root.firstSibling()));
+    session.commit();
 }
 
 /// True when any flattened running-config entry's path or value
@@ -999,6 +1050,182 @@ TEST_F(NetconfE2ETest, ConfirmedCommitCanBeCancelled)
 
     auto running = session->getData(libnetconf::NmdaDatastore::Running);
     EXPECT_EQ(print(running).find("em0"), std::string::npos);
+}
+
+
+namespace {
+
+/// Edit payload from path/value leaves, as libyang data nodes.
+std::string leafEdit(libyang::Context& ctx,
+    const std::vector<std::pair<std::string, std::string>>& leaves)
+{
+    auto root = ctx.newPath(leaves.front().first, leaves.front().second);
+    for (std::size_t i = 1; i < leaves.size(); ++i) {
+        root.newPath(leaves[i].first, leaves[i].second, libyang::CreationOptions::Update);
+    }
+    return serialize(root.firstSibling());
+}
+
+void editAndCommit(libnetconf::client::Session& session, const std::string& edit)
+{
+    session.editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge,
+        libnetconf::EditTestOpt::Unknown,
+        libnetconf::EditErrorOpt::Stop,
+        edit);
+    session.commit();
+}
+
+} // namespace
+
+TEST_F(NetconfE2ETest, DeleteConfigStartup)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+    editAndCommit(*session, interfaceEdit(schema.context()));
+
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    ASSERT_TRUE(client->copyConfig("running", "startup").has_value());
+    ASSERT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_TRUE(std::filesystem::exists(startupPath));
+
+    // A startup lock held by another session blocks the delete.
+    session->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:lock/target/startup"));
+    EXPECT_FALSE(client->deleteConfig("startup").has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    session->rpc_or_action(rpcXml(schema.context(), "/ietf-netconf:unlock/target/startup"));
+
+    ASSERT_TRUE(client->deleteConfig("startup").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    EXPECT_FALSE(std::filesystem::exists(startupPath));
+    // Running is untouched.
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    auto running = session->getData(libnetconf::NmdaDatastore::Running);
+    EXPECT_NE(print(running).find("em0"), std::string::npos);
+}
+
+TEST_F(NetconfE2ETest, DeleteConfigNacmDefaultDenyAll)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+    editAndCommit(*session, interfaceEdit(schema.context()));
+
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    ASSERT_TRUE(client->copyConfig("running", "startup").has_value());
+
+    // NACM configured, but no explicit permit for delete-config:
+    // nacm:default-deny-all denies it even though exec-default is
+    // permit.
+    const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
+    editAndCommit(*session, leafEdit(schema.context(), {
+        {list + "/group", "*"},
+        {list + "/rule[name='deny-read']/module-name", "ietf-interfaces"},
+        {list + "/rule[name='deny-read']/access-operations", "read"},
+        {list + "/rule[name='deny-read']/action", "deny"},
+    }));
+
+    EXPECT_FALSE(client->deleteConfig("startup").has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(NetconfE2ETest, DeleteConfigNacmExplicitPermit)
+{
+    auto session = connect();
+    ASSERT_TRUE(session);
+    editAndCommit(*session, interfaceEdit(schema.context()));
+
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    ASSERT_TRUE(client->copyConfig("running", "startup").has_value());
+
+    // Explicit permits: exec for delete-config (default-deny-all)
+    // and delete for the data being deleted.
+    const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
+    editAndCommit(*session, leafEdit(schema.context(), {
+        {list + "/group", "*"},
+        {list + "/rule[name='allow-delete-config']/module-name", "ietf-netconf"},
+        {list + "/rule[name='allow-delete-config']/rpc-name", "delete-config"},
+        {list + "/rule[name='allow-delete-config']/access-operations", "exec"},
+        {list + "/rule[name='allow-delete-config']/action", "permit"},
+        {list + "/rule[name='allow-interface-delete']/module-name", "ietf-interfaces"},
+        {list + "/rule[name='allow-interface-delete']/access-operations", "delete"},
+        {list + "/rule[name='allow-interface-delete']/action", "permit"},
+    }));
+
+    ASSERT_TRUE(client->deleteConfig("startup").has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(NetconfE2ETest, SystemRestartShutdownRefusedWithoutSparverius)
+{
+    // The fixture server has no sparverius socket configured:
+    // both RPCs refuse plainly and nothing is rebooted locally.
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+    EXPECT_FALSE(client->systemRestart().has_value());
+    EXPECT_FALSE(client->systemShutdown().has_value());
+}
+
+TEST_F(NetconfE2ETest, WirelessRpcsFailOnNonWirelessInterface)
+{
+    // em0 exists in configuration (so the interface-ref resolves)
+    // but is not a net80211 interface and has no wpa_supplicant:
+    // every stelleri-wireless RPC must reach the kernel layer and
+    // fail there, not reply ok.
+    auto session = connect();
+    ASSERT_TRUE(session);
+    editAndCommit(*session, interfaceEdit(schema.context()));
+
+    auto wirelessRpc = [this](const std::string& name,
+                           const std::optional<std::string>& extraLeaf = std::nullopt,
+                           const std::optional<std::string>& extraValue = std::nullopt) {
+        const std::string base = "/stelleri-wireless:" + name;
+        auto rpc = schema.context().newPath(base + "/interface", "em0");
+        if (extraLeaf && extraValue) {
+            rpc.newPath(base + "/" + *extraLeaf, *extraValue,
+                libyang::CreationOptions::Update);
+        }
+        return serialize(rpc.firstSibling());
+    };
+    EXPECT_THROW(session->rpc_or_action(wirelessRpc("wireless-scan")),
+        std::exception);
+    EXPECT_THROW(session->rpc_or_action(wirelessRpc("wps-push-button")),
+        std::exception);
+    EXPECT_THROW(session->rpc_or_action(wirelessRpc("wps-pin")),
+        std::exception);
+    EXPECT_THROW(session->rpc_or_action(
+                     wirelessRpc("dpp-bootstrap-qr-code", "uri",
+                         "DPP:C:81/1;K:MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgAD;;")),
+        std::exception);
+}
+
+TEST_F(NetconfE2ETest, WirelessScanNacmDefaultDenyAll)
+{
+    // NACM configured with exec-default permit and no permit rule
+    // for wireless-scan: the RPC is default-deny-all (like
+    // system-restart), so it is denied before any scan runs.
+    auto session = connect();
+    ASSERT_TRUE(session);
+    editAndCommit(*session, interfaceEdit(schema.context()));
+    commitNacmRule(schema.context(), *session, "deny-config-change",
+        "ietf-netconf-notifications", std::nullopt,
+        "netconf-config-change", "exec");
+
+    EXPECT_THROW(session->rpc_or_action(rpcXml(schema.context(),
+                     "/stelleri-wireless:wireless-scan/interface", "em0")),
+        std::exception);
 }
 
 } // namespace

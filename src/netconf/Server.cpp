@@ -2,8 +2,10 @@
 
 #include "core/YangUtils.hpp"
 #include "kernel/System.hpp"
+#include "kernel/Wireless.hpp"
 #include "netconf/ConfigChange.hpp"
 #include "netconf/Filter.hpp"
+#include "netconf/Keystore.hpp"
 #include "netconf/Notifications.hpp"
 
 #include <libyang-cpp/DataNode.hpp>
@@ -14,6 +16,7 @@
 #include <nc_server.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +24,8 @@
 #include <filesystem>
 #include <optional>
 #include <pwd.h>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -336,15 +341,20 @@ Result<> NetconfServer::start()
 
 std::vector<SctpEndpointConfig> NetconfServer::effectiveSctpEndpoints()
 {
-    auto running = m_datastore.getConfig(DatastoreType::Running,
+    // The full running tree, not just the netconf-server subtree:
+    // tls-server-parameters reference the central ietf-keystore /
+    // ietf-truststore, which are top-level siblings.
+    auto running = m_datastore.getConfig(DatastoreType::Running);
+    auto netconfServer = yang::subtree(running,
         "/ietf-netconf-server:netconf-server");
-    if (!running) {
+    if (!netconfServer) {
         return m_options.sctpEndpoints;
     }
     // A configured netconf-server tree is authoritative for the
-    // endpoint list; bootstrap flags only supply certificate paths.
+    // endpoint list, certificate material included; bootstrap
+    // --sctp/--dtls-* flags serve only until one exists.
     std::vector<SctpEndpointConfig> endpoints;
-    auto listen = yang::child(*running, "listen", "ietf-netconf-server");
+    auto listen = yang::child(*netconfServer, "listen", "ietf-netconf-server");
     auto endpointsNode = listen ? yang::child(*listen, "endpoints", "ietf-netconf-server") : std::nullopt;
     if (!endpointsNode) {
         return endpoints;
@@ -356,13 +366,44 @@ std::vector<SctpEndpointConfig> NetconfServer::effectiveSctpEndpoints()
         }
         SctpEndpointConfig endpoint;
         endpoint.name = yang::value(endpointNode, "name", "ietf-netconf-server").value_or(endpoint.name);
-        for (const auto& bootstrap : m_options.sctpEndpoints) {
-            if (bootstrap.name == endpoint.name || m_options.sctpEndpoints.size() == 1) {
-                endpoint.certPath = bootstrap.certPath;
-                endpoint.keyPath = bootstrap.keyPath;
-                endpoint.caPath = bootstrap.caPath;
-                endpoint.pamService = bootstrap.pamService;
-                break;
+        if (auto tlsParams = yang::child(*sctp, "tls-server-parameters",
+                "stelleri-sctp-server")) {
+            // Configured material must resolve as configured. On
+            // failure the endpoint keeps no certificate paths and
+            // does not serve; bootstrap paths are not substituted
+            // for material the operator configured but that does
+            // not resolve (that would silently serve a stale
+            // identity after a botched rotation).
+            if (!m_options.dtlsMaterialDir) {
+                std::fprintf(stderr,
+                    "stellerid: warning: DTLS endpoint '%s' has "
+                    "tls-server-parameters but no DTLS material "
+                    "directory is configured (--dtls-material-dir)\n",
+                    endpoint.name.c_str());
+            } else if (auto material = netconf::materializeDtlsMaterial(
+                           running, *tlsParams,
+                           *m_options.dtlsMaterialDir, endpoint.name);
+                       material) {
+                endpoint.certPath = material->certPath;
+                endpoint.keyPath = material->keyPath;
+                endpoint.caPath = material->caPath;
+                endpoint.materialDigest = material->digest;
+            } else {
+                std::fprintf(stderr, "stellerid: warning: %s\n",
+                    material.error().message.c_str());
+            }
+        } else {
+            // No tls-server-parameters: bootstrap certificate
+            // paths from a same-named (or the sole) --sctp
+            // endpoint, as before keystore resolution existed.
+            for (const auto& bootstrap : m_options.sctpEndpoints) {
+                if (bootstrap.name == endpoint.name || m_options.sctpEndpoints.size() == 1) {
+                    endpoint.certPath = bootstrap.certPath;
+                    endpoint.keyPath = bootstrap.keyPath;
+                    endpoint.caPath = bootstrap.caPath;
+                    endpoint.pamService = bootstrap.pamService;
+                    break;
+                }
             }
         }
         if (auto params = yang::child(*sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
@@ -404,6 +445,17 @@ void NetconfServer::startNetworkListeners()
     }
     const auto endpoints = effectiveSctpEndpoints();
     if (endpoints.empty()) {
+        if (m_dtlsParamsSet) {
+            // Every endpoint was removed. Listener sockets cannot
+            // be unbound (no removal API in the libnetconf2
+            // delta), so clear the DTLS parameters: existing
+            // listeners then fail closed instead of serving a
+            // transport the configuration no longer offers.
+            nc_server_sctp_set_dtls_params(nullptr, nullptr, nullptr,
+                nullptr);
+            m_dtlsParamsSet = false;
+            m_appliedDtlsSignature.clear();
+        }
         m_networkListenersBound = true;
         return;
     }
@@ -416,14 +468,19 @@ void NetconfServer::startNetworkListeners()
     }
     m_lastNetworkAttempt = now;
 
-    if (!m_dtlsParamsSet) {
+    {
         // libnetconf2's SCTP delta takes one global DTLS parameter
         // set; endpoints sharing it must share certificate material
         // and PAM service. Say so instead of silently picking one.
+        // The setter validates/builds the new SSL config before
+        // swapping, so re-setting it on a keystore/truststore
+        // rotation is safe for live sessions.
         const auto& first = endpoints.front();
         for (const auto& endpoint : endpoints) {
             if (endpoint.certPath != first.certPath || endpoint.keyPath != first.keyPath
-                || endpoint.caPath != first.caPath || endpoint.pamService != first.pamService) {
+                || endpoint.caPath != first.caPath
+                || endpoint.materialDigest != first.materialDigest
+                || endpoint.pamService != first.pamService) {
                 std::fprintf(stderr,
                     "stellerid: warning: DTLS-over-SCTP endpoints must share certificate/PAM "
                     "parameters (libnetconf2 limitation); using endpoint '%s'\n",
@@ -431,21 +488,35 @@ void NetconfServer::startNetworkListeners()
                 break;
             }
         }
-        const auto orNull = [](const std::optional<std::string>& value) -> const char* {
-            return value && !value->empty() ? value->c_str() : nullptr;
-        };
-        if (!first.certPath || !first.keyPath || !first.caPath
-            || nc_server_sctp_set_dtls_params(orNull(first.certPath), orNull(first.keyPath),
-                   orNull(first.caPath), orNull(first.pamService))
-                != 0) {
-            std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
-            return;
+        const std::string signature = first.certPath.value_or("") + "|"
+            + first.keyPath.value_or("") + "|" + first.caPath.value_or("")
+            + "|" + first.materialDigest + "|"
+            + first.pamService.value_or("");
+        if (!m_dtlsParamsSet || signature != m_appliedDtlsSignature) {
+            const auto orNull = [](const std::optional<std::string>& value) -> const char* {
+                return value && !value->empty() ? value->c_str() : nullptr;
+            };
+            if (!first.certPath || !first.keyPath || !first.caPath
+                || nc_server_sctp_set_dtls_params(orNull(first.certPath), orNull(first.keyPath),
+                       orNull(first.caPath), orNull(first.pamService))
+                    != 0) {
+                std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
+                return;
+            }
+            m_dtlsParamsSet = true;
+            m_appliedDtlsSignature = signature;
         }
-        m_dtlsParamsSet = true;
     }
 
     bool allBound = true;
     for (const auto& endpoint : endpoints) {
+        if (!endpoint.certPath || !endpoint.keyPath || !endpoint.caPath) {
+            // Material did not resolve (already logged); do not
+            // bind a listener that would serve another endpoint's
+            // or a previous configuration's identity.
+            allBound = false;
+            continue;
+        }
         std::vector<std::string> addresses{endpoint.address};
         addresses.insert(addresses.end(),
             endpoint.additionalAddresses.begin(), endpoint.additionalAddresses.end());
@@ -475,6 +546,16 @@ void NetconfServer::startNetworkListeners()
     m_networkListenersBound = allBound;
 }
 
+void NetconfServer::refreshNetworkListeners()
+{
+    if (!m_started) {
+        return;
+    }
+    m_networkListenersBound = false;
+    m_lastNetworkAttempt = {};
+    startNetworkListeners();
+}
+
 void NetconfServer::stop()
 {
     m_subscriptions.clear();
@@ -483,6 +564,7 @@ void NetconfServer::stop()
     m_boundSctpListeners.clear();
     m_networkListenersBound = false;
     m_dtlsParamsSet = false;
+    m_appliedDtlsSignature.clear();
     m_lastNetworkAttempt = {};
     if (m_poll) {
         nc_ps_clear(m_poll, 1, nullptr);
@@ -961,6 +1043,108 @@ Result<> NetconfServer::checkReadAccess(const std::optional<libyang::DataNode>& 
     return {};
 }
 
+Result<> NetconfServer::checkDeleteAccess(const std::optional<libyang::DataNode>& data,
+    nc_session* session)
+{
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm) || !data) {
+        return {};
+    }
+    NacmEvaluator evaluator(*nacm, subjectForSession(session), data);
+    for (auto sibling : data->siblings()) {
+        if (!evaluator.check(NacmOperation::Delete, sibling)) {
+            return fail("NACM denies delete access to " + sibling.path());
+        }
+        for (auto descendant : sibling.childrenDfs()) {
+            if (!evaluator.check(NacmOperation::Delete, descendant)) {
+                return fail("NACM denies delete access to " + descendant.path()
+                    + " (delete-config deletes the whole datastore)");
+            }
+        }
+    }
+    return {};
+}
+
+Result<> NetconfServer::checkDefaultDenyAllExec(const std::string& module,
+    const std::string& name,
+    nc_session* session)
+{
+    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    if (!nacm || !Nacm::isConfigured(*nacm)) {
+        return {};
+    }
+    if (!yang::boolean(*nacm, "enable-nacm", "ietf-netconf-acm").value_or(true)) {
+        return {};
+    }
+    // The subject's NACM groups, mirroring Nacm's groupsFor (which
+    // is not exported): configured groups naming the user, plus the
+    // transport's system groups when enable-external-groups is on.
+    const auto subject = subjectForSession(session);
+    std::set<std::string> groups;
+    if (auto groupsContainer = yang::child(*nacm, "groups", "ietf-netconf-acm")) {
+        for (auto group : yang::children(*groupsContainer, "group", "ietf-netconf-acm")) {
+            const auto groupName = yang::value(group, "name", "ietf-netconf-acm");
+            if (!groupName) {
+                continue;
+            }
+            for (auto user : yang::children(group, "user-name", "ietf-netconf-acm")) {
+                if (user.asTerm().valueStr() == subject.user) {
+                    groups.insert(*groupName);
+                    break;
+                }
+            }
+        }
+    }
+    if (yang::boolean(*nacm, "enable-external-groups", "ietf-netconf-acm").value_or(true)) {
+        groups.insert(subject.transportGroups.begin(), subject.transportGroups.end());
+    }
+
+    // First matching rule decides, as in Nacm::checkExec, but no
+    // match is a denial here: nacm:default-deny-all (RFC 8341)
+    // overrides exec-default and the built-in wheel rule.
+    for (auto ruleList : yang::children(*nacm, "rule-list", "ietf-netconf-acm")) {
+        bool groupMatches = false;
+        for (auto group : yang::children(ruleList, "group", "ietf-netconf-acm")) {
+            const auto groupName = group.asTerm().valueStr();
+            if (groupName == "*" || groups.contains(groupName)) {
+                groupMatches = true;
+                break;
+            }
+        }
+        if (!groupMatches) {
+            continue;
+        }
+        for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
+            const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm")
+                                        .value_or("*");
+            if (moduleName != "*" && moduleName != module) {
+                continue;
+            }
+            const auto rpcName = yang::value(rule, "rpc-name", "ietf-netconf-acm");
+            if (!rpcName || (*rpcName != "*" && *rpcName != name)) {
+                continue;
+            }
+            const auto operations = yang::value(rule, "access-operations", "ietf-netconf-acm");
+            if (operations && *operations != "*") {
+                bool exec = false;
+                std::istringstream stream(*operations);
+                for (std::string token; stream >> token;) {
+                    exec = exec || token == "exec";
+                }
+                if (!exec) {
+                    continue;
+                }
+            }
+            if (yang::value(rule, "action", "ietf-netconf-acm").value_or("deny") == "permit") {
+                return {};
+            }
+            return fail("access denied by NACM for " + module + ":" + name);
+        }
+    }
+    return fail("access denied by NACM for " + module + ":" + name
+        + " (nacm:default-deny-all: an explicit permit rule is required)");
+}
+
 std::optional<libyang::DataNode> NetconfServer::filterRead(
     const std::optional<libyang::DataNode>& data, nc_session* session)
 {
@@ -1365,6 +1549,9 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
         if (name == "copy-config") {
             return handleCopyConfig(rpc, session);
         }
+        if (name == "delete-config") {
+            return handleDeleteConfig(rpc, session);
+        }
         if (name == "validate") {
             auto source = datastoreFrom(yang::child(rpc, "source"));
             if (!source) {
@@ -1457,15 +1644,115 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
             return res ? nc_server_reply_ok() : errorReply(ctx, res.error().message);
         }
         if (name == "system-restart" || name == "system-shutdown") {
-            // Deliberately not reboot(2): stellerid is not PID 1 and
-            // must not bypass the service manager's shutdown sequencing
-            // (service stop, unmount). Wire these to sparverius when it
-            // grows an IPC for it; until then refuse plainly.
-            return errorReply(ctx,
-                name + " is not supported: stellerid does not own system "
-                       "shutdown sequencing (PID 1 does)",
-                NC_ERR_OP_NOT_SUPPORTED);
+            return handleSystemPower(name, session);
         }
+    }
+    if (module == "stelleri-wireless"
+        && (name == "wireless-scan" || name == "wps-push-button"
+            || name == "wps-pin" || name == "dpp-bootstrap-qr-code")) {
+        // Scan triggers radio activity and reveals nearby networks;
+        // WPS/DPP enrolment installs credentials. All four are
+        // treated as nacm:default-deny-all, like system-restart:
+        // when NACM is configured only an explicit permit rule
+        // allows them (the generic exec check above, exec-default
+        // and the built-in wheel rule do not). The YANG module
+        // carries no nacm extension stating this yet.
+        if (auto access = checkDefaultDenyAllExec(module, name, session); !access) {
+            return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+        }
+        const auto interface = yang::value(rpc, "interface", module);
+        if (!interface || interface->empty()) {
+            return errorReply(ctx, name + " is missing interface",
+                NC_ERR_INVALID_VALUE);
+        }
+        const auto kernelError = [ctx](const Error& error) {
+            return errorReply(ctx, error.message,
+                error.code == EINVAL ? NC_ERR_INVALID_VALUE
+                                     : NC_ERR_OP_FAILED);
+        };
+        if (name == "wireless-scan") {
+            auto results = kernel::triggerWirelessScan(*interface);
+            if (!results) {
+                return kernelError(results.error());
+            }
+            // Output list scan-result[bssid] with optional ssid,
+            // frequency, signal-db and security leaves; fields the
+            // scan source did not report stay absent, as in the
+            // operational scan-result list.
+            lyd_node* reply = nullptr;
+            if (lyd_dup_single(rpcRaw, nullptr, 0, &reply) != LY_SUCCESS) {
+                return errorReply(ctx, "cannot duplicate RPC for the reply");
+            }
+            std::set<std::string> seen;
+            for (const auto& result : *results) {
+                if (result.bssid.empty() || !seen.insert(result.bssid).second) {
+                    continue; // list key: one entry per BSSID
+                }
+                const std::string keys = "[bssid='" + result.bssid + "']";
+                lyd_node* entry = nullptr;
+                if (lyd_new_list2(reply, nullptr, "scan-result",
+                        keys.c_str(), LYD_NEW_VAL_OUTPUT, &entry)
+                    != LY_SUCCESS) {
+                    lyd_free_siblings(reply);
+                    return errorReply(ctx,
+                        "cannot build rpc-reply scan-result entry");
+                }
+                const std::vector<std::pair<std::string, std::optional<std::string>>> leaves{
+                    {"ssid", result.ssid},
+                    {"frequency", result.frequency != 0
+                            ? std::optional(std::to_string(result.frequency))
+                            : std::nullopt},
+                    {"signal-db", result.signalDb
+                            ? std::optional(std::to_string(*result.signalDb))
+                            : std::nullopt},
+                    {"security", !result.security.empty()
+                            ? std::optional(result.security)
+                            : std::nullopt},
+                };
+                for (const auto& [leaf, value] : leaves) {
+                    if (value
+                        && lyd_new_term(entry, nullptr, leaf.c_str(),
+                               value->c_str(), 0, nullptr)
+                            != LY_SUCCESS) {
+                        lyd_free_siblings(reply);
+                        return errorReply(ctx,
+                            "cannot build rpc-reply scan-result leaf");
+                    }
+                }
+            }
+            return nc_server_reply_data(reply, NC_WD_EXPLICIT,
+                NC_PARAMTYPE_FREE);
+        }
+        if (name == "wps-push-button") {
+            // Input: interface, optional bssid. No output.
+            auto res = kernel::wpsPushButton(*interface,
+                yang::value(rpc, "bssid", module));
+            return res ? nc_server_reply_ok() : kernelError(res.error());
+        }
+        if (name == "wps-pin") {
+            // Input: interface, optional bssid, optional pin.
+            // Output: pin, the PIN in use (generated when not given).
+            auto res = kernel::wpsPin(*interface,
+                yang::value(rpc, "bssid", module),
+                yang::value(rpc, "pin", module));
+            if (!res) {
+                return kernelError(res.error());
+            }
+            if (res->empty()) {
+                return errorReply(ctx,
+                    "wpa_supplicant WPS_PIN on " + *interface
+                        + " returned no PIN");
+            }
+            return outputReply(ctx, rpcRaw, {{"pin", *res}});
+        }
+        // dpp-bootstrap-qr-code: interface + mandatory uri, no output.
+        const auto uri = yang::value(rpc, "uri", module);
+        if (!uri || uri->empty()) {
+            return errorReply(ctx, name + " is missing uri",
+                NC_ERR_INVALID_VALUE);
+        }
+        auto res = kernel::dppBootstrapQrCode(*interface, *uri);
+        return res ? nc_server_reply_ok() : kernelError(res.error());
     }
 
     return errorReply(ctx, "RPC '" + module + ":" + name + "' is not supported", NC_ERR_OP_NOT_SUPPORTED);
@@ -1904,6 +2191,98 @@ nc_server_reply* NetconfServer::handleCopyConfig(const libyang::DataNode& rpc, n
             sendNotification(*notification);
         }
     }
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleDeleteConfig(const libyang::DataNode& rpc, nc_session* session)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    const auto sessionId = nc_session_get_id(session);
+    auto targetNode = yang::child(rpc, "target");
+    if (targetNode && yang::child(*targetNode, "url")) {
+        // The ietf-netconf url feature is not advertised.
+        return errorReply(ctx, "delete-config of a URL target is not supported",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+    // The ietf-netconf YANG models only <startup> (and <url>) as a
+    // delete-config target, so candidate/running cannot arrive over
+    // the wire today; they are still handled explicitly here (and
+    // in Datastore::deleteConfig) rather than falling through to a
+    // generic unsupported-RPC error if the model ever grows them.
+    auto target = datastoreFrom(targetNode);
+    if (!target) {
+        return errorReply(ctx, "delete-config is missing its target datastore",
+            NC_ERR_INVALID_VALUE);
+    }
+    if (*target == DatastoreType::Running) {
+        return errorReply(ctx, "delete-config: the running datastore cannot be deleted",
+            NC_ERR_INVALID_VALUE);
+    }
+    if (*target == DatastoreType::Operational) {
+        return errorReply(ctx,
+            "delete-config: the operational datastore is not a configuration datastore",
+            NC_ERR_INVALID_VALUE);
+    }
+
+    // delete-config carries nacm:default-deny-all, and deleting the
+    // whole tree needs delete access to every node in it.
+    if (auto access = checkDefaultDenyAllExec("ietf-netconf", "delete-config", session);
+        !access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+    }
+    auto before = m_datastore.getConfig(*target);
+    if (auto access = checkDeleteAccess(before, session); !access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+    }
+
+    // Datastore::deleteConfig honors the target lock, lets target
+    // subscribers veto, and (for startup) removes the persisted
+    // file, restoring the tree when removal fails.
+    auto res = m_datastore.deleteConfig(sessionId, *target);
+    if (!res) {
+        return errorReply(ctx, res.error().message);
+    }
+
+    // netconf-config-change names running/startup only; a candidate
+    // deletion is observed via yang-push on-change snapshot diffs.
+    if (*target == DatastoreType::Startup) {
+        if (auto notification = netconf::configChangeNotification(m_schema.context(),
+                before, std::nullopt, usernameForSession(sessionId), sessionId, "startup")) {
+            sendNotification(*notification);
+        }
+    }
+    return nc_server_reply_ok();
+}
+
+nc_server_reply* NetconfServer::handleSystemPower(const std::string& name, nc_session* session)
+{
+    auto* ctx = retrieveContext(m_schema.context());
+    const auto sessionId = nc_session_get_id(session);
+
+    // system-restart/system-shutdown carry nacm:default-deny-all.
+    if (auto access = checkDefaultDenyAllExec("ietf-system", name, session); !access) {
+        return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+    }
+
+    // Deliberately not reboot(2) and no shell: stellerid is not
+    // PID 1 and must not bypass sparverius's shutdown sequencing
+    // (service stop, sync, unmount). Ask sparverius over its
+    // control socket (docs/sparverius-ipc.md); when no socket is
+    // configured or present, refuse plainly.
+    const bool socketPresent = m_options.sparveriusSocketPath
+        && std::filesystem::exists(*m_options.sparveriusSocketPath);
+    auto res = kernel::requestSparveriusPowerAction(
+        m_options.sparveriusSocketPath.value_or(""),
+        name == "system-restart" ? kernel::SystemPowerAction::Restart
+                                 : kernel::SystemPowerAction::Shutdown,
+        usernameForSession(sessionId), sessionId);
+    if (!res) {
+        return errorReply(ctx, res.error().message,
+            socketPresent ? NC_ERR_OP_FAILED : NC_ERR_OP_NOT_SUPPORTED);
+    }
+    // Sparverius accepted and owns the sequencing; reply before it
+    // stops this daemon (RFC 7317: the reply SHOULD precede the
+    // restart/shutdown).
     return nc_server_reply_ok();
 }
 

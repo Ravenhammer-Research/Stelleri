@@ -194,6 +194,28 @@ TEST(DaemonOptions, ParsesSctpTargets)
     EXPECT_EQ(*options->netconfOptions.sctpEndpoints[0].pamService, "login");
 }
 
+TEST(DaemonOptions, SparveriusSocket)
+{
+    std::string error;
+    auto defaults = daemon::parseOptions({}, "/yang", error);
+    ASSERT_TRUE(defaults.has_value()) << error;
+    ASSERT_TRUE(defaults->netconfOptions.sparveriusSocketPath.has_value());
+    EXPECT_EQ(*defaults->netconfOptions.sparveriusSocketPath,
+        "/var/run/sparverius/control.sock");
+
+    auto custom = daemon::parseOptions(
+        {"--sparverius-socket", "/tmp/control.sock"}, "/yang", error);
+    ASSERT_TRUE(custom.has_value()) << error;
+    EXPECT_EQ(*custom->netconfOptions.sparveriusSocketPath, "/tmp/control.sock");
+
+    auto disabled = daemon::parseOptions({"--no-sparverius-socket"}, "/yang", error);
+    ASSERT_TRUE(disabled.has_value()) << error;
+    EXPECT_FALSE(disabled->netconfOptions.sparveriusSocketPath.has_value());
+
+    EXPECT_FALSE(daemon::parseOptions({"--sparverius-socket"}, "/yang", error).has_value());
+    EXPECT_FALSE(daemon::parseOptions({"--sparverius-socket", ""}, "/yang", error).has_value());
+}
+
 TEST(DaemonOptions, RejectsBadSctpTargets)
 {
     for (const auto& bad : {"127.0.0.1", "127.0.0.1:0", "127.0.0.1:65536",

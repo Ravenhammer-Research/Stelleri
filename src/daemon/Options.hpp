@@ -1,5 +1,6 @@
 #pragma once
 
+#include "kernel/System.hpp"
 #include "netconf/Server.hpp"
 
 #include <cstdint>
@@ -11,13 +12,17 @@
 namespace stelleri::daemon {
 
 /// stellerid command-line options. The --sctp/--dtls-*/--sctp-pam
-/// flags are bootstrap only: they populate one stelleri-sctp-server
-/// endpoint (see SctpEndpointConfig) so the daemon can serve before
-/// any configuration exists. Endpoints configured in the running
-/// datastore under /ietf-netconf-server:netconf-server replace the
-/// bootstrap endpoint's address/port/PAM service; certificate paths
-/// stay bootstrap because libnetconf2's SCTP listener takes paths.
-/// There is no plain-SCTP flag and no SSH flag, by policy.
+/// flags are bootstrap only: they populate stelleri-sctp-server
+/// endpoints (see SctpEndpointConfig) so the daemon can serve
+/// before any configuration exists. Once endpoints are configured
+/// in the running datastore under
+/// /ietf-netconf-server:netconf-server, they replace the bootstrap
+/// endpoints entirely, certificate material included: it is
+/// resolved from their tls-server-parameters through the central
+/// ietf-keystore/ietf-truststore (or inline definitions) and
+/// materialized as PEM files under --dtls-material-dir, because
+/// libnetconf2's SCTP listener takes paths. There is no
+/// plain-SCTP flag and no SSH flag, by policy.
 struct Options {
     std::filesystem::path yangDir;
     std::filesystem::path dataDir = "/var/lib/stelleri";
@@ -89,6 +94,11 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
     // The daemon listens on a local UNIX socket; network transports
     // are configured separately.
     options.netconfOptions.unixSocketPath = "/var/run/stelleri/netconf.sock";
+    // ietf-system restart/shutdown are requested from sparverius
+    // (PID 1) over its control socket; absent socket = plain
+    // refusal, never reboot(2). See docs/sparverius-ipc.md.
+    options.netconfOptions.sparveriusSocketPath
+        = std::string(kernel::kDefaultSparveriusSocket);
 
     std::optional<std::string> dtlsCert;
     std::optional<std::string> dtlsKey;
@@ -128,6 +138,16 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             options.netconfOptions.unixSocketPath = *value;
         } else if (arg == "--no-unix-socket") {
             options.netconfOptions.unixSocketPath.reset();
+        } else if (arg == "--sparverius-socket") {
+            auto value = next();
+            if (!value) return std::nullopt;
+            if (value->empty()) {
+                error = "empty --sparverius-socket path";
+                return std::nullopt;
+            }
+            options.netconfOptions.sparveriusSocketPath = *value;
+        } else if (arg == "--no-sparverius-socket") {
+            options.netconfOptions.sparveriusSocketPath.reset();
         } else if (arg == "--sctp") {
             auto value = next();
             if (!value) return std::nullopt;
@@ -156,6 +176,14 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             auto value = next();
             if (!value) return std::nullopt;
             pamService = *value;
+        } else if (arg == "--dtls-material-dir") {
+            auto value = next();
+            if (!value) return std::nullopt;
+            if (value->empty()) {
+                error = "empty --dtls-material-dir path";
+                return std::nullopt;
+            }
+            options.netconfOptions.dtlsMaterialDir = *value;
         } else if (arg == "--max-sessions") {
             auto value = next();
             if (!value) return std::nullopt;
@@ -196,6 +224,12 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
         endpoint.keyPath = dtlsKey;
         endpoint.caPath = dtlsCa;
         endpoint.pamService = pamService;
+    }
+    if (!options.netconfOptions.dtlsMaterialDir) {
+        // Materialized private keys live with the rest of the
+        // daemon's state, never in a world-readable temp dir.
+        options.netconfOptions.dtlsMaterialDir
+            = (options.dataDir / "dtls").string();
     }
     options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
     options.operationalPath = options.dataDir / "operational";

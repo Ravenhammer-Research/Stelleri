@@ -6,11 +6,14 @@
 #include "netconf/ConfigChange.hpp"
 #include "netconf/Server.hpp"
 #include "plugins/FirewallPlugin.hpp"
+#include "plugins/HardwarePlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
 #include "plugins/LldpPlugin.hpp"
+#include "plugins/NetgraphPlugin.hpp"
 #include "plugins/NetworkInstance.hpp"
 #include "plugins/RoutingPlugin.hpp"
 #include "plugins/SystemPlugin.hpp"
+#include "plugins/VnetPlugin.hpp"
 #include "plugins/WirelessPlugin.hpp"
 
 #include <array>
@@ -50,10 +53,13 @@ void usage(const char* program)
         "  --no-netconf               do not start the NETCONF server\n"
         "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
         "  --no-unix-socket           disable the NETCONF UNIX socket\n"
+        "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown (default /var/run/sparverius/control.sock)\n"
+        "  --no-sparverius-socket     refuse system-restart/shutdown (no sparverius IPC)\n"
         "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n"
-        "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap)\n"
+        "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap; superseded by ietf-keystore material once endpoints are configured in the datastore)\n"
         "  --dtls-key PATH            DTLS server private key PEM (bootstrap)\n"
         "  --dtls-ca PATH             DTLS client CA PEM (bootstrap)\n"
+        "  --dtls-material-dir DIR    directory for PEM material resolved from ietf-keystore/ietf-truststore (default <data-dir>/dtls)\n"
         "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n"
         "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
         "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
@@ -142,7 +148,13 @@ int main(int argc, char** argv)
 
         // System first: hostname, timezone, DNS and NTP are in place
         // before interfaces and routes come up.
-        stelleri::SystemPlugin system;
+        // The sparverius socket path comes from the same daemon
+        // option the NETCONF server uses for system-restart/
+        // shutdown, so plugin and server can never disagree.
+        stelleri::SystemPlugin system({}, {}, options.netconfOptions.sparveriusSocketPath);
+        // Hardware inventory only: no ordering dependency, alias/
+        // asset-id/uri are stored configuration.
+        stelleri::HardwarePlugin hardware;
         stelleri::InterfacesPlugin interfaces;
         stelleri::RoutingPlugin routing;
         stelleri::FirewallPlugin firewall;
@@ -151,7 +163,17 @@ int main(int argc, char** argv)
         // the interface entries InterfacesPlugin creates, and its
         // config apply needs the wlan VAP to exist already.
         stelleri::WirelessPlugin wireless;
-        std::array<stelleri::Plugin*, 6> plugins{&system, &interfaces, &routing, &firewall, &lldp, &wireless};
+        // Netgraph last: creating iface/eiface nodes and wiring
+        // ether nodes assumes the interfaces they pair with are
+        // already reconciled, and nothing else depends on the graph.
+        stelleri::NetgraphPlugin netgraph;
+        // Vnet last: loaning an interface into a jail removes it
+        // from the host stack, so every host-side plugin must have
+        // reconciled it first. Reclaiming is the mirror image: an
+        // interface reclaimed in a commit is configured host-side
+        // from the next commit on.
+        stelleri::VnetPlugin vnet;
+        std::array<stelleri::Plugin*, 9> plugins{&system, &hardware, &interfaces, &routing, &firewall, &lldp, &wireless, &netgraph, &vnet};
 
         // Loopback is owned by stelleri unconditionally (kernel state only,
         // nothing in the datastore); do it before anything might need it.
@@ -165,6 +187,10 @@ int main(int argc, char** argv)
         // additional YANG modules in the shared context, and changing a
         // context after data trees exist invalidates their schema pointers.
         std::optional<stelleri::NetconfServer> server;
+        // Endpoint refresh on commit only makes sense once the
+        // startup configuration (and its addresses) is applied;
+        // before that, startNetworkListeners below owns binding.
+        bool startupLoaded = false;
         if (options.netconf) {
             if (options.netconfOptions.unixSocketPath) {
                 std::error_code error;
@@ -179,6 +205,12 @@ int main(int argc, char** argv)
                 std::printf("stellerid: NETCONF on unix socket %s\n",
                     options.netconfOptions.unixSocketPath->c_str());
             }
+            if (options.netconfOptions.sparveriusSocketPath) {
+                std::printf("stellerid: system-restart/shutdown via sparverius socket %s\n",
+                    options.netconfOptions.sparveriusSocketPath->c_str());
+            } else {
+                std::printf("stellerid: system-restart/shutdown refused (no sparverius socket)\n");
+            }
             for (const auto& endpoint : options.netconfOptions.sctpEndpoints) {
                 std::printf("stellerid: NETCONF DTLS-over-SCTP endpoint '%s' configured on %s:%u\n",
                     endpoint.name.c_str(), endpoint.address.c_str(), endpoint.port);
@@ -187,12 +219,19 @@ int main(int argc, char** argv)
             // Committed changes become netconf-config-change notifications,
             // like sysrepo generates them for its notification subscribers.
             datastore.setCommitNotification(
-                [&datastore, &server](const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
+                [&datastore, &server, &startupLoaded](const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
                     const auto notification = stelleri::netconf::configChangeNotification(
                         datastore.schema().context(), info,
                         server->usernameForSession(sessionId), sessionId);
                     if (notification) {
                         server->sendNotification(*notification);
+                    }
+                    // A commit may have added/changed a DTLS
+                    // endpoint or rotated its ietf-keystore /
+                    // ietf-truststore material; re-resolve and
+                    // swap the listener parameters live.
+                    if (startupLoaded && server) {
+                        server->refreshNetworkListeners();
                     }
                 });
         } else {
@@ -207,6 +246,7 @@ int main(int argc, char** argv)
         if (auto res = datastore.loadStartup(); !res) {
             return report(res.error());
         }
+        startupLoaded = true;
 
         // Network listeners reference addresses stelleri itself provides:
         // bind them now that the startup configuration has been applied.

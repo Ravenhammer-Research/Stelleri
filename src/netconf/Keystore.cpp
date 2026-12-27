@@ -1,0 +1,642 @@
+#include "netconf/Keystore.hpp"
+
+#include "core/YangUtils.hpp"
+
+#include <fcntl.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <array>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+#include <vector>
+
+namespace stelleri::netconf {
+namespace {
+
+// Grouping-instantiated nodes (ietf-crypto-types / ietf-keystore /
+// ietf-truststore groupings used inside ietf-tls-server) are
+// matched by name within a known parent: the names are unique in
+// each context, and this avoids depending on which module libyang
+// attributes an expanded grouping node to.
+std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
+    const char* name)
+{
+    return yang::child(parent, name);
+}
+
+std::optional<std::string> leaf(const libyang::DataNode& parent,
+    const char* name)
+{
+    return yang::value(parent, name);
+}
+
+std::optional<std::string> base64Decode(const std::string& text)
+{
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    int value = 0;
+    int bits = -8;
+    for (const char ch : text) {
+        if (ch == '=') {
+            break;
+        }
+        const char* pos = std::strchr(table, ch);
+        if (pos == nullptr) {
+            if (ch == '\n' || ch == ' ' || ch == '\t' || ch == '\r') {
+                continue;
+            }
+            return std::nullopt;
+        }
+        value = (value << 6) | static_cast<int>(pos - table);
+        bits += 6;
+        if (bits >= 0) {
+            out.push_back(static_cast<char>((value >> bits) & 0xff));
+            bits -= 8;
+        }
+    }
+    return out;
+}
+
+std::string base64Encode(const std::string& data)
+{
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    std::size_t i = 0;
+    while (i + 3 <= data.size()) {
+        const auto n = (static_cast<std::uint32_t>(
+                            static_cast<unsigned char>(data[i]))
+                           << 16)
+            | (static_cast<std::uint32_t>(
+                   static_cast<unsigned char>(data[i + 1]))
+                << 8)
+            | static_cast<std::uint32_t>(
+                  static_cast<unsigned char>(data[i + 2]));
+        out.push_back(table[(n >> 18) & 0x3f]);
+        out.push_back(table[(n >> 12) & 0x3f]);
+        out.push_back(table[(n >> 6) & 0x3f]);
+        out.push_back(table[n & 0x3f]);
+        i += 3;
+    }
+    if (i < data.size()) {
+        std::uint32_t n = static_cast<std::uint32_t>(
+                              static_cast<unsigned char>(data[i]))
+            << 16;
+        if (i + 1 < data.size()) {
+            n |= static_cast<std::uint32_t>(
+                     static_cast<unsigned char>(data[i + 1]))
+                << 8;
+        }
+        out.push_back(table[(n >> 18) & 0x3f]);
+        out.push_back(table[(n >> 12) & 0x3f]);
+        out.push_back(i + 1 < data.size() ? table[(n >> 6) & 0x3f] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+std::string pemEncode(const char* label, const std::string& der)
+{
+    const std::string body = base64Encode(der);
+    std::string out = "-----BEGIN ";
+    out += label;
+    out += "-----\n";
+    for (std::size_t i = 0; i < body.size(); i += 64) {
+        out += body.substr(i, 64);
+        out += '\n';
+    }
+    out += "-----END ";
+    out += label;
+    out += "-----\n";
+    return out;
+}
+
+// Minimal DER TLV walker: enough to find the certificates inside
+// a CMS degenerate SignedData (RFC 5652 Section 5.2) without
+// linking OpenSSL into stelleri-netconf for this alone. Only
+// single-byte tags occur in ContentInfo/SignedData/Certificate.
+struct Tlv {
+    std::uint8_t tag = 0;
+    std::size_t headerSize = 0;
+    std::size_t length = 0; // content length
+    std::size_t total() const { return headerSize + length; }
+};
+
+std::optional<Tlv> parseTlv(const std::string& der, std::size_t offset)
+{
+    if (offset + 2 > der.size()) {
+        return std::nullopt;
+    }
+    Tlv tlv;
+    tlv.tag = static_cast<std::uint8_t>(der[offset]);
+    if ((tlv.tag & 0x1f) == 0x1f) {
+        return std::nullopt; // multi-byte tag: not in these structures
+    }
+    const auto firstLength = static_cast<std::uint8_t>(der[offset + 1]);
+    if (firstLength < 0x80) {
+        tlv.headerSize = 2;
+        tlv.length = firstLength;
+    } else {
+        const std::size_t lengthBytes = firstLength & 0x7f;
+        if (lengthBytes == 0 || lengthBytes > 4
+            || offset + 2 + lengthBytes > der.size()) {
+            return std::nullopt; // indefinite form is not DER
+        }
+        tlv.headerSize = 2 + lengthBytes;
+        tlv.length = 0;
+        for (std::size_t i = 0; i < lengthBytes; ++i) {
+            tlv.length = (tlv.length << 8)
+                | static_cast<std::uint8_t>(der[offset + 2 + i]);
+        }
+    }
+    if (offset + tlv.total() > der.size()) {
+        return std::nullopt;
+    }
+    return tlv;
+}
+
+/// Children TLV offsets inside a constructed value's content.
+std::optional<std::vector<std::size_t>> childOffsets(
+    const std::string& der, std::size_t offset, const Tlv& parent)
+{
+    std::vector<std::size_t> offsets;
+    std::size_t pos = offset + parent.headerSize;
+    const std::size_t end = offset + parent.total();
+    while (pos < end) {
+        auto childTlv = parseTlv(der, pos);
+        if (!childTlv || pos + childTlv->total() > end) {
+            return std::nullopt;
+        }
+        offsets.push_back(pos);
+        pos += childTlv->total();
+    }
+    if (pos != end) {
+        return std::nullopt;
+    }
+    return offsets;
+}
+
+std::string digestOf(const std::string& a, const std::string& b,
+    const std::string& c)
+{
+    // FNV-1a; change detection only, not a security boundary.
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (const auto* part : {&a, &b, &c}) {
+        for (const char ch : *part) {
+            hash ^= static_cast<unsigned char>(ch);
+            hash *= 1099511628211ULL;
+        }
+        hash ^= 0xff;
+        hash *= 1099511628211ULL;
+    }
+    char buffer[32] = {};
+    std::snprintf(buffer, sizeof(buffer), "%016llx",
+        static_cast<unsigned long long>(hash));
+    return buffer;
+}
+
+std::string fileStem(const std::string& endpointName)
+{
+    std::string stem;
+    for (const char ch : endpointName) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-'
+            || ch == '_';
+        stem.push_back(ok ? ch : '_');
+    }
+    if (stem.empty() || stem == "." || stem == "..") {
+        stem = "endpoint";
+    }
+    // Sanitized names can collide ("a/b" vs "a_b"); the digest of
+    // the original name keeps endpoints' material apart.
+    return stem + "-" + digestOf(endpointName, "", "").substr(0, 8);
+}
+
+Result<> writeFileIfChanged(const std::filesystem::path& path,
+    const std::string& content, mode_t mode)
+{
+    {
+        std::ifstream existing(path, std::ios::binary);
+        if (existing) {
+            std::ostringstream buffer;
+            buffer << existing.rdbuf();
+            if (buffer.str() == content) {
+                return {};
+            }
+        }
+    }
+    const std::filesystem::path tmp = path.string() + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0) {
+        return fail("cannot write DTLS material file " + tmp.string()
+            + ": " + std::strerror(errno));
+    }
+    std::size_t written = 0;
+    while (written < content.size()) {
+        const ssize_t n = ::write(fd, content.data() + written,
+            content.size() - written);
+        if (n <= 0) {
+            const int error = errno;
+            ::close(fd);
+            ::unlink(tmp.c_str());
+            return fail("cannot write DTLS material file " + tmp.string()
+                + ": " + std::strerror(error));
+        }
+        written += static_cast<std::size_t>(n);
+    }
+    if (::fchmod(fd, mode) != 0 || ::close(fd) != 0) {
+        const int error = errno;
+        ::unlink(tmp.c_str());
+        return fail("cannot finish DTLS material file " + tmp.string()
+            + ": " + std::strerror(error));
+    }
+    std::error_code error;
+    std::filesystem::rename(tmp, path, error);
+    if (error) {
+        ::unlink(tmp.c_str());
+        return fail("cannot install DTLS material file " + path.string()
+            + ": " + error.message());
+    }
+    return {};
+}
+
+/// Binary leaf (base64 in the tree) as raw bytes.
+Result<std::string> binaryLeaf(const libyang::DataNode& parent,
+    const char* name, const std::string& what)
+{
+    auto text = leaf(parent, name);
+    if (!text) {
+        return fail(what + ": missing '" + name + "'");
+    }
+    auto decoded = base64Decode(*text);
+    if (!decoded || decoded->empty()) {
+        return fail(what + ": '" + name + "' is not valid base64 binary");
+    }
+    return *decoded;
+}
+
+Result<std::string> certDataPem(const libyang::DataNode& parent,
+    const std::string& what)
+{
+    auto der = binaryLeaf(parent, "cert-data", what);
+    if (!der) {
+        return std::unexpected(der.error());
+    }
+    auto pem = certificatePemFromCertData(*der);
+    if (!pem) {
+        return fail(what + ": " + pem.error().message);
+    }
+    return *pem;
+}
+
+/// Cleartext private key PEM from a node carrying the
+/// ietf-crypto-types private-key grouping leaves.
+Result<std::string> privateKeyPemFrom(const libyang::DataNode& node,
+    const std::string& what)
+{
+    if (child(node, "hidden-private-key")
+        || child(node, "encrypted-private-key")) {
+        return fail(what
+            + ": hidden/encrypted private keys are not resolved; "
+              "configure a cleartext-private-key");
+    }
+    auto format = leaf(node, "private-key-format");
+    if (!format) {
+        return fail(what + ": missing 'private-key-format'");
+    }
+    auto der = binaryLeaf(node, "cleartext-private-key", what);
+    if (!der) {
+        return std::unexpected(der.error());
+    }
+    auto pem = privateKeyPem(*der, *format);
+    if (!pem) {
+        return fail(what + ": " + pem.error().message);
+    }
+    return *pem;
+}
+
+std::optional<libyang::DataNode> keystoreAsymmetricKey(
+    const std::optional<libyang::DataNode>& config, const std::string& name)
+{
+    auto keystore = yang::subtree(config, "/ietf-keystore:keystore");
+    if (!keystore) {
+        return std::nullopt;
+    }
+    auto keys = child(*keystore, "asymmetric-keys");
+    if (!keys) {
+        return std::nullopt;
+    }
+    for (auto key : yang::children(*keys, "asymmetric-key")) {
+        if (leaf(key, "name").value_or("") == name) {
+            return key;
+        }
+    }
+    return std::nullopt;
+}
+
+Result<std::string> truststoreBagPem(
+    const std::optional<libyang::DataNode>& config,
+    const std::string& bagName, const std::string& what)
+{
+    auto truststore = yang::subtree(config, "/ietf-truststore:truststore");
+    auto bags = truststore ? child(*truststore, "certificate-bags")
+                           : std::nullopt;
+    if (!bags) {
+        return fail(what + ": no ietf-truststore certificate bags configured");
+    }
+    for (auto bag : yang::children(*bags, "certificate-bag")) {
+        if (leaf(bag, "name").value_or("") != bagName) {
+            continue;
+        }
+        std::string pem;
+        for (auto cert : yang::children(bag, "certificate")) {
+            auto one = certDataPem(cert,
+                what + " truststore certificate '"
+                    + leaf(cert, "name").value_or("?") + "'");
+            if (!one) {
+                return std::unexpected(one.error());
+            }
+            pem += *one;
+        }
+        if (pem.empty()) {
+            return fail(what + ": truststore certificate bag '" + bagName
+                + "' holds no certificates");
+        }
+        return pem;
+    }
+    return fail(what + ": truststore certificate bag '" + bagName
+        + "' not found");
+}
+
+/// One ca-certs / ee-certs container (inline-or-truststore certs).
+Result<std::string> clientCertsPem(
+    const std::optional<libyang::DataNode>& config,
+    const libyang::DataNode& container, const std::string& what)
+{
+    if (auto ref = leaf(container, "central-truststore-reference")) {
+        return truststoreBagPem(config, *ref, what);
+    }
+    if (auto inlineDef = child(container, "inline-definition")) {
+        std::string pem;
+        for (auto cert : yang::children(*inlineDef, "certificate")) {
+            auto one = certDataPem(cert,
+                what + " inline certificate '"
+                    + leaf(cert, "name").value_or("?") + "'");
+            if (!one) {
+                return std::unexpected(one.error());
+            }
+            pem += *one;
+        }
+        if (pem.empty()) {
+            return fail(what + ": inline-definition holds no certificates");
+        }
+        return pem;
+    }
+    return fail(what
+        + ": neither inline-definition nor "
+          "central-truststore-reference is configured");
+}
+
+} // namespace
+
+Result<std::string> certificatePemFromCertData(const std::string& der)
+{
+    auto outer = parseTlv(der, 0);
+    if (!outer || outer->tag != 0x30 || outer->total() != der.size()) {
+        return fail("cert-data is not a single DER SEQUENCE");
+    }
+    auto children = childOffsets(der, 0, *outer);
+    if (!children || children->empty()) {
+        return fail("cert-data DER does not parse");
+    }
+    const std::size_t first = (*children)[0];
+    auto firstTlv = parseTlv(der, first);
+    if (!firstTlv || firstTlv->tag != 0x06) {
+        // Bare X.509 certificate: SEQUENCE { tbsCertificate SEQUENCE, ... }.
+        return pemEncode("CERTIFICATE", der);
+    }
+    // ContentInfo: SEQUENCE { contentType OID, [0] EXPLICIT content }.
+    static constexpr std::array<std::uint8_t, 9> kSignedDataOid{
+        0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02};
+    const std::string oid = der.substr(first + firstTlv->headerSize,
+        firstTlv->length);
+    if (oid.size() != kSignedDataOid.size()
+        || std::memcmp(oid.data(), kSignedDataOid.data(), oid.size()) != 0) {
+        return fail("cert-data CMS content type is not signedData");
+    }
+    if (children->size() != 2) {
+        return fail("cert-data CMS ContentInfo is malformed");
+    }
+    const std::size_t explicitOffset = (*children)[1];
+    auto explicitTlv = parseTlv(der, explicitOffset);
+    if (!explicitTlv || explicitTlv->tag != 0xa0) {
+        return fail("cert-data CMS content is not [0] EXPLICIT");
+    }
+    auto signedDataOffsets = childOffsets(der, explicitOffset, *explicitTlv);
+    if (!signedDataOffsets || signedDataOffsets->size() != 1) {
+        return fail("cert-data CMS SignedData is malformed");
+    }
+    const std::size_t signedDataOffset = (*signedDataOffsets)[0];
+    auto signedData = parseTlv(der, signedDataOffset);
+    if (!signedData || signedData->tag != 0x30) {
+        return fail("cert-data CMS SignedData is not a SEQUENCE");
+    }
+    auto parts = childOffsets(der, signedDataOffset, *signedData);
+    if (!parts) {
+        return fail("cert-data CMS SignedData does not parse");
+    }
+    // SignedData ::= SEQUENCE { version, digestAlgorithms SET,
+    //   encapContentInfo, certificates [0] IMPLICIT OPTIONAL,
+    //   crls [1] IMPLICIT OPTIONAL, signerInfos SET }
+    std::string pem;
+    for (const std::size_t partOffset : *parts) {
+        auto part = parseTlv(der, partOffset);
+        if (!part || part->tag != 0xa0) {
+            continue;
+        }
+        auto certOffsets = childOffsets(der, partOffset, *part);
+        if (!certOffsets) {
+            return fail("cert-data CMS certificate set does not parse");
+        }
+        for (const std::size_t certOffset : *certOffsets) {
+            auto cert = parseTlv(der, certOffset);
+            if (!cert) {
+                return fail("cert-data CMS certificate does not parse");
+            }
+            if (cert->tag != 0x30) {
+                continue; // attribute certificate choice; not an X.509 cert
+            }
+            pem += pemEncode("CERTIFICATE",
+                der.substr(certOffset, cert->total()));
+        }
+    }
+    if (pem.empty()) {
+        return fail("cert-data CMS SignedData holds no certificates");
+    }
+    return pem;
+}
+
+Result<std::string> privateKeyPem(const std::string& der,
+    const std::string& formatIdentity)
+{
+    const std::string format = yang::identitySuffix(formatIdentity);
+    const char* label = nullptr;
+    if (format == "rsa-private-key-format") {
+        label = "RSA PRIVATE KEY";
+    } else if (format == "ec-private-key-format") {
+        label = "EC PRIVATE KEY";
+    } else if (format == "one-asymmetric-key-format") {
+        label = "PRIVATE KEY"; // PKCS#8 OneAsymmetricKey
+    } else {
+        return fail("unsupported private-key-format '" + formatIdentity + "'");
+    }
+    auto outer = parseTlv(der, 0);
+    if (!outer || outer->tag != 0x30 || outer->total() != der.size()) {
+        return fail("cleartext-private-key is not a single DER SEQUENCE");
+    }
+    return pemEncode(label, der);
+}
+
+Result<DtlsMaterialPaths> materializeDtlsMaterial(
+    const std::optional<libyang::DataNode>& config,
+    const libyang::DataNode& tlsServerParameters,
+    const std::filesystem::path& dir,
+    const std::string& endpointName)
+{
+    const std::string what = "DTLS endpoint '" + endpointName + "'";
+
+    auto identity = child(tlsServerParameters, "server-identity");
+    if (!identity) {
+        return fail(what + ": no server-identity configured");
+    }
+    auto certificate = child(*identity, "certificate");
+    if (!certificate) {
+        return fail(what
+            + ": only the certificate server-identity case is "
+              "resolved (no raw-private-key or PSK identity)");
+    }
+
+    std::string certPem;
+    std::string keyPem;
+    if (auto inlineDef = child(*certificate, "inline-definition")) {
+        auto cert = certDataPem(*inlineDef, what + " inline server identity");
+        if (!cert) {
+            return std::unexpected(cert.error());
+        }
+        certPem = *cert;
+        auto key = privateKeyPemFrom(*inlineDef,
+            what + " inline server identity");
+        if (!key) {
+            return std::unexpected(key.error());
+        }
+        keyPem = *key;
+    } else if (auto ref = child(*certificate, "central-keystore-reference")) {
+        auto keyName = leaf(*ref, "asymmetric-key");
+        auto certName = leaf(*ref, "certificate");
+        if (!keyName || !certName) {
+            return fail(what
+                + ": central-keystore-reference needs both "
+                  "asymmetric-key and certificate");
+        }
+        auto key = keystoreAsymmetricKey(config, *keyName);
+        if (!key) {
+            return fail(what + ": ietf-keystore asymmetric key '" + *keyName
+                + "' not found");
+        }
+        auto keyResult = privateKeyPemFrom(*key,
+            what + " keystore key '" + *keyName + "'");
+        if (!keyResult) {
+            return std::unexpected(keyResult.error());
+        }
+        keyPem = *keyResult;
+        auto certificates = child(*key, "certificates");
+        bool found = false;
+        if (certificates) {
+            for (auto cert : yang::children(*certificates, "certificate")) {
+                if (leaf(cert, "name").value_or("") != *certName) {
+                    continue;
+                }
+                auto certResult = certDataPem(cert,
+                    what + " keystore certificate '" + *certName + "'");
+                if (!certResult) {
+                    return std::unexpected(certResult.error());
+                }
+                certPem = *certResult;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return fail(what + ": certificate '" + *certName
+                + "' not found on ietf-keystore asymmetric key '"
+                + *keyName + "'");
+        }
+    } else {
+        return fail(what
+            + ": server identity has neither inline-definition nor "
+              "central-keystore-reference");
+    }
+
+    auto clientAuth = child(tlsServerParameters, "client-authentication");
+    if (!clientAuth) {
+        return fail(what
+            + ": no client-authentication configured; DTLS client "
+              "certificates are mandatory");
+    }
+    std::string caPem;
+    for (const char* name : {"ca-certs", "ee-certs"}) {
+        if (auto container = child(*clientAuth, name)) {
+            auto pem = clientCertsPem(config, *container,
+                what + " " + name);
+            if (!pem) {
+                return std::unexpected(pem.error());
+            }
+            caPem += *pem;
+        }
+    }
+    if (caPem.empty()) {
+        return fail(what
+            + ": client-authentication has neither ca-certs nor "
+              "ee-certs");
+    }
+
+    std::error_code error;
+    std::filesystem::create_directories(dir, error);
+    if (error) {
+        return fail(what + ": cannot create DTLS material directory "
+            + dir.string() + ": " + error.message());
+    }
+    std::filesystem::permissions(dir,
+        std::filesystem::perms::owner_all,
+        std::filesystem::perm_options::replace, error);
+    if (error) {
+        return fail(what + ": cannot restrict DTLS material directory "
+            + dir.string() + ": " + error.message());
+    }
+
+    const std::string stem = fileStem(endpointName);
+    DtlsMaterialPaths paths;
+    paths.certPath = (dir / (stem + "-cert.pem")).string();
+    paths.keyPath = (dir / (stem + "-key.pem")).string();
+    paths.caPath = (dir / (stem + "-ca.pem")).string();
+    paths.digest = digestOf(certPem, keyPem, caPem);
+    if (auto res = writeFileIfChanged(paths.certPath, certPem, 0644); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = writeFileIfChanged(paths.keyPath, keyPem, 0600); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = writeFileIfChanged(paths.caPath, caPem, 0644); !res) {
+        return std::unexpected(res.error());
+    }
+    return paths;
+}
+
+} // namespace stelleri::netconf

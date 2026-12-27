@@ -77,14 +77,22 @@ struct SctpEndpointConfig {
     std::vector<std::string> additionalAddresses;
     std::uint16_t outboundStreams = 10;
     std::uint16_t inboundStreams = 10;
-    /// Bootstrap certificate material (PEM file paths). The YANG
-    /// model carries certificates via ietf-tls-server groupings;
-    /// libnetconf2's SCTP listener API takes paths, so the daemon's
-    /// --dtls-* flags populate these until inline/keystore
-    /// certificates are materialized by the server.
+    /// Certificate material as PEM file paths (libnetconf2's SCTP
+    /// listener API takes paths). For an endpoint configured in
+    /// the datastore with tls-server-parameters, these are the
+    /// files netconf/Keystore.cpp materialized from the
+    /// ietf-keystore/ietf-truststore/inline definitions. For a
+    /// bootstrap endpoint (daemon --sctp/--dtls-* flags, no YANG
+    /// endpoint), they are the flag paths. A YANG endpoint whose
+    /// tls-server-parameters do not resolve gets no paths at all:
+    /// bootstrap material is never silently substituted for
+    /// configured material that failed to resolve.
     std::optional<std::string> certPath;
     std::optional<std::string> keyPath;
     std::optional<std::string> caPath;
+    /// Digest of materialized PEM bodies (empty for bootstrap
+    /// paths); detects rotation at unchanged paths.
+    std::string materialDigest;
     /// PAM service; when set, DTLS clients must also send a
     /// password inside the tunnel. Unset: certificate-only auth.
     std::optional<std::string> pamService;
@@ -94,8 +102,22 @@ struct NetconfOptions {
     /// NETCONF UNIX socket path. Required at startup (the UNIX socket
     /// is the only endpoint guaranteed available during boot).
     std::optional<std::string> unixSocketPath;
-    /// DTLS-over-SCTP endpoints. Empty disables the transport.
+    /// DTLS-over-SCTP bootstrap endpoints. Empty disables the
+    /// bootstrap transport; endpoints configured in the datastore
+    /// are served regardless.
     std::vector<SctpEndpointConfig> sctpEndpoints;
+    /// Directory PEM material resolved from ietf-keystore /
+    /// ietf-truststore / inline definitions is written to (0700,
+    /// key files 0600). Unset: YANG-configured DTLS material
+    /// cannot be materialized and such endpoints do not serve;
+    /// bootstrap --dtls-* paths still work. The daemon defaults
+    /// this under its data directory.
+    std::optional<std::string> dtlsMaterialDir;
+    /// Sparverius (PID 1) control socket for ietf-system
+    /// system-restart/system-shutdown requests
+    /// (docs/sparverius-ipc.md). Unset refuses both RPCs plainly;
+    /// the daemon defaults it to kernel::kDefaultSparveriusSocket.
+    std::optional<std::string> sparveriusSocketPath;
     /// Maximum number of concurrent sessions, 0 for unlimited.
     std::uint16_t maxSessions = 0;
     /// Terminate sessions without activity after this many seconds, 0 for off.
@@ -123,10 +145,22 @@ public:
     /// The UNIX socket is the only endpoint available from startup.
     /// Endpoints configured in the running datastore under
     /// /ietf-netconf-server:netconf-server (stelleri-sctp-server
-    /// sctp-dtls case) replace the bootstrap endpoints' address,
-    /// port, multihoming addresses, stream counts and PAM service;
-    /// certificate paths remain bootstrap (see SctpEndpointConfig).
+    /// sctp-dtls case) replace the bootstrap endpoints entirely:
+    /// address, port, multihoming addresses, stream counts, PAM
+    /// service, and certificate material resolved from their
+    /// tls-server-parameters via ietf-keystore/ietf-truststore
+    /// (see SctpEndpointConfig). Bootstrap --dtls-* paths serve
+    /// only when no netconf-server tree is configured.
     void startNetworkListeners();
+    /// Re-read the configured endpoints after a commit: binds new
+    /// listen addresses and swaps the DTLS parameters when the
+    /// resolved material (or PAM service) changed, so keystore /
+    /// truststore rotation takes effect without a restart.
+    /// Removed listen addresses cannot be unbound (the libnetconf2
+    /// delta has no listener-removal API); removing every endpoint
+    /// clears the DTLS parameters so existing listeners fail
+    /// closed.
+    void refreshNetworkListeners();
     /// Accept at most one session, process at most one event, and
     /// service subscriptions (periodic/on-change push, stop-time).
     Result<> runOnce(int timeoutMs);
@@ -160,6 +194,8 @@ private:
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleDeleteConfig(const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleSystemPower(const std::string& name, nc_session* session);
     nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEstablishSubscription(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleModifySubscription(const libyang::DataNode& rpc, nc_session* session);
@@ -181,6 +217,19 @@ private:
     /// (copy-config source: copying unreadable data into a readable
     /// datastore would leak it).
     Result<> checkReadAccess(const std::optional<libyang::DataNode>& data, nc_session* session);
+    /// NACM check that the subject may delete every node of `data`
+    /// (delete-config deletes the whole tree, so a rule denying
+    /// delete on any node, descendant included, blocks it).
+    Result<> checkDeleteAccess(const std::optional<libyang::DataNode>& data, nc_session* session);
+    /// NACM check for an RPC carrying nacm:default-deny-all
+    /// (delete-config, system-restart, system-shutdown): when NACM
+    /// is configured, only an explicit matching permit rule allows
+    /// it; exec-default and the built-in wheel rule do not. With no
+    /// NACM configuration the house policy applies (the transport
+    /// and socket permissions are the gate), as for other RPCs.
+    Result<> checkDefaultDenyAllExec(const std::string& module,
+        const std::string& name,
+        nc_session* session);
 
     bool maySendStream(const Subscription& subscription,
         const libyang::DataNode& notification,
@@ -209,6 +258,9 @@ private:
     bool m_started = false;
     bool m_networkListenersBound = false;
     bool m_dtlsParamsSet = false;
+    /// Signature (paths + material digest + PAM service) of the
+    /// DTLS parameters last handed to libnetconf2.
+    std::string m_appliedDtlsSignature;
     bool m_operationalChanged = false;
     std::set<std::string> m_boundSctpListeners;
     std::chrono::steady_clock::time_point m_lastNetworkAttempt{};
