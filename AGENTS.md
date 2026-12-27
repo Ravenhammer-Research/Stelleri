@@ -23,10 +23,8 @@ Guidance for anyone (human or agent) working on stelleri.
   text (or string templates that look like it) as a stand-in for YANG data:
   build edits and operational trees as libyang data nodes, and read replies
   as libyang data trees, in C++ via the `-cpp` bindings and in shrike via
-  structured client-library results. Serialization happens inside libyang
-  at protocol boundaries only (libnetconf2's C API takes serialized data);
-  XML is otherwise display text for already-serialized output, never input
-  you construct or parse by hand.
+  structured client-library results. Do not use XML strings at all; if a case
+  appears to require XML, stop and refuse that work and report it.
 
 ## Layout
 
@@ -90,9 +88,9 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   starts the NETCONF server (which loads its modules) before loading startup
   data for this reason.
 - Build edits and operational trees as libyang data nodes; never hand-assemble
-  XML text. Serialization happens inside libyang at protocol boundaries
-  (libnetconf2's C API takes serialized data). The same goes for shrike: it
-  consumes structured client results and treats XML only as display text.
+  XML text. Do not use XML strings at all; if a case appears to require XML,
+  stop and refuse that work and report it. The same goes for shrike: it must
+  consume structured client-library results, not XML.
 - `<operational>` (NMDA get-data) is the merged running + state view per
   RFC 8342, not the state-only tree. `Datastore::getOperational` remains the
   state-only accessor used by tests.
