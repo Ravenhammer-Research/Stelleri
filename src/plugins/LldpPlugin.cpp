@@ -223,6 +223,25 @@ Result<> LldpPlugin::provideOperational(std::optional<libyang::DataNode>& root,
                     libyang::CreationOptions::Update);
             }
         }
+
+        auto neighbors = kernel::listLldpNeighbors();
+        if (neighbors) {
+            for (const auto& n : *neighbors) {
+                if (n.interface.empty() || n.id.empty()) {
+                    continue;
+                }
+                const std::string base = "interfaces/interface[name='" + n.interface + "']/neighbors/neighbor[id='" + n.id + "']";
+                lldp->newPath(base + "/id", n.id, libyang::CreationOptions::Update);
+                lldp->newPath(base + "/state/id", n.id, libyang::CreationOptions::Update);
+                if (n.portId) lldp->newPath(base + "/state/port-id", *n.portId, libyang::CreationOptions::Update);
+                if (n.portDescription) lldp->newPath(base + "/state/port-description", *n.portDescription, libyang::CreationOptions::Update);
+                if (n.chassisId) lldp->newPath(base + "/state/chassis-id", *n.chassisId, libyang::CreationOptions::Update);
+                if (n.systemName) lldp->newPath(base + "/state/system-name", *n.systemName, libyang::CreationOptions::Update);
+                if (n.systemDescription) lldp->newPath(base + "/state/system-description", *n.systemDescription, libyang::CreationOptions::Update);
+                if (n.ttl) lldp->newPath(base + "/state/ttl", std::to_string(*n.ttl), libyang::CreationOptions::Update);
+                if (n.ageSeconds) lldp->newPath(base + "/state/age", std::to_string(*n.ageSeconds), libyang::CreationOptions::Update);
+            }
+        }
         return {};
     } catch (const std::exception& e) {
         return fail(std::string("cannot add LLDP state: ") + e.what());

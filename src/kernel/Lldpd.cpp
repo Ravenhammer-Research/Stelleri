@@ -90,4 +90,45 @@ Result<LldpSettings> readLldpSettings()
     }
 }
 
+Result<std::vector<LldpNeighbor>> listLldpNeighbors()
+{
+    if (auto ready = requireLldpd(); !ready) {
+        return std::unexpected(ready.error());
+    }
+    try {
+        lldpcli::LldpCtl ctl;
+        std::vector<LldpNeighbor> result;
+        for (const auto& iface : ctl.GetInterfaces()) {
+            const auto ifName = iface.GetValue<std::string>(lldpctl_k_interface_name).value_or("");
+            auto port = iface.GetPort();
+            for (const auto& neighbor : port.GetAtomList(lldpctl_k_port_neighbors)) {
+                LldpNeighbor out;
+                out.interface = ifName;
+                out.portId = neighbor.GetValue<std::string>(lldpctl_k_port_id);
+                out.portDescription = neighbor.GetValue<std::string>(lldpctl_k_port_descr);
+                if (auto chassis = neighbor.GetAtom(lldpctl_k_port_chassis)) {
+                    out.chassisId = chassis->GetValue<std::string>(lldpctl_k_chassis_id);
+                    out.systemName = chassis->GetValue<std::string>(lldpctl_k_chassis_name);
+                    out.systemDescription = chassis->GetValue<std::string>(lldpctl_k_chassis_descr);
+                }
+                if (auto ttl = neighbor.GetValue<int>(lldpctl_k_port_ttl)) {
+                    out.ttl = static_cast<std::uint32_t>(*ttl);
+                }
+                if (auto age = neighbor.GetValue<int>(lldpctl_k_port_age)) {
+                    out.ageSeconds = static_cast<std::uint32_t>(*age);
+                }
+                // A stable id for the YANG list key.
+                out.id = out.chassisId.value_or("") + ":" + out.portId.value_or("");
+                if (out.id == ":") {
+                    out.id = ifName;
+                }
+                result.push_back(std::move(out));
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return fail(std::string("cannot read LLDP neighbors: ") + exception.what());
+    }
+}
+
 } // namespace stelleri::kernel

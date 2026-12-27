@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace stelleri::kernel {
 
@@ -29,5 +30,21 @@ Result<> applyLldpSettings(const LldpSettings& settings);
 
 /// Reads the configuration currently in effect in lldpd.
 Result<LldpSettings> readLldpSettings();
+
+struct LldpNeighbor {
+    std::string interface;
+    std::string id;
+    std::optional<std::string> portId;
+    std::optional<std::string> portDescription;
+    std::optional<std::string> chassisId;
+    std::optional<std::string> systemName;
+    std::optional<std::string> systemDescription;
+    std::optional<std::string> managementAddress;
+    std::optional<std::uint32_t> ttl;
+    std::optional<std::uint32_t> ageSeconds;
+};
+
+/// Read LLDP neighbors known to lldpd.
+Result<std::vector<LldpNeighbor>> listLldpNeighbors();
 
 } // namespace stelleri::kernel
