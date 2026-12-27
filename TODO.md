@@ -126,7 +126,7 @@
 - [x] Decide and implement startup contract: UNIX socket always required vs SCTP-only operation (currently `NetconfServer::start()` hard-fails without UNIX despite `NetconfOptions` contract, making `--no-unix-socket --sctp ...` unstartable)
 - [ ] Upstream the local libnetconf2 SCTP/DTLS delta or convert it to a build-time patch series **before the next `git subtree pull` of libnetconf2** (14 files, +1221/-19, commits `808a165bd` + `7a606c735`; documented AGENTS.md exception; add warning to README pull recipe)
 - [x] Daemon: pre-validate DTLS cert/key/CA paths; fix `stop()` not resetting `m_networkListenersBound`/`m_dtlsParamsSet` (restarted server object never re-binds); fix `--wait-online` falling back to the default socket path under `--no-unix-socket`; startup log prints configured SCTP values before any bind attempt
-- [ ] Packaging: install `etc/pam.d/stelleri-netconf` to the real PAM directory (currently lands under `sparverius/units/pam.d/`, DTLS PAM auth broken on installed systems); de-hardcode `/usr/local/sbin/{lldpd,lldpcli}` paths; add wait-online service unit (referenced by code, absent in `etc/`) and an SCTP/DTLS example unit; fix `stellerid.service` SSH/830 description
+- [ ] Packaging: de-hardcode `/usr/local/sbin/{lldpd,lldpcli}` paths where appropriate; keep service/unit/PAM install paths consistent with actual packaged locations
 - [x] stellerid, CLI flags and graceful shutdown
 - [ ] Fix stale build comments: `cmake/Dependencies.cmake` ("four dependencies", "no vendored file is modified" — both false), `cmake/Lldpd.cmake` (daemon as external runtime dep), top-level CMake FreeBSD-conditional plugin warning vs unconditional kernel/plugins targets; document `release`/`asan` presets
 

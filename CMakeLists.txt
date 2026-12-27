@@ -42,6 +42,7 @@ install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)
 install(FILES
     etc/stellerid.service
     etc/stellerid-wait-online.service
+    etc/stellerid-dtls-sctp.service
     etc/lldpd.service
     DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)
 
