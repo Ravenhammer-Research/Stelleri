@@ -8,6 +8,7 @@
 #include "plugins/FirewallPlugin.hpp"
 #include "plugins/InterfacesPlugin.hpp"
 #include "plugins/LldpPlugin.hpp"
+#include "plugins/NetworkInstance.hpp"
 #include "plugins/RoutingPlugin.hpp"
 
 #include <array>
@@ -18,7 +19,10 @@
 #include <cstring>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -333,13 +337,34 @@ int main(int argc, char** argv)
             server->startNetworkListeners();
         }
 
-        std::optional<stelleri::kernel::RouteMonitor> monitor;
-        if (auto opened = stelleri::kernel::RouteMonitor::open(0)) {
-            monitor.emplace(std::move(*opened));
-        } else {
-            std::fprintf(stderr, "stellerid: route monitoring unavailable: %s\n",
-                opened.error().message.c_str());
-        }
+        std::map<int, stelleri::kernel::RouteMonitor> monitors;
+        auto refreshMonitors = [&](const std::optional<libyang::DataNode>& running) {
+            std::set<int> fibs{0};
+            for (const auto& [_, fib] : stelleri::networkInstanceFibs(running)) {
+                if (fib <= static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+                    fibs.insert(static_cast<int>(fib));
+                }
+            }
+            for (auto it = monitors.begin(); it != monitors.end();) {
+                if (!fibs.contains(it->first)) {
+                    it = monitors.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            for (int fib : fibs) {
+                if (monitors.contains(fib)) {
+                    continue;
+                }
+                if (auto opened = stelleri::kernel::RouteMonitor::open(fib)) {
+                    monitors.emplace(fib, std::move(*opened));
+                } else {
+                    std::fprintf(stderr, "stellerid: route monitoring unavailable for fib %d: %s\n",
+                        fib, opened.error().message.c_str());
+                }
+            }
+        };
+        refreshMonitors(datastore.getConfig(stelleri::DatastoreType::Running));
 
         while (!g_stop) {
             if (auto ticked = datastore.tick(); !ticked) {
@@ -357,8 +382,10 @@ int main(int argc, char** argv)
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
 
-            if (monitor) {
-                auto events = monitor->drain();
+            refreshMonitors(datastore.getConfig(stelleri::DatastoreType::Running));
+            for (auto& [fib, monitor] : monitors) {
+                [[maybe_unused]] const auto currentFib = fib;
+                auto events = monitor.drain();
                 if (!events) {
                     std::fprintf(stderr, "stellerid: route monitor: %s\n", events.error().message.c_str());
                 } else if (server) {

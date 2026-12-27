@@ -84,7 +84,7 @@
   - [x] Check control-plane-protocol `type`/`enabled` (currently any type with `static-routes` is applied)
   - [x] Parse failures must fail the commit (currently bad destination-prefix silently skipped, bad gateway silently cleared, unknown `stelleri:network-instance` silently FIB 0 — inconsistent with InterfacesPlugin)
   - [x] IPv6 link-local gateway `sin6_scope_id`
-  - [ ] Per-FIB `RouteMonitor` (daemon currently opens FIB 0 only, so other-FIB route events never notify)
+  - [x] Per-FIB `RouteMonitor` (daemon currently opens FIB 0 only, so other-FIB route events never notify)
 - [x] Firewall plugin: ietf-access-control-list to ipfw rules (subset encoder)
   - [ ] Attachment points must carry `interface-id` into rules (currently discarded; ingress/egress ACL matches traffic on every interface — README "interface direction" claim overstates)
   - [ ] Fix ACL statistics attribution (positional zip breaks under ingress+egress duplication; decode kernel rule words or account per direction); populate mounted-ACL statistics; populate `interface-stats`
