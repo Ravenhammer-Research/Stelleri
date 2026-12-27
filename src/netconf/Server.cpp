@@ -419,6 +419,12 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
                     NC_ERR_INVALID_VALUE);
             }
             nc_session_set_status(it->second, NC_STATUS_INVALID);
+            (void)m_datastore.sessionClosed(*id);
+            if (m_subscriptions.erase(*id)) {
+                nc_session_dec_notif_status(it->second);
+            }
+            m_lastActivity.erase(*id);
+            // The session object is reaped by the poll loop.
             return nc_server_reply_ok();
         }
         if (name == "close-session") {
@@ -429,7 +435,7 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
         return nc_clb_default_get_schema(rpcRaw, session);
     }
 
-    if (name == "create-subscription") {
+    if (module == "stelleri-notifications" && name == "create-subscription") {
         auto filter = netconf::parseFilter(m_schema.context(), rpc);
         if (filter.subtree) {
             // The RPC tree is freed after this callback; own the filter.
@@ -571,8 +577,13 @@ void NetconfServer::checkIdleTimeout()
     const auto now = std::chrono::steady_clock::now();
     for (auto it = m_lastActivity.begin(); it != m_lastActivity.end();) {
         if (now - it->second >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
-            if (const auto session = m_sessions.find(it->first); session != m_sessions.end()) {
+            const auto id = it->first;
+            if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
                 nc_session_set_status(session->second, NC_STATUS_INVALID);
+                (void)m_datastore.sessionClosed(id);
+                if (m_subscriptions.erase(id)) {
+                    nc_session_dec_notif_status(session->second);
+                }
             }
             it = m_lastActivity.erase(it);
         } else {
@@ -695,6 +706,23 @@ nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, n
         return errorReply(ctx, "only the candidate datastore is supported for edit-config",
             NC_ERR_OP_NOT_SUPPORTED);
     }
+
+    const auto defaultOp = yang::value(rpc, "default-operation").value_or("merge");
+    if (defaultOp != "merge") {
+        return errorReply(ctx, "edit-config default-operation '" + defaultOp + "' is not supported",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+    const auto testOption = yang::value(rpc, "test-option").value_or("test-then-set");
+    if (testOption != "test-then-set") {
+        return errorReply(ctx, "edit-config test-option '" + testOption + "' is not supported",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+    const auto errorOption = yang::value(rpc, "error-option").value_or("stop-on-error");
+    if (errorOption != "stop-on-error" && errorOption != "rollback-on-error") {
+        return errorReply(ctx, "edit-config error-option '" + errorOption + "' is not supported",
+            NC_ERR_OP_NOT_SUPPORTED);
+    }
+
     auto config = yang::child(rpc, "config");
     if (!config) {
         return errorReply(ctx, "edit-config is missing the config element");

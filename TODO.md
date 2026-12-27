@@ -50,13 +50,13 @@
 - [x] Server on libnetconf2 over a UNIX socket (no SSH/TLS transport served by stellerid)
 - [x] get, get-config, get-data, edit-config, commit, discard, lock, unlock, copy-config
   - [ ] copy-config: currently copy-to-running rejected; other targets are a bare unchecked tree copy (no lock check, validation, NACM write check, plugin reconcile, or notifications; copy to operational leaves `m_operationalModules` stale). Checked semantics + tests
-  - [ ] edit-config: only candidate accepted; `default-operation`/`test-option`/`continue-on-error` never read (implement or explicitly reject/document)
+  - [x] edit-config: only candidate accepted; `default-operation`/`test-option`/`continue-on-error` never read (implement or explicitly reject/document)
   - [x] `get-data` with unrecognised datastore name must error (currently falls through to merged view)
-  - [ ] kill-session/idle-timeout must clean up Datastore state synchronously (currently deferred to poll-term, and `sessionClosed()` does not release locks anyway)
+  - [x] kill-session/idle-timeout must clean up Datastore state synchronously (currently deferred to poll-term, and `sessionClosed()` does not release locks anyway)
 - [x] edit-data (NMDA)
 - [x] Subtree filtering
   - [ ] Namespace-aware subtree matching or documented limitation (currently local node name only); XPath evaluation failure must not silently yield empty results
-  - [ ] create-subscription dispatched on RPC name alone — check module
+  - [x] create-subscription dispatched on RPC name alone — check module
 - [x] with-defaults handling (all four modes; `report-all-tagged` untested over the wire)
 - [x] kill-session
 - [x] session limits and idle timeouts
