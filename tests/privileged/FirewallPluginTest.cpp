@@ -153,7 +153,7 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
         std::size_t offset = 0;
         while (offset < rule.words.size()) {
             const auto* insn = reinterpret_cast<const ipfw_insn*>(rule.words.data() + offset);
-            if (insn->opcode == O_IN) {
+            if (insn->opcode == O_IN || insn->opcode == O_RECV) {
                 hasIngress = true;
             }
             offset += F_LEN(insn);
