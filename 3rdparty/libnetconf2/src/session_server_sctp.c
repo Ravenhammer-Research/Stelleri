@@ -17,7 +17,9 @@
  * Listeners registered with nc_server_add_sctp_listener() bypass the YANG
  * endpoint configuration: they are entered into the server bind registry
  * under an existing endpoint name and accepted by the poll-session accept
- * path. Upstreaming this as a proper endpoint transport in
+ * path. nc_server_remove_sctp_listener() unlinks one such entry and
+ * closes its socket, so removing one configured endpoint unbinds it
+ * without disturbing the others. Upstreaming this as a proper endpoint transport in
  * ietf-netconf-server (stelleri-sctp-server) is left to a follow-up; see
  * docs/libnetconf2-sctp-delta.md in the stelleri tree.
  */
@@ -405,6 +407,60 @@ cleanup:
         close(sock);
     }
     return ret;
+}
+
+/* Remove one listener registered with nc_server_add_sctp_listener():
+ * unlink its bind-registry entry and close the listening socket, so
+ * a single removed endpoint stops accepting while other listeners
+ * (and every established session, which owns its own socket) keep
+ * serving. Returns 0 on success, 1 when no such listener exists or
+ * the transport is not DTLS-over-SCTP. The close happens under
+ * binds_lock, the same lock the accept path snapshots the registry
+ * under, so no new accept can start on the closing socket; a poll
+ * already holding the fd observes it closing and fails that accept. */
+API int
+nc_server_remove_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMPL ti)
+{
+    size_t i, count;
+    int sock = -1;
+
+    NC_CHECK_ARG_RET(NULL, address, 1);
+    if (ti != NC_TI_SCTP_DTLS) {
+        ERR(NULL, "Unsupported SCTP listener transport (only DTLS-over-SCTP is supported; plain SCTP does not exist).");
+        return 1;
+    }
+    if (nc_mutex_lock(&server_opts.binds_lock, NC_BINDS_LOCK_TIMEOUT, __func__) != 1) {
+        return 1;
+    }
+    count = LYA_COUNT(server_opts.binds);
+    for (i = 0; i < count; ++i) {
+        if ((server_opts.binds[i].ti == ti) && (server_opts.binds[i].port == port) &&
+                server_opts.binds[i].address && !strcmp(server_opts.binds[i].address, address)) {
+            break;
+        }
+    }
+    if (i == count) {
+        nc_mutex_unlock(&server_opts.binds_lock, __func__);
+        ERR(NULL, "No SCTP listener on [%s]:%" PRIu16 " to remove.", address, port);
+        return 1;
+    }
+    sock = server_opts.binds[i].sock;
+    free(server_opts.binds[i].endpt_name);
+    free(server_opts.binds[i].address);
+    if (i + 1 < count) {
+        memmove(&server_opts.binds[i], &server_opts.binds[i + 1],
+            (count - i - 1) * sizeof *server_opts.binds);
+    }
+    LYA_DECREMENT(server_opts.binds);
+    if (sock > -1) {
+        /* Wake a poll blocked on this listener before closing it;
+         * shutdown on a listening SCTP socket may fail, the close
+         * is what unbinds the address. */
+        shutdown(sock, SHUT_RDWR);
+        close(sock);
+    }
+    nc_mutex_unlock(&server_opts.binds_lock, __func__);
+    return 0;
 }
 
 /* Read one NUL-terminated line over DTLS, at most @p max_len bytes before

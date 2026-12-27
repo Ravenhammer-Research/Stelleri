@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace stelleri::netconf {
 
@@ -52,6 +53,41 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     const libyang::DataNode& tlsServerParameters,
     const std::filesystem::path& dir,
     const std::string& endpointName);
+
+/// One bootstrap DTLS endpoint (daemon --sctp/--dtls-* flags), for
+/// validating a configured endpoint that has no
+/// tls-server-parameters yet: such an endpoint is served from the
+/// bootstrap material of the same-named (or sole) bootstrap
+/// endpoint, as a migration path to configured material.
+struct DtlsBootstrapEndpoint {
+    std::string name;
+    std::optional<std::string> certPath;
+    std::optional<std::string> keyPath;
+    std::optional<std::string> caPath;
+    std::optional<std::string> pamService;
+};
+
+/// Validate every configured sctp-dtls endpoint in `config` (a full
+/// configuration tree, keystore/truststore included) the way the
+/// listener refresh will resolve it, without writing any material:
+/// an endpoint must name at least one local-bind; tls-server-
+/// parameters, when present, must resolve against the
+/// keystore/truststore (and a material directory must be
+/// configured); without tls-server-parameters a bootstrap endpoint
+/// must match by name (or be the sole bootstrap endpoint); no two
+/// endpoints may bind the same address/port; and all endpoints must
+/// share one certificate/PAM parameter set, because the libnetconf2
+/// delta takes a single global DTLS parameter set -- endpoints with
+/// differing material would otherwise silently serve the first
+/// endpoint's identity. The error names the endpoint and the fix.
+/// Non-SCTP endpoints are ignored (never served). This is the
+/// commit/validate-time check; edit-config to candidate is not
+/// checked, so an endpoint and its keystore material can be built
+/// up over several edits.
+Result<> validateDtlsEndpoints(
+    const std::optional<libyang::DataNode>& config,
+    bool hasMaterialDir,
+    const std::vector<DtlsBootstrapEndpoint>& bootstrap);
 
 /// PEM for one cert-data value: CMS degenerate SignedData
 /// (extracting every certificate, in order) or a bare DER X.509

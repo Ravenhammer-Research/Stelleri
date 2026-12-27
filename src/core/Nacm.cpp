@@ -4,6 +4,13 @@
 
 #include <libyang-cpp/Set.hpp>
 
+// libyang-cpp exposes no schema-extension accessor, so reading the
+// nacm:default-deny-* annotations off a data node's schema (and its
+// schema ancestors, which include choice/case nodes that never appear
+// in a data tree) uses the libyang C API, isolated in defaultDenyFor().
+#include <libyang/libyang.h>
+
+#include <cstring>
 #include <grp.h>
 #include <pwd.h>
 #include <unistd.h>
@@ -208,7 +215,8 @@ std::vector<std::string> NacmEvaluator::selectedPaths(const std::string& xpath) 
 
 bool NacmEvaluator::check(NacmOperation operation, const libyang::DataNode& node) const
 {
-    return check(operation, node.schema().module().name(), node.path());
+    return check(operation, node.schema().module().name(), node.path(), std::nullopt,
+        std::nullopt, defaultDenyFor(node));
 }
 
 bool NacmEvaluator::checkNotification(const libyang::DataNode& notification) const
@@ -217,7 +225,40 @@ bool NacmEvaluator::checkNotification(const libyang::DataNode& notification) con
         notification.schema().module().name(),
         notification.path(),
         std::nullopt,
-        notification.schema().name());
+        notification.schema().name(),
+        defaultDenyFor(notification));
+}
+
+NacmEvaluator::DefaultDeny NacmEvaluator::defaultDenyFor(const libyang::DataNode& node)
+{
+    const lyd_node* raw = libyang::getRawNode(node);
+    if (!raw || !raw->schema) {
+        return DefaultDeny::None;
+    }
+    // The annotation on a container/list/choice covers its whole
+    // subtree (writing a keystore entry's name leaf is writing the
+    // keystore), so walk the schema ancestors, not just the node.
+    // default-deny-all anywhere on the chain wins over
+    // default-deny-write closer to the node.
+    DefaultDeny result = DefaultDeny::None;
+    for (const lysc_node* schema = raw->schema; schema; schema = schema->parent) {
+        LYA_COUNT_T u;
+        LYA_FOR(schema->exts, u)
+        {
+            const lysc_ext_instance* ext = &schema->exts[u];
+            if (!ext->def || !ext->def->module
+                || std::strcmp(ext->def->module->name, "ietf-netconf-acm") != 0) {
+                continue;
+            }
+            if (std::strcmp(ext->def->name, "default-deny-all") == 0) {
+                return DefaultDeny::All;
+            }
+            if (std::strcmp(ext->def->name, "default-deny-write") == 0) {
+                result = DefaultDeny::Write;
+            }
+        }
+    }
+    return result;
 }
 
 bool NacmEvaluator::check(NacmOperation operation,
@@ -225,6 +266,18 @@ bool NacmEvaluator::check(NacmOperation operation,
     const std::string& path,
     const std::optional<std::string>& rpcName,
     const std::optional<std::string>& notificationName) const
+{
+    // No data node, so no schema annotation is known; callers checking
+    // data must use the DataNode overload.
+    return check(operation, module, path, rpcName, notificationName, DefaultDeny::None);
+}
+
+bool NacmEvaluator::check(NacmOperation operation,
+    const std::string& module,
+    const std::string& path,
+    const std::optional<std::string>& rpcName,
+    const std::optional<std::string>& notificationName,
+    DefaultDeny defaultDeny) const
 {
     if (!Nacm::isConfigured(m_nacm)) {
         return true;
@@ -307,6 +360,19 @@ bool NacmEvaluator::check(NacmOperation operation,
             const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
             return action == "permit";
         }
+    }
+
+    // No configured rule matched. A nacm:default-deny-all /
+    // default-deny-write schema annotation then denies the operation
+    // outright: it overrides the *-default leaves and the built-in
+    // wheel rule-list below, so a reader permitted by read-default (or
+    // by wheel membership) still does not get keystore/truststore
+    // secret leaves, and a writer permitted by write-default still
+    // cannot write them. Only an explicit matching permit rule,
+    // evaluated above, allows access.
+    if (defaultDeny == DefaultDeny::All
+        || (defaultDeny == DefaultDeny::Write && operation != NacmOperation::Read)) {
+        return false;
     }
 
     // Built-in default rule-list for the administrator group: permit

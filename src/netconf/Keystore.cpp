@@ -504,10 +504,21 @@ Result<std::string> privateKeyPem(const std::string& der,
     return pemEncode(label, der);
 }
 
-Result<DtlsMaterialPaths> materializeDtlsMaterial(
+namespace {
+
+/// PEM bodies resolved from tls-server-parameters, before any file
+/// is written. Validation resolves without materializing, so a
+/// candidate that is never committed leaves no key file behind.
+struct ResolvedDtlsMaterial {
+    std::string certPem;
+    std::string keyPem;
+    std::string caPem;
+    std::string digest;
+};
+
+Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
     const std::optional<libyang::DataNode>& config,
     const libyang::DataNode& tlsServerParameters,
-    const std::filesystem::path& dir,
     const std::string& endpointName)
 {
     const std::string what = "DTLS endpoint '" + endpointName + "'";
@@ -607,6 +618,27 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
               "ee-certs");
     }
 
+    return ResolvedDtlsMaterial{certPem, keyPem, caPem,
+        digestOf(certPem, keyPem, caPem)};
+}
+
+} // namespace
+
+Result<DtlsMaterialPaths> materializeDtlsMaterial(
+    const std::optional<libyang::DataNode>& config,
+    const libyang::DataNode& tlsServerParameters,
+    const std::filesystem::path& dir,
+    const std::string& endpointName)
+{
+    const std::string what = "DTLS endpoint '" + endpointName + "'";
+    auto resolved = resolveDtlsMaterial(config, tlsServerParameters, endpointName);
+    if (!resolved) {
+        return std::unexpected(resolved.error());
+    }
+    const std::string& certPem = resolved->certPem;
+    const std::string& keyPem = resolved->keyPem;
+    const std::string& caPem = resolved->caPem;
+
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
@@ -626,7 +658,7 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     paths.certPath = (dir / (stem + "-cert.pem")).string();
     paths.keyPath = (dir / (stem + "-key.pem")).string();
     paths.caPath = (dir / (stem + "-ca.pem")).string();
-    paths.digest = digestOf(certPem, keyPem, caPem);
+    paths.digest = resolved->digest;
     if (auto res = writeFileIfChanged(paths.certPath, certPem, 0644); !res) {
         return std::unexpected(res.error());
     }
@@ -637,6 +669,141 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
         return std::unexpected(res.error());
     }
     return paths;
+}
+
+Result<> validateDtlsEndpoints(
+    const std::optional<libyang::DataNode>& config,
+    bool hasMaterialDir,
+    const std::vector<DtlsBootstrapEndpoint>& bootstrap)
+{
+    auto netconfServer = yang::subtree(config,
+        "/ietf-netconf-server:netconf-server");
+    if (!netconfServer) {
+        return {};
+    }
+    auto listen = yang::child(*netconfServer, "listen", "ietf-netconf-server");
+    auto endpointsNode = listen
+        ? yang::child(*listen, "endpoints", "ietf-netconf-server")
+        : std::nullopt;
+    if (!endpointsNode) {
+        return {};
+    }
+
+    // The single global DTLS parameter set every endpoint must
+    // share, as a comparable signature: resolved-material digest
+    // for configured material, file paths for bootstrap material.
+    std::string sharedSignature;
+    std::string sharedEndpoint;
+    std::vector<std::pair<std::string, std::string>> bound; // key, endpoint
+
+    for (auto endpointNode :
+        yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
+        auto sctp = yang::child(endpointNode, "sctp", "stelleri-sctp-server");
+        if (!sctp) {
+            continue; // ssh/tls/unix cases are never served
+        }
+        const std::string name = yang::value(endpointNode, "name",
+                                     "ietf-netconf-server")
+                                     .value_or("stelleri-sctp");
+        const std::string what = "DTLS endpoint '" + name + "'";
+
+        auto params = yang::child(*sctp, "sctp-server-parameters",
+            "stelleri-sctp-server");
+        std::vector<std::string> binds;
+        if (params) {
+            for (auto bind :
+                yang::children(*params, "local-bind", "stelleri-sctp-server")) {
+                const auto address = yang::value(bind, "local-address",
+                    "stelleri-sctp-server");
+                if (!address) {
+                    continue;
+                }
+                const auto port = yang::u16(bind, "local-port",
+                                      "stelleri-sctp-server")
+                                      .value_or(6513);
+                binds.push_back(*address + ":" + std::to_string(port));
+                for (const auto& extra : yang::values(bind,
+                         "additional-local-address", "stelleri-sctp-server")) {
+                    binds.push_back(extra + ":" + std::to_string(port));
+                }
+            }
+        }
+        if (binds.empty()) {
+            return fail(what
+                + ": no sctp-server-parameters/local-bind configured; "
+                  "name the local address (and port) to listen on");
+        }
+        for (const auto& key : binds) {
+            for (const auto& [boundKey, boundEndpoint] : bound) {
+                if (boundKey == key) {
+                    return fail(what + ": local-bind " + key
+                        + " is already bound by DTLS endpoint '"
+                        + boundEndpoint + "'");
+                }
+            }
+            bound.emplace_back(key, name);
+        }
+
+        const auto pam = yang::value(*sctp, "pam-service",
+            "stelleri-sctp-server");
+        std::string signature;
+        if (auto tlsParams = yang::child(*sctp, "tls-server-parameters",
+                "stelleri-sctp-server")) {
+            if (!hasMaterialDir) {
+                return fail(what
+                    + ": tls-server-parameters are configured but no "
+                      "DTLS material directory is configured "
+                      "(--dtls-material-dir); the endpoint cannot serve");
+            }
+            auto resolved = resolveDtlsMaterial(config, *tlsParams, name);
+            if (!resolved) {
+                return std::unexpected(resolved.error());
+            }
+            signature = "material:" + resolved->digest;
+        } else {
+            // Migration path: bootstrap --dtls-* material of the
+            // same-named (or sole) bootstrap endpoint. Without a
+            // match the endpoint would silently not serve, so say
+            // so at commit time instead.
+            const DtlsBootstrapEndpoint* match = nullptr;
+            for (const auto& candidate : bootstrap) {
+                if (candidate.name == name || bootstrap.size() == 1) {
+                    match = &candidate;
+                    break;
+                }
+            }
+            if (!match || !match->certPath || !match->keyPath || !match->caPath) {
+                return fail(what
+                    + ": no tls-server-parameters configured and no "
+                      "bootstrap --sctp/--dtls-* endpoint named '"
+                    + name
+                    + "' to take certificate material from; configure "
+                      "tls-server-parameters (server-identity and "
+                      "client-authentication) or remove the endpoint");
+            }
+            signature = "bootstrap:" + *match->certPath + "|"
+                + *match->keyPath + "|" + *match->caPath;
+            if (!pam && match->pamService) {
+                signature += "|pam:" + *match->pamService;
+            }
+        }
+        if (pam) {
+            signature += "|pam:" + *pam;
+        }
+        if (sharedSignature.empty()) {
+            sharedSignature = signature;
+            sharedEndpoint = name;
+        } else if (signature != sharedSignature) {
+            return fail(what
+                + ": certificate/PAM parameters differ from DTLS "
+                  "endpoint '"
+                + sharedEndpoint
+                + "'; all DTLS-over-SCTP endpoints must share one "
+                  "parameter set (libnetconf2 limitation), so this "
+                  "endpoint would serve the other endpoint's identity");
+        }
+    }
+    return {};
 }
 
 } // namespace stelleri::netconf

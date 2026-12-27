@@ -72,8 +72,16 @@ same at the point of decision.
    `nc_server_sctp_set_dtls_params()` (validates and builds/caches the
    `SSL_CTX` at configuration time), `nc_sock_listen_sctp()`,
    `nc_server_add_sctp_listener()` (bind-registry entry; bypasses the
-   YANG endpoint choice — see below), `nc_accept_dtls_session()`
-   (handshake, cert-to-username, preamble, optional PAM).
+   YANG endpoint choice — see below),
+   `nc_server_remove_sctp_listener()` (unlinks one bind-registry
+   entry and closes its socket under `binds_lock`, so removing one
+   configured endpoint unbinds it while other listeners and
+   established sessions keep serving; declared in `session_p.h`,
+   and locally in stelleri's `src/netconf/Server.cpp` until the
+   public-header declaration lands with the other delta entry
+   points on the next subtree sync),
+   `nc_accept_dtls_session()` (handshake, cert-to-username,
+   preamble, optional PAM).
 4. **Client transport** — `session_client_sctp.c`:
    `nc_connect_sctp_dtls()` (resolve/connect, hostname verification,
    handshake, preamble, hello).

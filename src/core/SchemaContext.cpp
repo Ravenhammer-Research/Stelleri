@@ -68,6 +68,7 @@ constexpr std::array kModules{
     "ietf-notification-capabilities",
     "stelleri-sctp-server",
     "stelleri-netgraph",
+    "stelleri-system",
 };
 
 std::vector<std::string> featuresFor(std::string_view module)
@@ -146,8 +147,9 @@ std::vector<std::string> featuresFor(std::string_view module)
         // Hostname/timezone/DNS/NTP are implemented by SystemPlugin.
         // authentication/local-users/radius are deliberately not
         // advertised: no password-database management from stellerid.
-        // ntp-udp-port/dns-udp-tcp-port neither: ntp.conf and
-        // resolv.conf have no per-server port.
+        // ntp-udp-port/dns-udp-tcp-port neither: chronyd command
+        // socket / unbound control socket have no per-server port
+        // in the implemented reconcile.
         return {"timezone-name", "ntp"};
     }
     if (module == "ietf-hardware") {
@@ -216,7 +218,7 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
              "ietf-tls-common", "ietf-tls-server", "ietf-netconf-server",
              "stelleri-sctp-server",
              "openconfig-wifi-types", "stelleri-wireless",
-             "stelleri-netgraph", "stelleri-vnet"}) {
+             "stelleri-netgraph", "stelleri-vnet", "stelleri-system"}) {
         if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
             module->setImplemented();
         }

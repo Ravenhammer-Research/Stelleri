@@ -1688,6 +1688,11 @@ int nc_sock_listen_inet(const char *address, uint16_t port);
 /** @brief Create a listening SCTP socket. Returns -1 on error. */
 int nc_sock_listen_sctp(const char *address, uint16_t port);
 
+/** @brief Remove a DTLS-over-SCTP listener added with
+ * nc_server_add_sctp_listener(): unlink its bind-registry entry and
+ * close its socket. 0 ok, 1 no such listener / wrong transport. */
+int nc_server_remove_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMPL ti);
+
 #ifdef NC_ENABLED_SSH_TLS
 /** @brief Accept a DTLS-over-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
 int nc_accept_dtls_session(struct nc_session *session, int sock);

@@ -153,13 +153,14 @@ public:
     /// only when no netconf-server tree is configured.
     void startNetworkListeners();
     /// Re-read the configured endpoints after a commit: binds new
-    /// listen addresses and swaps the DTLS parameters when the
-    /// resolved material (or PAM service) changed, so keystore /
-    /// truststore rotation takes effect without a restart.
-    /// Removed listen addresses cannot be unbound (the libnetconf2
-    /// delta has no listener-removal API); removing every endpoint
-    /// clears the DTLS parameters so existing listeners fail
-    /// closed.
+    /// listen addresses, unbinds listen addresses no endpoint
+    /// configures any more (including an endpoint whose material
+    /// stopped resolving, so it cannot keep serving a stale
+    /// identity), and swaps the DTLS parameters when the resolved
+    /// material (or PAM service) changed, so keystore / truststore
+    /// rotation takes effect without a restart. Removing every
+    /// endpoint also clears the DTLS parameters. Established
+    /// sessions are not dropped by an unbind.
     void refreshNetworkListeners();
     /// Accept at most one session, process at most one event, and
     /// service subscriptions (periodic/on-change push, stop-time).
@@ -250,6 +251,12 @@ private:
     /// netconf-server endpoints), merged into operational replies.
     std::optional<libyang::DataNode> serverOperationalState();
     std::vector<SctpEndpointConfig> effectiveSctpEndpoints();
+    /// Commit/validate-time check of the configured sctp-dtls
+    /// endpoints in `config` (see netconf::validateDtlsEndpoints):
+    /// broken tls-server-parameters are an rpc-error naming the
+    /// endpoint, not a listener that silently never binds.
+    Result<> validateSctpEndpoints(
+        const std::optional<libyang::DataNode>& config) const;
 
     SchemaContext& m_schema;
     Datastore& m_datastore;
@@ -262,7 +269,15 @@ private:
     /// DTLS parameters last handed to libnetconf2.
     std::string m_appliedDtlsSignature;
     bool m_operationalChanged = false;
-    std::set<std::string> m_boundSctpListeners;
+    /// Bound DTLS-over-SCTP listeners by "address:port" key, with
+    /// the address/port kept apart for the removal API (an IPv6
+    /// address makes the key itself unparseable).
+    std::map<std::string, std::pair<std::string, std::uint16_t>>
+        m_boundSctpListeners;
+    /// Endpoints already warned about serving bootstrap material
+    /// (no tls-server-parameters), so the migration warning is
+    /// logged once per endpoint, not on every refresh.
+    std::set<std::string> m_warnedBootstrapEndpoints;
     std::chrono::steady_clock::time_point m_lastNetworkAttempt{};
     std::map<std::uint32_t, nc_session*> m_sessions;
     std::map<std::uint32_t, std::chrono::steady_clock::time_point> m_lastActivity;

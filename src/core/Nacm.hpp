@@ -30,6 +30,25 @@ enum class NacmOperation {
 /// Data-node rules use their XPath `path` leaf, evaluated against the tree
 /// passed to the constructor. A rule applies when it selects the checked node
 /// or one of its ancestors.
+///
+/// Schema annotations are enforced for data nodes (RFC 8341):
+/// `nacm:default-deny-all` on the node or a schema ancestor (container,
+/// list, choice or case -- e.g. the cleartext private/symmetric key and
+/// cert-data leaves of ietf-crypto-types, and /ietf-netconf-acm:nacm
+/// itself) denies read, write and exec unless a configured rule matching
+/// the node permits the operation; `nacm:default-deny-write` (e.g. the
+/// ietf-keystore/ietf-truststore containers and the ietf-tls-server
+/// server-identity/client-authentication containers) does the same for
+/// create/update/delete only. An annotation overrides read-default,
+/// write-default, exec-default and the built-in wheel rule-list: only an
+/// explicit matching permit rule allows access, exactly as for
+/// default-deny-all RPCs in the NETCONF server. Operators must therefore
+/// include permit rules for the NACM tree and for keystore/truststore
+/// material in the same commit that first configures NACM, or they lock
+/// themselves out of both. With no NACM configuration at all, or with
+/// enable-nacm false, annotations are ignored (house policy, and RFC
+/// 8341 for the disabled case): provisioning key material before NACM
+/// exists stays possible, and the transport is the only gate until then.
 class NacmEvaluator {
 public:
     NacmEvaluator(const libyang::DataNode& nacm,
@@ -45,6 +64,19 @@ public:
     bool checkNotification(const libyang::DataNode& notification) const;
 
 private:
+    /// Schema annotation on a data node or its schema ancestors.
+    enum class DefaultDeny {
+        None,
+        Write,
+        All,
+    };
+
+    bool check(NacmOperation operation, const std::string& module, const std::string& path,
+        const std::optional<std::string>& rpcName,
+        const std::optional<std::string>& notificationName,
+        DefaultDeny defaultDeny) const;
+    static DefaultDeny defaultDenyFor(const libyang::DataNode& node);
+
     std::vector<std::string> selectedPaths(const std::string& xpath) const;
 
     libyang::DataNode m_nacm;
