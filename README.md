@@ -72,6 +72,8 @@ cmake --preset default
 cmake --build --preset default
 ```
 
+Presets: `default` (Debug), `release`, `asan` (AddressSanitizer/UBSan).
+
 Every dependency is a git subtree built as part of the same CMake tree;
 nothing is installed system-wide.
 
