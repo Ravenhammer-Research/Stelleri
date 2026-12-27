@@ -1129,6 +1129,23 @@ cleanup:
 }
 
 /**
+ * @brief Free a bind-entry snapshot made by ::nc_server_accept_binds().
+ *
+ * @param[in] entry Snapshot to free, may be NULL.
+ */
+static void
+nc_bind_entry_snapshot_free(struct nc_bind_entry *entry)
+{
+    if (!entry) {
+        return;
+    }
+    free(entry->endpt_name);
+    free(entry->address);
+    nc_sctp_dtls_params_free(entry->sctp_params);
+    free(entry);
+}
+
+/**
  * @brief Accept a new connection on any of the registered listening sockets.
  *
  * The listening socket registry is only read to build the local poll arrays, the ::poll() itself
@@ -1151,11 +1168,18 @@ cleanup:
  * @param[out] port Port number of the connecting client, if any.
  * @param[out] idx Index of the endpoint on which the connection was accepted (optional).
  * @param[out] sock Socket file descriptor of the accepted connection.
+ * @param[out] ti_out Transport of the listening socket accepted from (optional).
+ * @param[out] entry_out Snapshot of the bind-registry entry accepted from, for
+ * DTLS-over-SCTP listeners only (NULL otherwise): the entry itself may be removed
+ * or moved once the registry lock is released, so its per-listener DTLS
+ * parameters are deep-copied under the lock (nc_sctp_dtls_params_dup()) and the
+ * caller frees the snapshot with ::nc_bind_entry_snapshot_free() (optional).
  * @return 1 on success, 0 on timeout, -1 on error.
  */
 static int
 nc_server_accept_binds(const struct nc_server_config *config, int timeout, char **host,
-        uint16_t *port, LYA_COUNT_T *idx, int *sock, NC_TRANSPORT_IMPL *ti_out)
+        uint16_t *port, LYA_COUNT_T *idx, int *sock, NC_TRANSPORT_IMPL *ti_out,
+        struct nc_bind_entry **entry_out)
 {
     struct pollfd *pollfds = NULL;
     uint16_t pollfd_count = 0, fd_idx = 0, i, bind_count = 0;
@@ -1165,6 +1189,11 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     uint16_t *port_map = NULL;
     LYA_COUNT_T *endpt_map = NULL;
     NC_TRANSPORT_IMPL *ti_map = NULL;
+    struct nc_bind_entry **entry_map = NULL;
+
+    if (entry_out) {
+        *entry_out = NULL;
+    }
 
     /* BINDS LOCK */
     if (nc_mutex_lock(&server_opts.binds_lock, NC_BINDS_LOCK_TIMEOUT, __func__) != 1) {
@@ -1190,6 +1219,8 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     NC_CHECK_ERRMEM_GOTO(!endpt_map, ret = -1, cleanup);
     ti_map = malloc(bind_count * sizeof *ti_map);
     NC_CHECK_ERRMEM_GOTO(!ti_map, ret = -1, cleanup);
+    entry_map = calloc(bind_count, sizeof *entry_map);
+    NC_CHECK_ERRMEM_GOTO(!entry_map, ret = -1, cleanup);
 
     for (i = 0; i < bind_count; ++i) {
         /* resolve the endpoint of the bind in the pinned configuration, it is immutable so the
@@ -1222,6 +1253,35 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
         NC_CHECK_ERRMEM_GOTO(!addr_map[pollfd_count], ret = -1, cleanup);
         port_map[pollfd_count] = server_opts.binds[i].port;
 
+#ifdef NC_ENABLED_SSH_TLS
+        if (server_opts.binds[i].ti == NC_TI_SCTP_DTLS) {
+            /* Snapshot the registry entry while the lock is held: after
+             * polling, the entry may have been removed (freeing its
+             * per-listener DTLS parameters) or moved by a registry
+             * swap-remove, and the DTLS handshake must still use the
+             * material of the listener the connection arrived on, never
+             * another endpoint's. A snapshot failure fails the accept
+             * rather than polling a listener we could not serve with
+             * its own identity. */
+            struct nc_bind_entry *snapshot = calloc(1, sizeof *snapshot);
+
+            NC_CHECK_ERRMEM_GOTO(!snapshot, ret = -1, cleanup);
+            entry_map[pollfd_count] = snapshot;
+            snapshot->endpt_name = strdup(server_opts.binds[i].endpt_name);
+            snapshot->address = strdup(server_opts.binds[i].address);
+            snapshot->port = server_opts.binds[i].port;
+            snapshot->ti = server_opts.binds[i].ti;
+            snapshot->sock = server_opts.binds[i].sock;
+            if (!snapshot->endpt_name || !snapshot->address ||
+                    nc_sctp_dtls_params_dup(server_opts.binds[i].sctp_params,
+                    &snapshot->sctp_params)) {
+                ERRMEM;
+                ret = -1;
+                goto cleanup;
+            }
+        }
+#endif /* NC_ENABLED_SSH_TLS */
+
         ++pollfd_count;
     }
 
@@ -1246,6 +1306,10 @@ nc_server_accept_binds(const struct nc_server_config *config, int timeout, char 
     if ((ret > 0) && ti_out) {
         *ti_out = ti_map[fd_idx];
     }
+    if ((ret > 0) && entry_out) {
+        *entry_out = entry_map[fd_idx];
+        entry_map[fd_idx] = NULL;
+    }
 
 cleanup:
     if (binds_locked) {
@@ -1257,11 +1321,17 @@ cleanup:
             free(addr_map[i]);
         }
     }
+    if (entry_map) {
+        for (i = 0; i < bind_count; ++i) {
+            nc_bind_entry_snapshot_free(entry_map[i]);
+        }
+    }
     free(pollfds);
     free(addr_map);
     free(port_map);
     free(endpt_map);
     free(ti_map);
+    free(entry_map);
     return ret;
 }
 
@@ -3312,7 +3382,15 @@ nc_server_bind_entry_close(struct nc_bind_entry *entry)
     }
 
     free(entry->endpt_name);
+    entry->endpt_name = NULL;
     free(entry->address);
+    entry->address = NULL;
+    /* Stelleri DTLS-over-SCTP delta: per-listener parameters die
+     * with the entry. An accept already holding a snapshot of them
+     * (nc_sctp_dtls_params_dup()) is unaffected, and established
+     * sessions hold their own config up-ref. */
+    nc_sctp_dtls_params_free(entry->sctp_params);
+    entry->sctp_params = NULL;
 }
 
 /**
@@ -3487,6 +3565,7 @@ nc_server_binds_reconcile(const struct nc_server_config *config)
         entry->port = descs[u].port;
         entry->ti = descs[u].endpt->ti;
         entry->sock = descs[u].sock;
+        entry->sctp_params = NULL;
 
         /* the socket now belongs to the registry */
         descs[u].sock = -1;
@@ -3509,6 +3588,15 @@ nc_server_binds_reconcile(const struct nc_server_config *config)
     /* stop listening on the sockets the configuration no longer contains */
     v = 0;
     while (v < LYA_COUNT(server_opts.binds)) {
+        if (server_opts.binds[v].ti == NC_TI_SCTP_DTLS) {
+            /* Stelleri DTLS-over-SCTP delta: these listeners bypass the
+             * YANG endpoint configuration and are owned by
+             * nc_server_add_sctp_listener{,_ex}() /
+             * nc_server_remove_sctp_listener(), so a configuration
+             * reconcile must not unbind them. */
+            ++v;
+            continue;
+        }
         found = 0;
         LYA_FOR(descs, u) {
             if (nc_server_bind_entry_matches(&server_opts.binds[v], &descs[u])) {
@@ -3794,7 +3882,10 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
     /* try to accept a new connection on any of the listening endpoints */
     {
         NC_TRANSPORT_IMPL acc_ti = NC_TI_NONE;
-        ret = nc_server_accept_binds(config, timeout, &host, &port, &endpt_idx, &sock, &acc_ti);
+        struct nc_bind_entry *acc_entry = NULL;
+
+        ret = nc_server_accept_binds(config, timeout, &host, &port, &endpt_idx, &sock, &acc_ti,
+                &acc_entry);
         if (ret < 0) {
             msgtype = NC_MSG_ERROR;
             goto cleanup;
@@ -3808,14 +3899,25 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
         /* DTLS-over-SCTP listeners bypass the YANG endpoint configuration */
         if (acc_ti == NC_TI_SCTP_DTLS) {
             *session = nc_new_session(NC_SERVER, 0);
-            NC_CHECK_ERRMEM_GOTO(!(*session), msgtype = NC_MSG_ERROR, cleanup);
+            if (!(*session)) {
+                ERRMEM;
+                nc_bind_entry_snapshot_free(acc_entry);
+                msgtype = NC_MSG_ERROR;
+                goto cleanup;
+            }
             NC_SESSION_STATUS_SET(*session, NC_STATUS_STARTING);
             (*session)->ctx = (struct ly_ctx *)ctx;
             (*session)->flags = NC_SESSION_SHAREDCTX;
             (*session)->host = host;
             host = NULL;
             (*session)->port = port;
-            ret = nc_accept_dtls_session(*session, sock);
+            /* Per-endpoint material: hand the handshake the snapshot of
+             * the bind-registry entry this connection was accepted
+             * from, so its own certificate material, PAM service and
+             * cert-to-name mapping apply. */
+            ret = nc_accept_dtls_session_ex(*session, sock, acc_entry);
+            nc_bind_entry_snapshot_free(acc_entry);
+            acc_entry = NULL;
             sock = -1;
             if (ret < 0) {
                 msgtype = NC_MSG_ERROR;
@@ -3838,6 +3940,7 @@ nc_accept(int timeout, const struct ly_ctx *ctx, struct nc_session **session)
             return msgtype;
         }
 #endif /* NC_ENABLED_SSH_TLS */
+        nc_bind_entry_snapshot_free(acc_entry);
     }
 
     if (!config->endpts) {

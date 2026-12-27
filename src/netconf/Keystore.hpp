@@ -13,7 +13,8 @@ namespace stelleri::netconf {
 
 /// PEM files materialized from ietf-keystore / ietf-truststore /
 /// inline ietf-tls-server definitions, for libnetconf2's
-/// path-based DTLS listener API (nc_server_sctp_set_dtls_params).
+/// path-based per-listener DTLS API
+/// (nc_server_add_sctp_listener_ex).
 struct DtlsMaterialPaths {
     std::string certPath;
     std::string keyPath;

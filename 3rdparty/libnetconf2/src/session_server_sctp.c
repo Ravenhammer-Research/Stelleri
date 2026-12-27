@@ -78,6 +78,99 @@ static char *sctp_dtls_ca_path = NULL;
 static char *sctp_pam_service = NULL;
 static void *sctp_dtls_config = NULL;
 
+/* Per-listener parameters (nc_server_add_sctp_listener_ex()): each
+ * endpoint carries its own certificate material, PAM service and
+ * cert-to-name mapping in its bind-registry entry, so endpoints
+ * no longer have to share one global parameter set. The global
+ * set above remains for listeners registered with the legacy
+ * nc_server_add_sctp_listener() and for the legacy accept path. */
+void
+nc_sctp_dtls_params_free(struct nc_sctp_dtls_params *params)
+{
+    size_t i;
+
+    if (!params) {
+        return;
+    }
+#ifdef NC_ENABLED_SSH_TLS
+    nc_tls_config_destroy_wrap(params->config);
+#endif
+    free(params->pam_service);
+    for (i = 0; i < params->map_count; ++i) {
+        free((void *)params->maps[i].fingerprint);
+        free((void *)params->maps[i].map_type);
+        free((void *)params->maps[i].name);
+    }
+    free(params->maps);
+    free(params);
+}
+
+int
+nc_sctp_dtls_params_dup(const struct nc_sctp_dtls_params *params,
+        struct nc_sctp_dtls_params **dup)
+{
+    struct nc_sctp_dtls_params *copy;
+    size_t i;
+
+    *dup = NULL;
+    if (!params) {
+        return 0;
+    }
+    copy = calloc(1, sizeof *copy);
+    if (!copy) {
+        ERRMEM;
+        return 1;
+    }
+    if (params->config) {
+#ifdef NC_ENABLED_SSH_TLS
+        if (nc_tls_config_up_ref_wrap(params->config)) {
+            free(copy);
+            return 1;
+        }
+        copy->config = params->config;
+#else
+        /* No backend to up-ref with; such parameters cannot have
+         * been built in this build, refuse rather than alias. */
+        free(copy);
+        return 1;
+#endif
+    }
+    if (params->pam_service) {
+        copy->pam_service = strdup(params->pam_service);
+        if (!copy->pam_service) {
+            ERRMEM;
+            nc_sctp_dtls_params_free(copy);
+            return 1;
+        }
+    }
+    if (params->map_count) {
+        copy->maps = calloc(params->map_count, sizeof *copy->maps);
+        if (!copy->maps) {
+            ERRMEM;
+            nc_sctp_dtls_params_free(copy);
+            return 1;
+        }
+        copy->map_count = params->map_count;
+        for (i = 0; i < params->map_count; ++i) {
+            copy->maps[i].fingerprint = params->maps[i].fingerprint ?
+                    strdup(params->maps[i].fingerprint) : NULL;
+            copy->maps[i].map_type = params->maps[i].map_type ?
+                    strdup(params->maps[i].map_type) : NULL;
+            copy->maps[i].name = params->maps[i].name ?
+                    strdup(params->maps[i].name) : NULL;
+            if ((params->maps[i].fingerprint && !copy->maps[i].fingerprint) ||
+                    (params->maps[i].map_type && !copy->maps[i].map_type) ||
+                    (params->maps[i].name && !copy->maps[i].name)) {
+                ERRMEM;
+                nc_sctp_dtls_params_free(copy);
+                return 1;
+            }
+        }
+    }
+    *dup = copy;
+    return 0;
+}
+
 #ifdef NC_ENABLED_SSH_TLS
 /* Build an SSL_CTX from cert/key/CA paths. Returns NULL on error.
  * Ownership of the imported cert/key/store moves into tls_ctx and is
@@ -207,32 +300,99 @@ fail:
     return 1;
 }
 
-int
-nc_sock_listen_sctp(const char *address, uint16_t port)
+/* Build per-listener parameters from paths + mapping entries.
+ * Validates/builds the SSL config now, like the global setter.
+ * NULL on error. */
+static struct nc_sctp_dtls_params *
+nc_sctp_dtls_params_new(const char *cert_path, const char *key_path, const char *ca_path,
+        const char *pam_service, const struct nc_sctp_cert_to_name *maps, size_t map_count)
 {
-    int is_ipv4, sock, opt, flags;
-    struct sockaddr_storage saddr;
-    socklen_t saddr_len;
-    struct sctp_initmsg initmsg = {0};
+    struct nc_sctp_dtls_params *params;
+    size_t i;
 
-    if (!address || !*address || !port) {
-        ERR(NULL, "Invalid SCTP listen address/port.");
-        return -1;
+    if (!cert_path || !*cert_path || !key_path || !*key_path || !ca_path || !*ca_path) {
+        ERR(NULL, "DTLS listener requires cert, key and CA paths together.");
+        return NULL;
     }
-    is_ipv4 = !strchr(address, ':');
+    if (pam_service && !*pam_service) {
+        pam_service = NULL;
+    }
+#ifndef HAVE_LIBPAM
+    if (pam_service) {
+        ERR(NULL, "PAM service configured but libnetconf2 was built without PAM.");
+        return NULL;
+    }
+#endif
+#ifndef NC_ENABLED_SSH_TLS
+    ERR(NULL, "DTLS-over-SCTP requires the SSH/TLS build (ENABLE_SSH_TLS) with the OpenSSL backend.");
+    return NULL;
+#else
+    params = calloc(1, sizeof *params);
+    if (!params) {
+        ERRMEM;
+        return NULL;
+    }
+    params->config = nc_sctp_build_dtls_config(cert_path, key_path, ca_path);
+    if (!params->config) {
+        free(params);
+        return NULL;
+    }
+    if (pam_service) {
+        params->pam_service = strdup(pam_service);
+        if (!params->pam_service) {
+            ERRMEM;
+            nc_sctp_dtls_params_free(params);
+            return NULL;
+        }
+    }
+    if (map_count) {
+        params->maps = calloc(map_count, sizeof *params->maps);
+        if (!params->maps) {
+            ERRMEM;
+            nc_sctp_dtls_params_free(params);
+            return NULL;
+        }
+        params->map_count = map_count;
+        for (i = 0; i < map_count; ++i) {
+            if (!maps[i].map_type || !*maps[i].map_type) {
+                ERR(NULL, "cert-to-name entry %zu has no map-type.", i);
+                nc_sctp_dtls_params_free(params);
+                return NULL;
+            }
+            params->maps[i].fingerprint = maps[i].fingerprint ? strdup(maps[i].fingerprint) : NULL;
+            params->maps[i].map_type = strdup(maps[i].map_type);
+            params->maps[i].name = maps[i].name ? strdup(maps[i].name) : NULL;
+            if ((maps[i].fingerprint && !params->maps[i].fingerprint) ||
+                    !params->maps[i].map_type || (maps[i].name && !params->maps[i].name)) {
+                ERRMEM;
+                nc_sctp_dtls_params_free(params);
+                return NULL;
+            }
+        }
+    }
+    return params;
+#endif
+}
 
-    memset(&saddr, 0, sizeof saddr);
-    if (is_ipv4) {
-        struct sockaddr_in *saddr4 = (struct sockaddr_in *)&saddr;
+/* Parse one listen address into @p saddr. 0 ok, -1 error. */
+static int
+nc_sctp_parse_address(const char *address, uint16_t port,
+        struct sockaddr_storage *saddr, socklen_t *saddr_len, int *is_ipv4)
+{
+    memset(saddr, 0, sizeof *saddr);
+    *is_ipv4 = !strchr(address, ':');
+    if (*is_ipv4) {
+        struct sockaddr_in *saddr4 = (struct sockaddr_in *)saddr;
+
         saddr4->sin_family = AF_INET;
         saddr4->sin_port = htons(port);
         if (inet_pton(AF_INET, address, &saddr4->sin_addr) != 1) {
             ERR(NULL, "Failed to convert IPv4 address \"%s\".", address);
             return -1;
         }
-        saddr_len = sizeof(struct sockaddr_in);
+        *saddr_len = sizeof(struct sockaddr_in);
     } else {
-        struct sockaddr_in6 *saddr6 = (struct sockaddr_in6 *)&saddr;
+        struct sockaddr_in6 *saddr6 = (struct sockaddr_in6 *)saddr;
         char addr_buf[INET6_ADDRSTRLEN];
         const char *zone = strchr(address, '%');
         size_t addr_len = zone ? (size_t)(zone - address) : strlen(address);
@@ -266,7 +426,55 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
                 }
             }
         }
-        saddr_len = sizeof(struct sockaddr_in6);
+        *saddr_len = sizeof(struct sockaddr_in6);
+    }
+    return 0;
+}
+
+int
+nc_sock_listen_sctp_ex(const char *const *addresses, size_t address_count,
+        uint16_t port, uint16_t outbound_streams, uint16_t inbound_streams)
+{
+    struct sockaddr_storage *saddrs = NULL;
+    socklen_t *saddr_lens = NULL;
+    int is_ipv4 = 0, sock, opt, flags;
+    struct sctp_initmsg initmsg = {0};
+    size_t i;
+
+    if (!addresses || !address_count || !port || !outbound_streams || !inbound_streams) {
+        ERR(NULL, "Invalid SCTP listen address/port/stream counts.");
+        return -1;
+    }
+    saddrs = calloc(address_count, sizeof *saddrs);
+    saddr_lens = calloc(address_count, sizeof *saddr_lens);
+    if (!saddrs || !saddr_lens) {
+        ERRMEM;
+        free(saddrs);
+        free(saddr_lens);
+        return -1;
+    }
+    for (i = 0; i < address_count; ++i) {
+        int addr_ipv4;
+
+        if (!addresses[i] || !*addresses[i] ||
+                nc_sctp_parse_address(addresses[i], port, &saddrs[i],
+                        &saddr_lens[i], &addr_ipv4)) {
+            free(saddrs);
+            free(saddr_lens);
+            return -1;
+        }
+        if (!i) {
+            is_ipv4 = addr_ipv4;
+        } else if (addr_ipv4 != is_ipv4) {
+            /* One socket, one family: a v4+v6 multihoming set needs
+             * two listeners (the "::" wildcard already accepts
+             * IPv4-mapped associations). Fail instead of silently
+             * dropping the other family's addresses. */
+            ERR(NULL, "SCTP multihoming addresses must be one address family.");
+            free(saddrs);
+            free(saddr_lens);
+            return -1;
+        }
     }
 
     sock = socket(is_ipv4 ? AF_INET : AF_INET6, SOCK_STREAM, IPPROTO_SCTP);
@@ -280,6 +488,8 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
     }
     if (sock == -1) {
         ERR(NULL, "Failed to create SCTP socket (%s).", strerror(errno));
+        free(saddrs);
+        free(saddr_lens);
         return -1;
     }
 
@@ -296,7 +506,7 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
         /* Make the wildcard case explicit: "::" accepts IPv4-mapped
          * associations too (the daemon's default), a specific IPv6
          * address does not. The kernel default varies by sysctl. */
-        const struct sockaddr_in6 *saddr6 = (const struct sockaddr_in6 *)&saddr;
+        const struct sockaddr_in6 *saddr6 = (const struct sockaddr_in6 *)&saddrs[0];
 
         opt = IN6_IS_ADDR_UNSPECIFIED(&saddr6->sin6_addr) ? 0 : 1;
         if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &opt, sizeof opt) == -1) {
@@ -305,11 +515,14 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
         }
     }
 
-    /* DTLS records are on stream 0 only (RFC 6083); do not negotiate
-     * streams nobody will use, and do not let Nagle-style SCTP delay
-     * hold handshake flights and small NETCONF messages. */
-    initmsg.sinit_num_ostreams = 1;
-    initmsg.sinit_max_instreams = 1;
+    /* INIT stream counts from the endpoint configuration
+     * (stelleri-sctp-server outbound/inbound-streams). NETCONF
+     * itself runs on stream 0 (RFC 6083); the extra streams are
+     * negotiated as configured but carry no NETCONF traffic until
+     * a multi-stream mapping exists. No Nagle-style SCTP delay on
+     * handshake flights or small NETCONF messages. */
+    initmsg.sinit_num_ostreams = outbound_streams;
+    initmsg.sinit_max_instreams = inbound_streams;
     if (setsockopt(sock, IPPROTO_SCTP, SCTP_INITMSG, &initmsg, sizeof initmsg) == -1) {
         ERR(NULL, "Could not set SCTP_INITMSG socket option (%s).", strerror(errno));
         goto fail;
@@ -320,28 +533,163 @@ nc_sock_listen_sctp(const char *address, uint16_t port)
         goto fail;
     }
 
-    if (bind(sock, (struct sockaddr *)&saddr, saddr_len) == -1) {
-        ERR(NULL, "Could not bind SCTP [%s]:%" PRIu16 " (%s).", address, port, strerror(errno));
+    if (bind(sock, (struct sockaddr *)&saddrs[0], saddr_lens[0]) == -1) {
+        ERR(NULL, "Could not bind SCTP [%s]:%" PRIu16 " (%s).", addresses[0], port, strerror(errno));
         goto fail;
     }
+    if (address_count > 1) {
+        /* Multihoming: add the remaining local addresses to the
+         * same socket so associations can fail over between them.
+         * sctp_bindx wants a contiguous array of same-family
+         * sockaddrs; repack from the storage array. */
+        size_t addr_size = saddr_lens[0];
+        char *packed = malloc(addr_size * (address_count - 1));
 
+        if (!packed) {
+            ERRMEM;
+            goto fail;
+        }
+        for (i = 1; i < address_count; ++i) {
+            memcpy(packed + (i - 1) * addr_size, &saddrs[i], addr_size);
+        }
+        if (sctp_bindx(sock, (struct sockaddr *)packed,
+                (int)(address_count - 1), SCTP_BINDX_ADD_ADDR) == -1) {
+            ERR(NULL, "Could not sctp_bindx the SCTP multihoming addresses (%s).",
+                    strerror(errno));
+            free(packed);
+            goto fail;
+        }
+        free(packed);
+    }
     if (listen(sock, 16) == -1) {
-        ERR(NULL, "Unable to start listening on SCTP \"%s\" port %u (%s).", address, (unsigned)port, strerror(errno));
+        ERR(NULL, "Unable to start listening on SCTP \"%s\" port %u (%s).", addresses[0], (unsigned)port, strerror(errno));
         goto fail;
     }
+    free(saddrs);
+    free(saddr_lens);
     return sock;
 
 fail:
+    free(saddrs);
+    free(saddr_lens);
     close(sock);
     return -1;
+}
+
+int
+nc_sock_listen_sctp(const char *address, uint16_t port)
+{
+    /* Legacy single-address, single-stream form. */
+    return nc_sock_listen_sctp_ex(&address, 1, port, 1, 1);
+}
+
+/* Register one listener socket in the bind registry. Takes
+ * ownership of @p params (may be NULL for the legacy global
+ * parameter set) and of @p sock on success. */
+static int
+nc_server_add_sctp_listener_common(const char *const *addresses, size_t address_count,
+        uint16_t port, NC_TRANSPORT_IMPL ti, const char *endpt_name,
+        struct nc_sctp_dtls_params *params, int sock)
+{
+    struct nc_bind_entry *entry;
+    int binds_locked = 0, ret = 1;
+    size_t i;
+
+    if (nc_mutex_lock(&server_opts.binds_lock, NC_BINDS_LOCK_TIMEOUT, __func__) != 1) {
+        close(sock);
+        nc_sctp_dtls_params_free(params);
+        return 1;
+    }
+    binds_locked = 1;
+
+    /* A duplicate listener on the same address/port is a configuration
+     * error, not a second socket racing the first for associations.
+     * Every multihoming address is checked, not just the first. */
+    for (i = 0; i < LYA_COUNT(server_opts.binds); ++i) {
+        size_t j;
+
+        if ((server_opts.binds[i].ti != ti) || (server_opts.binds[i].port != port) ||
+                !server_opts.binds[i].address) {
+            continue;
+        }
+        for (j = 0; j < address_count; ++j) {
+            if (!strcmp(server_opts.binds[i].address, addresses[j])) {
+                ERR(NULL, "Duplicate SCTP listener on [%s]:%" PRIu16 ".", addresses[j], port);
+                goto cleanup;
+            }
+        }
+    }
+
+    LYA_PREALLOC(server_opts.binds, LYA_COUNT(server_opts.binds) + 1, ERRMEM; ret = 1; goto cleanup);
+    entry = &server_opts.binds[LYA_COUNT(server_opts.binds)];
+    memset(entry, 0, sizeof *entry);
+    entry->endpt_name = strdup(endpt_name);
+    entry->address = strdup(addresses[0]);
+    if (!entry->endpt_name || !entry->address) {
+        ERRMEM;
+        free(entry->endpt_name);
+        free(entry->address);
+        entry->endpt_name = entry->address = NULL;
+        goto cleanup;
+    }
+    entry->port = port;
+    entry->ti = ti;
+    entry->sock = sock;
+    entry->sctp_params = params;
+    LYA_INCREMENT(server_opts.binds);
+    sock = -1;
+    params = NULL;
+    ret = 0;
+
+cleanup:
+    if (binds_locked) {
+        nc_mutex_unlock(&server_opts.binds_lock, __func__);
+    }
+    if (sock > -1) {
+        close(sock);
+    }
+    nc_sctp_dtls_params_free(params);
+    return ret;
+}
+
+API int
+nc_server_add_sctp_listener_ex(const char *const *addresses, size_t address_count,
+        uint16_t port, NC_TRANSPORT_IMPL ti, const char *endpt_name,
+        const char *cert_path, const char *key_path, const char *ca_path,
+        const char *pam_service, const struct nc_sctp_cert_to_name *maps,
+        size_t map_count, uint16_t outbound_streams, uint16_t inbound_streams)
+{
+    struct nc_sctp_dtls_params *params;
+    int sock;
+
+    NC_CHECK_ARG_RET(NULL, addresses, endpt_name, 1);
+    if (!address_count || !addresses[0]) {
+        ERR(NULL, "SCTP listener requires at least one local address.");
+        return 1;
+    }
+    if (ti != NC_TI_SCTP_DTLS) {
+        ERR(NULL, "Unsupported SCTP listener transport (only DTLS-over-SCTP is supported; plain SCTP does not exist).");
+        return 1;
+    }
+    params = nc_sctp_dtls_params_new(cert_path, key_path, ca_path,
+            pam_service, maps, map_count);
+    if (!params) {
+        return 1;
+    }
+    sock = nc_sock_listen_sctp_ex(addresses, address_count, port,
+            outbound_streams, inbound_streams);
+    if (sock == -1) {
+        nc_sctp_dtls_params_free(params);
+        return 1;
+    }
+    return nc_server_add_sctp_listener_common(addresses, address_count,
+            port, ti, endpt_name, params, sock);
 }
 
 API int
 nc_server_add_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMPL ti, const char *endpt_name)
 {
-    struct nc_bind_entry *entry;
-    int sock, binds_locked = 0, ret = 1;
-    size_t i;
+    int sock;
 
     NC_CHECK_ARG_RET(NULL, address, endpt_name, 1);
     if (ti != NC_TI_SCTP_DTLS) {
@@ -364,49 +712,8 @@ nc_server_add_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMP
     sock = nc_sock_listen_sctp(address, port);
     NC_CHECK_RET(sock == -1, 1);
 
-    if (nc_mutex_lock(&server_opts.binds_lock, NC_BINDS_LOCK_TIMEOUT, __func__) != 1) {
-        close(sock);
-        return 1;
-    }
-    binds_locked = 1;
-
-    /* A duplicate listener on the same address/port is a configuration
-     * error, not a second socket racing the first for associations. */
-    for (i = 0; i < LYA_COUNT(server_opts.binds); ++i) {
-        if ((server_opts.binds[i].ti == ti) && (server_opts.binds[i].port == port) &&
-                server_opts.binds[i].address && !strcmp(server_opts.binds[i].address, address)) {
-            ERR(NULL, "Duplicate SCTP listener on [%s]:%" PRIu16 ".", address, port);
-            goto cleanup;
-        }
-    }
-
-    LYA_PREALLOC(server_opts.binds, LYA_COUNT(server_opts.binds) + 1, ERRMEM; ret = 1; goto cleanup);
-    entry = &server_opts.binds[LYA_COUNT(server_opts.binds)];
-    memset(entry, 0, sizeof *entry);
-    entry->endpt_name = strdup(endpt_name);
-    entry->address = strdup(address);
-    if (!entry->endpt_name || !entry->address) {
-        ERRMEM;
-        free(entry->endpt_name);
-        free(entry->address);
-        entry->endpt_name = entry->address = NULL;
-        goto cleanup;
-    }
-    entry->port = port;
-    entry->ti = ti;
-    entry->sock = sock;
-    LYA_INCREMENT(server_opts.binds);
-    sock = -1;
-    ret = 0;
-
-cleanup:
-    if (binds_locked) {
-        nc_mutex_unlock(&server_opts.binds_lock, __func__);
-    }
-    if (sock > -1) {
-        close(sock);
-    }
-    return ret;
+    return nc_server_add_sctp_listener_common(&address, 1, port, ti,
+            endpt_name, NULL, sock);
 }
 
 /* Remove one listener registered with nc_server_add_sctp_listener():
@@ -447,6 +754,9 @@ nc_server_remove_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_
     sock = server_opts.binds[i].sock;
     free(server_opts.binds[i].endpt_name);
     free(server_opts.binds[i].address);
+    /* Per-listener DTLS parameters die with the entry; sessions
+     * accepted from it hold their own config up-ref. */
+    nc_sctp_dtls_params_free(server_opts.binds[i].sctp_params);
     if (i + 1 < count) {
         memmove(&server_opts.binds[i], &server_opts.binds[i + 1],
             (count - i - 1) * sizeof *server_opts.binds);
@@ -657,10 +967,13 @@ nc_sctp_pam_authenticate(struct nc_session *session, const char *username, const
 
 #ifdef NC_ENABLED_SSH_TLS
 int
-nc_accept_dtls_session(struct nc_session *session, int sock)
+nc_accept_dtls_session_ex(struct nc_session *session, int sock,
+        const struct nc_bind_entry *entry)
 {
     void *tls_cfg = NULL, *tls_session = NULL;
     char *username = NULL, *password = NULL, *pam_service = NULL;
+    const struct nc_sctp_cert_to_name *maps = NULL;
+    size_t map_count = 0;
     struct timespec ts_timeout;
     int rc = -1, opt = 1, pam_configured = 0;
 
@@ -668,15 +981,65 @@ nc_accept_dtls_session(struct nc_session *session, int sock)
     memset(&session->ti.dtls, 0, sizeof session->ti.dtls);
     session->ti.dtls.sock = -1;
 
-    /* Snapshot the shared config (up-refed) and PAM service under the
-     * lock; the setter may replace them concurrently. */
-    pthread_mutex_lock(&sctp_params_lock);
-    if (sctp_dtls_config && !nc_tls_config_up_ref_wrap(sctp_dtls_config)) {
-        tls_cfg = sctp_dtls_config;
+    if (entry && entry->port) {
+        /* The snapshot was taken before polling without binds_lock:
+         * if the listener was removed and its descriptor reused by
+         * another listener meanwhile, this connection may not have
+         * arrived on the snapshotted endpoint at all. Its local
+         * port must at least be the snapshot's (the local address
+         * may be any of a multihoming set, so it is not compared);
+         * otherwise fail closed instead of serving it with another
+         * endpoint's identity. */
+        struct sockaddr_storage local;
+        socklen_t local_len = sizeof local;
+        uint16_t local_port = 0;
+
+        if (!getsockname(sock, (struct sockaddr *)&local, &local_len)) {
+            if (local.ss_family == AF_INET) {
+                local_port = ntohs(((struct sockaddr_in *)&local)->sin_port);
+            } else if (local.ss_family == AF_INET6) {
+                local_port = ntohs(((struct sockaddr_in6 *)&local)->sin6_port);
+            }
+        }
+        if (local_port != entry->port) {
+            ERR(session, "DTLS connection local port %" PRIu16
+                    " does not match the accepted listener port %" PRIu16
+                    ", disconnecting.", local_port, entry->port);
+            close(sock);
+            session->ti_type = NC_TI_NONE;
+            return -1;
+        }
     }
-    pam_configured = sctp_pam_service != NULL;
-    pam_service = sctp_pam_service ? strdup(sctp_pam_service) : NULL;
-    pthread_mutex_unlock(&sctp_params_lock);
+
+    if (entry && entry->sctp_params) {
+        /* Per-endpoint material: this listener's own config, PAM
+         * service and cert-to-name mapping. @p entry is the accept
+         * dispatch's snapshot of the registry entry, taken under
+         * binds_lock (nc_sctp_dtls_params_dup()), so it stays
+         * valid for the whole handshake even if the listener is
+         * removed meanwhile; the config is up-refed again for
+         * the session. */
+        if (entry->sctp_params->config &&
+                !nc_tls_config_up_ref_wrap(entry->sctp_params->config)) {
+            tls_cfg = entry->sctp_params->config;
+        }
+        pam_configured = entry->sctp_params->pam_service != NULL;
+        pam_service = entry->sctp_params->pam_service ?
+                strdup(entry->sctp_params->pam_service) : NULL;
+        maps = entry->sctp_params->maps;
+        map_count = entry->sctp_params->map_count;
+    } else {
+        /* Legacy global parameter set. Snapshot the shared config
+         * (up-refed) and PAM service under the lock; the setter
+         * may replace them concurrently. */
+        pthread_mutex_lock(&sctp_params_lock);
+        if (sctp_dtls_config && !nc_tls_config_up_ref_wrap(sctp_dtls_config)) {
+            tls_cfg = sctp_dtls_config;
+        }
+        pam_configured = sctp_pam_service != NULL;
+        pam_service = sctp_pam_service ? strdup(sctp_pam_service) : NULL;
+        pthread_mutex_unlock(&sctp_params_lock);
+    }
     if (!tls_cfg || (pam_configured && !pam_service)) {
         ERR(session, "DTLS listener parameters are not configured.");
         free(pam_service);
@@ -748,7 +1111,27 @@ nc_accept_dtls_session(struct nc_session *session, int sock)
         ERR(session, "Invalid username requested by a DTLS client, disconnecting.");
         goto fail;
     }
-    if (nc_tls_peer_cert_matches_username_wrap(session->ti.dtls.session, username)) {
+    if (map_count) {
+        /* ietf-x509-cert-to-name configured for this endpoint: the
+         * mapped name is the authenticated username (RFC 7589:
+         * no matching entry, no session). The in-tunnel username
+         * must agree with it -- a mismatch is a misconfigured or
+         * confused client, never silently renamed. */
+        char *mapped = nc_tls_peer_cert_to_name_wrap(
+                session->ti.dtls.session, maps, map_count);
+
+        if (!mapped) {
+            ERR(session, "DTLS client certificate matches no cert-to-name entry, disconnecting.");
+            goto fail;
+        }
+        if (!nc_sctp_username_valid(mapped) || strcmp(mapped, username)) {
+            ERR(session, "DTLS cert-to-name username \"%s\" does not match requested user \"%s\", disconnecting.",
+                    mapped, username);
+            free(mapped);
+            goto fail;
+        }
+        free(mapped);
+    } else if (nc_tls_peer_cert_matches_username_wrap(session->ti.dtls.session, username)) {
         ERR(session, "DTLS client certificate does not name user \"%s\", disconnecting.", username);
         goto fail;
     }
@@ -809,5 +1192,16 @@ fail:
     /* the session free path must not tear down a half-built DTLS session again */
     session->ti_type = NC_TI_NONE;
     return -1;
+}
+
+int
+nc_accept_dtls_session(struct nc_session *session, int sock)
+{
+    /* Legacy form: global parameter set, for listeners registered
+     * with nc_server_add_sctp_listener(). The accept dispatch
+     * (nc_accept()) passes its bind-entry snapshot to
+     * nc_accept_dtls_session_ex(), so _ex listeners use their own
+     * per-endpoint material, never this global set. */
+    return nc_accept_dtls_session_ex(session, sock, NULL);
 }
 #endif /* NC_ENABLED_SSH_TLS */

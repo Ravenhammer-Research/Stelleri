@@ -469,3 +469,126 @@ TEST_F(SctpDtlsTest, CertificateMustNameUsername)
         (dir / "ca.crt").string(), STELLERI_YANG_DIR, "alice", "");
     EXPECT_FALSE(client.has_value());
 }
+
+TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
+{
+    // Two listeners with differing per-endpoint parameters: the
+    // first accepts the test client (certificate names "tester"),
+    // the second maps every certificate to "alice", so the same
+    // client claiming "tester" must be rejected there. This only
+    // works if the libnetconf2 accept dispatch passes the
+    // bind-registry entry it accepted from to
+    // nc_accept_dtls_session_ex(); with the legacy global
+    // parameter set both listeners would behave the same.
+    const int probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
+    if (probe < 0) {
+        GTEST_SKIP() << "SCTP kernel module not loaded";
+    }
+    ::close(probe);
+
+    // Two distinct free ports, probed while both sockets are held.
+    std::array<int, 2> probes{-1, -1};
+    std::array<std::uint16_t, 2> ports{0, 0};
+    for (std::size_t i = 0; i < probes.size(); ++i) {
+        probes[i] = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
+        ASSERT_GE(probes[i], 0);
+        sockaddr_in bindAddr{};
+        bindAddr.sin_family = AF_INET;
+        bindAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bindAddr.sin_port = 0;
+        ASSERT_EQ(::bind(probes[i],
+                      reinterpret_cast<sockaddr*>(&bindAddr),
+                      sizeof(bindAddr)),
+            0);
+        sockaddr_in bound{};
+        socklen_t len = sizeof(bound);
+        ASSERT_EQ(::getsockname(probes[i],
+                      reinterpret_cast<sockaddr*>(&bound), &len),
+            0);
+        ports[i] = ntohs(bound.sin_port);
+    }
+    for (const int fd : probes) {
+        ::close(fd);
+    }
+    ASSERT_NE(ports[0], ports[1]);
+
+    SchemaContext schema(STELLERI_YANG_DIR);
+    NullPlugin plugin;
+    std::array<Plugin*, 1> pluginList{&plugin};
+    const auto socketPath = std::filesystem::temp_directory_path()
+        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
+            + ".sock");
+    const auto startupPath = std::filesystem::temp_directory_path()
+        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
+            + ".json");
+    const auto operationalPath = std::filesystem::temp_directory_path()
+        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
+            + "-operational.json");
+    std::filesystem::remove(socketPath);
+    std::filesystem::remove(startupPath);
+    std::filesystem::remove_all(operationalPath);
+    Datastore datastore(schema, pluginList, startupPath, false,
+        operationalPath);
+
+    const std::filesystem::path dir
+        = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
+    NetconfOptions options;
+    options.unixSocketPath = socketPath.string();
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+        SctpEndpointConfig endpoint;
+        endpoint.name = "dtls" + std::to_string(i + 1);
+        endpoint.address = "127.0.0.1";
+        endpoint.port = ports[i];
+        endpoint.certPath = (dir / "server.crt").string();
+        endpoint.keyPath = (dir / "server.key").string();
+        endpoint.caPath = (dir / "ca.crt").string();
+        if (i == 1) {
+            CertToNameEntry map;
+            map.mapType = "specified";
+            map.name = "alice";
+            endpoint.certToName.push_back(map);
+        }
+        options.sctpEndpoints.push_back(endpoint);
+    }
+    NetconfServer server(schema, datastore, options);
+    ASSERT_TRUE(server.start().has_value());
+    ASSERT_TRUE(datastore.loadStartup().has_value());
+    // Startup endpoint validation runs at load, not only at the
+    // next commit.
+    EXPECT_TRUE(server.validateStartupEndpoints().has_value());
+
+    std::atomic<bool> stop{false};
+    std::thread worker([&] {
+        while (!stop) {
+            [[maybe_unused]] auto unused = server.runOnce(20);
+        }
+    });
+    const auto connect = [&](std::uint16_t port) {
+        return stelleri::client::NetconfSession::connectSctpDtls(
+            "127.0.0.1", port, (dir / "client.crt").string(),
+            (dir / "client.key").string(), (dir / "ca.crt").string(),
+            STELLERI_YANG_DIR, "tester", "");
+    };
+    {
+        auto accepted = connect(ports[0]);
+        EXPECT_TRUE(accepted.has_value())
+            << (accepted ? "" : accepted.error().message);
+    }
+    {
+        auto rejected = connect(ports[1]);
+        EXPECT_FALSE(rejected.has_value());
+    }
+    // The first listener still serves after the rejection.
+    {
+        auto again = connect(ports[0]);
+        EXPECT_TRUE(again.has_value())
+            << (again ? "" : again.error().message);
+    }
+
+    stop = true;
+    worker.join();
+    server.stop();
+    std::filesystem::remove(socketPath);
+    std::filesystem::remove(startupPath);
+    std::filesystem::remove_all(operationalPath);
+}

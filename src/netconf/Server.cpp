@@ -614,56 +614,13 @@ void NetconfServer::startNetworkListeners()
         it = m_boundSctpListeners.erase(it);
     }
 
-    // Legacy global parameter set, for the accept dispatch that
-    // does not yet pass the bind-registry entry to
-    // nc_accept_dtls_session_ex(): it can only represent one
-    // material/PAM/mapping set. Set it when every serving endpoint
-    // shares that set; otherwise clear it so accepts fail closed
-    // instead of serving another endpoint's identity, and say so.
-    {
-        const SctpEndpointConfig* first = desired.empty()
-            ? nullptr : desired.begin()->second;
-        bool uniform = first != nullptr;
-        for (const auto& [name, endpoint] : desired) {
-            if (endpoint->certPath != first->certPath
-                || endpoint->keyPath != first->keyPath
-                || endpoint->caPath != first->caPath
-                || endpoint->materialDigest != first->materialDigest
-                || endpoint->pamService != first->pamService
-                || endpoint->certToName != first->certToName) {
-                uniform = false;
-            }
-        }
-        const std::string signature = uniform
-            ? endpointSignature(*first) : std::string{};
-        if (!m_dtlsParamsSet || signature != m_appliedDtlsSignature) {
-            const auto orNull = [](const std::optional<std::string>& value) -> const char* {
-                return value && !value->empty() ? value->c_str() : nullptr;
-            };
-            const int rc = uniform
-                ? nc_server_sctp_set_dtls_params(orNull(first->certPath),
-                      orNull(first->keyPath), orNull(first->caPath),
-                      orNull(first->pamService))
-                : nc_server_sctp_set_dtls_params(nullptr, nullptr,
-                      nullptr, nullptr);
-            if (rc != 0) {
-                std::fprintf(stderr, "stellerid: warning: cannot configure the DTLS-over-SCTP listener parameters\n");
-                return;
-            }
-            m_dtlsParamsSet = true;
-            m_appliedDtlsSignature = signature;
-            if (!uniform && desired.size() > 1) {
-                std::fprintf(stderr,
-                    "stellerid: warning: DTLS endpoints have differing "
-                    "certificate/PAM/cert-to-name parameters; per-endpoint "
-                    "material is registered, but accepts need the "
-                    "libnetconf2 accept dispatch to pass the bind entry "
-                    "to nc_accept_dtls_session_ex() (see "
-                    "docs/libnetconf2-sctp-delta.md); until then DTLS "
-                    "accepts fail closed\n");
-            }
-        }
-    }
+    // No legacy global parameter set is configured: every listener
+    // above is registered with nc_server_add_sctp_listener_ex()
+    // and the libnetconf2 accept dispatch passes a snapshot of
+    // the bind-registry entry it accepted from to
+    // nc_accept_dtls_session_ex(), so endpoints with differing
+    // certificate material/PAM/cert-to-name each serve their own
+    // identity (docs/libnetconf2-sctp-delta.md).
 
     if (throttled) {
         m_networkListenersBound = allBound
@@ -733,8 +690,6 @@ void NetconfServer::stop()
     m_lastActivity.clear();
     m_boundSctpListeners.clear();
     m_networkListenersBound = false;
-    m_dtlsParamsSet = false;
-    m_appliedDtlsSignature.clear();
     m_lastNetworkAttempt = {};
     if (m_poll) {
         nc_ps_clear(m_poll, 1, nullptr);

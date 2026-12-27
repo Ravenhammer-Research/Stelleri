@@ -914,6 +914,18 @@ struct nc_server_opts {
         uint16_t port;          /**< Port number, 0 for a UNIX socket. */
         NC_TRANSPORT_IMPL ti;   /**< Transport implementation of the endpoint. */
         int sock;               /**< Listening socket file descriptor. */
+        /* Stelleri DTLS-over-SCTP delta: per-listener DTLS
+         * parameters (certificate material, PAM service,
+         * cert-to-name mapping) for NC_TI_SCTP_DTLS entries
+         * registered with nc_server_add_sctp_listener_ex();
+         * NULL for every other transport and for listeners
+         * registered with the legacy global-parameter API.
+         * Owned by the entry; freed by
+         * nc_server_remove_sctp_listener() and by registry
+         * teardown/reconcile (nc_server_bind_entry_close()).
+         * The accept dispatch snapshots it under binds_lock
+         * (nc_sctp_dtls_params_dup()) before polling. */
+        struct nc_sctp_dtls_params *sctp_params;
     } *binds;   /**< Listening socket registry (sized-array, see libyang docs). */
 
     /**
@@ -1685,16 +1697,88 @@ int nc_sock_accept(int sock, int timeout, char **peer_host, uint16_t *peer_port)
  */
 int nc_sock_listen_inet(const char *address, uint16_t port);
 
+/* ---- Stelleri DTLS-over-SCTP delta: per-endpoint parameters ----
+ * One ietf-x509-cert-to-name (RFC 7407) mapping entry, as passed
+ * to nc_server_add_sctp_listener_ex(). @p fingerprint is the
+ * tls-fingerprint hex string (1-octet TLS HashAlgorithm id, then
+ * the digest, colon-separated hex) or NULL to match any client
+ * certificate. @p map_type is one of the identity names
+ * "specified", "san-rfc822-name", "san-dns-name",
+ * "san-ip-address", "san-any", "common-name"; @p name is used
+ * only for "specified". Entries are tried in array order. */
+struct nc_sctp_cert_to_name {
+    const char *fingerprint;
+    const char *map_type;
+    const char *name;
+};
+
+/* Per-listener DTLS parameters owned by a bind-registry entry.
+ * @p config is the cached OpenSSL-backend TLS config (up-refed
+ * per session); @p maps is a deep copy of the cert-to-name
+ * entries with owned strings. Defined here because the registry
+ * entry holds it; only session_server_sctp.c creates/frees it. */
+struct nc_sctp_dtls_params {
+    void *config;
+    char *pam_service;
+    struct nc_sctp_cert_to_name *maps;
+    size_t map_count;
+};
+
+/** @brief Free per-listener DTLS parameters (NULL-safe). The cached
+ * config reference is dropped; sessions hold their own up-ref. */
+void nc_sctp_dtls_params_free(struct nc_sctp_dtls_params *params);
+
+/** @brief Deep-copy per-listener DTLS parameters for an accept
+ * snapshot: PAM service and cert-to-name entries are duplicated and
+ * the cached config is up-refed, so the copy stays valid after the
+ * bind-registry entry it came from is removed or moved. @p params
+ * may be NULL (legacy global parameter set), then @p dup is NULL.
+ * @return 0 on success, 1 on allocation/config error. */
+int nc_sctp_dtls_params_dup(const struct nc_sctp_dtls_params *params,
+        struct nc_sctp_dtls_params **dup);
+
 /** @brief Create a listening SCTP socket. Returns -1 on error. */
 int nc_sock_listen_sctp(const char *address, uint16_t port);
 
+/** @brief Listening SCTP socket bound to every address in
+ * @p addresses (sctp_bindx multihoming; one socket, one port)
+ * with the given INIT stream counts. All addresses must be the
+ * same family. Returns -1 on error. */
+int nc_sock_listen_sctp_ex(const char *const *addresses, size_t address_count,
+        uint16_t port, uint16_t outbound_streams, uint16_t inbound_streams);
+
+/** @brief Register a DTLS-over-SCTP listener with its own
+ * certificate material, PAM service, cert-to-name mapping,
+ * multihoming addresses and INIT stream counts, instead of the
+ * legacy global parameter set. @p addresses[0] is the registry
+ * address; the rest are sctp_bindx()ed onto the same socket.
+ * 0 ok, 1 error. */
+int nc_server_add_sctp_listener_ex(const char *const *addresses, size_t address_count,
+        uint16_t port, NC_TRANSPORT_IMPL ti, const char *endpt_name,
+        const char *cert_path, const char *key_path, const char *ca_path,
+        const char *pam_service, const struct nc_sctp_cert_to_name *maps,
+        size_t map_count, uint16_t outbound_streams, uint16_t inbound_streams);
+
 /** @brief Remove a DTLS-over-SCTP listener added with
- * nc_server_add_sctp_listener(): unlink its bind-registry entry and
- * close its socket. 0 ok, 1 no such listener / wrong transport. */
+ * nc_server_add_sctp_listener() or its _ex form: unlink its
+ * bind-registry entry, free its per-listener DTLS parameters and
+ * close its socket. 0 ok, 1 no such listener / wrong transport.
+ * This declaration is also part of the delta's public API: it
+ * belongs in nc_server.h next to nc_server_add_sctp_listener()
+ * (see docs/libnetconf2-sctp-delta.md for the exact block). */
 int nc_server_remove_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMPL ti);
 
 #ifdef NC_ENABLED_SSH_TLS
-/** @brief Accept a DTLS-over-SCTP session on an accepted socket. 1 ok, -1 error (sock closed). */
+/** @brief Accept a DTLS-over-SCTP session on an accepted socket,
+ * using the per-listener parameters of @p entry (NULL: the legacy
+ * global parameter set). The accept dispatch passes a snapshot of
+ * the bind-registry entry the socket was accepted from (taken
+ * under binds_lock, see nc_sctp_dtls_params_dup()), because the
+ * registry entry itself may be removed or moved while the
+ * handshake runs. 1 ok, -1 error (sock closed). */
+int nc_accept_dtls_session_ex(struct nc_session *session, int sock,
+        const struct nc_bind_entry *entry);
+/** @brief Legacy accept using the global parameter set. */
 int nc_accept_dtls_session(struct nc_session *session, int sock);
 
 /* Stelleri DTLS-over-SCTP delta (OpenSSL backend only; the MbedTLS backend
@@ -1704,6 +1788,13 @@ int nc_accept_dtls_session(struct nc_session *session, int sock);
 int nc_tls_config_up_ref_wrap(void *tls_cfg);
 /** @brief 0 when the verified peer certificate names @p username (SAN, else CN), 1 otherwise. */
 int nc_tls_peer_cert_matches_username_wrap(void *tls_session, const char *username);
+/** @brief Derive the NETCONF username from the verified peer
+ * certificate by an ietf-x509-cert-to-name mapping (RFC 7407):
+ * first entry whose fingerprint matches (or has none) and whose
+ * map-type yields a name wins. Returns a malloc()ed name, or
+ * NULL when no entry maps the certificate. */
+char *nc_tls_peer_cert_to_name_wrap(void *tls_session,
+        const struct nc_sctp_cert_to_name *maps, size_t map_count);
 #endif
 
 /**

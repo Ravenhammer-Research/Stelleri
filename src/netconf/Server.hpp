@@ -286,10 +286,6 @@ private:
     nc_pollsession* m_poll = nullptr;
     bool m_started = false;
     bool m_networkListenersBound = false;
-    bool m_dtlsParamsSet = false;
-    /// Signature (paths + material digest + PAM service) of the
-    /// DTLS parameters last handed to libnetconf2.
-    std::string m_appliedDtlsSignature;
     bool m_operationalChanged = false;
     /// One bound DTLS-over-SCTP listener: registry address/port
     /// for the removal API, plus the signature of everything the

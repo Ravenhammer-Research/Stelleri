@@ -11,6 +11,9 @@ issue/MR and review); this document is the patch-series record that
 makes that possible and keeps subtree pulls honest until then. The
 delta was 14 files, +1221/-19 at commits `808a165bd` + `7a606c735`
 (see TODO.md); the 2026-12-27 audit fixes are layered on top.
+The accept-dispatch fix (same day) additionally touches
+`session_server.c`, which is not an SCTP file: it is part of the
+delta and must be preserved/re-applied with it.
 
 ## What the delta is
 
@@ -88,15 +91,37 @@ same at the point of decision.
    username); `nc_server_add_sctp_listener_ex()` registers it with
    `sctp_bindx()` multihoming (one socket, same-family addresses)
    and INIT stream counts; `nc_accept_dtls_session_ex(session,
-   sock, entry)` selects it. **The accept dispatch (outside the
-   SCTP files) must pass the bind-registry entry it accepted from
-   to `nc_accept_dtls_session_ex()`**; until it does, the legacy
-   `nc_accept_dtls_session()` uses the global parameter set, which
-   stellerid only sets when every serving endpoint shares one
-   material/PAM/mapping set — differing endpoints fail closed at
-   accept instead of serving another endpoint's identity. Registry
-   teardown must free `sctp_params` for entries it destroys
-   without `nc_server_remove_sctp_listener()`.
+   sock, entry)` selects it. **The accept dispatch passes the
+   bind-registry entry it accepted from to
+   `nc_accept_dtls_session_ex()`** (`session_server.c`:
+   `nc_server_accept_binds()` snapshots each DTLS listener's
+   entry under `binds_lock` before polling — deep copy via
+   `nc_sctp_dtls_params_dup()`, config up-refed — because the
+   registry entry itself may be removed or swap-moved while the
+   handshake runs with no lock held; `nc_accept()` hands the
+   matched snapshot to `nc_accept_dtls_session_ex()` and frees it
+   after. A snapshot failure fails the accept rather than polling
+   a listener that could not be served with its own identity, and
+   `_ex` additionally checks the accepted socket's local port
+   against the snapshot, failing closed if the listener was
+   removed and its descriptor reused during the poll.
+   stellerid therefore no longer configures the legacy global
+   parameter set at all: endpoints with differing
+   material/PAM/mapping each serve their own identity, and the
+   global set remains only for listeners registered with the
+   legacy `nc_server_add_sctp_listener()` API. Registry
+   teardown/reconcile frees `sctp_params` for entries it destroys
+   without `nc_server_remove_sctp_listener()`
+   (`nc_server_bind_entry_close()`), and reconcile does not
+   unbind DTLS-over-SCTP entries, which bypass the YANG endpoint
+   configuration and are owned by the add/remove listener APIs.
+   Startup-loaded endpoints are validated at load, not only at
+   the next commit: stellerid calls
+   `NetconfServer::validateStartupEndpoints()` (the commit-time
+   `validateDtlsEndpoints` check) after loading the startup
+   datastore and before binding listeners, logging the error and
+   leaving unresolvable endpoints unbound (fail closed) while the
+   UNIX socket keeps serving as the recovery path.
 4. **Client transport** — `session_client_sctp.c`:
    `nc_connect_sctp_dtls()` (resolve/connect, hostname verification,
    handshake, preamble, hello) and
@@ -151,8 +176,18 @@ same at the point of decision.
 ## Known limitations to state upstream
 
 - Accept is synchronous: handshake + preamble + PAM run in the accept
-  path, so one slow peer stalls other accepts until the transport
-  timeout. A threaded/non-blocking accept is follow-up work.
+  path, so one slow peer stalls other accepts (and, in stellerid's
+  single-threaded `runOnce`, RPC processing) until the transport
+  timeout. A threaded/non-blocking accept is follow-up work, and
+  was deliberately not bolted on with the dispatch fix: `nc_accept()`
+  is monolithic (poll, transport handshake, `<hello>`), so async
+  accept means either a new libnetconf2 split accept/handshake API
+  with its own session-ownership and config-pinning rules, or a
+  dedicated accept thread in stellerid racing listener refresh,
+  poll-session processing and `nc_server_destroy()` — neither is
+  safe to land untested. The handshake/preamble/PAM waits are all
+  bounded by the transport timeouts, so the stall is bounded, not
+  unbounded.
 - Multihoming: server listeners `sctp_bindx()` all configured
   same-family local addresses onto one socket (mixed v4+v6 sets are
   rejected; `::` accepts IPv4-mapped associations). The client still
