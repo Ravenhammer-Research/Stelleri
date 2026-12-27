@@ -307,16 +307,6 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return fail("interface " + *name +
                     " does not exist and has no stelleri:clone-type");
       }
-      if (*cloneType != "vlan" && *cloneType != "epair") {
-        return fail("interface " + *name + ": unsupported clone-type '" + *cloneType +
-                    "' (supported: vlan, epair)");
-      }
-      if (*cloneType == "vlan" && !name->starts_with("vlan")) {
-        return fail("interface " + *name + ": vlan clone name must start with 'vlan'");
-      }
-      if (*cloneType == "epair" && !name->starts_with("epair")) {
-        return fail("interface " + *name + ": epair clone name must start with 'epair'");
-      }
       const auto createName = cloneCreateName(*cloneType, *name);
       if (auto res = kernel::Interface::create(createName);
           !res && res.error().code != EEXIST) {
