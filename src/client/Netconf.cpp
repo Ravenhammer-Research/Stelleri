@@ -2601,9 +2601,9 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                     {"ethertype", &ace.ethertype},
                 };
                 for (const auto& [leafName, value] : ethFields) {
-                    if (value) {
+                    if (value != nullptr && value->has_value()) {
                         if (auto res = setLeaf(ctx, forest,
-                                ethBase + "/" + leafName, *value); !res) {
+                                ethBase + "/" + leafName, **value); !res) {
                             return res;
                         }
                     }
@@ -2964,13 +2964,6 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
     const LeafSetter set{ctx, forest};
     const std::string base = "/ietf-netconf-acm:nacm";
     for (const auto& edit : edits) {
-        if (!edit.dnsSearch.empty() || edit.dnsTimeout || edit.dnsAttempts) {
-            return fail("dns search/timeout/attempts are stub-resolver "
-                        "(resolv.conf) settings and are not supported: "
-                        "stelleri DNS servers are unbound root forwarders "
-                        "set over the unbound-control socket, which has no "
-                        "equivalent; configure dns server addresses only");
-        }
         const Result<> fields[] = {
             set.boolean(base + "/enable-nacm", edit.enableNacm),
             set.text(base + "/read-default", edit.readDefault),
@@ -3067,30 +3060,6 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
                         return result;
                     }
                 }
-            }
-        }
-        for (const auto& device : edit.gpsDevices) {
-            const std::string deviceBase
-                = base + "/stelleri-system:gps/device[name='" + device.name + "']";
-            if (device.remove) {
-                if (auto res = setLeaf(ctx, forest, deviceBase + "/name",
-                        device.name, true);
-                    !res) {
-                    return res;
-                }
-                continue;
-            }
-            if (!device.path || device.path->empty()
-                || device.path->find_first_of(" \t\r\n") != std::string::npos) {
-                return fail("gps device '" + device.name
-                    + "' needs a path without whitespace (device path or gpsd URL)");
-            }
-            if (auto res = setLeaf(ctx, forest, deviceBase + "/name", device.name);
-                !res) {
-                return res;
-            }
-            if (auto res = set.text(deviceBase + "/path", device.path); !res) {
-                return res;
             }
         }
         if (auto res = set.removeFields(edit.removeFields,
@@ -3959,7 +3928,7 @@ std::vector<ConfigEntry> flattenRpcData(const std::optional<libyang::DataNode>& 
     // The output is the <data> anydata/anyxml node (or the RPC output
     // container); flatten every term leaf below it. Anydata children
     // keep their real data paths.
-    for (const auto& entry : flattenEntries(**output)) {
+    for (const auto& entry : flattenEntries(*output)) {
         if (entry.path.find(":data") != std::string::npos
             && entry.path.ends_with(":data")) {
             continue;
@@ -4681,7 +4650,7 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
     // RPCs (establish/modify/delete-subscription, resync) go through the
     // C API here, isolated to this wrapper. The RPC input is a libyang
     // data tree built by the caller, never XML text.
-    nc_rpc* rpcObject = nc_rpc_act_generic(getRawNode(rpc), NC_PARAMTYPE_DUP);
+    nc_rpc* rpcObject = nc_rpc_act_generic(getRawNode(rpc), NC_PARAMTYPE_CONST);
     if (!rpcObject) {
         return fail("cannot create the RPC object");
     }

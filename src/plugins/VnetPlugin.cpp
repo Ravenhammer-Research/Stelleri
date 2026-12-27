@@ -708,9 +708,9 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
                 + "' exists but has no virtual network stack "
                   "(vnet=inherit"
                 + ((*info)->vnetKnown
-                        ? std::string{})
-                        : std::string{", or this kernel has no VIMAGE "
-                                      "vnet parameter"})
+                        ? std::string()
+                        : std::string(", or this kernel has no VIMAGE "
+                                      "vnet parameter"))
                 + "); interfaces cannot be loaned into it -- set "
                   "vnet=new in stelleri-jail so sparverius recreates "
                   "the prison with its own stack");

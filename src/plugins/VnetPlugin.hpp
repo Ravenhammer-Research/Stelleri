@@ -56,37 +56,38 @@ public:
     struct Backend {
         std::function<Result<std::optional<kernel::JailInfo>>(
             const std::string&)>
-            findJail = [](const std::string& name) {
-                return kernel::findJail(name);
-            };
-        std::function<Result<>(const std::string&, int)> moveInterface
-            = [](const std::string& interface, int jid) {
+            findJail;
+        std::function<Result<>(const std::string&, int)> moveInterface;
+        std::function<Result<>(const std::string&, int)> reclaimInterface;
+        std::function<Result<std::vector<std::string>>(int)> listJailInterfaces;
+        std::function<bool(const std::string&)> interfaceExists;
+        std::function<Result<>(const std::string&)> createEpair;
+        std::function<Result<>(const std::string&)> destroyInterface;
+        std::function<Result<>(int, const kernel::JailNetworkOps&)> applyInJail;
+
+        Backend()
+            : findJail([](const std::string& name) { return kernel::findJail(name); })
+            , moveInterface([](const std::string& interface, int jid) {
                   return kernel::moveInterfaceToJail(interface, jid);
-              };
-        std::function<Result<>(const std::string&, int)> reclaimInterface
-            = [](const std::string& interface, int jid) {
+              })
+            , reclaimInterface([](const std::string& interface, int jid) {
                   return kernel::reclaimInterfaceFromJail(interface, jid);
-              };
-        std::function<Result<std::vector<std::string>>(int)>
-            listJailInterfaces = [](int jid) {
-                return kernel::listJailInterfaces(jid);
-            };
-        std::function<bool(const std::string&)> interfaceExists
-            = [](const std::string& name) {
+              })
+            , listJailInterfaces([](int jid) { return kernel::listJailInterfaces(jid); })
+            , interfaceExists([](const std::string& name) {
                   return kernel::Interface::exists(name);
-              };
-        std::function<Result<>(const std::string&)> createEpair
-            = [](const std::string& name) {
+              })
+            , createEpair([](const std::string& name) {
                   return kernel::Interface::create(name);
-              };
-        std::function<Result<>(const std::string&)> destroyInterface
-            = [](const std::string& name) {
+              })
+            , destroyInterface([](const std::string& name) {
                   return kernel::Interface(name).destroy();
-              };
-        std::function<Result<>(int, const kernel::JailNetworkOps&)>
-            applyInJail = [](int jid, const kernel::JailNetworkOps& ops) {
-                return kernel::applyInJail(jid, ops);
-            };
+              })
+            , applyInJail([](int jid, const kernel::JailNetworkOps& ops) {
+                  return kernel::applyInJail(jid, ops);
+              })
+        {
+        }
     };
 
     explicit VnetPlugin(Backend backend = {});

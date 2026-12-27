@@ -1243,10 +1243,15 @@ Result<WlanLongTailState> readWlanLongTail(const std::string& interface)
         }
     }
     if (auto res = get(IEEE80211_IOC_WEP)) {
-        values.wepMode = res->i_val == IEEE80211_WEP_OFF ? "off"
-            : res->i_val == IEEE80211_WEP_ON             ? "on"
-            : res->i_val == IEEE80211_WEP_MIXED          ? "mixed"
-                                                         : std::nullopt;
+        if (res->i_val == IEEE80211_WEP_OFF) {
+            values.wepMode = "off";
+        } else if (res->i_val == IEEE80211_WEP_ON) {
+            values.wepMode = "on";
+        } else if (res->i_val == IEEE80211_WEP_MIXED) {
+            values.wepMode = "mixed";
+        } else {
+            values.wepMode = std::nullopt;
+        }
     }
     if (auto res = get(IEEE80211_IOC_WEPTXKEY)) {
         values.wepTxKey = res->i_val < 0
@@ -1290,13 +1295,17 @@ Result<WlanLongTailState> readWlanLongTail(const std::string& interface)
         }
     }
     if (auto res = get(IEEE80211_IOC_MACCMD, IEEE80211_MACCMD_POLICY)) {
-        values.macAclPolicy = res->i_val == IEEE80211_MACCMD_POLICY_OPEN
-                ? "open"
-            : res->i_val == IEEE80211_MACCMD_POLICY_ALLOW ? "allow"
-            : res->i_val == IEEE80211_MACCMD_POLICY_DENY  ? "deny"
-            : res->i_val == IEEE80211_MACCMD_POLICY_RADIUS
-                ? "radius"
-                : std::nullopt;
+        if (res->i_val == IEEE80211_MACCMD_POLICY_OPEN) {
+            values.macAclPolicy = "open";
+        } else if (res->i_val == IEEE80211_MACCMD_POLICY_ALLOW) {
+            values.macAclPolicy = "allow";
+        } else if (res->i_val == IEEE80211_MACCMD_POLICY_DENY) {
+            values.macAclPolicy = "deny";
+        } else if (res->i_val == IEEE80211_MACCMD_POLICY_RADIUS) {
+            values.macAclPolicy = "radius";
+        } else {
+            values.macAclPolicy = std::nullopt;
+        }
     }
     if (auto entries = readMacAcl(interface)) {
         values.macAclEntries = *entries;

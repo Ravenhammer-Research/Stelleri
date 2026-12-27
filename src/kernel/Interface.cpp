@@ -4003,6 +4003,16 @@ Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name)
     return *familyId;
 }
 
+#ifndef CARP_INIT
+#define CARP_INIT 0
+#endif
+#ifndef CARP_BACKUP
+#define CARP_BACKUP 1
+#endif
+#ifndef CARP_MASTER
+#define CARP_MASTER 2
+#endif
+
 std::string carpStateName(std::uint32_t state)
 {
     return state == CARP_MASTER ? "master"
@@ -4100,6 +4110,7 @@ Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
     return vhids;
 }
 
+#ifdef SIOCGVH
 // SIOCGVH fallback for kernels without the carp netlink family.
 Result<std::vector<CarpVhid>> carpIoctlGet(const std::string& name)
 {
@@ -4135,6 +4146,7 @@ Result<std::vector<CarpVhid>> carpIoctlGet(const std::string& name)
     }
     return vhids;
 }
+#endif
 
 Address carpMulticastPeer()
 {
@@ -4189,9 +4201,14 @@ Result<std::vector<CarpVhid>> Interface::carpVhids() const
             return carpGenlGet(fd, *familyId, m_name);
         }
     }
+#ifdef SIOCGVH
     // No generic netlink / carp family: legacy ioctl state (no
     // peer/version/VRRP fields).
     return carpIoctlGet(m_name);
+#else
+    return fail("carp " + m_name
+        + ": generic netlink carp family unavailable and legacy ioctl not supported");
+#endif
 }
 
 Result<> Interface::setCarpVhid(const CarpVhid& vhid)
@@ -4231,6 +4248,7 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
                 + ": peer/version/VRRP parameters need the carp generic "
                   "netlink family, which is unavailable");
         }
+#ifdef SIOCSVH
         // Legacy SIOCSVH path.
         auto control = controlSocket(AF_INET);
         if (!control) {
@@ -4255,6 +4273,10 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
                 + std::to_string(vhid.vhid)).message, errno);
         }
         return {};
+#else
+        return fail("carp " + m_name + " vhid " + std::to_string(vhid.vhid)
+            + ": generic netlink carp family unavailable and legacy ioctl not supported");
+#endif
     }
 
     // CARP_NL_CMD_SET takes the whole vhid (libifconfig sends every

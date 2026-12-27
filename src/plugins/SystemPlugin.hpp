@@ -57,9 +57,14 @@ public:
     /// Hostname backend, injectable so unit tests never set the real
     /// hostname of the machine running them.
     struct HostnameBackend {
-        std::function<Result<std::string>()> get = [] { return kernel::hostname(); };
-        std::function<Result<>(const std::string&)> set
-            = [](const std::string& name) { return kernel::setHostname(name); };
+        std::function<Result<std::string>()> get;
+        std::function<Result<>(const std::string&)> set;
+
+        HostnameBackend()
+            : get([] { return kernel::hostname(); })
+            , set([](const std::string& name) { return kernel::setHostname(name); })
+        {
+        }
     };
 
     /// Daemon-socket backend, injectable so unit tests never talk
