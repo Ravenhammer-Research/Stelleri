@@ -530,26 +530,6 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
     }
 
-    if (forcedFib) {
-      if (auto res = handle.setFib(static_cast<std::uint32_t>(*forcedFib));
-          !res) {
-        return res;
-      }
-    } else if (auto networkInstance =
-                   yang::value(iface, "network-instance", "stelleri")) {
-      const auto it = fibs.find(*networkInstance);
-      if (it == fibs.end()) {
-        return fail("interface " + *name +
-                    " references unknown network instance " + *networkInstance);
-      }
-      if (auto res = handle.setFib(it->second); !res) {
-        return res;
-      }
-    } else {
-      if (auto res = handle.setFib(0); !res) {
-        return res;
-      }
-    }
 
     const auto desired = interfaceAddresses(iface);
     for (const auto &address : desired) {
@@ -610,6 +590,27 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
             }
           }
         }
+      }
+    }
+
+    if (forcedFib) {
+      if (auto res = handle.setFib(static_cast<std::uint32_t>(*forcedFib));
+          !res) {
+        return res;
+      }
+    } else if (auto networkInstance =
+                   yang::value(iface, "network-instance", "stelleri")) {
+      const auto it = fibs.find(*networkInstance);
+      if (it == fibs.end()) {
+        return fail("interface " + *name +
+                    " references unknown network instance " + *networkInstance);
+      }
+      if (auto res = handle.setFib(it->second); !res) {
+        return res;
+      }
+    } else {
+      if (auto res = handle.setFib(0); !res) {
+        return res;
       }
     }
 
