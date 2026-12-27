@@ -659,4 +659,31 @@ TEST_F(DatastoreTest, CopyConfigCopiesConfigAndEnforcesLock)
         "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
 }
 
+TEST_F(DatastoreTest, DiscardResetsCandidateToRunning)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface><name>em1</name><type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type></interface>
+</interfaces>)").has_value());
+
+    ASSERT_TRUE(datastore.discard(1).has_value());
+
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em1']").has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, ValidateRejectsInvalidConfig)
+{
+    auto bad = datastore.editConfig(1, R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+  <interface><name>em0</name></interface>
+</interfaces>)");
+    // edit-config may already reject; if accepted, validate must reject.
+    if (bad) {
+        EXPECT_FALSE(datastore.validate(DatastoreType::Candidate).has_value());
+    }
+}
+
 } // namespace
