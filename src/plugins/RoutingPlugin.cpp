@@ -64,35 +64,39 @@ std::optional<kernel::Address> parseAddress(const std::string& text, int family,
     return address;
 }
 
-void collectRoutes(const libyang::DataNode& protocol, const std::string& familyModule, int family,
+Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& familyModule, int family,
     int fib, std::vector<DesiredRoute>& out)
 {
     auto staticRoutes = yang::child(protocol, "static-routes", "ietf-routing");
     if (!staticRoutes) {
-        return;
+        return {};
     }
     auto familyContainer = yang::child(*staticRoutes, family == AF_INET ? "ipv4" : "ipv6", familyModule);
     if (!familyContainer) {
-        return;
+        return {};
     }
     for (auto route : yang::children(*familyContainer, "route", familyModule)) {
         auto prefix = yang::value(route, "destination-prefix", familyModule);
         if (!prefix) {
-            continue;
+            return fail("static route is missing destination-prefix");
         }
         DesiredRoute desired;
         desired.fib = fib;
         desired.route.family = family;
         auto destination = parseAddress(*prefix, family, true);
         if (!destination) {
-            continue;
+            return fail("invalid destination-prefix '" + *prefix + "'");
         }
         desired.route.destination = *destination;
 
         auto nextHop = yang::child(route, "next-hop", familyModule);
         if (nextHop) {
             if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
-                desired.route.gateway = parseAddress(*gateway, family, false);
+                auto parsed = parseAddress(*gateway, family, false);
+                if (!parsed) {
+                    return fail("invalid next-hop-address '" + *gateway + "'");
+                }
+                desired.route.gateway = *parsed;
             }
             if (auto iface = yang::value(*nextHop, "outgoing-interface", "ietf-routing")) {
                 desired.route.interface = *iface;
@@ -100,39 +104,48 @@ void collectRoutes(const libyang::DataNode& protocol, const std::string& familyM
         }
         out.push_back(std::move(desired));
     }
+    return {};
 }
 
-void collectRouting(const libyang::DataNode& routing,
+Result<> collectRouting(const libyang::DataNode& routing,
     std::optional<int> forcedFib,
     const std::map<std::string, std::uint32_t>& fibs,
     std::vector<DesiredRoute>& result)
 {
     auto protocols = yang::child(routing, "control-plane-protocols", "ietf-routing");
     if (!protocols) {
-        return;
+        return {};
     }
     for (auto protocol : yang::children(*protocols, "control-plane-protocol", "ietf-routing")) {
         int fib = forcedFib.value_or(0);
         if (!forcedFib) {
             if (auto networkInstance = yang::value(protocol, "network-instance", "stelleri")) {
                 const auto it = fibs.find(*networkInstance);
-                if (it != fibs.end()) {
-                    fib = static_cast<int>(it->second);
+                if (it == fibs.end()) {
+                    return fail("unknown network-instance '" + *networkInstance + "' for static route");
                 }
+                fib = static_cast<int>(it->second);
             }
         }
-        collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result);
-        collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result);
+        if (auto res = collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result); !res) {
+            return res;
+        }
+        if (auto res = collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result); !res) {
+            return res;
+        }
     }
+    return {};
 }
 
-std::vector<DesiredRoute> desiredRoutes(const std::optional<libyang::DataNode>& tree)
+Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::DataNode>& tree)
 {
     std::vector<DesiredRoute> result;
     const auto fibs = networkInstanceFibs(tree);
 
     if (auto routing = yang::subtree(tree, "/ietf-routing:routing")) {
-        collectRouting(*routing, std::nullopt, fibs, result);
+        if (auto res = collectRouting(*routing, std::nullopt, fibs, result); !res) {
+            return std::unexpected(res.error());
+        }
     }
 
     // Mounted routing data below each network instance's vrf-root uses that
@@ -144,16 +157,19 @@ std::vector<DesiredRoute> desiredRoutes(const std::optional<libyang::DataNode>& 
             int fib = 0;
             if (name) {
                 const auto it = fibs.find(*name);
-                if (it != fibs.end()) {
-                    fib = static_cast<int>(it->second);
+                if (it == fibs.end()) {
+                    return fail("unknown network-instance '" + *name + "' for mounted routing");
                 }
+                fib = static_cast<int>(it->second);
             }
             auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
             if (!vrf) {
                 continue;
             }
             if (auto mounted = yang::child(*vrf, "routing", "ietf-routing")) {
-                collectRouting(*mounted, fib, fibs, result);
+                if (auto res = collectRouting(*mounted, fib, fibs, result); !res) {
+                    return std::unexpected(res.error());
+                }
             }
         }
     }
@@ -180,11 +196,17 @@ std::vector<std::string> RoutingPlugin::roots() const
 Result<> RoutingPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running)
 {
-    const auto previous = desiredRoutes(running);
-    const auto desired = desiredRoutes(candidate);
+    auto previous = desiredRoutes(running);
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    auto desired = desiredRoutes(candidate);
+    if (!desired) {
+        return std::unexpected(desired.error());
+    }
 
-    for (const auto& route : previous) {
-        if (contains(desired, route)) {
+    for (const auto& route : *previous) {
+        if (contains(*desired, route)) {
             continue;
         }
         auto socket = kernel::RouteSocket::open(route.fib);
@@ -197,8 +219,8 @@ Result<> RoutingPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         }
     }
 
-    for (const auto& route : desired) {
-        if (contains(previous, route)) {
+    for (const auto& route : *desired) {
+        if (contains(*previous, route)) {
             continue;
         }
         auto socket = kernel::RouteSocket::open(route.fib);
