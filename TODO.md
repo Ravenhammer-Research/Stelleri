@@ -128,8 +128,8 @@
 - [x] Daemon: pre-validate DTLS cert/key/CA paths; fix `stop()` not resetting `m_networkListenersBound`/`m_dtlsParamsSet` (restarted server object never re-binds); fix `--wait-online` falling back to the default socket path under `--no-unix-socket`; startup log prints configured SCTP values before any bind attempt
 - [ ] Packaging: de-hardcode `/usr/local/sbin/{lldpd,lldpcli}` paths where appropriate; keep service/unit/PAM install paths consistent with actual packaged locations
 - [x] stellerid, CLI flags and graceful shutdown
-- [ ] Fix stale build comments: `cmake/Dependencies.cmake` ("four dependencies", "no vendored file is modified" — both false), `cmake/Lldpd.cmake` (daemon as external runtime dep), top-level CMake FreeBSD-conditional plugin warning vs unconditional kernel/plugins targets; document `release`/`asan` presets
-- [ ] Go through all code and remove `(void)` casts for unused values; use `[[maybe_unused]]`/proper annotations instead
+- [ ] Fix stale build comments: top-level CMake warns that kernel/plugin functionality depends on FreeBSD APIs but still builds kernel/plugins targets unconditionally; document `release`/`asan` presets
+- [x] Go through our code and remove `(void)` casts for unused values; use explicit unused annotations instead (vendored 3rdparty excluded)
 
 ## Daemon and ops
 - [x] stellerid, CLI flags and graceful shutdown
