@@ -11,7 +11,9 @@
 
 namespace stelleri {
 
-/// Applies station-mode wireless configuration
+/// Applies parent-radio configuration
+/// (`/stelleri-wireless:wireless/radio`) and station-mode wireless
+/// configuration
 /// (`stelleri-wireless:wireless` augmenting an `iana-if-type:ieee80211`
 /// ietf-interfaces entry) through net80211 ioctls and the
 /// wpa_supplicant control socket, and reports association/scan state
@@ -33,6 +35,12 @@ public:
     /// without a wireless container are absent from the map.
     static std::map<std::string, kernel::WirelessConfig> desiredConfigs(
         const std::optional<libyang::DataNode>& tree);
+
+    /// Desired parent-radio configuration per radio name, from the
+    /// /stelleri-wireless:wireless/radio list. Pure translation,
+    /// unit tested like desiredConfigs.
+    static std::map<std::string, kernel::WirelessRadioConfig>
+    desiredRadioConfigs(const std::optional<libyang::DataNode>& tree);
 };
 
 } // namespace stelleri

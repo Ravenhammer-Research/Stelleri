@@ -250,3 +250,23 @@ TEST_F(SystemPluginTest, OperationalStateFromHost)
     ASSERT_TRUE(stateClock.has_value());
     EXPECT_TRUE(yang::value(*stateClock, "current-datetime", "ietf-system").has_value());
 }
+
+TEST_F(SystemPluginTest, RestartShutdownRefusedWithoutSparveriusSocket)
+{
+    SystemPlugin plugin(paths, hostnameBackend);
+    EXPECT_FALSE(plugin.sparveriusSocketPath().has_value());
+    auto restart = plugin.requestRestart("paige", 1);
+    ASSERT_FALSE(restart.has_value());
+    EXPECT_NE(restart.error().message.find("no sparverius control socket"),
+        std::string::npos)
+        << restart.error().message;
+    EXPECT_FALSE(plugin.requestShutdown("paige", 1).has_value());
+
+    // Configured but absent (sparverius not running / no IPC yet):
+    // still a plain refusal, never a local reboot.
+    plugin.setSparveriusSocketPath((dir / "control.sock").string());
+    auto absent = plugin.requestShutdown("paige", 1);
+    ASSERT_FALSE(absent.has_value());
+    EXPECT_NE(absent.error().message.find("does not exist"), std::string::npos)
+        << absent.error().message;
+}

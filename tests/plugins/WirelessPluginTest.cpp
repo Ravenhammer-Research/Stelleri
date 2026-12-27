@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <algorithm>
 #include <optional>
 
 using namespace stelleri;
@@ -154,6 +155,163 @@ TEST_F(WirelessPluginTest, RootsCoverInterfaces)
 {
     WirelessPlugin plugin;
     EXPECT_EQ(plugin.name(), "wireless");
-    ASSERT_EQ(plugin.roots().size(), 1U);
+    ASSERT_EQ(plugin.roots().size(), 4U);
     EXPECT_EQ(plugin.roots()[0], "/ietf-interfaces:interfaces");
+    EXPECT_EQ(plugin.roots()[1],
+        "/ietf-network-instance:network-instances");
+    EXPECT_EQ(plugin.roots()[2], "/stelleri-wireless:wireless");
+    EXPECT_EQ(plugin.roots()[3], "/ietf-keystore:keystore");
+}
+
+TEST_F(WirelessPluginTest, VapModeParentAndRoamTranslation)
+{
+    const std::string wireless
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
+          "/stelleri-wireless:wireless";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {wireless + "/mode", "mesh"},
+        {wireless + "/parent-device", "iwn0"},
+        {wireless + "/scan-interval", "15"},
+        {wireless + "/roam-thresholds/signal-threshold-db", "-70"},
+        {wireless + "/roam-thresholds/relative-rssi", "5"},
+        {base("meshnet") + "/ssid", "meshnet"},
+        {base("meshnet") + "/security", "OPEN"},
+        {base("meshnet") + "/frequency", "5180"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    EXPECT_EQ(config.mode, "mesh");
+    EXPECT_EQ(config.parentDevice.value_or(""), "iwn0");
+    EXPECT_EQ(config.scanIntervalSeconds.value_or(0), 15U);
+    EXPECT_EQ(config.bgscanThresholdDb.value_or(0), -70);
+    EXPECT_EQ(config.relativeRssi.value_or(0), 5);
+}
+
+TEST_F(WirelessPluginTest, KeystorePassphraseRefResolved)
+{
+    // ietf-keystore is registered/implemented in SchemaContext, so
+    // the central symmetric key exists in the same tree and the
+    // passphrase-keystore-ref leafref resolves to its cleartext
+    // octet-string bytes ("correct horse", base64 in the tree).
+    const std::string key
+        = "/ietf-keystore:keystore/symmetric-keys"
+          "/symmetric-key[name='home-psk']";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {base("Home") + "/ssid", "Home"},
+        {base("Home") + "/security", "WPA2_PERSONAL"},
+        {base("Home") + "/passphrase-keystore-ref", "home-psk"},
+        {key + "/name", "home-psk"},
+        {key + "/key-format",
+            "ietf-crypto-types:octet-string-key-format"},
+        {key + "/cleartext-symmetric-key", "Y29ycmVjdCBob3JzZQ=="},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& network
+        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    EXPECT_EQ(network.passphraseKeystoreRef.value_or(""), "home-psk");
+    EXPECT_EQ(network.passphrase.value_or(""), "correct horse");
+}
+
+TEST_F(WirelessPluginTest, KeystorePasswordRefResolved)
+{
+    const std::string key
+        = "/ietf-keystore:keystore/symmetric-keys"
+          "/symmetric-key[name='eap-pw']";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {base("Corp") + "/ssid", "Corp"},
+        {base("Corp") + "/security", "WPA2_ENTERPRISE"},
+        {base("Corp") + "/eap/method", "PEAP"},
+        {base("Corp") + "/eap/identity", "paige"},
+        {base("Corp") + "/eap/password-keystore-ref", "eap-pw"},
+        {key + "/name", "eap-pw"},
+        {key + "/key-format",
+            "ietf-crypto-types:octet-string-key-format"},
+        // "hunter2" base64.
+        {key + "/cleartext-symmetric-key", "aHVudGVyMg=="},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& network
+        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    EXPECT_EQ(network.passwordKeystoreRef.value_or(""), "eap-pw");
+    EXPECT_EQ(network.password.value_or(""), "hunter2");
+}
+
+TEST_F(WirelessPluginTest, KeystoreRefUnresolvedStaysUnresolved)
+{
+    // A reference whose key is absent (or not a cleartext
+    // octet-string key) must survive translation unresolved so
+    // the encoder fails naming it, never as an empty passphrase.
+    // (In a validated datastore the leafref itself rejects the
+    // dangling reference; desiredConfigs also runs on candidate
+    // trees, so it must not invent a secret either way.)
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {base("Home") + "/ssid", "Home"},
+        {base("Home") + "/security", "WPA2_PERSONAL"},
+        {base("Home") + "/passphrase-keystore-ref", "missing-psk"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& network
+        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    EXPECT_EQ(network.passphraseKeystoreRef.value_or(""), "missing-psk");
+    EXPECT_FALSE(network.passphrase.has_value());
+}
+
+TEST_F(WirelessPluginTest, KeystoreIsAnApplyRoot)
+{
+    // Rotating a referenced key changes no wireless leaf; the
+    // keystore root is what re-runs apply() for the rotation.
+    WirelessPlugin plugin;
+    const auto roots = plugin.roots();
+    EXPECT_NE(std::find(roots.begin(), roots.end(),
+                  "/ietf-keystore:keystore"),
+        roots.end());
+}
+
+TEST_F(WirelessPluginTest, RadioConfigTranslation)
+{
+    const std::string radio
+        = "/stelleri-wireless:wireless/radio[name='iwlwifi0']";
+    auto tree = build({
+        {radio + "/name", "iwlwifi0"},
+        {radio + "/country", "US"},
+        {radio + "/tx-power-max", "15.5"},
+        {"/stelleri-wireless:wireless/radio[name='ath0']/name", "ath0"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto configs = WirelessPlugin::desiredRadioConfigs(tree);
+    ASSERT_EQ(configs.size(), 2U);
+    EXPECT_EQ(configs.at("iwlwifi0").country.value_or(""), "US");
+    EXPECT_EQ(configs.at("iwlwifi0").txPowerMaxDb.value_or(0), 15.5);
+    EXPECT_TRUE(configs.at("ath0").empty());
+    EXPECT_TRUE(
+        WirelessPlugin::desiredRadioConfigs(std::nullopt).empty());
+
+    // Unchanged radio config applies as a no-op (no kernel touch).
+    WirelessPlugin plugin;
+    EXPECT_TRUE(plugin.apply(tree, tree).has_value());
+}
+
+TEST_F(WirelessPluginTest, VapParentLeafrefAndWdsMode)
+{
+    const std::string wireless
+        = "/ietf-interfaces:interfaces/interface[name='wlan1']"
+          "/stelleri-wireless:wireless";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan1']/type",
+            "iana-if-type:ieee80211"},
+        {wireless + "/mode", "wds"},
+        {wireless + "/parent-device", "ath0"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan1");
+    EXPECT_EQ(config.mode, "wds");
+    EXPECT_EQ(config.parentDevice.value_or(""), "ath0");
 }

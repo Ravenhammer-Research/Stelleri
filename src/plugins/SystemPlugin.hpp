@@ -5,9 +5,11 @@
 
 #include <libyang-cpp/DataNode.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace stelleri {
@@ -19,6 +21,12 @@ namespace stelleri {
 /// (server/peer/pool lines only; a running ntpd picks that up on its
 /// next restart). contact/location have no FreeBSD mechanism and are
 /// stored configuration only.
+///
+/// system-restart / system-shutdown are not applied here and never
+/// through reboot(2) or a shell: requestRestart()/requestShutdown()
+/// ask sparverius (PID 1) over its control socket
+/// (kernel::requestSparveriusPowerAction, docs/sparverius-ipc.md),
+/// and refuse plainly when no socket is configured or present.
 ///
 /// Feature policy (SchemaContext): timezone-name and ntp are advertised;
 /// authentication, local-users, radius and radius-authentication are
@@ -41,7 +49,26 @@ public:
     };
 
     explicit SystemPlugin(kernel::SystemPaths paths = {},
-        HostnameBackend hostnameBackend = {});
+        HostnameBackend hostnameBackend = {},
+        std::optional<std::string> sparveriusSocketPath = std::nullopt);
+
+    /// Sparverius control socket for restart/shutdown requests.
+    /// Unset (the default) refuses both RPCs; the daemon sets it
+    /// from --sparverius-socket (see kernel::kDefaultSparveriusSocket).
+    void setSparveriusSocketPath(std::optional<std::string> path)
+    {
+        m_sparveriusSocketPath = std::move(path);
+    }
+    const std::optional<std::string>& sparveriusSocketPath() const
+    {
+        return m_sparveriusSocketPath;
+    }
+
+    /// Ask sparverius to restart/shut down the system on behalf of
+    /// the authenticated NETCONF `user`/`sessionId`. Success means
+    /// sparverius accepted and owns the sequencing from there.
+    Result<> requestRestart(const std::string& user, std::uint32_t sessionId) const;
+    Result<> requestShutdown(const std::string& user, std::uint32_t sessionId) const;
 
     std::string name() const override { return "system"; }
     std::vector<std::string> roots() const override;
@@ -74,6 +101,7 @@ public:
 private:
     kernel::SystemPaths m_paths;
     HostnameBackend m_hostname;
+    std::optional<std::string> m_sparveriusSocketPath;
 
     // Baselines captured lazily, just before stelleri first manages each
     // domain, so removing the configuration (or rolling a failed commit

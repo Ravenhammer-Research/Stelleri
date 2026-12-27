@@ -40,10 +40,27 @@ void unlinkChild(const libyang::DataNode& parent, const char* name)
 
 } // namespace
 
-SystemPlugin::SystemPlugin(kernel::SystemPaths paths, HostnameBackend hostnameBackend)
+SystemPlugin::SystemPlugin(kernel::SystemPaths paths,
+    HostnameBackend hostnameBackend,
+    std::optional<std::string> sparveriusSocketPath)
     : m_paths(std::move(paths))
     , m_hostname(std::move(hostnameBackend))
+    , m_sparveriusSocketPath(std::move(sparveriusSocketPath))
 {
+}
+
+Result<> SystemPlugin::requestRestart(const std::string& user, std::uint32_t sessionId) const
+{
+    return kernel::requestSparveriusPowerAction(
+        m_sparveriusSocketPath.value_or(""),
+        kernel::SystemPowerAction::Restart, user, sessionId);
+}
+
+Result<> SystemPlugin::requestShutdown(const std::string& user, std::uint32_t sessionId) const
+{
+    return kernel::requestSparveriusPowerAction(
+        m_sparveriusSocketPath.value_or(""),
+        kernel::SystemPowerAction::Shutdown, user, sessionId);
 }
 
 std::vector<std::string> SystemPlugin::roots() const

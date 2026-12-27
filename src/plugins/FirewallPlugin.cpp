@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <set>
+#include <tuple>
 #include <stdexcept>
 #include <vector>
 
@@ -165,6 +166,11 @@ Result<> checkSupportedLeaves(const libyang::DataNode& node,
         "matches/udp/destination-port/upper-port",
         "matches/udp/destination-port/operator",
         "matches/udp/destination-port/port",
+        "matches/eth/destination-mac-address",
+        "matches/eth/destination-mac-address-mask",
+        "matches/eth/source-mac-address",
+        "matches/eth/source-mac-address-mask",
+        "matches/eth/ethertype",
         "matches/ingress-interface", "matches/egress-interface",
         "actions/forwarding", "actions/logging",
         "actions/nat-instance", "actions/pipe", "actions/queue",
@@ -191,11 +197,125 @@ Result<> checkSupportedLeaves(const libyang::DataNode& node,
     return {};
 }
 
-Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t set, int family)
+/// Which header families an ACL type may match on
+/// (ietf-access-control-list acl-base identities).
+struct AclType {
+    bool eth = false;
+    bool ipv4 = false;
+    bool ipv6 = false;
+    bool pureEth() const { return eth && !ipv4 && !ipv6; }
+};
+
+Result<AclType> aclTypeOf(const libyang::DataNode& acl)
+{
+    auto type = yang::value(acl, "type");
+    if (!type) {
+        return fail("ACL has no type");
+    }
+    const auto name = identitySuffix(*type);
+    if (name == "ipv4" || name == "ipv4-acl-type") {
+        return AclType{false, true, false};
+    }
+    if (name == "ipv6" || name == "ipv6-acl-type") {
+        return AclType{false, false, true};
+    }
+    if (name == "eth-acl-type") {
+        return AclType{true, false, false};
+    }
+    if (name == "mixed-eth-ipv4-acl-type") {
+        return AclType{true, true, false};
+    }
+    if (name == "mixed-eth-ipv6-acl-type") {
+        return AclType{true, false, true};
+    }
+    if (name == "mixed-eth-ipv4-ipv6-acl-type") {
+        return AclType{true, true, true};
+    }
+    return fail("unsupported ACL type '" + *type + "'");
+}
+
+/// ietf-yang-types mac-address: six hex pairs, colon separated.
+/// libyang already validated the pattern; parse strictly anyway so a
+/// value that reaches here in another form fails loudly.
+std::optional<kernel::MacAddress> parseMac(const std::string& text)
+{
+    if (text.size() != 17) {
+        return std::nullopt;
+    }
+    kernel::MacAddress mac;
+    for (std::size_t i = 0; i < mac.bytes.size(); ++i) {
+        const auto digit = [](char c) -> std::optional<std::uint8_t> {
+            if (c >= '0' && c <= '9') {
+                return static_cast<std::uint8_t>(c - '0');
+            }
+            if (c >= 'a' && c <= 'f') {
+                return static_cast<std::uint8_t>(c - 'a' + 10);
+            }
+            if (c >= 'A' && c <= 'F') {
+                return static_cast<std::uint8_t>(c - 'A' + 10);
+            }
+            return std::nullopt;
+        };
+        const auto high = digit(text[i * 3]);
+        const auto low = digit(text[i * 3 + 1]);
+        if (!high || !low || (i + 1 < mac.bytes.size() && text[i * 3 + 2] != ':')) {
+            return std::nullopt;
+        }
+        mac.bytes[i] = static_cast<std::uint8_t>((*high << 4) | *low);
+    }
+    return mac;
+}
+
+/// ietf-ethertypes ethertype leaf: a uint16 or one of the module's
+/// enumeration names. The table is the bundled module's full enum
+/// set (ietf-ethertypes@2019-03-04); keep it in sync with that file.
+std::optional<std::uint16_t> etherTypeValue(const std::string& text)
+{
+    static const std::map<std::string, std::uint16_t> kNamed = {
+        {"ipv4", 2048}, {"arp", 2054}, {"wlan", 2114}, {"trill", 8947},
+        {"srp", 8938}, {"decnet", 24579}, {"rarp", 32821},
+        {"appletalk", 32923}, {"aarp", 33011}, {"vlan", 33024},
+        {"ipx", 33079}, {"qnx", 33284}, {"ipv6", 34525}, {"efc", 34824},
+        {"esp", 34825}, {"cobranet", 34841}, {"mpls-unicast", 34887},
+        {"mpls-multicast", 34888}, {"pppoe-discovery", 34915},
+        {"pppoe-session", 34916}, {"intel-ans", 34925},
+        {"jumbo-frames", 34928}, {"homeplug", 34939}, {"eap", 34958},
+        {"profinet", 34962}, {"hyperscsi", 34970}, {"aoe", 34978},
+        {"ethercat", 34980}, {"provider-bridging", 34984},
+        {"ethernet-powerlink", 34987}, {"goose", 35000}, {"gse", 35001},
+        {"sv", 35002}, {"lldp", 35020}, {"sercos", 35021},
+        {"wsmp", 35036}, {"homeplug-av-mme", 35041}, {"mrp", 35043},
+        {"macsec", 35045}, {"pbb", 35047}, {"cfm", 35074},
+        {"fcoe", 35078}, {"fcoe-ip", 35092}, {"roce", 35093},
+        {"tte", 35101}, {"hsr", 35119},
+    };
+    if (auto it = kNamed.find(text); it != kNamed.end()) {
+        return it->second;
+    }
+    try {
+        std::size_t used = 0;
+        const auto number = std::stoul(text, &used);
+        if (used == text.size() && number <= 0xffff) {
+            return static_cast<std::uint16_t>(number);
+        }
+    } catch (...) {
+    }
+    return std::nullopt;
+}
+
+Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t set,
+    const AclType& aclType)
 {
     kernel::IpfwRule rule;
     rule.set = set;
-    rule.family = family;
+    // Plain IPv4/IPv6 ACLs constrain every ACE to that family, as
+    // before. Eth and mixed ACEs take their family from the IP
+    // matches they actually carry: a mixed ACE matching only
+    // ethertype arp must not gain an O_IP4 that can never match.
+    if (!aclType.eth) {
+        rule.family = aclType.ipv4 ? AF_INET : AF_INET6;
+    }
+    rule.layer2 = aclType.eth;
 
     auto matches = yang::child(ace, "matches");
     if (matches) {
@@ -213,14 +333,78 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
             rule.direction = kernel::IpfwDirection::Egress;
             rule.interface = *egress;
         }
-        const auto* familyName = family == AF_INET ? "ipv4" : "ipv6";
-        const auto* otherFamilyName = family == AF_INET ? "ipv6" : "ipv4";
-        if (auto other = yang::child(*matches, otherFamilyName);
-            other && other->child()) {
-            return fail(std::string("ACE has ") + otherFamilyName
-                + " matches in a " + familyName + " ACL");
+        // Ethernet header matches. An eth container with leaves in
+        // an ACL type that does not include eth is an error, as is
+        // a mask with no address to mask.
+        if (auto eth = yang::child(*matches, "eth"); eth && eth->child()) {
+            if (!aclType.eth) {
+                return fail("ACE has eth matches in an ACL type without eth");
+            }
+            auto parseMacField = [&](const char* leaf, const char* maskLeaf)
+                -> Result<std::optional<kernel::MacMatch>> {
+                auto text = yang::value(*eth, leaf);
+                auto maskText = yang::value(*eth, maskLeaf);
+                if (!text) {
+                    if (maskText) {
+                        return fail(std::string(maskLeaf) + " without " + leaf);
+                    }
+                    return std::optional<kernel::MacMatch>{};
+                }
+                auto address = parseMac(*text);
+                if (!address) {
+                    return fail(std::string("invalid ") + leaf + " '" + *text + "'");
+                }
+                kernel::MacMatch match;
+                match.address = *address;
+                if (maskText) {
+                    auto mask = parseMac(*maskText);
+                    if (!mask) {
+                        return fail(std::string("invalid ") + maskLeaf
+                            + " '" + *maskText + "'");
+                    }
+                    match.mask = *mask;
+                }
+                return match;
+            };
+            auto destinationMac = parseMacField("destination-mac-address",
+                "destination-mac-address-mask");
+            if (!destinationMac) {
+                return std::unexpected(destinationMac.error());
+            }
+            rule.destinationMac = *destinationMac;
+            auto sourceMac = parseMacField("source-mac-address",
+                "source-mac-address-mask");
+            if (!sourceMac) {
+                return std::unexpected(sourceMac.error());
+            }
+            rule.sourceMac = *sourceMac;
+            if (auto text = yang::value(*eth, "ethertype")) {
+                auto etherType = etherTypeValue(*text);
+                if (!etherType) {
+                    return fail("invalid ethertype '" + *text + "'");
+                }
+                rule.etherType = *etherType;
+            }
         }
-        if (auto ip = yang::child(*matches, familyName)) {
+
+        // IP header matches, per family the ACL type allows. One
+        // ACE is one ipfw rule, so it cannot carry both families.
+        bool sawIpv4 = false;
+        bool sawIpv6 = false;
+        for (const auto& [familyName, family, allowed] :
+            {std::tuple{"ipv4", AF_INET, aclType.ipv4},
+                std::tuple{"ipv6", AF_INET6, aclType.ipv6}}) {
+            auto ip = yang::child(*matches, familyName);
+            if (!ip || !ip->child()) {
+                continue;
+            }
+            if (!allowed) {
+                return fail(std::string("ACE has ") + familyName
+                    + " matches in an ACL type without " + familyName);
+            }
+            (family == AF_INET ? sawIpv4 : sawIpv6) = true;
+            rule.family = family;
+            const int fam = family; // structured bindings don't capture
             if (auto protocol = yang::u16(*ip, "protocol")) {
                 rule.protocol = static_cast<int>(*protocol);
             }
@@ -234,29 +418,32 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
                 if (!parsed) {
                     return fail(std::string("invalid ") + leaf + " '" + *text + "'");
                 }
-                if (parsed->family != family) {
+                if (parsed->family != fam) {
                     return fail(std::string(leaf) + " '" + *text
                         + "' is in the wrong address family");
                 }
-                const int maxPrefix = family == AF_INET ? 32 : 128;
+                const int maxPrefix = fam == AF_INET ? 32 : 128;
                 if (parsed->prefixLength > maxPrefix) {
                     return fail(std::string(leaf) + " '" + *text
                         + "' prefix length out of range");
                 }
                 return parsed;
             };
-            auto source = parseField(family == AF_INET
+            auto source = parseField(fam == AF_INET
                 ? "source-ipv4-network" : "source-ipv6-network");
             if (!source) {
                 return std::unexpected(source.error());
             }
             rule.source = *source;
-            auto destination = parseField(family == AF_INET
+            auto destination = parseField(fam == AF_INET
                 ? "destination-ipv4-network" : "destination-ipv6-network");
             if (!destination) {
                 return std::unexpected(destination.error());
             }
             rule.destination = *destination;
+        }
+        if (sawIpv4 && sawIpv6) {
+            return fail("ACE has both ipv4 and ipv6 matches");
         }
 
         bool sawTcp = false;
@@ -265,6 +452,10 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
             auto transport = yang::child(*matches, protocolName);
             if (!transport || !transport->child()) {
                 continue;
+            }
+            if (aclType.pureEth()) {
+                return fail(std::string("ACE has ") + protocolName
+                    + " matches in an eth ACL (no layer-4 in eth-acl-type)");
             }
             const bool isTcp = std::string(protocolName) == "tcp";
             (isTcp ? sawTcp : sawUdp) = true;
@@ -292,6 +483,24 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
         }
         if (sawTcp && sawUdp) {
             return fail("ACE has both tcp and udp matches");
+        }
+        // Layer-4 matches in a single-family mixed ACL are that
+        // family's; in mixed-eth-ipv4-ipv6 with no IP container they
+        // stay family-less and match either at layer 2.
+        if ((sawTcp || sawUdp) && rule.family == 0
+            && aclType.ipv4 != aclType.ipv6) {
+            rule.family = aclType.ipv4 ? AF_INET : AF_INET6;
+        }
+        // An ethertype that is not the family of the ACE's IP/L4
+        // matches can never match them (ethertype arp + ipv4
+        // source, ethertype ipv6 + tcp in a mixed-eth-ipv4 ACL).
+        // Ethertype-only ACEs in a mixed ACL stay legal.
+        if (rule.etherType && rule.family != 0
+            && (sawIpv4 || sawIpv6 || sawTcp || sawUdp)) {
+            const std::uint16_t want = rule.family == AF_INET ? 0x0800 : 0x86dd;
+            if (*rule.etherType != want) {
+                return fail("ACE ethertype does not match its IP matches");
+            }
         }
     }
 
@@ -324,6 +533,12 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
     rule.natInstance = localyang::u16(*actions, "nat-instance");
     rule.pipe = localyang::u16(*actions, "pipe");
     rule.queue = localyang::u16(*actions, "queue");
+    if (aclType.pureEth() && (rule.pipe || rule.queue)) {
+        // Dummynet shaping is an IP-layer mechanism here; a pure
+        // Ethernet ACE has no IP header to shape. NAT in a pure eth
+        // ACE is rejected by the encoder (no IPv4 family).
+        return fail("ACE has pipe/queue action in an eth ACL");
+    }
     if (auto encoded = kernel::encodeIpfwRule(rule); !encoded) {
         return std::unexpected(encoded.error());
     }
@@ -336,18 +551,9 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
     if (set > 30) {
         return fail("ipfw set must be 0..30 (31 is the reserved set)");
     }
-    int family = 0;
-    if (auto type = yang::value(acl, "type")) {
-        const auto typeName = identitySuffix(*type);
-        if (typeName == "ipv4" || typeName == "ipv4-acl-type") {
-            family = AF_INET;
-        } else if (typeName == "ipv6" || typeName == "ipv6-acl-type") {
-            family = AF_INET6;
-        } else {
-            return fail("unsupported ACL type '" + *type + "'");
-        }
-    } else {
-        return fail("ACL has no type");
+    auto aclType = aclTypeOf(acl);
+    if (!aclType) {
+        return std::unexpected(aclType.error());
     }
 
     Plan plan;
@@ -363,7 +569,7 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
         return plan;
     }
     for (auto ace : yang::children(*aces, "ace")) {
-        auto rule = encodeAce(ace, plan.set, family);
+        auto rule = encodeAce(ace, plan.set, *aclType);
         if (!rule) {
             auto aceName = yang::value(ace, "name").value_or("<unnamed>");
             return fail("ACE " + aceName + ": " + rule.error().message);
@@ -510,8 +716,22 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             continue;
         }
         const auto& descriptor = descriptors[i];
-        if (descriptor.rootName == "vsi-root" && strict) {
-            return fail("IP ACL below a vsi-root (L2) network instance");
+        if (strict && !descriptor.rootName.empty()) {
+            // Root semantics as in LocalYang::checkRootAllows:
+            // vsi-root is L2 only (pure eth ACLs belong there, IP
+            // and mixed do not), vrf-root is L3 only (pure eth does
+            // not), vv-root takes both.
+            auto aclType = aclTypeOf(descriptor.acl);
+            if (!aclType) {
+                return fail("ACL " + yang::value(descriptor.acl, "name").value_or("")
+                    + ": " + aclType.error().message);
+            }
+            if (descriptor.rootName == "vsi-root" && !aclType->pureEth()) {
+                return fail("IP/mixed ACL below a vsi-root (L2) network instance");
+            }
+            if (descriptor.rootName == "vrf-root" && aclType->pureEth()) {
+                return fail("eth ACL below a vrf-root (L3) network instance");
+            }
         }
         const auto aclName = yang::value(descriptor.acl, "name").value_or("");
         const auto key = descriptor.scope.empty()
@@ -774,6 +994,116 @@ Result<> destroyRemovedObjects(kernel::IpfwSocket& socket,
     return {};
 }
 
+/// True when any planned rule matches on the Ethernet header
+/// (O_LAYER2): such rules only evaluate when net.link.ether.ipfw
+/// subjects frames to ipfw.
+bool hasLayer2Rules(const std::map<std::uint8_t, Plan>& plans)
+{
+    for (const auto& [set, plan] : plans) {
+        [[maybe_unused]] const auto planSet = set;
+        for (const auto& rule : plan.rules) {
+            if (rule.layer2 || rule.sourceMac || rule.destinationMac
+                || rule.etherType) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Install the desired rule sets and NAT/dummynet objects,
+/// replacing the previous ones. Split from FirewallPlugin::apply
+/// so the net.link.ether.ipfw enablement there wraps every
+/// failure path here with an explicit restore.
+Result<> applyFirewall(const std::map<std::uint8_t, Plan>& desired,
+    const std::map<std::uint8_t, Plan>& previous,
+    const IpfwObjects& desiredObjects,
+    const IpfwObjects& previousObjects)
+{
+    std::set<std::uint8_t> sets;
+    for (const auto& [set, plan] : previous) {
+        sets.insert(set);
+    }
+    for (const auto& [set, plan] : desired) {
+        sets.insert(set);
+    }
+
+    std::optional<kernel::IpfwSocket> socket;
+    auto ensureSocket = [&socket]() -> Result<> {
+        if (socket) {
+            return {};
+        }
+        auto opened = kernel::IpfwSocket::open();
+        if (!opened) {
+            return fail(opened.error().message);
+        }
+        socket.emplace(std::move(*opened));
+        return {};
+    };
+
+    // NAT44 instances and dummynet pipes/queues first, so the rules
+    // added below can reference them.
+    const bool objectsChanged = !(desiredObjects.nat == previousObjects.nat)
+        || !(desiredObjects.pipes == previousObjects.pipes)
+        || !(desiredObjects.queues == previousObjects.queues);
+    if (objectsChanged) {
+        if (auto res = ensureSocket(); !res) {
+            return res;
+        }
+        if (auto res = configureObjects(*socket, desiredObjects, previousObjects); !res) {
+            return res;
+        }
+    }
+
+    for (const auto set : sets) {
+        const auto oldIt = previous.find(set);
+        const auto newIt = desired.find(set);
+        const bool changed = newIt == desired.end()
+            || oldIt == previous.end()
+            || oldIt->second.fingerprint != newIt->second.fingerprint;
+        if (!changed) {
+            continue;
+        }
+        if (auto res = ensureSocket(); !res) {
+            return res;
+        }
+        if (auto res = socket->deleteSet(set); !res) {
+            return res;
+        }
+        if (newIt != desired.end()) {
+            for (const auto& rule : newIt->second.rules) {
+                if (auto res = socket->addRule(rule); !res) {
+                    // Best-effort rollback: restore the previous ruleset
+                    // and the previous NAT/dummynet objects.
+                    [[maybe_unused]] auto cleared = socket->deleteSet(set);
+                    if (oldIt != previous.end()) {
+                        for (const auto& oldRule : oldIt->second.rules) {
+                            [[maybe_unused]] auto restored = socket->addRule(oldRule);
+                        }
+                    }
+                    if (objectsChanged) {
+                        [[maybe_unused]] auto objectsRestored = configureObjects(
+                            *socket, previousObjects, desiredObjects);
+                        [[maybe_unused]] auto objectsDestroyed = destroyRemovedObjects(
+                            *socket, previousObjects, desiredObjects);
+                    }
+                    return res;
+                }
+            }
+        }
+    }
+
+    // Removed instances/pipes/queues are destroyed last, after the
+    // rule sets no longer reference them.
+    if (objectsChanged) {
+        if (auto res = destroyRemovedObjects(*socket, desiredObjects, previousObjects);
+            !res) {
+            return res;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 std::vector<std::string> FirewallPlugin::roots() const
@@ -802,88 +1132,72 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
         return std::unexpected(desiredObjects.error());
     }
 
-    std::set<std::uint8_t> sets;
-    for (const auto& [set, plan] : *previous) {
-        sets.insert(set);
-    }
-    for (const auto& [set, plan] : *desired) {
-        sets.insert(set);
-    }
-
-    std::optional<kernel::IpfwSocket> socket;
-    auto ensureSocket = [&socket]() -> Result<> {
-        if (socket) {
-            return {};
+    // Layer-2 rules are inert unless net.link.ether.ipfw subjects
+    // Ethernet frames to ipfw, so enable it before installing
+    // them: a sysctl failure then aborts the commit with the
+    // kernel untouched, instead of silently committing rules
+    // that never match. Symmetrically, removing the last
+    // layer-2 rule restores 0, but only when this plugin turned
+    // it on (m_etherIpfwOwned); a value set by anyone else, or
+    // left on by a previous daemon run, is left alone.
+    const bool desiredLayer2 = hasLayer2Rules(*desired);
+    bool sysctlChanged = false;
+    int restoreTo = 0;
+    if (desiredLayer2) {
+        auto current = kernel::etherIpfw();
+        if (!current) {
+            return fail("layer-2 ACL rules require net.link.ether.ipfw=1, "
+                "but reading it failed: " + current.error().message);
         }
-        auto opened = kernel::IpfwSocket::open();
-        if (!opened) {
-            return fail(opened.error().message);
-        }
-        socket.emplace(std::move(*opened));
-        return {};
-    };
-
-    // NAT44 instances and dummynet pipes/queues first, so the rules
-    // added below can reference them.
-    const bool objectsChanged = !(desiredObjects->nat == previousObjects->nat)
-        || !(desiredObjects->pipes == previousObjects->pipes)
-        || !(desiredObjects->queues == previousObjects->queues);
-    if (objectsChanged) {
-        if (auto res = ensureSocket(); !res) {
-            return res;
-        }
-        if (auto res = configureObjects(*socket, *desiredObjects, *previousObjects); !res) {
-            return res;
-        }
-    }
-
-    for (const auto set : sets) {
-        const auto oldIt = previous->find(set);
-        const auto newIt = desired->find(set);
-        const bool changed = newIt == desired->end()
-            || oldIt == previous->end()
-            || oldIt->second.fingerprint != newIt->second.fingerprint;
-        if (!changed) {
-            continue;
-        }
-        if (auto res = ensureSocket(); !res) {
-            return res;
-        }
-        if (auto res = socket->deleteSet(set); !res) {
-            return res;
-        }
-        if (newIt != desired->end()) {
-            for (const auto& rule : newIt->second.rules) {
-                if (auto res = socket->addRule(rule); !res) {
-                    // Best-effort rollback: restore the previous ruleset
-                    // and the previous NAT/dummynet objects.
-                    [[maybe_unused]] auto cleared = socket->deleteSet(set);
-                    if (oldIt != previous->end()) {
-                        for (const auto& oldRule : oldIt->second.rules) {
-                            [[maybe_unused]] auto restored = socket->addRule(oldRule);
-                        }
-                    }
-                    if (objectsChanged) {
-                        [[maybe_unused]] auto objectsRestored = configureObjects(
-                            *socket, *previousObjects, *desiredObjects);
-                        [[maybe_unused]] auto objectsDestroyed = destroyRemovedObjects(
-                            *socket, *previousObjects, *desiredObjects);
-                    }
-                    return res;
-                }
+        if (*current == 0) {
+            if (auto res = kernel::setEtherIpfw(1); !res) {
+                return fail("layer-2 ACL rules require "
+                    "net.link.ether.ipfw=1, but setting it failed: "
+                    + res.error().message);
             }
+            sysctlChanged = true;
+            restoreTo = 0;
+            m_etherIpfwOwned = true;
+        }
+    } else if (m_etherIpfwOwned) {
+        auto current = kernel::etherIpfw();
+        if (!current) {
+            // The sysctl is gone (or unreadable): Ethernet ipfw
+            // cannot be evaluating the rules being removed, so
+            // proceed with the removal and drop ownership rather
+            // than making the layer-2 ACL impossible to delete.
+            m_etherIpfwOwned = false;
+        } else if (*current == 0) {
+            m_etherIpfwOwned = false; // already restored externally
+        } else {
+            if (auto res = kernel::setEtherIpfw(0); !res) {
+                return fail("removing the last layer-2 ACL rule "
+                    "requires restoring net.link.ether.ipfw=0, but "
+                    "setting it failed: " + res.error().message);
+            }
+            sysctlChanged = true;
+            restoreTo = 1;
+            m_etherIpfwOwned = false;
         }
     }
 
-    // Removed instances/pipes/queues are destroyed last, after the
-    // rule sets no longer reference them.
-    if (objectsChanged) {
-        if (auto res = destroyRemovedObjects(*socket, *desiredObjects, *previousObjects);
-            !res) {
-            return res;
+    auto res = applyFirewall(*desired, *previous,
+        *desiredObjects, *previousObjects);
+    if (!res && sysctlChanged) {
+        if (auto restore = kernel::setEtherIpfw(restoreTo); !restore) {
+            // The sysctl remains at the value set above; ownership
+            // follows that value so a later apply retries the
+            // restore instead of forgetting it.
+            m_etherIpfwOwned = restoreTo == 0;
+            return fail(res.error().message
+                + "; also failed to restore net.link.ether.ipfw to "
+                + std::to_string(restoreTo) + ": "
+                + restore.error().message + " (it remains "
+                + std::to_string(restoreTo == 0 ? 1 : 0) + ")");
         }
+        m_etherIpfwOwned = restoreTo == 1;
     }
-    return {};
+    return res;
 }
 
 Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context&)
@@ -935,11 +1249,14 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                     || kernelRule.words != encoded->words) {
                     continue;
                 }
-                // Cross-check the decoded direction/interface.
+                // Cross-check the decoded direction/interface and
+                // port ranges (host order in the instruction words).
                 auto decoded = kernel::decodeIpfwRule(kernelRule.words);
                 if (!decoded
                     || decoded->direction != planned.attachment.direction
                     || decoded->interface != planned.attachment.interface
+                    || decoded->sourcePort != planned.rule.sourcePort
+                    || decoded->destinationPort != planned.rule.destinationPort
                     || decoded->action != kernel::IpfwAction::Count) {
                     continue;
                 }

@@ -35,6 +35,12 @@ private:
         std::optional<std::uint32_t> mtu;
         std::optional<int> capsEnabled;
         std::optional<std::uint32_t> media;
+        // ifconfig flag names on before stelleri first changed them,
+        // so removing a flag leaf reverts to the captured value.
+        std::optional<std::vector<std::string>> flagsOn;
+        // laggtype recorded at creation (create-only, not readable
+        // back); a later differing leaf is an explicit error.
+        std::optional<std::string> laggType;
     };
     std::map<std::string, Baseline> m_baselines;
 };

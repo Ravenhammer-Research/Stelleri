@@ -120,6 +120,7 @@ inline const std::vector<std::string>& candidateModules()
         "stelleri-ipfw",
         "stelleri-routing",
         "stelleri-if-type",
+        "stelleri-vnet",
     };
     return modules;
 }
