@@ -357,11 +357,9 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return res;
       }
     }
-    if (auto description =
-            yang::value(iface, "description", "ietf-interfaces")) {
-      if (auto res = handle.setDescription(*description); !res) {
-        return res;
-      }
+    const auto description = yang::value(iface, "description", "ietf-interfaces").value_or("");
+    if (auto res = handle.setDescription(description); !res) {
+      return res;
     }
 
     const auto mediaOptions = yang::values(iface, "media-options", "stelleri");
