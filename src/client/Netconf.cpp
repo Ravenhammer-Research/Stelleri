@@ -713,7 +713,23 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             }
             continue;
         }
-        if (auto res = setLeaf(ctx, forest, base + "/type", typeOf(edit.name)); !res) {
+        // Type precedence: explicit edit type, then the type matching an
+        // explicit clone driver, then the existing interface's type.
+        std::string desiredType;
+        if (edit.type) {
+            desiredType = edit.type->find(':') != std::string::npos
+                ? *edit.type
+                : "iana-if-type:" + *edit.type;
+        } else if (edit.cloneType == "vlan") {
+            desiredType = "iana-if-type:l2vlan";
+        } else if (edit.cloneType == "bridge") {
+            desiredType = "iana-if-type:bridge";
+        } else if (edit.cloneType == "lagg") {
+            desiredType = "iana-if-type:ieee8023adLag";
+        } else {
+            desiredType = typeOf(edit.name);
+        }
+        if (auto res = setLeaf(ctx, forest, base + "/type", desiredType); !res) {
             return res;
         }
         if (edit.description) {
@@ -764,6 +780,30 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
                     *edit.managed ? "true" : "false"); !res) {
                 return res;
             }
+        }
+        if (edit.cloneType) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:clone-type",
+                    *edit.cloneType); !res) {
+                return res;
+            }
+            if (*edit.cloneType == "vlan") {
+                if (!edit.parentInterface || !edit.vlanId) {
+                    return fail("vlan clone requires parent-interface and vlan-id");
+                }
+                if (*edit.vlanId < 1 || *edit.vlanId > 4094) {
+                    return fail("vlan-id out of range (1..4094)");
+                }
+                if (auto res = setLeaf(ctx, forest, base + "/stelleri:parent-interface",
+                        *edit.parentInterface); !res) {
+                    return res;
+                }
+                if (auto res = setLeaf(ctx, forest, base + "/stelleri:vlan-id",
+                        std::to_string(*edit.vlanId)); !res) {
+                    return res;
+                }
+            }
+        } else if (edit.parentInterface || edit.vlanId) {
+            return fail("parent-interface/vlan-id require clone-type vlan");
         }
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest);

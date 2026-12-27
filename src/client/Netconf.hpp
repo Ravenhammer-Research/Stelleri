@@ -82,6 +82,7 @@ struct Acl {
 /// A change to one interface in the running configuration.
 struct InterfaceEdit {
     std::string name;
+    std::optional<std::string> type; // iana-if-type identity, e.g. "l2vlan"
     std::optional<std::string> description;
     std::optional<bool> enabled;
     std::optional<std::uint32_t> mtu;
@@ -90,6 +91,9 @@ struct InterfaceEdit {
     std::vector<std::string> capabilities;
     std::optional<std::string> networkInstance;
     std::optional<bool> managed;
+    std::optional<std::string> cloneType; // FreeBSD clone driver, e.g. "vlan"
+    std::optional<std::string> parentInterface; // required for vlan clones
+    std::optional<std::uint32_t> vlanId; // required for vlan clones, 1..4094
     bool remove = false;
 };
 

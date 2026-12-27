@@ -255,9 +255,13 @@ PYBIND11_MODULE(stelleri, module)
                 std::vector<std::string> media_options,
                 std::vector<std::string> capabilities,
                 std::optional<std::string> network_instance,
-                std::optional<bool> managed, bool remove) {
+                std::optional<bool> managed, std::optional<std::string> type,
+                std::optional<std::string> clone_type,
+                std::optional<std::string> parent_interface,
+                std::optional<std::uint32_t> vlan_id, bool remove) {
                 stelleri::client::InterfaceEdit edit;
                 edit.name = name;
+                edit.type = std::move(type);
                 edit.description = std::move(description);
                 edit.enabled = enabled;
                 edit.mtu = mtu;
@@ -266,6 +270,9 @@ PYBIND11_MODULE(stelleri, module)
                 edit.capabilities = std::move(capabilities);
                 edit.networkInstance = std::move(network_instance);
                 edit.managed = managed;
+                edit.cloneType = std::move(clone_type);
+                edit.parentInterface = std::move(parent_interface);
+                edit.vlanId = vlan_id;
                 edit.remove = remove;
                 auto result = session.applyInterfaceEdits({edit});
                 if (!result) {
@@ -277,6 +284,8 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("media") = std::nullopt, py::arg("media_options") = std::vector<std::string>{},
             py::arg("capabilities") = std::vector<std::string>{},
             py::arg("network_instance") = std::nullopt, py::arg("managed") = std::nullopt,
+            py::arg("type") = std::nullopt, py::arg("clone_type") = std::nullopt,
+            py::arg("parent_interface") = std::nullopt, py::arg("vlan_id") = std::nullopt,
             py::arg("remove") = false,
             "Apply and commit interface settings.")
         .def("apply_lldp_edit",
