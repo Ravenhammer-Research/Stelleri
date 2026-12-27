@@ -8,15 +8,20 @@ find_package(GTest REQUIRED)
 
 add_executable(stelleri-tests
     client/LldpTest.cpp
+    client/NetgraphTest.cpp
     client/NetconfClientTest.cpp
+    client/VnetTest.cpp
     core/DatastoreTest.cpp
     core/ModInfoTest.cpp
     core/NacmTest.cpp
     core/SchemaMountOperationalTest.cpp
     core/SchemaMountTest.cpp
     core/YangLibraryTest.cpp
+    kernel/HardwareTest.cpp
+    kernel/JailTest.cpp
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
+    kernel/NetgraphTest.cpp
     kernel/RouteTest.cpp
     kernel/SystemTest.cpp
     kernel/WirelessTest.cpp
@@ -27,11 +32,14 @@ add_executable(stelleri-tests
     netconf/NotificationLogTest.cpp
     netconf/NotificationsTest.cpp
     netconf/SctpE2ETest.cpp
+    plugins/HardwarePluginTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/LldpPluginTest.cpp
+    plugins/NetgraphPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
     plugins/SystemPluginTest.cpp
+    plugins/VnetPluginTest.cpp
     plugins/WirelessPluginTest.cpp
 )
 target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest_main)
@@ -48,7 +56,9 @@ add_executable(stelleri-privileged-tests
     privileged/FirewallPluginTest.cpp
     privileged/InterfacesPluginTest.cpp
     privileged/KernelTest.cpp
+    privileged/NetgraphTest.cpp
     privileged/RoutingPluginTest.cpp
+    privileged/VnetPluginTest.cpp
 )
 target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest_main)
 target_compile_definitions(stelleri-privileged-tests PRIVATE

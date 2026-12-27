@@ -26,6 +26,10 @@ implemented, and plain (unencrypted) SCTP does not exist.
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | LLDP plugin (`openconfig-lldp`) via the vendored lldpd daemon | working |
 | System plugin (`ietf-system`: hostname, timezone, DNS resolver, NTP servers) via sethostname(3) and atomic file replacement | working subset (see below) |
+| Hardware plugin (`ietf-hardware`/`iana-hardware` inventory) via libdevinfo and hw.* sysctls | implemented 2026-12-27, tests not run |
+| Wireless plugin (`stelleri-wireless`: parent radios, wlan VAPs, station networks) via net80211 ioctls and the wpa_supplicant control socket | implemented 2026-12-27, tests not run; hostap not vendored as a subtree yet |
+| Netgraph plugin (`stelleri-netgraph`: nodes, hook connections, typed per-type parameters) via the netgraph control socket | implemented 2026-12-27, tests not run |
+| VNET plugin (`stelleri-vnet`: bindings to existing vnet jails, interface loans, epair pairs; no jail lifecycle) via jail(2) parameters and interface moves | implemented 2026-12-27, tests not run |
 | Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, `ietf-system` platform/clock/hostname/timezone/DNS/NTP state, yang-library |
 | NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
 | shrike CLI (modes, completion, Junos `set`/`delete`, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
@@ -47,7 +51,7 @@ src/netconf/     NETCONF server built on libnetconf2; sessions and subscriptions
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket,
                  neighbor socket, lldpd control socket)
 src/plugins/     system, interfaces, routing, firewall and LLDP providers
-src/client/      client-side NETCONF session and LLDP discovery
+src/client/      client-side NETCONF session and LLDP instance discovery
 src/daemon/      stellerid entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
 ```
@@ -71,6 +75,10 @@ The plugin mapping:
 | `ietf-interfaces` neighbors (`ietf-ip` neighbor entries) | ARP/NDP via the routing socket |
 | `openconfig-lldp` | vendored lldpd daemon via its control socket |
 | `ietf-system` hostname / timezone / DNS / NTP | `sethostname(3)`; tzsetup files (`/etc/localtime`, `/var/db/zoneinfo`); atomic `resolv.conf`/`ntp.conf` rewrites |
+| `ietf-hardware` components | libdevinfo device tree + hw.* sysctls (operational; alias/asset-id/uri stored config) |
+| `stelleri-wireless` radios/VAPs/networks | net80211 ioctls (clone params, radio config) + wpa_supplicant control socket |
+| `stelleri-netgraph` nodes/connections | netgraph control socket (`NGM_MKPEER`/`NGM_NAME`/`NGM_CONNECT`/`NGM_RMHOOK`/`NGM_SHUTDOWN`, per-type control messages) |
+| `stelleri-vnet` jail bindings/epair pairs | jail parameter reads (`jail_get`); interface loan/reclaim into an existing vnet jail; epair clone/destroy |
 
 ## Building
 
@@ -416,7 +424,11 @@ automatically. Effective values are reported back under `/lldp/state`, and disco
 neighbors under `/lldp/interfaces/interface/neighbors`.
 
 In shrike, `show instances` discovers peer Stelleri instances over LLDP
-(locally, through lldpd), independently of the NETCONF session.
+(locally, through lldpd), independently of the NETCONF session. That
+discovery is the one exception to the NETCONF-only client rule:
+everything else the client does speaks NETCONF, and advertising this
+instance (`shrike settings advertise`) is an LLDP configuration edit
+over NETCONF.
 
 ## Dependencies
 

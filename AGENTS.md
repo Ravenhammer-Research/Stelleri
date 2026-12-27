@@ -19,15 +19,35 @@ Guidance for anyone (human or agent) working on stelleri.
   output nodes.
 - Do not read or write configuration by running `ifconfig`, `route`, `ipfw`,
   `sysrc`, or similar tools.
+- HARD RULE (Paige): the shrike client only speaks NETCONF, with one
+  exception: LLDP discovery of peer stelleri instances. The client CAN
+  do LLDP to find stelleri instances — `src/client/Lldp.cpp`
+  (`discoverInstances()`, module-level `discover_instances` in the
+  CPython bindings, shrike `show instances`) queries the local lldpd
+  directly, independently of any NETCONF session, and the client
+  library links the lldpd client library (`lldpctl`) for that alone.
+  That exception covers discovery only. Everything else: no ioctls, no
+  direct kernel access of any kind in shrike, the CPython bindings, or
+  `src/client/` — no kernel sockets, no `PF_ROUTE`, no sysctls, no
+  `/dev/` nodes, and no lldpd control socket for any other purpose
+  (advertising this instance included: that is LLDP configuration
+  written to the server over NETCONF). Anything else the client needs
+  is read from or written to the server as NETCONF
+  operational/configuration data; the daemon side (`src/kernel/`,
+  `src/plugins/`) is the only other place that talks to the kernel or
+  lldpd. The client library must not link the kernel wrappers.
 - DO NOT FUCKING USE XML STRINGS TO SUBSTITUTE YANG. Never hand-assemble XML
   text (or string templates that look like it) as a stand-in for YANG data:
   build edits and operational trees as libyang data nodes, and read replies
   as libyang data trees, in C++ via the `-cpp` bindings and in shrike via
   structured client-library results. Do not use XML strings at all; if a case
   appears to require XML, stop and refuse that work and report it.
-- Before inventing or augmenting any YANG, research all existing IETF and
-  IANA YANG models for coverage: the YangModels/yang `standard/ietf` (RFC)
-  and `standard/iana` listings and the RFC index. If a standard module
+- Before inventing or augmenting any YANG, research all existing IETF,
+  IANA, OpenConfig and IEEE YANG models for coverage: the YangModels/yang
+  `standard/ietf` (RFC) and `standard/iana` listings, the RFC index, the
+  OpenConfig models (openconfig/public) and the IEEE 802 YANG models.
+  OpenConfig and IEEE are acceptable standard sources on the same footing
+  as IETF/IANA. If a standard module
   covers the data, use it; augment it only for the FreeBSD-specific
   remainder no standard module models. A new local module or leaf needs a
   stated reason, recorded where the module is introduced (commit message
@@ -41,10 +61,13 @@ Guidance for anyone (human or agent) working on stelleri.
   is in `src/client/`)
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
   (and the lldpd control socket)
-- `src/plugins/` - YANG-to-kernel providers (system, interfaces, routing,
-  firewall, LLDP)
-- `src/client/` - NETCONF client session and LLDP discovery used by shrike
-  and the Python bindings
+- `src/plugins/` - YANG-to-kernel providers (system, hardware, interfaces,
+  routing, firewall, LLDP, wireless, netgraph, vnet)
+- `src/client/` - NETCONF client session and LLDP instance discovery
+  used by shrike and the Python bindings; NETCONF only except LLDP
+  discovery of peer stelleri instances against the local lldpd
+  (`Lldp.cpp`, see hard rules). Advertising is an LLDP configuration
+  edit over NETCONF
 - `addons/shrike/` - the shrike CLI shell (Python; vendored prompt_toolkit,
   rich, wcwidth). Never parse XML there and never shell out to UNIX
   commands: unknown input is an error, everything goes through the
@@ -54,7 +77,8 @@ Guidance for anyone (human or agent) working on stelleri.
   are upstream copies, `openconfig/` holds the OpenConfig models,
   the local modules are split by domain: `stelleri-if-type`,
   `stelleri-interfaces`, `stelleri-routing`, `stelleri-network-instance`,
-  `stelleri-ipfw` and `stelleri-sctp-server` (no single `stelleri`
+  `stelleri-ipfw`, `stelleri-sctp-server`, `stelleri-wireless`,
+  `stelleri-netgraph` and `stelleri-vnet` (no single `stelleri`
   module, no local notifications module)
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 
@@ -112,11 +136,13 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - `<operational>` (NMDA get-data) is the merged running + state view per
   RFC 8342, not the state-only tree. `Datastore::getOperational` remains the
   state-only accessor used by tests.
-- lldpd is built from `3rdparty/lldpd` by CMake (`cmake/Lldpd.cmake`) together
-  with the client library: its control protocol marshals C structs, so a
-  ports lldpd daemon must never be paired with our client library (or vice
-  versa). Keep `LLDPD_VERSION` in `cmake/Lldpd.cmake` in sync with the
-  subtree tag.
+- lldpd is built from `3rdparty/lldpd` by CMake (`cmake/Lldpd.cmake`)
+  together with its control-socket users (the daemon-side kernel
+  wrappers, `src/kernel/Lldpd.cpp`, and client LLDP instance
+  discovery, `src/client/Lldp.cpp`): its control protocol marshals C
+  structs, so a ports lldpd daemon must never be paired with our daemon
+  or client library (or vice versa). Keep `LLDPD_VERSION` in
+  `cmake/Lldpd.cmake` in sync with the subtree tag.
 - Persisted datastores print in explicit with-defaults mode: implicit
   defaults written to disk would be parsed back as explicit configuration
   (that is how NACM silently became enforcing once). Explicitly-set leaves

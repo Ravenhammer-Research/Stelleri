@@ -1,37 +1,50 @@
 # ---------------------------------------------------------------------------
-# wpa_supplicant (hostap) - station-mode supplicant daemon
+# wpa_supplicant / hostapd (hostap) - wireless daemons
 # ---------------------------------------------------------------------------
 # stelleri talks to wpa_supplicant over its control socket
-# (src/kernel/Wireless.cpp); it never shells out to wpa_cli. The
-# supplicant itself is a daemon stelleri does not start yet.
+# (src/kernel/Wireless.cpp); it never shells out to wpa_cli and
+# never execs the daemon (AGENTS.md bans exec*/posix_spawn).
+# Launch/restart owner is the service manager (sparverius), exactly
+# as for lldpd (etc/lldpd.service): stelleri generates
+# /var/run/stelleri/wpa_supplicant-<iface>.conf on commit and
+# configures the running daemon over ctrl_interface.
 #
-# Vendoring status: hostap is NOT in 3rdparty/ yet. It cannot be
-# subtree-imported from the agent workspace that wrote the wireless
-# support (no git credentials for the stelleri repository there), and
-# vendoring the tree through an API push was explicitly not done.
-# Upstream is clonable (https://git.w1.fi/hostap.git); the import is:
+# Vendoring status (checked 2026-12-27): hostap is NOT vendored
+# into 3rdparty/hostap. The pinned 2.11 release tarballs were
+# fetched and verified (wpa_supplicant-2.11.tar.gz 3841433 bytes,
+# 933 files, sha256 912ea06f...; hostapd-2.11.tar.gz 2708343
+# bytes, 691 files, sha256 2b3facb6...), but they are split
+# per-daemon subsets (19 MB / 14 MB extracted, overlapping src/),
+# not the unified hostap tree, and AGENTS.md requires 3rdparty/
+# dependencies to be git subtree imports of pinned tags so they
+# can be updated with `git subtree pull`. Extracting tarballs
+# into 3rdparty/hostap would be a hand-vendored non-subtree that
+# no subtree pull can update. The subtree import remains:
 #
 #   git subtree add --prefix=3rdparty/hostap \
-#       https://git.w1.fi/hostap.git <tag> --squash
+#       https://git.w1.fi/hostap.git hostap_2_11 --squash
 #
-# with <tag> a pinned hostap release (e.g. hostap_2_11), matching the
-# pinned-tag convention of the other subtrees. Until that lands, the
-# control-socket client works with a system wpa_supplicant (FreeBSD
-# base /usr/sbin/wpa_supplicant or the ports build) run with
-# ctrl_interface=/var/run/wpa_supplicant.
-#
-# Two ways to ship a binary alongside stellerid meanwhile:
-#   -DSTELLERI_WPA_SUPPLICANT_PATH=/path/to/wpa_supplicant
-#       install that prebuilt binary as <prefix>/sbin/wpa_supplicant
-#   -DSTELLERI_BUILD_WPA_SUPPLICANT=ON   (needs 3rdparty/hostap)
-#       build wpa_supplicant from the vendored tree with the BSD
-#       driver and control interface, install it the same way.
-# Neither is required to build stellerid.
+# Until that lands, -DSTELLERI_BUILD_WPA_SUPPLICANT=ON builds the
+# pinned release tarball via ExternalProject (hash-verified
+# download into the build tree, nothing vendored), and switches
+# to the subtree automatically when 3rdparty/hostap exists.
+# Neither option is required to build stellerid; the control
+# socket client works with a system wpa_supplicant meanwhile.
+
+set(STELLERI_HOSTAP_VERSION "2.11" CACHE STRING
+    "Pinned hostap release for the ExternalProject build")
+set(STELLERI_WPA_SUPPLICANT_SHA256
+    "912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a")
+set(STELLERI_HOSTAPD_SHA256
+    "2b3facb632fd4f65e32f4bf82a76b4b72c501f995a4f62e330219fe7aed1747a")
 
 set(STELLERI_WPA_SUPPLICANT_PATH "" CACHE FILEPATH
     "Prebuilt wpa_supplicant binary to install alongside stellerid (empty: none)")
 option(STELLERI_BUILD_WPA_SUPPLICANT
-    "Build wpa_supplicant from 3rdparty/hostap (git subtree, not yet imported)"
+    "Build wpa_supplicant (3rdparty/hostap subtree if present, else pinned release tarball)"
+    OFF)
+option(STELLERI_BUILD_HOSTAPD
+    "Build hostapd the same way (hostap VAPs are cloned by stelleri; AP config is hostapd's)"
     OFF)
 
 if(STELLERI_WPA_SUPPLICANT_PATH)
@@ -46,51 +59,111 @@ if(STELLERI_WPA_SUPPLICANT_PATH)
         "wpa_supplicant: installing ${STELLERI_WPA_SUPPLICANT_PATH}")
 endif()
 
-if(STELLERI_BUILD_WPA_SUPPLICANT)
-    set(_hostap_dir ${CMAKE_SOURCE_DIR}/3rdparty/hostap)
-    if(NOT EXISTS ${_hostap_dir}/wpa_supplicant/Makefile)
-        message(FATAL_ERROR
-            "STELLERI_BUILD_WPA_SUPPLICANT=ON but 3rdparty/hostap is not "
-            "imported yet. Import it first:\n"
-            "  git subtree add --prefix=3rdparty/hostap "
-            "https://git.w1.fi/hostap.git <tag> --squash\n"
-            "or point STELLERI_WPA_SUPPLICANT_PATH at a system "
-            "wpa_supplicant binary.")
-    endif()
-    # Upstream is Makefile + .config driven, like lldpd is autotools:
-    # generate the config in the build tree (never edit the vendored
-    # tree) and build out of a copied source dir, because the
-    # upstream Makefile builds in-tree.
-    set(_wpa_build ${CMAKE_BINARY_DIR}/wpa-supplicant-build)
-    file(WRITE ${CMAKE_BINARY_DIR}/wpa-supplicant.config
-        "CONFIG_DRIVER_BSD=y\n"
-        "CONFIG_CTRL_IFACE=y\n"
-        "CONFIG_EAP_PEAP=y\n"
-        "CONFIG_EAP_TTLS=y\n"
-        "CONFIG_EAP_TLS=y\n"
-        "CONFIG_EAP_PWD=y\n"
-        "CONFIG_EAP_MSCHAPV2=y\n"
-        "CONFIG_SAE=y\n"
-        "CONFIG_OWE=y\n"
-        "CONFIG_IEEE80211W=y\n"
-        "CONFIG_TLS=openssl\n"
-        "CFLAGS += -I/usr/local/include\n"
-        "LIBS += -L/usr/local/lib\n")
+# .config for the BSD driver build. Feature set matches what
+# stelleri-wireless can configure: EAP PEAP/TTLS/TLS/PWD/FAST/
+# SIM/AKA(+prime, needs PC/SC at runtime), SAE/OWE, PMF, FT, FILS,
+# WPS, DPP, IBSS RSN and mesh. CONFIG_PCSC is left off: it needs
+# pcsc-lite headers/libs that a base FreeBSD install may not have;
+# enable it in a local build for real SIM/USIM cards.
+set(_hostap_wpa_config
+    "CONFIG_DRIVER_BSD=y\n"
+    "CONFIG_CTRL_IFACE=y\n"
+    "CONFIG_EAP_PEAP=y\n"
+    "CONFIG_EAP_TTLS=y\n"
+    "CONFIG_EAP_TLS=y\n"
+    "CONFIG_EAP_PWD=y\n"
+    "CONFIG_EAP_FAST=y\n"
+    "CONFIG_EAP_SIM=y\n"
+    "CONFIG_EAP_AKA=y\n"
+    "CONFIG_EAP_AKA_PRIME=y\n"
+    "CONFIG_EAP_MSCHAPV2=y\n"
+    "CONFIG_SAE=y\n"
+    "CONFIG_OWE=y\n"
+    "CONFIG_IEEE80211W=y\n"
+    "CONFIG_IEEE80211R=y\n"
+    "CONFIG_FILS=y\n"
+    "CONFIG_WPS=y\n"
+    "CONFIG_DPP=y\n"
+    "CONFIG_DPP2=y\n"
+    "CONFIG_IBSS_RSN=y\n"
+    "CONFIG_MESH=y\n"
+    "CONFIG_BGSCAN_SIMPLE=y\n"
+    "CONFIG_TLS=openssl\n"
+    "CFLAGS += -I/usr/local/include\n"
+    "LIBS += -L/usr/local/lib\n")
+set(_hostap_hostapd_config
+    "CONFIG_DRIVER_BSD=y\n"
+    "CONFIG_IEEE80211W=y\n"
+    "CONFIG_IEEE80211R=y\n"
+    "CONFIG_SAE=y\n"
+    "CONFIG_OWE=y\n"
+    "CONFIG_WPS=y\n"
+    "CONFIG_DPP=y\n"
+    "CONFIG_DPP2=y\n"
+    "CONFIG_TLS=openssl\n"
+    "CFLAGS += -I/usr/local/include\n"
+    "LIBS += -L/usr/local/lib\n")
+
+# Build one hostap daemon (<name> = wpa_supplicant|hostapd) from
+# the subtree when present, else the pinned release tarball.
+# Upstream is Makefile + .config driven and builds in-tree, so
+# the source is copied into the build tree first; the vendored
+# tree is never edited.
+function(stelleri_build_hostap_daemon name config_text sha256)
+    set(_subtree ${CMAKE_SOURCE_DIR}/3rdparty/hostap)
+    set(_build ${CMAKE_BINARY_DIR}/${name}-build)
+    file(WRITE ${CMAKE_BINARY_DIR}/${name}.config ${config_text})
     include(ExternalProject)
-    ExternalProject_Add(wpa-supplicant
-        SOURCE_DIR ${_hostap_dir}
-        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${_hostap_dir} ${_wpa_build}
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${CMAKE_BINARY_DIR}/wpa-supplicant.config
-            ${_wpa_build}/wpa_supplicant/.config
-        BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_wpa_build}/wpa_supplicant
-            wpa_supplicant
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
-            ${_wpa_build}/wpa_supplicant/wpa_supplicant
-            ${CMAKE_BINARY_DIR}/wpa_supplicant
-        BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/wpa_supplicant)
-    install(PROGRAMS ${CMAKE_BINARY_DIR}/wpa_supplicant
+    if(EXISTS ${_subtree}/${name}/Makefile)
+        ExternalProject_Add(${name}-external
+            SOURCE_DIR ${_subtree}
+            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${_subtree} ${_build}
+            COMMAND ${CMAKE_COMMAND} -E copy
+                ${CMAKE_BINARY_DIR}/${name}.config
+                ${_build}/${name}/.config
+            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_build}/${name} ${name}
+            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
+                ${_build}/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
+            BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
+        message(STATUS "${name}: building from 3rdparty/hostap subtree")
+    else()
+        ExternalProject_Add(${name}-external
+            URL https://w1.fi/releases/${name}-${STELLERI_HOSTAP_VERSION}.tar.gz
+            URL_HASH SHA256=${sha256}
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E copy
+                ${CMAKE_BINARY_DIR}/${name}.config
+                <SOURCE_DIR>/${name}/.config
+            BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C <SOURCE_DIR>/${name}
+                ${name}
+            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
+                <SOURCE_DIR>/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
+            BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
+        message(STATUS
+            "${name}: building pinned ${STELLERI_HOSTAP_VERSION} "
+            "release tarball (hostap not vendored as subtree yet)")
+    endif()
+    install(PROGRAMS ${CMAKE_BINARY_DIR}/${name}
         DESTINATION ${CMAKE_INSTALL_SBINDIR})
-    message(STATUS "wpa_supplicant: building from 3rdparty/hostap")
+endfunction()
+
+if(STELLERI_BUILD_WPA_SUPPLICANT)
+    stelleri_build_hostap_daemon(wpa_supplicant "${_hostap_wpa_config}"
+        ${STELLERI_WPA_SUPPLICANT_SHA256})
 endif()
+if(STELLERI_BUILD_HOSTAPD)
+    stelleri_build_hostap_daemon(hostapd "${_hostap_hostapd_config}"
+        ${STELLERI_HOSTAPD_SHA256})
+endif()
+
+# Sparverius service unit template for the per-interface
+# supplicant. The interface name is substituted by the service
+# manager / operator (wlan0 default); stelleri generates the
+# config file it points at. Installed alongside lldpd.service's
+# destination; STELLERI_UNITDIR is defined after src/ in the top
+# CMakeLists, so the path is spelled out here.
+configure_file(${CMAKE_SOURCE_DIR}/cmake/hostap-wpa-supplicant.service.in
+    ${CMAKE_BINARY_DIR}/wpa-supplicant.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant.service
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units)

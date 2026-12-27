@@ -3,11 +3,14 @@
 #   stelleri-core    datastore, NACM, schema context/mount, yang-library
 #   stelleri-kernel  FreeBSD kernel wrappers (ioctl/PF_ROUTE/ipfw/lldpd ctl,
 #                    net80211 ioctls + wpa_supplicant control socket)
-#   stelleri-plugins YANG-to-kernel providers (system/interfaces/routing/firewall/LLDP)
+#   stelleri-plugins YANG-to-kernel providers (system/hardware/interfaces/routing/firewall/LLDP)
 #   stelleri-netconf NETCONF server, sessions/subscriptions, notifications
 #                    (wraps libnetconf2's C server API; its private include
 #                    path exposes session_p.h for the DTLS-over-SCTP delta)
-#   stelleri-client  client session + LLDP discovery (shrike/CPython)
+#   stelleri-client  NETCONF client session + LLDP instance discovery
+#                    (shrike/CPython); NETCONF only except discovery,
+#                    which queries the local lldpd (client/Lldp.cpp;
+#                    its sole lldpctl link); never links kernel wrappers
 #   stellerid        the daemon
 # Sessions and subscriptions live in netconf/, not core/.
 
@@ -29,24 +32,31 @@ target_link_libraries(stelleri-core PUBLIC yang-cpp netconf2-cpp yang netconf2)
 target_compile_options(stelleri-core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-kernel STATIC
+    kernel/Hardware.cpp
     kernel/Interface.cpp
     kernel/Ipfw.cpp
     kernel/Lldpd.cpp
     kernel/Neighbor.cpp
+    kernel/Netgraph.cpp
     kernel/Route.cpp
     kernel/System.cpp
+    kernel/Jail.cpp
     kernel/Wireless.cpp
 )
 target_include_directories(stelleri-kernel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl)
+# devinfo: libdevinfo device-tree snapshot for kernel/Hardware.cpp.
+target_link_libraries(stelleri-kernel PUBLIC stelleri-core PRIVATE lldpctl devinfo)
 target_compile_options(stelleri-kernel PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-plugins STATIC
     plugins/FirewallPlugin.cpp
+    plugins/HardwarePlugin.cpp
     plugins/InterfacesPlugin.cpp
     plugins/LldpPlugin.cpp
+    plugins/NetgraphPlugin.cpp
     plugins/RoutingPlugin.cpp
     plugins/SystemPlugin.cpp
+    plugins/VnetPlugin.cpp
     plugins/WirelessPlugin.cpp
 )
 target_include_directories(stelleri-plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -56,6 +66,7 @@ target_compile_options(stelleri-plugins PRIVATE -Wall -Wextra -Wpedantic)
 add_library(stelleri-netconf STATIC
     netconf/ConfigChange.cpp
     netconf/Filter.cpp
+    netconf/Keystore.cpp
     netconf/NotificationLog.cpp
     netconf/Notifications.cpp
     netconf/Server.cpp
@@ -70,7 +81,9 @@ target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-client STATIC
     client/Lldp.cpp
+    client/Netgraph.cpp
     client/Netconf.cpp
+    client/Vnet.cpp
     client/Wireless.cpp
 )
 target_include_directories(stelleri-client
