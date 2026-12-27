@@ -34,15 +34,25 @@ std::optional<kernel::Address> parseAddress(const std::string& text, int family,
     kernel::Address address;
     address.family = family;
     std::string host = text;
+    const std::uint8_t maxPrefix = family == AF_INET ? 32 : 128;
     if (auto slash = text.find('/'); slash != std::string::npos) {
         host = text.substr(0, slash);
+        const std::string prefixText = text.substr(slash + 1);
+        if (prefixText.empty()) {
+            return std::nullopt;
+        }
         try {
-            address.prefixLength = static_cast<std::uint8_t>(std::stoul(text.substr(slash + 1)));
+            std::size_t used = 0;
+            const auto value = std::stoul(prefixText, &used);
+            if (used != prefixText.size() || value > maxPrefix) {
+                return std::nullopt;
+            }
+            address.prefixLength = static_cast<std::uint8_t>(value);
         } catch (...) {
             return std::nullopt;
         }
     } else {
-        address.prefixLength = family == AF_INET ? 32 : 128;
+        address.prefixLength = maxPrefix;
     }
 
     if (family == AF_INET) {
