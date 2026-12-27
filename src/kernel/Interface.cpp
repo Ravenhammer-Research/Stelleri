@@ -27,6 +27,22 @@
 #include <netinet/ip_carp_nl.h>
 #include <net/if_types.h>
 #include <net/if_vlan_var.h>
+#include <netinet6/in6_var.h>
+/*
+ * FreeBSD 16 defines struct prf_ra nested inside in6_prflags in
+ * netinet6/in6_var.h. In C the tag is global; in C++ it is scoped to
+ * the enclosing struct, which makes netinet6/nd6.h's use of
+ * `struct prf_ra` incomplete. Mirror the layout here so nd6.h compiles.
+ */
+#if defined(__cplusplus)
+struct prf_ra {
+    u_char onlink : 1;
+    u_char autonomous : 1;
+    u_char router : 1;
+    u_char dhcp6_pd : 1;
+    u_char reserved : 4;
+};
+#endif
 #include <netinet6/nd6.h>
 #include <sys/ioctl.h>
 #include <sys/mac.h>
@@ -1510,7 +1526,7 @@ std::vector<AttrView> parseAttrs(const std::uint8_t* start, std::size_t length)
         result.push_back(AttrView{
             static_cast<std::uint16_t>(attr->nla_type & NLA_TYPE_MASK),
             start + offset + NLA_HDRLEN,
-            attr->nla_len - NLA_HDRLEN});
+            static_cast<std::size_t>(attr->nla_len - NLA_HDRLEN)});
         offset += NLA_ALIGN(attr->nla_len);
     }
     return result;
@@ -1940,8 +1956,8 @@ Result<std::string> Interface::laggProtocol() const
     }
     constexpr lagg_protos protos[] = LAGG_PROTOS;
     for (const auto& proto : protos) {
-        if (proto.lp_proto == request.ra_proto) {
-            return std::string(proto.lp_name);
+        if (proto.lpr_proto == request.ra_proto) {
+            return std::string(proto.lpr_name);
         }
     }
     return fail("unknown lagg protocol " + std::to_string(request.ra_proto)
@@ -1983,8 +1999,8 @@ Result<> Interface::setLaggProtocol(const std::string& protocol)
     constexpr lagg_protos protos[] = LAGG_PROTOS;
     std::optional<int> value;
     for (const auto& proto : protos) {
-        if (protocol == proto.lp_name) {
-            value = proto.lp_proto;
+        if (protocol == proto.lpr_name) {
+            value = proto.lpr_proto;
         }
     }
     if (!value) {
@@ -2060,13 +2076,16 @@ Result<std::optional<std::pair<Address, Address>>> Interface::tunnel() const
     if (!fd) {
         return std::unexpected(errnoError("socket"));
     }
-    ifaliasreq request{};
-    fillName(request, m_name);
-    if (::ioctl(fd.get(), SIOCGIFPHYADDR, &request) == 0) {
+    ifreq srcReq{};
+    fillName(srcReq, m_name);
+    ifreq dstReq{};
+    fillName(dstReq, m_name);
+    if (::ioctl(fd.get(), SIOCGIFPSRCADDR, &srcReq) == 0
+        && ::ioctl(fd.get(), SIOCGIFPDSTADDR, &dstReq) == 0) {
         sockaddr_storage src{};
         sockaddr_storage dst{};
-        std::memcpy(&src, &request.ifra_addr, sizeof(sockaddr_in));
-        std::memcpy(&dst, &request.ifra_broadaddr, sizeof(sockaddr_in));
+        std::memcpy(&src, &srcReq.ifr_addr, sizeof(sockaddr_in));
+        std::memcpy(&dst, &dstReq.ifr_addr, sizeof(sockaddr_in));
         auto source = fromSockaddr(src);
         auto destination = fromSockaddr(dst);
         if (source && destination && source->bytes != Address{}.bytes) {
@@ -2077,22 +2096,30 @@ Result<std::optional<std::pair<Address, Address>>> Interface::tunnel() const
     if (!fd6) {
         return std::unexpected(errnoError("socket"));
     }
-    in6_aliasreq request6{};
-    fillName(request6, m_name);
-    if (::ioctl(fd6.get(), SIOCGIFPHYADDR_IN6, &request6) < 0) {
+    in6_ifreq srcReq6{};
+    fillName(srcReq6, m_name);
+    if (::ioctl(fd6.get(), SIOCGIFPSRCADDR_IN6, &srcReq6) < 0) {
         if (errno == EADDRNOTAVAIL || errno == EINVAL || errno == ENXIO) {
             return std::optional<std::pair<Address, Address>>{};
         }
-        return std::unexpected(errnoError("SIOCGIFPHYADDR_IN6 " + m_name));
+        return std::unexpected(errnoError("SIOCGIFPSRCADDR_IN6 " + m_name));
+    }
+    in6_ifreq dstReq6{};
+    fillName(dstReq6, m_name);
+    if (::ioctl(fd6.get(), SIOCGIFPDSTADDR_IN6, &dstReq6) < 0) {
+        if (errno == EADDRNOTAVAIL || errno == EINVAL || errno == ENXIO) {
+            return std::optional<std::pair<Address, Address>>{};
+        }
+        return std::unexpected(errnoError("SIOCGIFPDSTADDR_IN6 " + m_name));
     }
     Address source;
     source.family = AF_INET6;
     source.prefixLength = 128;
-    std::memcpy(source.bytes.data(), &request6.ifra_addr.sin6_addr, 16);
+    std::memcpy(source.bytes.data(), &srcReq6.ifr_ifru.ifru_addr.sin6_addr, 16);
     Address destination;
     destination.family = AF_INET6;
     destination.prefixLength = 128;
-    std::memcpy(destination.bytes.data(), &request6.ifra_dstaddr.sin6_addr, 16);
+    std::memcpy(destination.bytes.data(), &dstReq6.ifr_ifru.ifru_addr.sin6_addr, 16);
     if (source.bytes == Address{}.bytes) {
         return std::optional<std::pair<Address, Address>>{};
     }
@@ -2188,8 +2215,8 @@ Result<std::vector<std::string>> Interface::cloneTypes()
         if_clonereq request{};
         request.ifcr_count = static_cast<int>(buffer.size() / IFNAMSIZ);
         request.ifcr_buffer = buffer.data();
-        if (::ioctl(fd.get(), SIOCGIFCLONERS, &request) < 0) {
-            return std::unexpected(errnoError("SIOCGIFCLONERS"));
+        if (::ioctl(fd.get(), SIOCIFGCLONERS, &request) < 0) {
+            return std::unexpected(errnoError("SIOCIFGCLONERS"));
         }
         if (request.ifcr_total <= request.ifcr_count) {
             std::vector<std::string> result;
@@ -2884,46 +2911,46 @@ Result<> Interface::configureBridgeMember(const BridgeMember& member,
         }
     }
     if (member.priority) {
-        ifbrparam param{};
-        ::strlcpy(param.ifbrp_ifname, member.name.c_str(), IFNAMSIZ);
-        param.ifbrp_prio = *member.priority;
-        if (auto result = bridgeRequest(m_name, BRDGSIFPRIO, &param, sizeof(param), true);
+        ifbreq request{};
+        ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
+        request.ifbr_priority = static_cast<std::uint8_t>(*member.priority);
+        if (auto result = bridgeRequest(m_name, BRDGSIFPRIO, &request, sizeof(request), true);
             !result) {
             return result;
         }
     }
     if (member.pathCost) {
-        ifbrparam param{};
-        ::strlcpy(param.ifbrp_ifname, member.name.c_str(), IFNAMSIZ);
-        param.ifbrp_path_cost = *member.pathCost;
-        if (auto result = bridgeRequest(m_name, BRDGSIFCOST, &param, sizeof(param), true);
+        ifbreq request{};
+        ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
+        request.ifbr_path_cost = static_cast<std::uint32_t>(*member.pathCost);
+        if (auto result = bridgeRequest(m_name, BRDGSIFCOST, &request, sizeof(request), true);
             !result) {
             return result;
         }
     }
     if (member.addrMax) {
-        ifbrparam param{};
-        ::strlcpy(param.ifbrp_ifname, member.name.c_str(), IFNAMSIZ);
-        param.ifbrp_addrmax = *member.addrMax;
-        if (auto result = bridgeRequest(m_name, BRDGSIFAMAX, &param, sizeof(param), true);
+        ifbreq request{};
+        ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
+        request.ifbr_addrmax = static_cast<std::uint32_t>(*member.addrMax);
+        if (auto result = bridgeRequest(m_name, BRDGSIFAMAX, &request, sizeof(request), true);
             !result) {
             return result;
         }
     }
     if (member.pvid) {
-        ifbrparam param{};
-        ::strlcpy(param.ifbrp_ifname, member.name.c_str(), IFNAMSIZ);
-        param.ifbrp_pvid = *member.pvid;
-        if (auto result = bridgeRequest(m_name, BRDGSIFPVID, &param, sizeof(param), true);
+        ifbreq request{};
+        ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
+        request.ifbr_pvid = static_cast<ether_vlanid_t>(*member.pvid);
+        if (auto result = bridgeRequest(m_name, BRDGSIFPVID, &request, sizeof(request), true);
             !result) {
             return result;
         }
     }
     if (member.vlanProto) {
-        ifbrparam param{};
-        ::strlcpy(param.ifbrp_ifname, member.name.c_str(), IFNAMSIZ);
-        param.ifbrp_vlanproto = *member.vlanProto;
-        if (auto result = bridgeRequest(m_name, BRDGSIFVLANPROTO, &param, sizeof(param), true);
+        ifbreq request{};
+        ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
+        request.ifbr_vlanproto = static_cast<std::uint16_t>(*member.vlanProto);
+        if (auto result = bridgeRequest(m_name, BRDGSIFVLANPROTO, &request, sizeof(request), true);
             !result) {
             return result;
         }
@@ -3145,7 +3172,7 @@ Result<LaggOptions> Interface::laggOptions() const
     options.useFlowid = (opts.ro_opts & LAGG_OPT_USE_FLOWID) != 0;
     options.useNuma = (opts.ro_opts & LAGG_OPT_USE_NUMA) != 0;
     options.lacpStrict = (opts.ro_opts & LAGG_OPT_LACP_STRICT) != 0;
-    options.lacpFastTimeout = (opts.ro_opts & LAGG_OPT_LACP_TIMEOUT) != 0;
+    options.lacpFastTimeout = (opts.ro_opts & LAGG_OPT_LACP_FAST_TIMO) != 0;
     options.lacpTxTest = (opts.ro_opts & LAGG_OPT_LACP_TXTEST) != 0;
     options.lacpRxTest = (opts.ro_opts & LAGG_OPT_LACP_RXTEST) != 0;
     options.flowidShift = opts.ro_flowid_shift;
@@ -3187,7 +3214,7 @@ Result<> Interface::setLaggOptions(const LaggOptions& options,
         {"use-flowid", LAGG_OPT_USE_FLOWID},
         {"use-numa", LAGG_OPT_USE_NUMA},
         {"lacp-strict", LAGG_OPT_LACP_STRICT},
-        {"lacp-fast-timeout", LAGG_OPT_LACP_TIMEOUT},
+        {"lacp-fast-timeout", LAGG_OPT_LACP_FAST_TIMO},
         {"lacp-txtest", LAGG_OPT_LACP_TXTEST},
         {"lacp-rxtest", LAGG_OPT_LACP_RXTEST},
     };
@@ -3408,7 +3435,8 @@ Result<> Interface::setGreOption(const std::string& name, bool on)
 
 namespace {
 
-Result<> vxlanCommand(const std::string& name, ifvxlancmd& command)
+Result<> vxlanCommand(const std::string& name, std::uint32_t cmd,
+    ifvxlancmd& command)
 {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
@@ -3416,7 +3444,7 @@ Result<> vxlanCommand(const std::string& name, ifvxlancmd& command)
     }
     ifdrv drv{};
     ::strlcpy(drv.ifd_name, name.c_str(), IFNAMSIZ);
-    drv.ifd_cmd = VXLAN_CMD_SET_CONFIG;
+    drv.ifd_cmd = cmd;
     drv.ifd_len = sizeof(command);
     drv.ifd_data = &command;
     if (::ioctl(fd.get(), SIOCSDRVSPEC, &drv) < 0) {
@@ -3484,8 +3512,6 @@ Result<VxlanConfig> Interface::vxlanConfig() const
         reinterpret_cast<const sockaddr&>(config.vxlc_local_sa));
     result.remote = vxlanSockaddr(
         reinterpret_cast<const sockaddr&>(config.vxlc_remote_sa));
-    result.localPort = config.vxlc_local_port;
-    result.remotePort = config.vxlc_remote_port;
     result.portRangeLow = config.vxlc_port_min;
     result.portRangeHigh = config.vxlc_port_max;
     result.ftableTimeout = config.vxlc_ftable_timeout;
@@ -3493,7 +3519,12 @@ Result<VxlanConfig> Interface::vxlanConfig() const
     result.ftableCount = config.vxlc_ftable_cnt;
     result.ttl = config.vxlc_ttl;
     result.learn = config.vxlc_learn != 0;
-    result.multicastInterface = config.vxlc_mc_ifname;
+    if (config.vxlc_mc_ifindex != 0) {
+        char ifname[IFNAMSIZ] = {};
+        if (::if_indextoname(config.vxlc_mc_ifindex, ifname) != nullptr) {
+            result.multicastInterface = ifname;
+        }
+    }
     return result;
 }
 
@@ -3502,45 +3533,52 @@ Result<> Interface::setVxlanConfig(const VxlanConfig& config,
 {
     for (const auto& field : fields) {
         ifvxlancmd command{};
+        std::uint32_t cmd = 0;
         if (field == "vni") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_VNI;
+            cmd = VXLAN_CMD_SET_VNI;
             command.vxlcmd_vni = config.vni;
         } else if (field == "local") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_LOCAL_ADDR;
-            if (config.local) fillVxlanSockaddr(command, *config.local);
+            cmd = VXLAN_CMD_SET_LOCAL_ADDR;
+            if (config.local) {
+                fillVxlanSockaddr(command, *config.local);
+            }
         } else if (field == "remote") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_REMOTE_ADDR;
-            if (config.remote) fillVxlanSockaddr(command, *config.remote);
+            cmd = VXLAN_CMD_SET_REMOTE_ADDR;
+            if (config.remote) {
+                fillVxlanSockaddr(command, *config.remote);
+            }
         } else if (field == "local-port") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_LOCAL_PORT;
+            cmd = VXLAN_CMD_SET_LOCAL_PORT;
             command.vxlcmd_port = config.localPort;
         } else if (field == "remote-port") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_REMOTE_PORT;
+            cmd = VXLAN_CMD_SET_REMOTE_PORT;
             command.vxlcmd_port = config.remotePort;
         } else if (field == "port-range") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_PORT_RANGE;
+            cmd = VXLAN_CMD_SET_PORT_RANGE;
             command.vxlcmd_port_min = config.portRangeLow;
             command.vxlcmd_port_max = config.portRangeHigh;
         } else if (field == "ftable-timeout") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_FTABLE_TIMEOUT;
+            cmd = VXLAN_CMD_SET_FTABLE_TIMEOUT;
             command.vxlcmd_ftable_timeout = config.ftableTimeout;
         } else if (field == "ftable-max") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_FTABLE_MAX;
+            cmd = VXLAN_CMD_SET_FTABLE_MAX;
             command.vxlcmd_ftable_max = config.ftableMax;
         } else if (field == "multicast-interface") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_MULTICAST_IF;
+            cmd = VXLAN_CMD_SET_MULTICAST_IF;
             ::strlcpy(command.vxlcmd_ifname, config.multicastInterface.c_str(),
                 IFNAMSIZ);
         } else if (field == "ttl") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_TTL;
+            cmd = VXLAN_CMD_SET_TTL;
             command.vxlcmd_ttl = config.ttl;
         } else if (field == "learn") {
-            command.vxlcmd_cmd = VXLAN_CMD_SET_LEARN;
-            command.vxlcmd_learn = config.learn ? 1 : 0;
+            cmd = VXLAN_CMD_SET_LEARN;
+            if (config.learn) {
+                command.vxlcmd_flags |= VXLAN_CMD_FLAG_LEARN;
+            }
         } else {
             return fail("unknown vxlan field '" + field + "'");
         }
-        if (auto result = vxlanCommand(m_name, command); !result) {
+        if (auto result = vxlanCommand(m_name, cmd, command); !result) {
             return result;
         }
     }
@@ -3551,20 +3589,18 @@ Result<> Interface::addVxlanFtableEntry(
     const std::array<std::uint8_t, 6>& mac, const Address& remote)
 {
     ifvxlancmd command{};
-    command.vxlcmd_cmd = VXLAN_CMD_FTABLE_ENTRY_ADD;
     std::memcpy(command.vxlcmd_mac, mac.data(), mac.size());
     fillVxlanSockaddr(command, remote);
-    return vxlanCommand(m_name, command);
+    return vxlanCommand(m_name, VXLAN_CMD_FTABLE_ENTRY_ADD, command);
 }
 
 Result<> Interface::removeVxlanFtableEntry(
     const std::array<std::uint8_t, 6>& mac, const Address& remote)
 {
     ifvxlancmd command{};
-    command.vxlcmd_cmd = VXLAN_CMD_FTABLE_ENTRY_REM;
     std::memcpy(command.vxlcmd_mac, mac.data(), mac.size());
     fillVxlanSockaddr(command, remote);
-    return vxlanCommand(m_name, command);
+    return vxlanCommand(m_name, VXLAN_CMD_FTABLE_ENTRY_REM, command);
 }
 
 Result<GeneveConfig> Interface::geneveConfig() const

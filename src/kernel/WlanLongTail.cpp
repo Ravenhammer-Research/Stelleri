@@ -9,7 +9,19 @@
 #include <cstring>
 #include <net/if.h>
 #include <net80211/ieee80211_ioctl.h>
-#include <net80211/ieee80211_var.h>
+
+// net80211/ieee80211_var.h defines these but is kernel-internal on
+// FreeBSD 16 (pulls in lock/callout/ticks types that do not exist in
+// userland). Guarded so a future userland-safe header wins.
+#ifndef IEEE80211_FVHT_VHT
+#define IEEE80211_FVHT_VHT 0x000000001
+#define IEEE80211_FVHT_USEVHT40 0x000000002
+#define IEEE80211_FVHT_USEVHT80 0x000000004
+#define IEEE80211_FVHT_USEVHT80P80 0x000000008
+#define IEEE80211_FVHT_USEVHT160 0x000000010
+#define IEEE80211_FVHT_STBC_TX 0x00000020
+#define IEEE80211_FVHT_STBC_RX 0x00000040
+#endif
 #include <set>
 #include <sys/ioctl.h>
 #include <sys/socket.h>

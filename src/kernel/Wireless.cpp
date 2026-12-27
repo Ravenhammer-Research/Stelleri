@@ -13,10 +13,8 @@
 #include <lib80211/lib80211_regdomain.h>
 #include <net/if.h>
 #include <net/route.h>
-#include <net80211/ieee80211_freebsd.h>
 #include <net80211/ieee80211_ioctl.h>
 #include <net80211/ieee80211_regdomain.h>
-#include <net80211/ieee80211_var.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>

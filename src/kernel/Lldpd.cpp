@@ -57,8 +57,9 @@ Result<> applyLldpSettings(const LldpSettings& settings)
             settings.advertiseManagement ? 1 : 0);
         configuration.SetValue<int>(lldpctl_k_config_chassis_cap_advertise,
             settings.advertiseCapabilities ? 1 : 0);
-        configuration.SetValue<std::optional<std::string>>(
-            lldpctl_k_config_chassis_id, settings.chassisId);
+        if (settings.chassisId && !settings.chassisId->empty()) {
+            return fail("cannot configure lldpd: chassis-id is not supported by the vendored lldpd");
+        }
         return {};
     } catch (const std::exception& exception) {
         return fail(std::string("cannot configure lldpd: ") + exception.what());
@@ -91,8 +92,6 @@ Result<LldpSettings> readLldpSettings()
         const auto advertiseCap
             = configuration.GetValue<int>(lldpctl_k_config_chassis_cap_advertise);
         settings.advertiseCapabilities = !advertiseCap || *advertiseCap != 0;
-        settings.chassisId
-            = configuration.GetValue<std::string>(lldpctl_k_config_chassis_id);
         return settings;
     } catch (const std::exception& exception) {
         return fail(std::string("cannot read the lldpd configuration: ") + exception.what());

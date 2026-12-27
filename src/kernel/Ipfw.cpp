@@ -2,8 +2,8 @@
 
 #include <net/if.h>
 #include <netinet/in.h>
-#include <netinet/ip_dummynet.h>
 #include <netinet/ip_fw.h>
+#include <netinet/ip_dummynet.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 
@@ -51,9 +51,9 @@ void append(std::vector<std::uint32_t>& words, const T& instruction)
     std::memcpy(words.data() + offset, &instruction, sizeof(T));
 }
 
-Error errnoError(const char* what)
+Error errnoError(const std::string& what)
 {
-    return Error(std::string(what) + ": " + std::strerror(errno), errno);
+    return Error(what + ": " + std::strerror(errno), errno);
 }
 
 } // namespace
@@ -723,7 +723,7 @@ Result<std::vector<std::uint8_t>> encodeDummynetPipe(const DummynetPipe& pipe)
     fs.fs_nr = pipe.number + 2 * DN_MAX_ID;
     fs.sched_nr = pipe.number + DN_MAX_ID;
     fs.qsize = static_cast<int>(pipe.queueSize);
-    fs.plr = pipe.packetLossRate;
+    fs.plr[0] = pipe.packetLossRate;
     if (pipe.queueSizeBytes) {
         fs.flags |= DN_QSIZE_BYTES;
     }

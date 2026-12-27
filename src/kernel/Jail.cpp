@@ -219,7 +219,7 @@ Result<std::vector<std::string>> listJailInterfaces(int jid)
         // "errno <n>" on failure so the parent can report it.
         readEnd.reset();
         const int out = writeEnd.release();
-        auto failChild = [out](int code) [[noreturn]] {
+        auto failChild = [out](int code) {
             const std::string line = "errno " + std::to_string(errno) + "\n";
             [[maybe_unused]] const auto written
                 = ::write(out, line.data(), line.size());
@@ -383,7 +383,7 @@ Result<> applyInJail(int jid, const JailNetworkOps& ops)
         // no return into the daemon.
         readEnd.reset();
         const int out = writeEnd.release();
-        auto report = [out](const std::string& line, int code) [[noreturn]] {
+        auto report = [out](const std::string& line, int code) {
             std::size_t offset = 0;
             while (offset < line.size()) {
                 const auto written

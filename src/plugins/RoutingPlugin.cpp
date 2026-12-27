@@ -8,9 +8,9 @@
 #include <libyang-cpp/Context.hpp>
 
 #include <arpa/inet.h>
+#include <sys/socket.h>
 #include <net/route.h>
 #include <netinet/in.h>
-#include <sys/socket.h>
 
 #include <cerrno>
 #include <cstring>

@@ -29,10 +29,16 @@
 #include <netgraph/ng_hole.h>
 #include <netgraph/ng_pipe.h>
 #include <netgraph/ng_tcpmss.h>
-#include <net/if_atm.h>
 #include <net/if_dl.h>
-#include <netgraph/atm/ng_atm.h>
 #include <sys/un.h>
+
+#if __has_include(<net/if_atm.h>) && __has_include(<netgraph/atm/ng_atm.h>)
+#include <net/if_atm.h>
+#include <netgraph/atm/ng_atm.h>
+#define STELLERI_HAS_NG_ATM 1
+#else
+#define STELLERI_HAS_NG_ATM 0
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -258,12 +264,12 @@ std::vector<std::uint8_t> encodeNetgraphName(const std::string& name)
 Result<std::vector<NetgraphNodeInfo>> parseNetgraphNodeList(
     std::span<const std::uint8_t> payload)
 {
-    auto header = fromBytes<struct namelist>(payload, "node list");
-    if (!header)
-        return std::unexpected(header.error());
-    const std::size_t count = header->numnames;
+    if (payload.size() < sizeof(std::uint32_t))
+        return fail("netgraph node list reply too short");
+    std::uint32_t count = 0;
+    std::memcpy(&count, payload.data(), sizeof(count));
     const std::size_t needed = sizeof(std::uint32_t)
-        + count * sizeof(struct nodeinfo);
+        + static_cast<std::size_t>(count) * sizeof(struct nodeinfo);
     if (payload.size() < needed)
         return fail("netgraph node list reply truncated");
     std::vector<NetgraphNodeInfo> nodes;
@@ -323,7 +329,7 @@ Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(
             payload.data() + sizeof(std::uint32_t) + i * sizeof(info),
             sizeof(info));
         types.push_back(
-            { fixedString(info.typename, sizeof(info.typename)), info.numhooks });
+            { fixedString(info.type_name, sizeof(info.type_name)), info.numnodes });
     }
     return types;
 }
@@ -418,7 +424,7 @@ Result<std::vector<std::uint8_t>> NetgraphSocket::sendMessage(
 {
     // sockaddr_ng sg_data is 32 bytes (NG_NODESIZ) on FreeBSD 16:
     // a 31-character node name plus ':' exactly fills it.
-    if (path.size() > sizeof(struct sockaddr_ng {}.sg_data))
+    if (path.size() > sizeof(sockaddr_ng::sg_data))
         return fail("netgraph path too long for sockaddr_ng: " + path);
     const std::uint32_t token = ++m_token;
     std::vector<std::uint8_t> message(sizeof(struct ng_mesg) + payload.size());
@@ -955,20 +961,21 @@ Result<NetgraphBpfProgram> NetgraphSocket::bpfGetProgram(
         stringBytes(hook), true);
     if (!reply)
         return std::unexpected(reply.error());
-    auto header = fromBytes<struct ng_bpf_hookprog>(*reply, "bpf program");
-    if (!header)
-        return std::unexpected(header.error());
-    if (header->bpf_prog_len < 0
+    if (reply->size() < sizeof(struct ng_bpf_hookprog))
+        return fail("netgraph bpf program reply too short");
+    struct ng_bpf_hookprog header {};
+    std::memcpy(&header, reply->data(), sizeof(struct ng_bpf_hookprog));
+    if (header.bpf_prog_len < 0
         || reply->size() < sizeof(struct ng_bpf_hookprog)
-            + static_cast<std::size_t>(header->bpf_prog_len)
+            + static_cast<std::size_t>(header.bpf_prog_len)
                 * sizeof(struct bpf_insn))
         return fail("netgraph bpf program reply truncated");
     NetgraphBpfProgram program;
-    program.hook = fixedString(header->thisHook, sizeof(header->thisHook));
-    program.matchHook = fixedString(header->ifMatch, sizeof(header->ifMatch));
-    program.notMatchHook = fixedString(header->ifNotMatch,
-        sizeof(header->ifNotMatch));
-    for (std::int32_t i = 0; i < header->bpf_prog_len; ++i) {
+    program.hook = fixedString(header.thisHook, sizeof(header.thisHook));
+    program.matchHook = fixedString(header.ifMatch, sizeof(header.ifMatch));
+    program.notMatchHook = fixedString(header.ifNotMatch,
+        sizeof(header.ifNotMatch));
+    for (std::int32_t i = 0; i < header.bpf_prog_len; ++i) {
         struct bpf_insn raw {};
         std::memcpy(&raw,
             reply->data() + sizeof(struct ng_bpf_hookprog) + i * sizeof(raw),
@@ -1451,8 +1458,10 @@ Result<> NetgraphSocket::hubSetPersistent(const std::string& path)
         NGM_HUB_SET_PERSISTENT, {}, false));
 }
 
-Result<NetgraphAtmState> NetgraphSocket::atmState(const std::string& path)
+Result<NetgraphAtmState> NetgraphSocket::atmState(
+    [[maybe_unused]] const std::string& path)
 {
+#if STELLERI_HAS_NG_ATM
     NetgraphAtmState state;
     auto ifname = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_IFNAME, {},
         true);
@@ -1475,6 +1484,9 @@ Result<NetgraphAtmState> NetgraphSocket::atmState(const std::string& path)
     state.maxVpcs = raw->max_vpcs;
     state.maxVccs = raw->max_vccs;
     return state;
+#else
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+#endif
 }
 
 Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(const std::string& path)
@@ -1570,6 +1582,7 @@ Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
     return result;
 }
 
+#if STELLERI_HAS_NG_ATM
 namespace {
 
 // net/if_atm.h name<->value mapping. Values come from the header
@@ -1750,6 +1763,45 @@ Result<NetgraphAtmStats> NetgraphSocket::atmGetStats(const std::string& path)
     return NetgraphAtmStats { raw->in_packets, raw->in_errors,
         raw->out_packets, raw->out_errors };
 }
+#else
+Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
+    [[maybe_unused]] const NetgraphAtmCpcsConfig& config)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+
+Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
+    [[maybe_unused]] std::span<const std::uint8_t> payload)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+
+Result<> NetgraphSocket::atmCpcsInit(
+    [[maybe_unused]] const std::string& path,
+    [[maybe_unused]] const NetgraphAtmCpcsConfig& config)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+
+Result<> NetgraphSocket::atmCpcsTerm(
+    [[maybe_unused]] const std::string& path,
+    [[maybe_unused]] const std::string& hook)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+
+Result<std::vector<NetgraphAtmVcc>> NetgraphSocket::atmGetVccs(
+    [[maybe_unused]] const std::string& path)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+
+Result<NetgraphAtmStats> NetgraphSocket::atmGetStats(
+    [[maybe_unused]] const std::string& path)
+{
+    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
+}
+#endif
 
 namespace {
 

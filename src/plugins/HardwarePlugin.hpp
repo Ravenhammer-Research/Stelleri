@@ -45,9 +45,14 @@ public:
     /// Inventory and clock backends, injectable so unit tests never
     /// depend on the hardware of the machine running them.
     struct Backend {
-        std::function<Result<std::vector<kernel::HardwareComponent>>()> inventory
-            = [] { return kernel::hardwareInventory(); };
-        std::function<std::time_t()> now = [] { return std::time(nullptr); };
+        std::function<Result<std::vector<kernel::HardwareComponent>>()> inventory;
+        std::function<std::time_t()> now;
+
+        Backend()
+            : inventory([] { return kernel::hardwareInventory(); })
+            , now([] { return std::time(nullptr); })
+        {
+        }
     };
 
     explicit HardwarePlugin(Backend backend = {});

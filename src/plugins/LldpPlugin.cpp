@@ -222,7 +222,7 @@ Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
             if (!kernel::Interface::exists(*mgmt)) {
                 return fail("LLDP management-interface '" + *mgmt + "' does not exist");
             }
-            auto linkLocal = kernel::Interface::linkLocalAddresses();
+            auto linkLocal = kernel::linkLocalAddresses();
             if (!linkLocal) {
                 return fail(linkLocal.error().message);
             }

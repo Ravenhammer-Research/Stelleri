@@ -32,13 +32,15 @@ public:
         // injectable so tests need no prison.
         std::function<Result<std::optional<kernel::JailInfo>>(
             const std::string&)>
-            findJail = [](const std::string& name) {
-                return kernel::findJail(name);
-            };
+            findJail;
 
-        Backend() = default;
+        Backend()
+            : findJail([](const std::string& name) { return kernel::findJail(name); })
+        {
+        }
         Backend(std::optional<std::filesystem::path> socketPath)
             : sparverius(socketPath)
+            , findJail([](const std::string& name) { return kernel::findJail(name); })
         {
         }
     };

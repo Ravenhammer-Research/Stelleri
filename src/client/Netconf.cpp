@@ -1632,7 +1632,7 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
             if (!identity) {
                 return fail("unknown clone-type '" + *edit.cloneType
                     + "' (known: vlan bridge lagg lo epair tap tun gif gre "
-                      vxlan geneve wg stf ovpn me carp disc enc pflog pfsync faith "
+                      "vxlan geneve wg stf ovpn me carp disc enc pflog pfsync faith "
                       "ppp sppp wlan; set an explicit type for another "
                       "FreeBSD cloner)");
             }
