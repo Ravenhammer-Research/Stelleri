@@ -645,4 +645,18 @@ TEST_F(DatastoreTest, RollingBackConfirmedCommitNotifiesSubscribers)
     EXPECT_EQ(events[0], ChangeEvent::Done);
 }
 
+TEST_F(DatastoreTest, CopyConfigCopiesConfigAndEnforcesLock)
+{
+    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+
+    ASSERT_TRUE(datastore.lock(2, DatastoreType::Startup).has_value());
+    EXPECT_FALSE(datastore.copyConfig(1, DatastoreType::Running, DatastoreType::Startup).has_value());
+    ASSERT_TRUE(datastore.unlock(2, DatastoreType::Startup).has_value());
+
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Running, DatastoreType::Startup).has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Startup,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
 } // namespace
