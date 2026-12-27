@@ -99,6 +99,12 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("name", &stelleri::client::NetworkInstance::name)
         .def_readonly("fib", &stelleri::client::NetworkInstance::fib);
 
+    py::class_<stelleri::client::Neighbor>(module, "Neighbor")
+        .def_readonly("interface", &stelleri::client::Neighbor::interface)
+        .def_readonly("family", &stelleri::client::Neighbor::family)
+        .def_readonly("ip", &stelleri::client::Neighbor::ip)
+        .def_readonly("link_layer_address", &stelleri::client::Neighbor::linkLayerAddress);
+
     py::class_<stelleri::client::LldpInterfaceState>(module, "LldpInterfaceState")
         .def_readonly("name", &stelleri::client::LldpInterfaceState::name)
         .def_readonly("enabled", &stelleri::client::LldpInterfaceState::enabled);
@@ -182,6 +188,15 @@ PYBIND11_MODULE(stelleri, module)
                 return *instances;
             },
             "Network instances and their FIBs from the running configuration.")
+        .def("neighbors",
+            [](stelleri::client::NetconfSession& session) {
+                auto neighbors = session.neighbors();
+                if (!neighbors) {
+                    throw std::runtime_error(neighbors.error().message);
+                }
+                return *neighbors;
+            },
+            "Neighbor entries from interface data.")
         .def("lldp_state",
             [](stelleri::client::NetconfSession& session) {
                 auto state = session.lldpState();

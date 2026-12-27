@@ -63,6 +63,14 @@ struct NetworkInstance {
     std::uint32_t fib{0};
 };
 
+/// A neighbor entry from interface operational/config data.
+struct Neighbor {
+    std::string interface;
+    std::string family;
+    std::string ip;
+    std::string linkLayerAddress;
+};
+
 /// A change to one interface in the running configuration.
 struct InterfaceEdit {
     std::string name;
@@ -154,6 +162,8 @@ public:
     Result<std::vector<Route>> routes();
     /// Network instances and their FIBs from the running configuration.
     Result<std::vector<NetworkInstance>> networkInstances();
+    /// Neighbor entries from interface data.
+    Result<std::vector<Neighbor>> neighbors();
     /// LLDP operational state from the operational datastore.
     Result<LldpState> lldpState();
     /// LLDP neighbors from the operational datastore.

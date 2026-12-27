@@ -434,6 +434,41 @@ Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
     }
 }
 
+Result<std::vector<Neighbor>> NetconfSession::neighbors()
+{
+    try {
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+        std::vector<Neighbor> result;
+        if (!data) {
+            return result;
+        }
+        auto ifaces = findTopLevel(*data, "interfaces", "ietf-interfaces");
+        if (!ifaces) {
+            return result;
+        }
+        for (auto iface : yang::children(*ifaces, "interface", "ietf-interfaces")) {
+            const auto ifName = leaf(iface, "name", "ietf-interfaces");
+            for (const auto* family : {"ipv4", "ipv6"}) {
+                auto ip = yang::child(iface, family, "ietf-ip");
+                if (!ip) continue;
+                for (auto node : yang::children(*ip, "neighbor", "ietf-ip")) {
+                    Neighbor n;
+                    n.interface = ifName;
+                    n.family = family;
+                    n.ip = leaf(node, "ip", "ietf-ip");
+                    n.linkLayerAddress = leaf(node, "link-layer-address", "ietf-ip");
+                    if (!n.ip.empty()) {
+                        result.push_back(std::move(n));
+                    }
+                }
+            }
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read neighbors", exception));
+    }
+}
+
 Result<LldpState> NetconfSession::lldpState()
 {
     try {

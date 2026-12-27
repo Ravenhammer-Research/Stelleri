@@ -194,6 +194,23 @@ class StelleriClient:
             for n in neighbors
         ]
 
+    def neighbors(self) -> list[dict]:
+        """Neighbor entries as structured data."""
+        session = self._session()
+        try:
+            neighbors = session.neighbors()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "interface": n.interface,
+                "family": n.family,
+                "ip": n.ip,
+                "link_layer_address": n.link_layer_address,
+            }
+            for n in neighbors
+        ]
+
     def interfaces(self) -> list[dict]:
         """Interfaces from the instance's operational data."""
         session = self._session()
