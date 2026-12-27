@@ -505,10 +505,46 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
   }
 
-  // Destroy clone interfaces that stelleri created from a previous
-  // configuration and that are no longer present.
+  // Remove configured addresses/neighbors for interfaces removed from config.
   const auto previous = interfaceEntries(running);
   const auto current = interfaceEntries(candidate);
+  for (const auto &[name, entry] : previous) {
+    if (current.contains(name)) {
+      continue;
+    }
+    if (auto managed = yang::boolean(entry, "managed", "stelleri");
+        managed && !*managed) {
+      continue;
+    }
+    if (!kernel::Interface::exists(name)) {
+      continue;
+    }
+    kernel::Interface handle(name);
+    if (auto it = previousAddresses.find(name); it != previousAddresses.end()) {
+      for (const auto &address : it->second) {
+        if (auto res = handle.removeAddress(address);
+            !res && res.error().code != EADDRNOTAVAIL &&
+            res.error().code != ENOENT) {
+          return res;
+        }
+      }
+    }
+    if (auto it = previousNeighbors.find(name); it != previousNeighbors.end()) {
+      auto neighbors = kernel::NeighborSocket::open();
+      if (!neighbors) {
+        return fail(neighbors.error().message);
+      }
+      for (const auto &neighbor : it->second) {
+        if (auto res = neighbors->remove(name, neighbor.ip);
+            !res && res.error().code != ESRCH && res.error().code != ENOENT) {
+          return res;
+        }
+      }
+    }
+  }
+
+  // Destroy clone interfaces that stelleri created from a previous
+  // configuration and that are no longer present.
   for (const auto &[name, entry] : previous) {
     if (current.contains(name)) {
       continue;

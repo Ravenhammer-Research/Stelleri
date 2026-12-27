@@ -73,7 +73,7 @@
 ## Kernel and plugins
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
   - [ ] Revert kernel state when leaves are removed from config (mtu/description/enabled/media/capabilities/FIB currently only applied when present)
-  - [ ] Clean up addresses/neighbors when an interface entry is removed (currently leaked; only clone destroy tears down)
+  - [x] Clean up addresses and neighbors when an interface entry is removed from config (currently only removals for still-present interfaces)
   - [ ] Destroy mounted clones (currently global-tree scan only)
   - [ ] Clone types beyond VLAN: `bridge/tap/tun/lagg/gif/...` are bare creates with no member/parent config; implement or restrict/validate `clone-type` (incl. name-prefix check)
   - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`, IPv4 `netmask` leaf
@@ -100,7 +100,7 @@
 - [x] Route notifications through the routing socket (PF_ROUTE monitor, create-subscription, NETCONF delivery; FIB 0 only — see Routing above)
 - [x] Create/destroy clone interfaces (epair, vlan, ...) from YANG (VLAN configured; other clone types bare — see Interfaces above)
 - [x] Neighbor (ARP/NDP) configuration via netlink (global add/remove)
-  - [ ] Mounted-neighbor removals and cleanup on interface-entry removal (currently leaked permanent entries)
+  - [x] Mounted-neighbor removals and cleanup on interface-entry removal (currently leaked permanent entries)
   - [ ] Operational neighbor state: populate dynamic cache, `origin`, IPv6 `state`/`is-router` (`NeighborSocket::list()` currently dedupe-only; `NeighborEntry` lacks state fields)
   - [ ] Strict IP/MAC parsing (bad entries silently skipped; MAC parser accepts trailing garbage)
 - [x] Interface media and capabilities configuration (finite tables, silent masking — see Interfaces above)
