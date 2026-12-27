@@ -90,31 +90,6 @@ nc_sctp_connect_sock(const char *host, uint16_t port)
     return sock;
 }
 
-static int
-nc_sctp_send_line_fd(struct nc_session *session, int sock, const char *line)
-{
-    struct timespec ts_timeout;
-    size_t len = strlen(line) + 1, written = 0;
-
-    (void)session;
-    nc_timeouttime_get(&ts_timeout, NC_TRANSPORT_MSG_TIMEOUT);
-    while (written < len) {
-        ssize_t r = write(sock, line + written, len - written);
-        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-            usleep(NC_TIMEOUT_STEP);
-            if (nc_timeouttime_cur_diff(&ts_timeout) < 1) {
-                ERR(NULL, "Failed to write to the SCTP session for too long.");
-                return -1;
-            }
-            continue;
-        } else if (r <= 0) {
-            ERR(NULL, "Failed to write to the SCTP session (%s).", strerror(errno));
-            return -1;
-        }
-        written += (size_t)r;
-    }
-    return 0;
-}
 
 static int
 nc_sctp_send_line_dtls(struct nc_session *session, const char *line)
@@ -172,42 +147,6 @@ fail:
     return NULL;
 }
 
-API struct nc_session *
-nc_connect_sctp(const char *host, uint16_t port, const char *username, struct ly_ctx *ctx)
-{
-    struct nc_session *session = NULL;
-    int sock;
-
-    NC_CHECK_ARG_RET(NULL, host, username, NULL);
-    if (!port) {
-        port = 830;
-    }
-
-    sock = nc_sctp_connect_sock(host, port);
-    if (sock == -1) {
-        return NULL;
-    }
-
-    session = nc_new_session(NC_CLIENT, 0);
-    NC_CHECK_ERRMEM_GOTO(!session, , fail);
-    NC_SESSION_STATUS_SET(session, NC_STATUS_STARTING);
-    session->ti_type = NC_TI_SCTP;
-    session->ti.sctp.sock = sock;
-    sock = -1;
-
-    if (nc_sctp_send_line_fd(session, session->ti.sctp.sock, username)) {
-        goto fail;
-    }
-
-    return nc_sctp_finish_client(session, ctx, host, port, username);
-
-fail:
-    nc_session_free(session, NULL);
-    if (sock > -1) {
-        close(sock);
-    }
-    return NULL;
-}
 
 #ifdef NC_ENABLED_SSH_TLS
 API struct nc_session *

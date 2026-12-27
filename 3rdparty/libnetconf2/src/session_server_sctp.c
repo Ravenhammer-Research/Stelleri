@@ -147,12 +147,8 @@ nc_server_add_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMP
     int sock, binds_locked = 0, ret = 1;
 
     NC_CHECK_ARG_RET(NULL, address, endpt_name, 1);
-    if ((ti != NC_TI_SCTP)
-#ifdef NC_ENABLED_SSH_TLS
-            && (ti != NC_TI_SCTP_DTLS)
-#endif
-            ) {
-        ERR(NULL, "Unsupported SCTP listener transport.");
+    if (ti != NC_TI_SCTP_DTLS) {
+        ERR(NULL, "Unsupported SCTP listener transport (only DTLS-over-SCTP is supported).");
         return 1;
     }
 #ifdef NC_ENABLED_SSH_TLS
