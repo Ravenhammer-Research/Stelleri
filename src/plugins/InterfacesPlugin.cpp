@@ -727,6 +727,10 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
         continue;
       }
 
+      if (!yang::child(iface, "admin-status", "ietf-interfaces")) {
+        iface.newPath("ietf-interfaces:admin-status",
+                      (state->flags & IFF_UP) ? "up" : "down");
+      }
       if (!yang::child(iface, "oper-status", "ietf-interfaces")) {
         const char *status = "down";
         if (state->flags & IFF_UP) {
@@ -841,6 +845,7 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
                                           : "iana-if-type:ethernetCsmacd")) {
       continue;
     }
+    add("/admin-status", (state.flags & IFF_UP) != 0 ? "up" : "down");
     const char *status = "down";
     if ((state.flags & IFF_UP) != 0) {
       status = (state.flags & IFF_RUNNING) != 0 ? "up" : "lower-layer-down";
