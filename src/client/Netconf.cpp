@@ -339,7 +339,7 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");
             interface.speed = std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
             interface.media = leaf(node, "media-state", "stelleri");
-            interface.networkInstance = leaf(node, "network-instance", "stelleri");
+            interface.networkInstance = leaf(node, "bind-ni-name", "ietf-network-instance");
             if (auto mediaState = yang::child(node, "media-state", "stelleri")) {
                 interface.media = yang::value(*mediaState, "current", "stelleri").value_or("");
                 interface.mediaActive
@@ -754,7 +754,7 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             }
         }
         if (edit.networkInstance) {
-            if (auto res = setLeaf(ctx, forest, base + "/stelleri:network-instance",
+            if (auto res = setLeaf(ctx, forest, base + "/ietf-network-instance:bind-ni-name",
                     *edit.networkInstance); !res) {
                 return res;
             }

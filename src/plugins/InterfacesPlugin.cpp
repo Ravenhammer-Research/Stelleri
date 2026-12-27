@@ -599,7 +599,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return res;
       }
     } else if (auto networkInstance =
-                   yang::value(iface, "network-instance", "stelleri")) {
+                   yang::value(iface, "bind-ni-name", "ietf-network-instance")) {
       const auto it = fibs.find(*networkInstance);
       if (it == fibs.end()) {
         return fail("interface " + *name +

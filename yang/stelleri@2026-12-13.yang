@@ -99,15 +99,8 @@ module stelleri {
   }
 
   augment "/if:interfaces/if:interface" {
-    leaf network-instance {
-      type leafref {
-        path "/ni:network-instances/ni:network-instance/ni:name";
-      }
-      description
-        "Network instance this interface belongs to. The interface is
-         bound to the FIB of that network instance.";
-    }
-
+    // NOTE: interface-to-network-instance binding uses the standard
+    // ietf-network-instance augment leaf bind-ni-name, not a local leaf.
     leaf managed {
       type boolean;
       default true;

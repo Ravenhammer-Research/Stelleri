@@ -493,7 +493,7 @@ TEST_F(NetconfE2ETest, InterfaceMediaBindingViaClient)
     EXPECT_TRUE(hasLeaf("media-options", "flowcontrol"));
     EXPECT_TRUE(hasLeaf("capabilities", "tso4"));
     EXPECT_TRUE(hasLeaf("capabilities", "-rxcsum"));
-    EXPECT_TRUE(hasLeaf("network-instance", "blue"));
+    EXPECT_TRUE(hasLeaf("bind-ni-name", "blue"));
     EXPECT_TRUE(hasLeaf("managed", "false"));
 }
 

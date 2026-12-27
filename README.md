@@ -186,8 +186,8 @@ mounts the operational data must also contain the `ietf-yang-library` subtree
 below the mount point. stelleri creates shared contexts from that data before
 parsing configuration. Mounted routing and interface
 data below `vrf-root` is applied to that instance's FIB; mounted ACLs use the
-`stelleri:firewall-set` of the network instance. Interface binding also works globally via `stelleri:network-instance`
-under `ietf-interfaces:interface`.
+`stelleri:firewall-set` of the network instance. Interface binding also works globally via the standard
+`ietf-network-instance:bind-ni-name` leaf under `ietf-interfaces:interface`.
 
 Static routes live below `ietf-routing:routing/control-plane-protocols`.
 `stelleri:network-instance` on a control-plane protocol selects the FIB from
