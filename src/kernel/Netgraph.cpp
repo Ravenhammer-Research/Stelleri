@@ -32,14 +32,6 @@
 #include <net/if_dl.h>
 #include <sys/un.h>
 
-#if __has_include(<net/if_atm.h>) && __has_include(<netgraph/atm/ng_atm.h>)
-#include <net/if_atm.h>
-#include <netgraph/atm/ng_atm.h>
-#define STELLERI_HAS_NG_ATM 1
-#else
-#define STELLERI_HAS_NG_ATM 0
-#endif
-
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -221,10 +213,8 @@ bool netgraphCreatable(const std::string& type)
 {
     // ether nodes are created by the kernel per Ethernet interface
     // (and the module does not autoload); a socket node belongs to
-    // the process holding the PF_NETGRAPH socket; atm nodes are
-    // auto-created per natm interface, are persistent, and ignore
-    // NGM_SHUTDOWN.
-    return type != "ether" && type != "socket" && type != "atm";
+    // the process holding the PF_NETGRAPH socket.
+    return type != "ether" && type != "socket";
 }
 
 std::vector<std::uint8_t> encodeNetgraphMkpeer(const std::string& type,
@@ -1458,36 +1448,6 @@ Result<> NetgraphSocket::hubSetPersistent(const std::string& path)
         NGM_HUB_SET_PERSISTENT, {}, false));
 }
 
-Result<NetgraphAtmState> NetgraphSocket::atmState(
-    [[maybe_unused]] const std::string& path)
-{
-#if STELLERI_HAS_NG_ATM
-    NetgraphAtmState state;
-    auto ifname = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_IFNAME, {},
-        true);
-    if (!ifname)
-        return std::unexpected(ifname.error());
-    auto name = replyString(*ifname, "atm ifname");
-    if (!name)
-        return std::unexpected(name.error());
-    state.interfaceName = *name;
-    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_CONFIG, {},
-        true);
-    if (!reply)
-        return std::unexpected(reply.error());
-    auto raw = fromBytes<struct ngm_atm_config>(*reply, "atm config");
-    if (!raw)
-        return std::unexpected(raw.error());
-    state.pcr = raw->pcr;
-    state.vpiBits = raw->vpi_bits;
-    state.vciBits = raw->vci_bits;
-    state.maxVpcs = raw->max_vpcs;
-    state.maxVccs = raw->max_vccs;
-    return state;
-#else
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-#endif
-}
 
 Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(const std::string& path)
 {
@@ -1582,226 +1542,6 @@ Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
     return result;
 }
 
-#if STELLERI_HAS_NG_ATM
-namespace {
-
-// net/if_atm.h name<->value mapping. Values come from the header
-// constants, never hard-coded numbers.
-struct AtmNameValue {
-    const char* name;
-    std::uint32_t value;
-};
-
-constexpr AtmNameValue kAtmFlags[] = {
-    { "aal5", ATM_PH_AAL5 },
-    { "llc-snap", ATM_PH_LLCSNAP },
-    { "netgraph", ATM_FLAG_NG },
-    { "harp", ATM_FLAG_HARP },
-    { "no-rx", ATM_FLAG_NORX },
-    { "no-tx", ATM_FLAG_NOTX },
-    { "pvc", ATMIO_FLAG_PVC },
-};
-
-constexpr AtmNameValue kAtmAal[] = {
-    { "aal0", ATMIO_AAL_0 },
-    { "aal34", ATMIO_AAL_34 },
-    { "aal5", ATMIO_AAL_5 },
-    { "raw", ATMIO_AAL_RAW },
-};
-
-constexpr AtmNameValue kAtmTraffic[] = {
-    { "ubr", ATMIO_TRAFFIC_UBR },
-    { "cbr", ATMIO_TRAFFIC_CBR },
-    { "abr", ATMIO_TRAFFIC_ABR },
-    { "vbr", ATMIO_TRAFFIC_VBR },
-};
-
-template <std::size_t N>
-std::optional<std::uint32_t> atmValue(const AtmNameValue (&table)[N],
-    const std::string& name)
-{
-    for (const auto& entry : table) {
-        if (name == entry.name)
-            return entry.value;
-    }
-    return std::nullopt;
-}
-
-template <std::size_t N>
-std::string atmName(const AtmNameValue (&table)[N], std::uint32_t value)
-{
-    for (const auto& entry : table) {
-        if (value == entry.value)
-            return entry.name;
-    }
-    return std::to_string(value);
-}
-
-NetgraphAtmTrafficParams atmParamsOf(const struct atmio_tparam& raw)
-{
-    return { raw.pcr, raw.scr, raw.mbs, raw.mcr, raw.icr, raw.tbe,
-        raw.nrm, raw.trm, raw.cdf };
-}
-
-} // namespace
-
-Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
-    const NetgraphAtmCpcsConfig& config)
-{
-    struct ngm_atm_cpcs_init raw {};
-    copyFixed(raw.name, config.hook);
-    for (const auto& flag : config.flags) {
-        auto value = atmValue(kAtmFlags, flag);
-        if (!value)
-            return fail("unknown atm flag '" + flag + "'");
-        raw.flags |= *value;
-    }
-    raw.vci = config.vci;
-    raw.vpi = config.vpi;
-    raw.rmtu = config.receiveMtu;
-    raw.tmtu = config.transmitMtu;
-    if (!config.aal.empty()) {
-        auto value = atmValue(kAtmAal, config.aal);
-        if (!value)
-            return fail("unknown atm aal '" + config.aal + "'");
-        raw.aal = static_cast<std::uint8_t>(*value);
-    }
-    if (!config.traffic.empty()) {
-        auto value = atmValue(kAtmTraffic, config.traffic);
-        if (!value)
-            return fail("unknown atm traffic '" + config.traffic + "'");
-        raw.traffic = static_cast<std::uint8_t>(*value);
-    }
-    raw.pcr = config.params.pcr;
-    raw.scr = config.params.scr;
-    raw.mbs = config.params.mbs;
-    raw.mcr = config.params.mcr;
-    raw.icr = config.params.icr;
-    raw.tbe = config.params.tbe;
-    raw.nrm = config.params.nrm;
-    raw.trm = config.params.trm;
-    raw.cdf = config.params.cdf;
-    return toBytes(raw);
-}
-
-Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
-    std::span<const std::uint8_t> payload)
-{
-    // struct atmio_vcctable { uint32_t count; atmio_vcc vccs[]; }
-    if (payload.size() < sizeof(std::uint32_t))
-        return fail("netgraph atm vccs reply too short");
-    std::uint32_t count = 0;
-    std::memcpy(&count, payload.data(), sizeof(count));
-    const std::size_t available =
-        (payload.size() - sizeof(std::uint32_t)) / sizeof(struct atmio_vcc);
-    if (count > available)
-        return fail("netgraph atm vccs reply truncated (count "
-            + std::to_string(count) + ", room for "
-            + std::to_string(available) + ")");
-    std::vector<NetgraphAtmVcc> result;
-    for (std::uint32_t i = 0; i < count; ++i) {
-        struct atmio_vcc raw {};
-        std::memcpy(&raw,
-            payload.data() + sizeof(std::uint32_t)
-                + i * sizeof(struct atmio_vcc),
-            sizeof(raw));
-        NetgraphAtmVcc vcc;
-        for (const auto& entry : kAtmFlags) {
-            if ((raw.flags & entry.value) != 0)
-                vcc.flags.emplace_back(entry.name);
-        }
-        vcc.vpi = raw.vpi;
-        vcc.vci = raw.vci;
-        vcc.receiveMtu = raw.rmtu;
-        vcc.transmitMtu = raw.tmtu;
-        vcc.aal = atmName(kAtmAal, raw.aal);
-        vcc.traffic = atmName(kAtmTraffic, raw.traffic);
-        vcc.params = atmParamsOf(raw.tparam);
-        result.push_back(std::move(vcc));
-    }
-    return result;
-}
-
-Result<> NetgraphSocket::atmCpcsInit(const std::string& path,
-    const NetgraphAtmCpcsConfig& config)
-{
-    auto payload = encodeNetgraphAtmCpcsInit(config);
-    if (!payload)
-        return std::unexpected(payload.error());
-    return noReply(sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_CPCS_INIT,
-        *payload, false));
-}
-
-Result<> NetgraphSocket::atmCpcsTerm(const std::string& path,
-    const std::string& hook)
-{
-    struct ngm_atm_cpcs_term raw {};
-    copyFixed(raw.name, hook);
-    return noReply(sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_CPCS_TERM,
-        toBytes(raw), false));
-}
-
-Result<std::vector<NetgraphAtmVcc>> NetgraphSocket::atmGetVccs(
-    const std::string& path)
-{
-    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_VCCS, {},
-        true);
-    if (!reply)
-        return std::unexpected(reply.error());
-    return parseNetgraphAtmVccs(*reply);
-}
-
-Result<NetgraphAtmStats> NetgraphSocket::atmGetStats(const std::string& path)
-{
-    auto reply = sendMessage(path, NGM_ATM_COOKIE, NGM_ATM_GET_STATS, {},
-        true);
-    if (!reply)
-        return std::unexpected(reply.error());
-    auto raw = fromBytes<struct ngm_atm_stats>(*reply, "atm stats");
-    if (!raw)
-        return std::unexpected(raw.error());
-    return NetgraphAtmStats { raw->in_packets, raw->in_errors,
-        raw->out_packets, raw->out_errors };
-}
-#else
-Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
-    [[maybe_unused]] const NetgraphAtmCpcsConfig& config)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-
-Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
-    [[maybe_unused]] std::span<const std::uint8_t> payload)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-
-Result<> NetgraphSocket::atmCpcsInit(
-    [[maybe_unused]] const std::string& path,
-    [[maybe_unused]] const NetgraphAtmCpcsConfig& config)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-
-Result<> NetgraphSocket::atmCpcsTerm(
-    [[maybe_unused]] const std::string& path,
-    [[maybe_unused]] const std::string& hook)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-
-Result<std::vector<NetgraphAtmVcc>> NetgraphSocket::atmGetVccs(
-    [[maybe_unused]] const std::string& path)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-
-Result<NetgraphAtmStats> NetgraphSocket::atmGetStats(
-    [[maybe_unused]] const std::string& path)
-{
-    return fail("netgraph ATM not supported (missing netgraph ATM headers)");
-}
-#endif
 
 namespace {
 

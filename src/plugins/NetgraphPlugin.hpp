@@ -147,15 +147,6 @@ public:
         const std::string& name, const std::string& hook);
     virtual Result<> l2tpSetSeq(const std::string& name,
         const kernel::NetgraphL2tpSeqConfig& config);
-    virtual Result<kernel::NetgraphAtmState> atmState(const std::string& name);
-    virtual Result<> atmCpcsInit(const std::string& name,
-        const kernel::NetgraphAtmCpcsConfig& config);
-    virtual Result<> atmCpcsTerm(const std::string& name,
-        const std::string& hook);
-    virtual Result<std::vector<kernel::NetgraphAtmVcc>> atmGetVccs(
-        const std::string& name);
-    virtual Result<kernel::NetgraphAtmStats> atmGetStats(
-        const std::string& name);
     virtual Result<kernel::NetgraphPipeConfig> pipeGetConfig(
         const std::string& name);
     virtual Result<> pipeSetConfig(const std::string& name,

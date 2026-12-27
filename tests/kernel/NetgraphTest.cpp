@@ -87,10 +87,8 @@ TEST(NetgraphNames, CreationHooksAndCreatable)
     EXPECT_EQ(netgraphCreationHook("hub"), std::optional<std::string>("hook"));
     EXPECT_EQ(netgraphCreationHook("hole"),
         std::optional<std::string>("hook"));
-    EXPECT_FALSE(netgraphCreationHook("atm").has_value());
     EXPECT_FALSE(netgraphCreatable("ether"));
     EXPECT_FALSE(netgraphCreatable("socket"));
-    EXPECT_FALSE(netgraphCreatable("atm"));
     EXPECT_TRUE(netgraphCreatable("bridge"));
     EXPECT_TRUE(netgraphCreatable("ksocket"));
 }
@@ -331,41 +329,6 @@ TEST(NetgraphTyped, EifaceIfaddrsParse)
     payload.resize(payload.size() - 2);
     EXPECT_FALSE(parseNetgraphEifaceIfaddrs(payload).has_value());
     auto empty = parseNetgraphEifaceIfaddrs({});
-    ASSERT_TRUE(empty.has_value());
-    EXPECT_TRUE(empty->empty());
-}
-
-TEST(NetgraphTyped, AtmCpcsEncodeAndVccParse)
-{
-    NetgraphAtmCpcsConfig config;
-    config.hook = "vcc0";
-    config.flags = { "aal5", "llc-snap", "pvc" };
-    config.vpi = 0;
-    config.vci = 35;
-    config.receiveMtu = 9180;
-    config.transmitMtu = 9180;
-    config.aal = "aal5";
-    config.traffic = "ubr";
-    config.params.pcr = 1000;
-    auto bytes = encodeNetgraphAtmCpcsInit(config);
-    ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-    EXPECT_EQ(fixedAt(*bytes, 0), "vcc0");
-
-    config.flags = { "bogus" };
-    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
-    config.flags = {};
-    config.aal = "bogus";
-    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
-    config.aal = "aal5";
-    config.traffic = "bogus";
-    EXPECT_FALSE(encodeNetgraphAtmCpcsInit(config).has_value());
-
-    // struct atmio_vcctable { uint32 count; struct atmio_vcc[]; }
-    // with a count claiming more entries than the payload holds.
-    std::vector<std::uint8_t> truncated(4, 0);
-    putU32(truncated, 0, 1);
-    EXPECT_FALSE(parseNetgraphAtmVccs(truncated).has_value());
-    auto empty = parseNetgraphAtmVccs(std::vector<std::uint8_t>(4, 0));
     ASSERT_TRUE(empty.has_value());
     EXPECT_TRUE(empty->empty());
 }

@@ -362,30 +362,6 @@ public:
     {
         return m_socket.l2tpSetSeq(kernel::netgraphNodePath(name), config);
     }
-    Result<kernel::NetgraphAtmState> atmState(const std::string& name) override
-    {
-        return m_socket.atmState(kernel::netgraphNodePath(name));
-    }
-    Result<> atmCpcsInit(const std::string& name,
-        const kernel::NetgraphAtmCpcsConfig& config) override
-    {
-        return m_socket.atmCpcsInit(kernel::netgraphNodePath(name), config);
-    }
-    Result<> atmCpcsTerm(const std::string& name,
-        const std::string& hook) override
-    {
-        return m_socket.atmCpcsTerm(kernel::netgraphNodePath(name), hook);
-    }
-    Result<std::vector<kernel::NetgraphAtmVcc>> atmGetVccs(
-        const std::string& name) override
-    {
-        return m_socket.atmGetVccs(kernel::netgraphNodePath(name));
-    }
-    Result<kernel::NetgraphAtmStats> atmGetStats(
-        const std::string& name) override
-    {
-        return m_socket.atmGetStats(kernel::netgraphNodePath(name));
-    }
     Result<kernel::NetgraphPipeConfig> pipeGetConfig(
         const std::string& name) override
     {
@@ -521,8 +497,6 @@ struct DesiredNode {
     bool hasHub = false;
     std::optional<bool> hubPersistent;
     std::optional<kernel::NetgraphL2tpSeqConfig> l2tpInitialSeq;
-    bool hasAtm = false;
-    std::vector<kernel::NetgraphAtmCpcsConfig> atmCpcs;
     bool hasPipe = false;
     struct PipeDesired {
         std::optional<std::uint64_t> bandwidth, delayUsec;
@@ -1076,45 +1050,6 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
                 node.l2tpInitialSeq = parsed;
             }
         }
-        if (auto atm = yang::child(entry, "atm", kModule)) {
-            node.hasAtm = true;
-            for (auto cpcs : yang::children(*atm, "cpcs", kModule)) {
-                kernel::NetgraphAtmCpcsConfig parsed;
-                parsed.hook = yang::value(cpcs, "hook", kModule)
-                                  .value_or("");
-                parsed.vpi = static_cast<std::uint16_t>(
-                    yang::u32(cpcs, "vpi", kModule).value_or(0));
-                parsed.vci = static_cast<std::uint16_t>(
-                    yang::u32(cpcs, "vci", kModule).value_or(0));
-                parsed.receiveMtu = static_cast<std::uint16_t>(
-                    yang::u32(cpcs, "receive-mtu", kModule).value_or(0));
-                parsed.transmitMtu = static_cast<std::uint16_t>(
-                    yang::u32(cpcs, "transmit-mtu", kModule).value_or(0));
-                parsed.aal = yang::value(cpcs, "aal", kModule).value_or("");
-                parsed.traffic = yang::value(cpcs, "traffic", kModule)
-                                     .value_or("");
-                parsed.flags = yang::values(cpcs, "flags", kModule);
-                parsed.params.pcr =
-                    yang::u32(cpcs, "pcr", kModule).value_or(0);
-                parsed.params.scr =
-                    yang::u32(cpcs, "scr", kModule).value_or(0);
-                parsed.params.mbs =
-                    yang::u32(cpcs, "mbs", kModule).value_or(0);
-                parsed.params.mcr =
-                    yang::u32(cpcs, "mcr", kModule).value_or(0);
-                parsed.params.icr =
-                    yang::u32(cpcs, "icr", kModule).value_or(0);
-                parsed.params.tbe =
-                    yang::u32(cpcs, "tbe", kModule).value_or(0);
-                parsed.params.nrm = static_cast<std::uint8_t>(
-                    yang::u32(cpcs, "nrm", kModule).value_or(0));
-                parsed.params.trm = static_cast<std::uint8_t>(
-                    yang::u32(cpcs, "trm", kModule).value_or(0));
-                parsed.params.cdf = static_cast<std::uint8_t>(
-                    yang::u32(cpcs, "cdf", kModule).value_or(0));
-                node.atmCpcs.push_back(std::move(parsed));
-            }
-        }
         if (auto pipe = yang::child(entry, "pipe", kModule)) {
             node.hasPipe = true;
             const auto u64 = [](const libyang::DataNode& parent,
@@ -1398,7 +1333,7 @@ struct Reconciler {
             if (!kernel::netgraphCreatable(node.type)
                 && existing == kernel.end())
                 return fail("netgraph node '" + name + "' of type '" + node.type
-                    + "' cannot be created on demand (ether/atm nodes are "
+                    + "' cannot be created on demand (ether nodes are "
                       "created by the kernel per interface, socket nodes by "
                       "the process holding the socket); set managed false "
                       "and name an existing node");
@@ -1448,18 +1383,6 @@ struct Reconciler {
                         + "': ccp required needs ccp enabled");
             }
             std::set<std::pair<std::uint16_t, std::uint16_t>> vccs;
-            for (const auto& cpcs : node.atmCpcs) {
-                if (!vccs.emplace(cpcs.vpi, cpcs.vci).second)
-                    return fail("netgraph atm node '" + name
-                        + "': duplicate cpcs vpi/vci "
-                        + std::to_string(cpcs.vpi) + "/"
-                        + std::to_string(cpcs.vci));
-                if (!desiredHookConnected(name, cpcs.hook))
-                    return fail("netgraph atm node '" + name
-                        + "': cpcs hook '" + cpcs.hook
-                        + "' is not connected; CPCS init needs the "
-                          "dynamic hook to exist");
-            }
             for (const auto& hook : node.tcpmssHooks) {
                 if (hook.inHook == hook.outHook)
                     return fail("netgraph tcpmss node '" + name
@@ -1616,7 +1539,7 @@ struct Reconciler {
 
     /// Kernel session entries removed from a node that stays:
     /// pptpgre/l2tp sessions are disabled/zeroed before their
-    /// hook disconnects (there is no kernel delete), ATM CPCS
+    /// hook disconnects (there is no kernel delete)
     /// entries are terminated. PPPoE/tcpmss removal with the hook
     /// kept was refused in validate(); with the hook removed,
     /// disconnect is the kernel removal.
@@ -1681,23 +1604,6 @@ struct Reconciler {
                     });
                 if (auto result = session.l2tpSetSessionConfig(name,
                         zeroed);
-                    !result)
-                    return result;
-            }
-            for (const auto& entry : previous.atmCpcs) {
-                const bool kept = std::any_of(node.atmCpcs.begin(),
-                    node.atmCpcs.end(),
-                    [&](const kernel::NetgraphAtmCpcsConfig& candidate) {
-                        return candidate.hook == entry.hook;
-                    });
-                if (kept)
-                    continue; // changed entries term+init post-connect
-                journal.record("restore atm cpcs on '" + name + ":"
-                        + entry.hook + "'",
-                    [this, name, old = entry] {
-                        return session.atmCpcsInit(name, old);
-                    });
-                if (auto result = session.atmCpcsTerm(name, entry.hook);
                     !result)
                     return result;
             }
@@ -2493,44 +2399,6 @@ struct Reconciler {
                     return result;
             }
         }
-        if (node.hasAtm) {
-            // CPCS init needs the dynamic hook connected. A
-            // changed entry is terminated and re-initialized;
-            // rollback restores the previous entry the same way.
-            for (const auto& cpcs : node.atmCpcs) {
-                const kernel::NetgraphAtmCpcsConfig* before = nullptr;
-                if (previous && !fresh(name)) {
-                    for (const auto& candidate : previous->atmCpcs) {
-                        if (candidate.hook == cpcs.hook)
-                            before = &candidate;
-                    }
-                }
-                if (before && *before == cpcs)
-                    continue;
-                if (before) {
-                    record("restore atm cpcs on '" + name + ":"
-                            + cpcs.hook + "'",
-                        [this, name, old = *before] {
-                            if (auto result = session.atmCpcsTerm(name,
-                                    old.hook);
-                                !result)
-                                return result;
-                            return session.atmCpcsInit(name, old);
-                        });
-                    if (auto result = session.atmCpcsTerm(name, cpcs.hook);
-                        !result)
-                        return result;
-                } else {
-                    record("terminate atm cpcs on '" + name + ":"
-                            + cpcs.hook + "'",
-                        [this, name, hook = cpcs.hook] {
-                            return session.atmCpcsTerm(name, hook);
-                        });
-                }
-                if (auto result = session.atmCpcsInit(name, cpcs); !result)
-                    return result;
-            }
-        }
         if (node.hasTcpmss) {
             // No getter: reconcile against previously committed
             // hook config (fresh nodes get all of it).
@@ -3016,10 +2884,6 @@ Result<> NetgraphSession::hubSetPersistent(const std::string&)
 {
     STELLERI_NETGRAPH_UNSUPPORTED();
 }
-Result<kernel::NetgraphAtmState> NetgraphSession::atmState(const std::string&)
-{
-    STELLERI_NETGRAPH_UNSUPPORTED();
-}
 
 Result<kernel::NetgraphEtfStats> NetgraphSession::etfGetStats(
     const std::string&)
@@ -3039,29 +2903,9 @@ Result<> NetgraphSession::l2tpSetSeq(const std::string&,
     STELLERI_NETGRAPH_UNSUPPORTED();
 }
 
-Result<> NetgraphSession::atmCpcsInit(const std::string&,
-    const kernel::NetgraphAtmCpcsConfig&)
-{
-    STELLERI_NETGRAPH_UNSUPPORTED();
-}
 
-Result<> NetgraphSession::atmCpcsTerm(const std::string&,
-    const std::string&)
-{
-    STELLERI_NETGRAPH_UNSUPPORTED();
-}
 
-Result<std::vector<kernel::NetgraphAtmVcc>> NetgraphSession::atmGetVccs(
-    const std::string&)
-{
-    STELLERI_NETGRAPH_UNSUPPORTED();
-}
 
-Result<kernel::NetgraphAtmStats> NetgraphSession::atmGetStats(
-    const std::string&)
-{
-    STELLERI_NETGRAPH_UNSUPPORTED();
-}
 
 Result<kernel::NetgraphPipeConfig> NetgraphSession::pipeGetConfig(
     const std::string&)
@@ -3671,63 +3515,6 @@ Result<> NetgraphPlugin::provideOperational(
                         std::to_string(stats->seqRetries));
                     update(entry, "cisco/keepalive-period",
                         std::to_string(stats->keepAlivePeriodSec));
-                }
-            } else if (type == "atm") {
-                if (auto state = graph.atmState(name)) {
-                    update(entry, "atm/interface-name", state->interfaceName);
-                    update(entry, "atm/pcr", std::to_string(state->pcr));
-                    update(entry, "atm/vpi-bits",
-                        std::to_string(state->vpiBits));
-                    update(entry, "atm/vci-bits",
-                        std::to_string(state->vciBits));
-                    update(entry, "atm/max-vpcs",
-                        std::to_string(state->maxVpcs));
-                    update(entry, "atm/max-vccs",
-                        std::to_string(state->maxVccs));
-                }
-                if (auto stats = graph.atmGetStats(name)) {
-                    update(entry, "atm/statistics/in-packets",
-                        std::to_string(stats->inPackets));
-                    update(entry, "atm/statistics/in-errors",
-                        std::to_string(stats->inErrors));
-                    update(entry, "atm/statistics/out-packets",
-                        std::to_string(stats->outPackets));
-                    update(entry, "atm/statistics/out-errors",
-                        std::to_string(stats->outErrors));
-                }
-                if (auto atm = yang::child(entry, "atm", kModule))
-                    unlinkChildren(*atm, "vcc");
-                if (auto vccs = graph.atmGetVccs(name)) {
-                    for (const auto& vcc : *vccs) {
-                        const std::string base = "atm/vcc[vpi='"
-                            + std::to_string(vcc.vpi) + "'][vci='"
-                            + std::to_string(vcc.vci) + "']";
-                        for (const auto& flag : vcc.flags)
-                            entry.newPath(base + "/flags", flag);
-                        update(entry, base + "/receive-mtu",
-                            std::to_string(vcc.receiveMtu));
-                        update(entry, base + "/transmit-mtu",
-                            std::to_string(vcc.transmitMtu));
-                        if (!vcc.aal.empty())
-                            update(entry, base + "/aal", vcc.aal);
-                        if (!vcc.traffic.empty())
-                            update(entry, base + "/traffic", vcc.traffic);
-                        const std::pair<const char*, std::uint32_t>
-                            params[] = {
-                                { "pcr", vcc.params.pcr },
-                                { "scr", vcc.params.scr },
-                                { "mbs", vcc.params.mbs },
-                                { "mcr", vcc.params.mcr },
-                                { "icr", vcc.params.icr },
-                                { "tbe", vcc.params.tbe },
-                                { "nrm", vcc.params.nrm },
-                                { "trm", vcc.params.trm },
-                                { "cdf", vcc.params.cdf },
-                            };
-                        for (const auto& [leaf, value] : params)
-                            update(entry, base + "/" + leaf,
-                                std::to_string(value));
-                    }
                 }
             } else if (type == "etf") {
                 if (auto stats = graph.etfGetStats(name)) {

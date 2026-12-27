@@ -63,7 +63,7 @@ module stelleri-netgraph {
      Typed containers now cover ether, iface, eiface, bridge, vlan,
      pppoe, ppp (data plane plus the bypass-daemon session),
      pptpgre, l2tp, cisco, etf, hub, socket, ksocket, bpf,
-     one2many, tee, echo, frame_relay, hole, atm (CPCS/VCC/stats),
+     one2many, tee, echo, frame_relay, hole,
      pipe, tcpmss, ether_echo and split. Every other installed
      type (see state/type) remains generic-graph only until its
      header parameters are modeled; that remainder is a stated
@@ -1575,118 +1575,6 @@ module stelleri-netgraph {
           leaf hook { type hook-name; }
           leaf frames { type uint64; }
           leaf octets { type uint64; }
-        }
-      }
-
-      container atm {
-        when "../type = 'atm'";
-        description
-          "ng_atm parameters and state. Nodes are auto-created per
-           natm interface (named for it), persistent, and ignore
-           shutdown, so an atm entry is managed false. Hooks:
-           input, output, manage and user-named dynamic hooks.
-           CPCS setup on a connected dynamic hook is the cpcs
-           list (NGM_ATM_CPCS_INIT; removal is NGM_ATM_CPCS_TERM
-           before the hook disconnects); the driver VCC table and
-           statistics are state (NGM_ATM_GET_VCCS/GET_STATS).
-           Checked for a standard model: no IETF/IANA/OpenConfig
-           ATM YANG exists (ietf-interfaces atmSubInterface is an
-           identity only), so the atmio parameters are local.";
-        leaf interface-name { config false; type string; }
-        leaf pcr { config false; type uint32; description "Peak cell rate."; }
-        leaf vpi-bits { config false; type uint32; }
-        leaf vci-bits { config false; type uint32; }
-        leaf max-vpcs { config false; type uint32; }
-        leaf max-vccs { config false; type uint32; }
-        list cpcs {
-          key "hook";
-          description
-            "One CPCS/VCC initialized on a connected dynamic hook
-             (struct ngm_atm_cpcs_init). Applied after connections;
-             changing an entry terminates and re-initializes it;
-             removing it terminates it (NGM_ATM_CPCS_TERM).";
-          leaf hook { type hook-name; }
-          leaf vpi { type uint16; mandatory true; }
-          leaf vci { type uint16; mandatory true; }
-          leaf receive-mtu { type uint16; description "rmtu, max CPCS PDU."; }
-          leaf transmit-mtu { type uint16; description "tmtu, max CPCS PDU."; }
-          leaf aal {
-            type enumeration {
-              enum aal0;
-              enum aal34;
-              enum aal5;
-              enum raw;
-            }
-            description "ATMIO_AAL_* adaptation layer.";
-          }
-          leaf traffic {
-            type enumeration {
-              enum ubr;
-              enum cbr;
-              enum abr;
-              enum vbr;
-            }
-            description "ATMIO_TRAFFIC_* traffic class.";
-          }
-          leaf-list flags {
-            type enumeration {
-              enum aal5;
-              enum llc-snap;
-              enum pvc;
-              enum no-rx;
-              enum no-tx;
-            }
-            description
-              "ATM_PH_AAL5 / ATM_PH_LLCSNAP / ATMIO_FLAG_PVC /
-               ATM_FLAG_NORX / ATM_FLAG_NOTX.";
-          }
-          leaf pcr { type uint32; description "Peak cell rate (24-bit)."; }
-          leaf scr { type uint32; description "VBR sustainable cell rate."; }
-          leaf mbs { type uint32; description "VBR maximum burst size."; }
-          leaf mcr { type uint32; description "Minimum cell rate."; }
-          leaf icr { type uint32; description "ABR initial cell rate."; }
-          leaf tbe { type uint32; description "ABR transient buffer exposure."; }
-          leaf nrm { type uint8; description "ABR Nrm."; }
-          leaf trm { type uint8; description "ABR Trm."; }
-          leaf cdf { type uint8; description "ABR cutoff decrease factor."; }
-        }
-        list vcc {
-          key "vpi vci";
-          config false;
-          description
-            "One open VCC from the driver table
-             (NGM_ATM_GET_VCCS), including VCCs opened outside
-             netgraph; flags distinguish them (netgraph = opened
-             via this node, and only then are traffic and the
-             traffic parameters meaningful).";
-          leaf vpi { type uint16; }
-          leaf vci { type uint16; }
-          leaf-list flags {
-            type string;
-            description
-              "aal5, llc-snap, netgraph, harp, no-rx, no-tx, pvc.";
-          }
-          leaf receive-mtu { type uint16; }
-          leaf transmit-mtu { type uint16; }
-          leaf aal { type string; }
-          leaf traffic { type string; }
-          leaf pcr { type uint32; }
-          leaf scr { type uint32; }
-          leaf mbs { type uint32; }
-          leaf mcr { type uint32; }
-          leaf icr { type uint32; }
-          leaf tbe { type uint32; }
-          leaf nrm { type uint8; }
-          leaf trm { type uint8; }
-          leaf cdf { type uint8; }
-        }
-        container statistics {
-          config false;
-          description "NGM_ATM_GET_STATS (struct ngm_atm_stats).";
-          leaf in-packets { type uint64; }
-          leaf in-errors { type uint64; }
-          leaf out-packets { type uint64; }
-          leaf out-errors { type uint64; }
         }
       }
 

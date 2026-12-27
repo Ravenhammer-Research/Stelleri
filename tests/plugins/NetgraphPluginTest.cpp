@@ -40,7 +40,6 @@ struct FakeGraph {
     std::string eifaceAddress;
     kernel::NetgraphPipeConfig pipeConfig;
     std::vector<kernel::NetgraphTcpmssConfig> tcpmssConfigs;
-    std::vector<kernel::NetgraphAtmCpcsConfig> atmCpcs;
     std::optional<kernel::NetgraphL2tpSeqConfig> l2tpSeq;
     // PPP bypass-daemon fake: verb log + last fields per verb.
     std::vector<std::string> daemonLog;
@@ -321,10 +320,6 @@ public:
         m_graph.hubPersistent = true;
         return {};
     }
-    Result<kernel::NetgraphAtmState> atmState(const std::string&) override
-    {
-        return kernel::NetgraphAtmState { "atm0", 1000, 8, 16, 4, 64 };
-    }
     Result<kernel::NetgraphEtfStats> etfGetStats(const std::string&) override
     {
         return kernel::NetgraphEtfStats { 11, 12 };
@@ -340,42 +335,6 @@ public:
         m_graph.log.push_back("l2tp set-seq");
         m_graph.l2tpSeq = config;
         return {};
-    }
-    Result<> atmCpcsInit(const std::string&,
-        const kernel::NetgraphAtmCpcsConfig& config) override
-    {
-        m_graph.log.push_back("atm cpcs-init " + config.hook);
-        std::erase_if(m_graph.atmCpcs,
-            [&](const kernel::NetgraphAtmCpcsConfig& entry) {
-                return entry.hook == config.hook;
-            });
-        m_graph.atmCpcs.push_back(config);
-        return {};
-    }
-    Result<> atmCpcsTerm(const std::string&,
-        const std::string& hook) override
-    {
-        m_graph.log.push_back("atm cpcs-term " + hook);
-        std::erase_if(m_graph.atmCpcs,
-            [&](const kernel::NetgraphAtmCpcsConfig& entry) {
-                return entry.hook == hook;
-            });
-        return {};
-    }
-    Result<std::vector<kernel::NetgraphAtmVcc>> atmGetVccs(
-        const std::string&) override
-    {
-        kernel::NetgraphAtmVcc vcc;
-        vcc.flags = { "aal5", "netgraph" };
-        vcc.vpi = 0;
-        vcc.vci = 35;
-        vcc.aal = "aal5";
-        vcc.traffic = "ubr";
-        return std::vector<kernel::NetgraphAtmVcc> { vcc };
-    }
-    Result<kernel::NetgraphAtmStats> atmGetStats(const std::string&) override
-    {
-        return kernel::NetgraphAtmStats { 10, 1, 20, 2 };
     }
     Result<kernel::NetgraphPipeConfig> pipeGetConfig(
         const std::string&) override
@@ -795,27 +754,13 @@ TEST_F(NetgraphPluginTest, EtfFilterRemovalRecreatesManagedNode)
     EXPECT_TRUE(graph.nodes.contains("etf0"));
 }
 
-TEST_F(NetgraphPluginTest, AtmManagedMissingFails)
-{
-    NetgraphPlugin plugin(backend());
-    auto candidate = build({ { nodePath("atm0", "type"), "atm" } });
-    ASSERT_TRUE(candidate.has_value());
-    auto result = plugin.apply(candidate, std::nullopt);
-    ASSERT_FALSE(result.has_value());
-    EXPECT_NE(result.error().message.find("cannot be created on demand"),
-        std::string::npos);
-}
-
 TEST_F(NetgraphPluginTest, OperationalTypedStateForNewTypes)
 {
     graph.addNode("ppp0", "ppp");
-    graph.addNode("atm0", "atm");
     NetgraphPlugin plugin(backend());
     auto root = build({
         { nodePath("ppp0", "type"), "ppp" },
         { nodePath("ppp0", "ppp/link[index='0']/enabled"), "true" },
-        { nodePath("atm0", "type"), "atm" },
-        { nodePath("atm0", "managed"), "false" },
     });
     ASSERT_TRUE(root.has_value());
     auto result = plugin.provideOperational(root, schema.context());
@@ -827,13 +772,6 @@ TEST_F(NetgraphPluginTest, OperationalTypedStateForNewTypes)
     ASSERT_TRUE(bundle.has_value());
     EXPECT_EQ(yang::value(*bundle, "xmit-frames", "stelleri-netgraph"),
         std::optional<std::string>("99"));
-    auto atm = yang::subtree(root,
-        "/stelleri-netgraph:netgraph/node[name='atm0']/atm");
-    ASSERT_TRUE(atm.has_value());
-    EXPECT_EQ(yang::value(*atm, "interface-name", "stelleri-netgraph"),
-        std::optional<std::string>("atm0"));
-    EXPECT_EQ(yang::value(*atm, "max-vccs", "stelleri-netgraph"),
-        std::optional<std::string>("64"));
 }
 
 TEST_F(NetgraphPluginTest, PppSessionUpsertDeleteAndKeystoreSecret)
@@ -1016,82 +954,6 @@ TEST_F(NetgraphPluginTest, SessionRemovalPaths)
         std::string::npos);
 }
 
-TEST_F(NetgraphPluginTest, AtmCpcsPipeTcpmssL2tpSeqApplied)
-{
-    graph.addNode("atm0", "atm");
-    graph.addNode("vcc-peer", "tee");
-    graph.addNode("in-peer", "tee");
-    graph.addNode("out-peer", "tee");
-    NetgraphPlugin plugin(backend());
-    auto candidate = build({
-        { nodePath("atm0", "type"), "atm" },
-        { nodePath("atm0", "managed"), "false" },
-        { nodePath("atm0", "atm/cpcs[hook='vcc0']/vpi"), "0" },
-        { nodePath("atm0", "atm/cpcs[hook='vcc0']/vci"), "35" },
-        { nodePath("atm0", "atm/cpcs[hook='vcc0']/aal"), "aal5" },
-        { nodePath("atm0", "atm/cpcs[hook='vcc0']/traffic"), "ubr" },
-        { nodePath("vcc-peer", "type"), "tee" },
-        { "/stelleri-netgraph:netgraph/connection[node='atm0']"
-          "[hook='vcc0'][peer-node='vcc-peer'][peer-hook='left']/node",
-            "atm0" },
-        { nodePath("pipe0", "type"), "pipe" },
-        { nodePath("pipe0", "pipe/bandwidth"), "1000000" },
-        { nodePath("pipe0", "pipe/downstream/duplicate"), "5" },
-        { nodePath("mss0", "type"), "tcpmss" },
-        { nodePath("mss0", "tcpmss/hook[in-hook='in']/out-hook"), "out" },
-        { nodePath("mss0", "tcpmss/hook[in-hook='in']/max-mss"), "1452" },
-        { nodePath("in-peer", "type"), "tee" },
-        { nodePath("out-peer", "type"), "tee" },
-        { "/stelleri-netgraph:netgraph/connection[node='mss0']"
-          "[hook='in'][peer-node='in-peer'][peer-hook='left']/node",
-            "mss0" },
-        { "/stelleri-netgraph:netgraph/connection[node='mss0']"
-          "[hook='out'][peer-node='out-peer'][peer-hook='left']/node",
-            "mss0" },
-        { nodePath("l2tp0", "type"), "l2tp" },
-        { nodePath("l2tp0", "l2tp/initial-sequence/ns"), "10" },
-        { nodePath("l2tp0", "l2tp/initial-sequence/nr"), "20" },
-        { nodePath("l2tp0", "l2tp/initial-sequence/rack"), "10" },
-        { nodePath("l2tp0", "l2tp/initial-sequence/xack"), "20" },
-        { nodePath("l2tp0", "l2tp/enabled"), "true" },
-    });
-    ASSERT_TRUE(candidate.has_value());
-    auto result = plugin.apply(candidate, std::nullopt);
-    ASSERT_TRUE(result.has_value()) << result.error().message;
-    ASSERT_EQ(graph.atmCpcs.size(), 1u);
-    EXPECT_EQ(graph.atmCpcs[0].vci, 35);
-    EXPECT_EQ(graph.pipeConfig.bandwidth, 1000000u);
-    EXPECT_EQ(graph.pipeConfig.downstream.duplicate, 5u);
-    ASSERT_EQ(graph.tcpmssConfigs.size(), 1u);
-    EXPECT_EQ(graph.tcpmssConfigs[0].maxMss, 1452);
-    ASSERT_TRUE(graph.l2tpSeq.has_value());
-    EXPECT_EQ(graph.l2tpSeq->ns, 10);
-    EXPECT_TRUE(graph.l2tpConfig.enabled);
-    // set-seq went before the tunnel was enabled.
-    const auto seqAt = std::find(graph.log.begin(), graph.log.end(),
-        "l2tp set-seq");
-    EXPECT_NE(seqAt, graph.log.end());
-
-    // Removing the CPCS entry terminates it.
-    auto removed = build({
-        { nodePath("atm0", "type"), "atm" },
-        { nodePath("atm0", "managed"), "false" },
-        { nodePath("vcc-peer", "type"), "tee" },
-        { nodePath("pipe0", "type"), "pipe" },
-        { nodePath("mss0", "type"), "tcpmss" },
-        { nodePath("in-peer", "type"), "tee" },
-        { nodePath("out-peer", "type"), "tee" },
-        { nodePath("l2tp0", "type"), "l2tp" },
-    });
-    ASSERT_TRUE(removed.has_value());
-    result = plugin.apply(removed, candidate);
-    ASSERT_TRUE(result.has_value()) << result.error().message;
-    EXPECT_TRUE(graph.atmCpcs.empty());
-    EXPECT_NE(std::find(graph.log.begin(), graph.log.end(),
-                  "atm cpcs-term vcc0"),
-        graph.log.end());
-}
-
 TEST_F(NetgraphPluginTest, L2tpSeqChangeOnEnabledTunnelRefused)
 {
     graph.addNode("l2tp0", "l2tp");
@@ -1127,7 +989,6 @@ TEST_F(NetgraphPluginTest, OperationalNewTypedState)
     graph.addEdge("hole0", "in", "sink", "left");
     graph.addNode("etf0", "etf");
     graph.addNode("eiface0", "eiface");
-    graph.addNode("atm0", "atm");
     graph.addNode("pipe0", "pipe");
     graph.addNode("ppp0", "ppp");
     graph.addNode("link-peer", "tee");
@@ -1137,8 +998,6 @@ TEST_F(NetgraphPluginTest, OperationalNewTypedState)
         { nodePath("hole0", "type"), "hole" },
         { nodePath("etf0", "type"), "etf" },
         { nodePath("eiface0", "type"), "eiface" },
-        { nodePath("atm0", "type"), "atm" },
-        { nodePath("atm0", "managed"), "false" },
         { nodePath("pipe0", "type"), "pipe" },
         { nodePath("ppp0", "type"), "ppp" },
         { nodePath("ppp0", "ppp/session/role"), "client" },
@@ -1161,14 +1020,6 @@ TEST_F(NetgraphPluginTest, OperationalNewTypedState)
                       "/etf/statistics",
                   "packets-in"),
         std::optional<std::string>("11"));
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='atm0']"
-                      "/atm/statistics",
-                  "in-packets"),
-        std::optional<std::string>("10"));
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='atm0']"
-                      "/atm/vcc[vpi='0'][vci='35']",
-                  "aal"),
-        std::optional<std::string>("aal5"));
     EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='pipe0']"
                       "/pipe/statistics/downstream",
                   "fwd-frames"),

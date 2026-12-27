@@ -60,7 +60,7 @@ std::string netgraphIdPath(std::uint32_t id);
 /// A hook name the given type accepts for a freshly created node,
 /// used as the peer hook of the creating NGM_MKPEER when the node
 /// has no configured connection to create it through. Nullopt for
-/// types that cannot be created on demand (ether, socket, atm) and for
+/// types that cannot be created on demand (ether, socket) and for
 /// unknown types, whose creation hook only the type itself knows.
 std::optional<std::string> netgraphCreationHook(const std::string& type);
 /// Whether the type can be created with NGM_MKPEER at all. Ether
@@ -452,76 +452,6 @@ struct NetgraphEtfFilter {
     bool operator==(const NetgraphEtfFilter&) const = default;
 };
 
-/// ng_atm interface config state (struct ngm_atm_config). ATM nodes
-/// are auto-created per natm interface, persistent, and ignore
-/// shutdown.
-struct NetgraphAtmState {
-    std::string interfaceName;
-    std::uint32_t pcr = 0;
-    std::uint32_t vpiBits = 0;
-    std::uint32_t vciBits = 0;
-    std::uint32_t maxVpcs = 0;
-    std::uint32_t maxVccs = 0;
-};
-
-/// ATM traffic parameters (struct atmio_tparam; the same fields
-/// tail struct ngm_atm_cpcs_init). Rates are 24-bit cell rates.
-struct NetgraphAtmTrafficParams {
-    std::uint32_t pcr = 0; // peak cell rate
-    std::uint32_t scr = 0; // VBR sustainable cell rate
-    std::uint32_t mbs = 0; // VBR maximum burst size
-    std::uint32_t mcr = 0; // minimum cell rate
-    std::uint32_t icr = 0; // ABR initial cell rate
-    std::uint32_t tbe = 0; // ABR transient buffer exposure
-    std::uint8_t nrm = 0; // ABR Nrm
-    std::uint8_t trm = 0; // ABR Trm
-    std::uint8_t cdf = 0; // ABR cutoff decrease factor
-
-    bool operator==(const NetgraphAtmTrafficParams&) const = default;
-};
-
-/// One CPCS/VCC setup for a connected dynamic hook (struct
-/// ngm_atm_cpcs_init, NGM_ATM_CPCS_INIT). Flags/aal/traffic are the
-/// net/if_atm.h names (ATM_PH_AAL5, ATMIO_AAL_5, ATMIO_TRAFFIC_UBR,
-/// ...); the name<->value mapping lives with the encoder below so
-/// no caller hard-codes the numeric values.
-struct NetgraphAtmCpcsConfig {
-    std::string hook;
-    std::vector<std::string> flags;
-    std::uint16_t vpi = 0;
-    std::uint16_t vci = 0;
-    std::uint16_t receiveMtu = 0;
-    std::uint16_t transmitMtu = 0;
-    std::string aal; // ATMIO_AAL_0/34/5/RAW name, empty = 0
-    std::string traffic; // ATMIO_TRAFFIC_* name, empty = 0
-    NetgraphAtmTrafficParams params;
-
-    bool operator==(const NetgraphAtmCpcsConfig&) const = default;
-};
-
-/// One open VCC from the driver table (struct atmio_vcc,
-/// NGM_ATM_GET_VCCS). Includes VCCs opened outside netgraph;
-/// flags distinguish them (ATM_FLAG_NG for netgraph VCCs, and only
-/// then are traffic/params meaningful).
-struct NetgraphAtmVcc {
-    std::vector<std::string> flags;
-    std::uint16_t vpi = 0;
-    std::uint16_t vci = 0;
-    std::uint16_t receiveMtu = 0;
-    std::uint16_t transmitMtu = 0;
-    std::string aal;
-    std::string traffic;
-    NetgraphAtmTrafficParams params;
-};
-
-/// ng_atm statistics (struct ngm_atm_stats, NGM_ATM_GET_STATS).
-struct NetgraphAtmStats {
-    std::uint64_t inPackets = 0;
-    std::uint64_t inErrors = 0;
-    std::uint64_t outPackets = 0;
-    std::uint64_t outErrors = 0;
-};
-
 /// ng_pipe per-direction config (struct ng_pipe_hookcfg subset;
 /// fields not modeled here are preserved by the get/merge/set the
 /// plugin does, never zeroed).
@@ -656,10 +586,6 @@ Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(
 /// (stride max(sa_len, sizeof(sockaddr)), as the kernel copies
 /// them); returns the AF_LINK Ethernet addresses among them.
 Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
-    std::span<const std::uint8_t> payload);
-Result<std::vector<std::uint8_t>> encodeNetgraphAtmCpcsInit(
-    const NetgraphAtmCpcsConfig& config);
-Result<std::vector<NetgraphAtmVcc>> parseNetgraphAtmVccs(
     std::span<const std::uint8_t> payload);
 std::vector<std::uint8_t> encodeNetgraphPipeConfig(
     const NetgraphPipeConfig& config);
@@ -832,14 +758,6 @@ public:
     // l2tp initial sequence numbers (not-yet-enabled node only)
     Result<> l2tpSetSeq(const std::string& path,
         const NetgraphL2tpSeqConfig& config);
-
-    // atm (netgraph/atm/ng_atm.h)
-    Result<NetgraphAtmState> atmState(const std::string& path);
-    Result<> atmCpcsInit(const std::string& path,
-        const NetgraphAtmCpcsConfig& config);
-    Result<> atmCpcsTerm(const std::string& path, const std::string& hook);
-    Result<std::vector<NetgraphAtmVcc>> atmGetVccs(const std::string& path);
-    Result<NetgraphAtmStats> atmGetStats(const std::string& path);
 
     // pipe (ng_pipe.h)
     Result<NetgraphPipeConfig> pipeGetConfig(const std::string& path);
