@@ -458,6 +458,60 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
             }
         }
     }
+
+    auto instances = yang::subtree(root, "/ietf-network-instance:network-instances");
+    if (instances) {
+        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+            if (!vrf) {
+                continue;
+            }
+            auto mounted = yang::child(*vrf, "acls", "ietf-access-control-list");
+            if (!mounted) {
+                continue;
+            }
+            for (auto acl : yang::children(*mounted, "acl", "ietf-access-control-list")) {
+                const auto set = yang::u16(acl, "ipfw-set", "stelleri");
+                if (!set) {
+                    continue;
+                }
+                std::vector<const kernel::IpfwRuleState*> setRules;
+                for (const auto& rule : *rules) {
+                    if (rule.set == *set && rule.number != 65535) {
+                        setRules.push_back(&rule);
+                    }
+                }
+                auto maces = yang::child(acl, "aces");
+                if (!maces) {
+                    continue;
+                }
+                std::vector<libyang::DataNode> aceNodes;
+                for (auto ace : yang::children(*maces, "ace")) {
+                    aceNodes.push_back(std::move(ace));
+                }
+                const std::size_t aceCount = aceNodes.size();
+                const std::size_t rulesPerAce = (aceCount > 0 && setRules.size() % aceCount == 0)
+                    ? (setRules.size() / aceCount)
+                    : 1;
+                std::size_t index = 0;
+                for (auto& aceNode : aceNodes) {
+                    std::uint64_t packets = 0;
+                    std::uint64_t bytes = 0;
+                    for (std::size_t i = 0; i < rulesPerAce && index < setRules.size(); ++i) {
+                        packets += setRules[index]->packets;
+                        bytes += setRules[index]->bytes;
+                        ++index;
+                    }
+                    if (!yang::child(aceNode, "statistics")) {
+                        aceNode.newPath("ietf-access-control-list:statistics/matched-packets",
+                            std::to_string(packets));
+                        aceNode.newPath("ietf-access-control-list:statistics/matched-octets",
+                            std::to_string(bytes));
+                    }
+                }
+            }
+        }
+    }
     return {};
 }
 
