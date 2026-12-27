@@ -103,7 +103,23 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             return fail("cannot build the edit for " + path);
         }
         if (remove) {
-            return markOperationDelete(ctx, *node);
+            // Context/DataNode::newPath returns the first created parent
+            // (the tree root) for a fresh tree, so resolve the actual
+            // target by path. Deleting a list key leaf must delete the
+            // whole list entry, so climb to the entry node when marked.
+            auto root = treeRoot(*node);
+            auto target = root.findPath(path);
+            if (!target) {
+                return fail("cannot build the edit for " + path);
+            }
+            while (target->isTerm() && target->schema().asLeaf().isKey()) {
+                if (auto parent = target->parent()) {
+                    target = *parent;
+                } else {
+                    break;
+                }
+            }
+            return markOperationDelete(ctx, *target);
         }
         return {};
     } catch (const std::exception& exception) {
@@ -706,9 +722,71 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
             }
         }
         if (edit.mtu) {
-            if (auto res = setLeaf(ctx, forest, base + "/mtu", std::to_string(*edit.mtu)); !res) {
+            // MTU is an ietf-ip leaf (ipv4 mtu is uint16), not ietf-interfaces.
+            if (*edit.mtu > 65535) {
+                return fail("mtu out of range for ietf-ip ipv4 (0..65535)");
+            }
+            if (auto res = setLeaf(ctx, forest, base + "/ietf-ip:ipv4/mtu",
+                    std::to_string(*edit.mtu)); !res) {
                 return res;
             }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
+Result<> NetconfSession::applyAddressEdits(const std::vector<AddressEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    // The interface type leaf is mandatory, so look it up first (as in
+    // applyInterfaceEdits) when creating a new interface entry.
+    auto known = interfaces();
+    if (!known) {
+        return std::unexpected(known.error());
+    }
+    const auto typeOf = [&known](const std::string& name) -> std::string {
+        for (const auto& interface : *known) {
+            if (interface.name == name && !interface.type.empty()) {
+                return interface.type;
+            }
+        }
+        return "iana-if-type:ethernetCsmacd";
+    };
+
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    for (const auto& edit : edits) {
+        if (edit.interface.empty() || edit.ip.empty()
+            || (edit.family != "ipv4" && edit.family != "ipv6")) {
+            return fail("address edit requires interface, ip, and family ipv4/ipv6");
+        }
+        const std::string base = "/ietf-interfaces:interfaces/interface[name='"
+            + edit.interface + "']";
+        const std::string addrBase = base + "/ietf-ip:" + edit.family
+            + "/address[ip='" + edit.ip + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, addrBase + "/ip", edit.ip, true); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (edit.family == "ipv4" && edit.prefixLength > 32) {
+            return fail("ipv4 prefix-length out of range (0..32)");
+        }
+        if (edit.family == "ipv6" && edit.prefixLength > 128) {
+            return fail("ipv6 prefix-length out of range (0..128)");
+        }
+        if (auto res = setLeaf(ctx, forest, base + "/type", typeOf(edit.interface)); !res) {
+            return res;
+        }
+        if (auto res = setLeaf(ctx, forest, addrBase + "/ip", edit.ip); !res) {
+            return res;
+        }
+        if (auto res = setLeaf(ctx, forest, addrBase + "/prefix-length",
+                std::to_string(edit.prefixLength)); !res) {
+            return res;
         }
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest);

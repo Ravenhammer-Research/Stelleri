@@ -288,6 +288,60 @@ TEST_F(NetconfE2ETest, AclEditAndReadViaClient)
     EXPECT_TRUE(acls->empty());
 }
 
+TEST_F(NetconfE2ETest, AddressAndMtuEditsViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    // MTU goes to ietf-ip ipv4/mtu, not a nonexistent ietf-interfaces leaf.
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em1";
+    iface.mtu = 1400;
+    auto applied = client->applyInterfaceEdits({iface});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    stelleri::client::AddressEdit v4;
+    v4.interface = "em1";
+    v4.family = "ipv4";
+    v4.ip = "192.0.2.10";
+    v4.prefixLength = 24;
+    stelleri::client::AddressEdit v6;
+    v6.interface = "em1";
+    v6.family = "ipv6";
+    v6.ip = "2001:db8::10";
+    v6.prefixLength = 64;
+    applied = client->applyAddressEdits({v4, v6});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    const auto hasLeaf = [&client](const std::string& pathPart, const std::string& value) {
+        auto entries = client->runningConfig();
+        if (!entries) {
+            return false;
+        }
+        for (const auto& entry : *entries) {
+            if (entry.path.find(pathPart) != std::string::npos && entry.value == value) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(hasLeaf("ipv4/mtu", "1400"));
+    EXPECT_TRUE(hasLeaf("prefix-length", "24"));
+    EXPECT_TRUE(hasLeaf("prefix-length", "64"));
+
+    // Out-of-range prefix is rejected before anything is sent.
+    v4.prefixLength = 33;
+    EXPECT_FALSE(client->applyAddressEdits({v4}).has_value());
+
+    v4.prefixLength = 24;
+    v4.remove = true;
+    applied = client->applyAddressEdits({v4});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    EXPECT_FALSE(hasLeaf("address[ip='192.0.2.10']", "192.0.2.10"));
+    EXPECT_TRUE(hasLeaf("prefix-length", "64"));
+}
+
 TEST_F(NetconfE2ETest, DiscardChanges)
 {
     auto session = connect();

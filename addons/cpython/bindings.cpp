@@ -312,6 +312,24 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("interface"), py::arg("family"), py::arg("ip"),
             py::arg("link_layer_address") = std::nullopt, py::arg("remove") = false,
             "Apply and commit a neighbor entry change.")
+        .def("apply_address_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& interface,
+                const std::string& family, const std::string& ip,
+                std::uint32_t prefix_length, bool remove) {
+                stelleri::client::AddressEdit edit;
+                edit.interface = interface;
+                edit.family = family;
+                edit.ip = ip;
+                edit.prefixLength = prefix_length;
+                edit.remove = remove;
+                auto result = session.applyAddressEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("interface"), py::arg("family"), py::arg("ip"),
+            py::arg("prefix_length"), py::arg("remove") = false,
+            "Apply and commit an interface address change.")
         .def("apply_acl_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> type, std::optional<std::uint16_t> ipfw_set,

@@ -103,6 +103,15 @@ struct LldpEdit {
     bool remove{false};
 };
 
+/// A change to one interface address (ietf-ip).
+struct AddressEdit {
+    std::string interface;
+    std::string family; // "ipv4" or "ipv6"
+    std::string ip;
+    std::uint32_t prefixLength{0};
+    bool remove{false};
+};
+
 /// A change to one neighbor entry.
 struct NeighborEdit {
     std::string interface;
@@ -219,6 +228,8 @@ public:
     Result<> applyLldpEdits(const std::vector<LldpEdit>& edits);
     /// Applies neighbor changes through the candidate datastore and commits them.
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits);
+    /// Applies address changes through the candidate datastore and commits them.
+    Result<> applyAddressEdits(const std::vector<AddressEdit>& edits);
     /// Applies ACL changes through the candidate datastore and commits them.
     Result<> applyAclEdits(const std::vector<AclEdit>& edits);
     /// Discards uncommitted candidate changes.
