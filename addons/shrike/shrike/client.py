@@ -351,6 +351,23 @@ class StelleriClient:
                 pass
             raise ClientError(str(error)) from error
 
+    def apply_static_route_edit(self, protocol_name: str, family: str,
+                                destination_prefix: str, gateway=None,
+                                outgoing_interface=None, special_next_hop=None,
+                                remove: bool = False) -> None:
+        """Apply and commit one static route change on the instance."""
+        session = self._session()
+        try:
+            session.apply_static_route_edit(
+                protocol_name, family, destination_prefix, gateway,
+                outgoing_interface, special_next_hop, remove)
+        except RuntimeError as error:
+            try:
+                session.discard()
+            except RuntimeError:
+                pass
+            raise ClientError(str(error)) from error
+
     def apply_acl_edit(self, name: str, acl_type=None, ipfw_set=None,
                        aces=None, remove: bool = False) -> None:
         """Apply and commit one ACL change on the instance.

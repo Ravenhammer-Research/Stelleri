@@ -86,10 +86,16 @@ Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& fam
         }
         desired.route.destination = *destination;
 
-        if (yang::child(route, "next-hop-list", familyModule)) {
+        // next-hop-options is a choice inside route/next-hop: both
+        // special-next-hop and next-hop-list live below that container.
+        auto nextHop = yang::child(route, "next-hop", familyModule);
+        if (!nextHop) {
+            return fail("static route is missing next-hop");
+        }
+        if (yang::child(*nextHop, "next-hop-list", familyModule)) {
             return fail("next-hop-list is not supported");
         }
-        if (auto special = yang::value(route, "special-next-hop", familyModule)) {
+        if (auto special = yang::value(*nextHop, "special-next-hop")) {
             if (*special == "blackhole") {
                 desired.route.blackhole = true;
             } else if (*special == "unreachable" || *special == "prohibit") {
@@ -100,10 +106,6 @@ Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& fam
                 return fail("unsupported special-next-hop '" + *special + "'");
             }
         } else {
-            auto nextHop = yang::child(route, "next-hop", familyModule);
-            if (!nextHop) {
-                return fail("static route is missing next-hop");
-            }
             if (auto gateway = yang::value(*nextHop, "next-hop-address", familyModule)) {
                 auto parsed = parseAddress(*gateway, family, false);
                 if (!parsed) {

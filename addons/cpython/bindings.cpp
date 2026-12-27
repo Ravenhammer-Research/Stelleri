@@ -330,6 +330,30 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("interface"), py::arg("family"), py::arg("ip"),
             py::arg("prefix_length"), py::arg("remove") = false,
             "Apply and commit an interface address change.")
+        .def("apply_static_route_edit",
+            [](stelleri::client::NetconfSession& session, const std::string& protocol_name,
+                const std::string& family, const std::string& destination_prefix,
+                std::optional<std::string> gateway,
+                std::optional<std::string> outgoing_interface,
+                std::optional<std::string> special_next_hop, bool remove) {
+                stelleri::client::StaticRouteEdit edit;
+                edit.protocolName = protocol_name;
+                edit.family = family;
+                edit.destinationPrefix = destination_prefix;
+                edit.gateway = std::move(gateway);
+                edit.outgoingInterface = std::move(outgoing_interface);
+                edit.specialNextHop = std::move(special_next_hop);
+                edit.remove = remove;
+                auto result = session.applyStaticRouteEdits({edit});
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            py::arg("protocol_name"), py::arg("family"), py::arg("destination_prefix"),
+            py::arg("gateway") = std::nullopt,
+            py::arg("outgoing_interface") = std::nullopt,
+            py::arg("special_next_hop") = std::nullopt, py::arg("remove") = false,
+            "Apply and commit a static route change.")
         .def("apply_acl_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> type, std::optional<std::uint16_t> ipfw_set,

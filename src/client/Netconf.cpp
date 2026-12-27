@@ -792,6 +792,75 @@ Result<> NetconfSession::applyAddressEdits(const std::vector<AddressEdit>& edits
     return forest.empty() ? Result<>{} : applyEditForest(forest);
 }
 
+Result<> NetconfSession::applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits)
+{
+    if (edits.empty()) {
+        return {};
+    }
+    auto ctx = session_->libyangContext();
+    std::vector<libyang::DataNode> forest;
+    for (const auto& edit : edits) {
+        if (edit.protocolName.empty() || edit.destinationPrefix.empty()
+            || (edit.family != "ipv4" && edit.family != "ipv6")) {
+            return fail("static route edit requires protocol name, destination-prefix, and family ipv4/ipv6");
+        }
+        const std::string familyModule = edit.family == "ipv4"
+            ? "ietf-ipv4-unicast-routing"
+            : "ietf-ipv6-unicast-routing";
+        const std::string protoBase =
+            "/ietf-routing:routing/control-plane-protocols/control-plane-protocol"
+            "[type='ietf-routing:static'][name='" + edit.protocolName + "']";
+        const std::string routeBase = protoBase + "/static-routes/"
+            + familyModule + ":" + edit.family
+            + "/route[destination-prefix='" + edit.destinationPrefix + "']";
+        if (edit.remove) {
+            if (auto res = setLeaf(ctx, forest, routeBase + "/destination-prefix",
+                    edit.destinationPrefix, true); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (auto res = setLeaf(ctx, forest, protoBase + "/type", "ietf-routing:static"); !res) {
+            return res;
+        }
+        if (auto res = setLeaf(ctx, forest, protoBase + "/name", edit.protocolName); !res) {
+            return res;
+        }
+        if (auto res = setLeaf(ctx, forest, routeBase + "/destination-prefix",
+                edit.destinationPrefix); !res) {
+            return res;
+        }
+        if (edit.specialNextHop) {
+            if (*edit.specialNextHop != "blackhole" && *edit.specialNextHop != "unreachable"
+                && *edit.specialNextHop != "prohibit") {
+                return fail("unsupported special-next-hop '" + *edit.specialNextHop + "'");
+            }
+            if (auto res = setLeaf(ctx, forest, routeBase + "/next-hop/special-next-hop",
+                    *edit.specialNextHop); !res) {
+                return res;
+            }
+            continue;
+        }
+        if (!edit.gateway && !edit.outgoingInterface) {
+            return fail("static route edit requires a next-hop or special-next-hop");
+        }
+        if (edit.gateway) {
+            if (auto res = setLeaf(ctx, forest, routeBase + "/next-hop/next-hop-address",
+                    *edit.gateway); !res) {
+                return res;
+            }
+        }
+        if (edit.outgoingInterface) {
+            if (auto res = setLeaf(ctx, forest,
+                    routeBase + "/next-hop/ietf-routing:outgoing-interface",
+                    *edit.outgoingInterface); !res) {
+                return res;
+            }
+        }
+    }
+    return forest.empty() ? Result<>{} : applyEditForest(forest);
+}
+
 Result<> NetconfSession::applyLldpEdits(const std::vector<LldpEdit>& edits)
 {
     if (edits.empty()) {

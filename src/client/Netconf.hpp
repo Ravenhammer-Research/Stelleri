@@ -112,6 +112,19 @@ struct AddressEdit {
     bool remove{false};
 };
 
+/// A change to one static route (ietf-routing static protocol).
+/// Either a next-hop (`gateway` and/or `outgoingInterface`) or a
+/// `specialNextHop` ("blackhole", "unreachable", or "prohibit") is set.
+struct StaticRouteEdit {
+    std::string protocolName{"static1"};
+    std::string family{"ipv4"}; // "ipv4" or "ipv6"
+    std::string destinationPrefix;
+    std::optional<std::string> gateway;
+    std::optional<std::string> outgoingInterface;
+    std::optional<std::string> specialNextHop;
+    bool remove{false};
+};
+
 /// A change to one neighbor entry.
 struct NeighborEdit {
     std::string interface;
@@ -230,6 +243,8 @@ public:
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits);
     /// Applies address changes through the candidate datastore and commits them.
     Result<> applyAddressEdits(const std::vector<AddressEdit>& edits);
+    /// Applies static-route changes through the candidate datastore and commits them.
+    Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits);
     /// Applies ACL changes through the candidate datastore and commits them.
     Result<> applyAclEdits(const std::vector<AclEdit>& edits);
     /// Discards uncommitted candidate changes.

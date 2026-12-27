@@ -9,10 +9,13 @@
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <net/route.h>
 #include <unistd.h>
 
 #include <cstdlib>
+#include <optional>
 #include <string>
+#include <vector>
 
 using namespace stelleri;
 
@@ -111,4 +114,50 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     EXPECT_FALSE(hasRoute(10, "203.0.113.0"));
 
     [[maybe_unused]] auto unused_2 =a.destroy();
+}
+
+TEST(PrivilegedRouting, AppliesBlackholeRoute)
+{
+    if (!privileged()) {
+        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
+    }
+
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto& ctx = schema.context();
+    const std::string protoBase =
+        "/ietf-routing:routing/control-plane-protocols/control-plane-protocol"
+        "[type='ietf-routing:static'][name='static1']";
+    const std::string routeBase = protoBase
+        + "/static-routes/ietf-ipv4-unicast-routing:ipv4"
+          "/route[destination-prefix='198.51.100.0/24']";
+    // One newPath to the deepest leaf creates the whole ancestor chain,
+    // including every list key predicate (type, name, destination-prefix).
+    std::optional<libyang::DataNode> candidate;
+    ASSERT_NO_THROW(candidate = ctx.newPath(
+        routeBase + "/next-hop/special-next-hop", "blackhole"));
+    ASSERT_TRUE(candidate.has_value());
+    while (auto parent = candidate->parent()) {
+        candidate = *parent;
+    }
+
+    RoutingPlugin plugin;
+    auto applied = plugin.apply(candidate, std::nullopt);
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    bool blackhole = false;
+    if (auto routes = kernel::RouteSocket::list(0)) {
+        for (const auto& route : *routes) {
+            char text[INET_ADDRSTRLEN] = {};
+            ::inet_ntop(AF_INET, route.destination.bytes.data(), text, sizeof(text));
+            if (route.family == AF_INET && route.destination.prefixLength == 24
+                && std::string(text) == "198.51.100.0") {
+                blackhole = (route.flags & RTF_BLACKHOLE) != 0;
+            }
+        }
+    }
+    EXPECT_TRUE(blackhole);
+
+    auto removed = plugin.apply(std::nullopt, candidate);
+    EXPECT_TRUE(removed.has_value()) << removed.error().message;
+    EXPECT_FALSE(hasRoute(0, "198.51.100.0"));
 }

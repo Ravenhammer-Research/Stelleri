@@ -342,6 +342,48 @@ TEST_F(NetconfE2ETest, AddressAndMtuEditsViaClient)
     EXPECT_TRUE(hasLeaf("prefix-length", "64"));
 }
 
+TEST_F(NetconfE2ETest, StaticRouteEditsViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    stelleri::client::StaticRouteEdit route;
+    route.protocolName = "static1";
+    route.family = "ipv4";
+    route.destinationPrefix = "203.0.113.0/24";
+    route.gateway = "192.0.2.1";
+    stelleri::client::StaticRouteEdit hole;
+    hole.protocolName = "static1";
+    hole.family = "ipv4";
+    hole.destinationPrefix = "198.51.100.0/24";
+    hole.specialNextHop = "blackhole";
+    auto applied = client->applyStaticRouteEdits({route, hole});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    // Verify through the raw NMDA running datastore (classic <get> uses
+    // the merged operational view, which is a separate concern).
+    auto raw = connect();
+    ASSERT_TRUE(raw);
+    const auto hasLeaf = [&raw](const std::string& value) {
+        return print(raw->getData(libnetconf::NmdaDatastore::Running)).find(value)
+            != std::string::npos;
+    };
+    EXPECT_TRUE(hasLeaf("203.0.113.0/24"));
+    EXPECT_TRUE(hasLeaf("192.0.2.1"));
+    EXPECT_TRUE(hasLeaf("blackhole"));
+
+    // next-hop-list/receive-style unsupported values are rejected client-side.
+    hole.specialNextHop = "receive";
+    EXPECT_FALSE(client->applyStaticRouteEdits({hole}).has_value());
+
+    route.remove = true;
+    applied = client->applyStaticRouteEdits({route});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    EXPECT_FALSE(hasLeaf("203.0.113.0/24"));
+    EXPECT_TRUE(hasLeaf("198.51.100.0/24"));
+}
+
 TEST_F(NetconfE2ETest, DiscardChanges)
 {
     auto session = connect();
