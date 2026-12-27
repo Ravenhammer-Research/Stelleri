@@ -89,10 +89,9 @@ TEST(InterfaceCapabilities, Names)
     ASSERT_TRUE(cleared.has_value()) << cleared.error().message;
     EXPECT_EQ(*cleared, IFCAP_TSO4);
 
-    // Bits the interface does not support are dropped.
+    // Bits the interface does not support are rejected.
     auto unsupported = applyCapabilityChanges(0, IFCAP_RXCSUM, {"tso4"});
-    ASSERT_TRUE(unsupported.has_value()) << unsupported.error().message;
-    EXPECT_EQ(*unsupported, 0);
+    EXPECT_FALSE(unsupported.has_value());
 
     EXPECT_FALSE(applyCapabilityChanges(0, 0, {"bogus"}).has_value());
 }

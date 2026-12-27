@@ -88,7 +88,6 @@ kernel::LldpSettings LldpPlugin::desiredSettings(
 
     auto lldp = yang::subtree(candidate, kRootPath);
     if (!lldp) {
-        settings.enabled = false;
         return settings;
     }
 

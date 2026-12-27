@@ -36,7 +36,7 @@
   - [x] Public per-module API is dead: `getModuleData()`/`setModuleData()`/`operationalModules()` have no callers and `setModuleData()` bypasses validation/migration/generation; implement properly or remove
   - [x] Load operational modules by parsed tree module, not filename stem
 - [x] Schema mount fed from the operational datastore (inline and shared-schema)
-  - [x] Propagate shared-context creation failures (currently `createSharedMountContexts()` always succeeds; ext-data callback errors swallowed, libyang result cast to void)
+  - [ ] Propagate shared-context creation failures (currently `createSharedMountContexts()` always succeeds; ext-data callback errors swallowed, libyang result cast to void)
   - [x] Generic inline fallback via `generateYangLibrary()` (currently raw `ly_ctx_get_yanglib_data`)
 - [x] Full context upgrade with data migration (deferred to between RPCs, happy path)
   - [ ] Make migration failure-safe: currently all trees/contexts are dropped before reparse succeeds, losing in-memory state and the pending record; retain/retry and reconcile after migration; do not starve confirmed-commit expiry in that tick; fix stale "not ported yet" comment
@@ -112,7 +112,7 @@
 - [ ] Schema-mount support for vrf-root / vsi-root / vv-root (inline and shared-schema) — core registers all three, but **all plugins hardcode `vrf-root` only**; `vsi-root`/`vv-root` data is silently ignored by plugins. Implement generically or scope the claim to `vrf-root`
 - [x] Schema-mount shared-schema mount points from operational data
 - [x] LLDP plugin: openconfig-lldp global and per-interface config to lldpd (subset of leaves)
-  - [ ] Remaining leaves implement-or-reject-explicitly: `chassis-id`, `chassis-id-type`, `management-interface`, `suppress-tlv-advertisement`, per-interface `port-description`, `custom-tlv-names`, global `custom-tlvs`; wire `advertiseManagement` from YANG (kernel-wired, plugin hard-defaults `true`, never reported); document/test timer clamping; deleting whole `/lldp` subtree now disables LLDP instead of re-applying defaults
+  - [ ] Remaining leaves implement-or-reject-explicitly: `chassis-id`, `chassis-id-type`, `management-interface`, `suppress-tlv-advertisement`, per-interface `port-description`, `custom-tlv-names`, global `custom-tlvs`; wire `advertiseManagement` from YANG (kernel-wired, plugin hard-defaults `true`, never reported); document/test timer clamping; deleting whole `/lldp` subtree currently re-applies defaults instead of pausing
 - [ ] Operational data: LLDP neighbors under /lldp/interfaces/interface/neighbors (extend `src/kernel/Lldpd.*` neighbor read via lldpctl — port/chassis/system/management/age/ttl/capabilities — and populate from `LldpPlugin::provideOperational`; model container exists at `openconfig-lldp.yang` neighbors; client-side `discoverInstances` substrate exists but filters to Stelleri-looking peers and drops port data)
 - [ ] ipfw NAT and dummynet mapping (YANG design first — stelleri augment vs ACL actions — then `IpfwRule` fields, `O_NAT`/`O_PIPE`/`O_QUEUE` encoder support in `src/kernel/Ipfw.*`, `FirewallPlugin` wiring, unit + privileged tests; currently zero support, and encoder-only `Count` action is never emitted by the plugin)
 - [ ] ACL ingress/egress attachment points — direction only, `interface-id` discarded (see Firewall above)

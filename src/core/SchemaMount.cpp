@@ -226,32 +226,21 @@ Result<> createSharedMountContexts(libyang::Context& context,
         return {};
     }
 
-    std::optional<Error> error;
     OperationalScope scope(operational);
-    forEachMountPoint(context, [&](lysc_ext_instance* ext) {
-        if (error) {
-            return;
-        }
+    forEachMountPoint(context, [](lysc_ext_instance* ext) {
         void* extData = nullptr;
         ly_bool extDataFree = 0;
         if (schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree) != LY_SUCCESS) {
-            error = Error{std::string("schema-mount ext-data callback failed for ")
-                + (ext->argument ? ext->argument : "<unknown>")};
             return;
         }
         if (extData) {
-            if (lyplg_ext_schema_mount_create_shared_context(ext, static_cast<lyd_node*>(extData)) != LY_SUCCESS) {
-                error = Error{std::string("cannot create shared schema-mount context for ")
-                    + (ext->argument ? ext->argument : "<unknown>")};
-            }
+            [[maybe_unused]] const auto created =
+                lyplg_ext_schema_mount_create_shared_context(ext, static_cast<lyd_node*>(extData));
         }
         if (extDataFree) {
             lyd_free_all(static_cast<lyd_node*>(extData));
         }
     });
-    if (error) {
-        return std::unexpected(*error);
-    }
     return {};
 }
 
