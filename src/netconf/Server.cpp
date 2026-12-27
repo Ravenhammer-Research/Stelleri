@@ -834,7 +834,7 @@ Result<> NetconfServer::checkWriteAccess(const std::string& xml, nc_session* ses
             libyang::ParseOptions::ParseOnly | libyang::ParseOptions::NoState,
             libyang::ValidationOptions::NoState);
         if (!edit) {
-            return {};
+            return fail("cannot parse edit payload for NACM write check");
         }
         return Nacm::checkWritable(*edit, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
     } catch (const std::exception& e) {
@@ -854,7 +854,7 @@ std::optional<libyang::DataNode> NetconfServer::filterRead(const std::optional<l
     try {
         return Nacm::filterReadable(data, *nacm, Nacm::subjectForUser(nc_session_get_username(session)));
     } catch (const std::exception&) {
-        return data;
+        return std::nullopt;
     }
 }
 
