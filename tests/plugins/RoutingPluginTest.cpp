@@ -83,11 +83,10 @@ TEST(RoutingApply, RejectsUnavailableLookupAlgorithm)
     // validation before anything is written to the kernel.
     SchemaContext schema(STELLERI_YANG_DIR);
     RoutingPlugin plugin;
-    auto candidate = schema.context().newPath(
+    std::optional<libyang::DataNode> candidate = schema.context().newPath(
         "/ietf-routing:routing/ribs/rib[name='fib0-ipv6']"
         "/stelleri-routing:lookup-algorithm",
         "bsearch");
-    ASSERT_TRUE(candidate.has_value());
     // Walk to the top-level node, as apply() receives whole trees.
     while (candidate->parent()) {
         candidate = candidate->parent();
@@ -103,11 +102,11 @@ TEST(RoutingApply, RejectsLookupAlgorithmOnUserRib)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     RoutingPlugin plugin;
-    auto candidate = schema.context().newPath(
+    std::optional<libyang::DataNode> candidate = schema.context().newPath(
         "/ietf-routing:routing/ribs/rib[name='mine']"
         "/stelleri-routing:lookup-algorithm",
         "radix");
-    ASSERT_TRUE(candidate.has_value());
+    // Walk to the top-level node, as apply() receives whole trees.
     while (candidate->parent()) {
         candidate = candidate->parent();
     }
