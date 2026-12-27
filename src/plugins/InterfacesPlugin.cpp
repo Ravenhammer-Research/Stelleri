@@ -46,6 +46,29 @@ std::optional<kernel::Address> parseAddress(const std::string &text,
   return address;
 }
 
+std::optional<std::uint8_t> netmaskToPrefix(const std::string& text)
+{
+  in_addr parsed{};
+  if (::inet_pton(AF_INET, text.c_str(), &parsed) != 1) {
+    return std::nullopt;
+  }
+  std::uint32_t v = ntohl(parsed.s_addr);
+  bool zero = false;
+  std::uint8_t prefix = 0;
+  for (int i = 31; i >= 0; --i) {
+    const bool bit = (v & (std::uint32_t{1} << i)) != 0;
+    if (bit) {
+      if (zero) {
+        return std::nullopt;
+      }
+      ++prefix;
+    } else {
+      zero = true;
+    }
+  }
+  return prefix;
+}
+
 std::vector<kernel::Address>
 interfaceAddresses(const libyang::DataNode &iface) {
   std::vector<kernel::Address> result;
@@ -57,11 +80,21 @@ interfaceAddresses(const libyang::DataNode &iface) {
     for (auto address : yang::children(*family, "address", "ietf-ip")) {
       auto ip = yang::value(address, "ip", "ietf-ip");
       auto prefixLength = yang::u16(address, "prefix-length", "ietf-ip");
-      if (!ip || !prefixLength) {
+      if (!ip) {
         continue;
       }
-      if (auto parsed =
-              parseAddress(*ip, static_cast<std::uint8_t>(*prefixLength))) {
+      std::optional<std::uint8_t> prefix;
+      if (prefixLength) {
+        prefix = static_cast<std::uint8_t>(*prefixLength);
+      } else if (std::string_view(familyName) == "ipv4") {
+        if (auto netmask = yang::value(address, "netmask", "ietf-ip")) {
+          prefix = netmaskToPrefix(*netmask);
+        }
+      }
+      if (!prefix) {
+        continue;
+      }
+      if (auto parsed = parseAddress(*ip, *prefix)) {
         result.push_back(*parsed);
       }
     }
@@ -304,11 +337,6 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     if (auto ipv4 = yang::child(iface, "ipv4", "ietf-ip")) {
       if (yang::value(*ipv4, "enabled", "ietf-ip") || yang::value(*ipv4, "forwarding", "ietf-ip") || yang::value(*ipv4, "mtu", "ietf-ip")) {
         return fail("interface " + *name + ": ietf-ip ipv4 enabled/forwarding/mtu is not supported");
-      }
-      for (auto addr : yang::children(*ipv4, "address", "ietf-ip")) {
-        if (yang::value(addr, "netmask", "ietf-ip")) {
-          return fail("interface " + *name + ": ietf-ip ipv4 netmask is not supported (use prefix-length)");
-        }
       }
     }
     if (auto ipv6 = yang::child(iface, "ipv6", "ietf-ip")) {

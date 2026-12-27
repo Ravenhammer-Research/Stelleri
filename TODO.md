@@ -77,7 +77,7 @@
   - [x] Destroy mounted clones (currently global-tree scan only)
   - [ ] Clone types beyond VLAN: `bridge/tap/tun/lagg/gif/...` are bare creates with no member/parent config; support all FreeBSD clone/interface types, prefer ietf-interfaces/ietf-ip schema before stelleri augments, and configure type-specific members/parents (not just create)
   - [ ] Add a stelleri-specific interface type identity/property (e.g. `stelleri-if-type`) to supplement `iana-if-type` for specialized/FreeBSD-only interface kinds; keep `ietf-interfaces:type` primary and validate mapping to FreeBSD clone drivers
-  - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`, IPv4 `netmask` leaf
+  - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`; IPv4 `netmask` supported (converted to prefix-length), remaining fields currently rejected explicitly where detected (implement FreeBSD mappings where possible)
   - [ ] Media/capability name tables are finite (shared+ethernet media, 18 hardcoded caps); unsupported caps silently masked — error instead; leaf removal must revert
 - [x] Routing plugin: static routes per FIB via PF_ROUTE
   - [x] Implement or reject-at-commit `next-hop-list` and `special-next-hop` (currently fall through to a silently gateway-less/interface-less `RTM_ADD`)
