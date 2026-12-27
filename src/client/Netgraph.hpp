@@ -46,6 +46,19 @@ struct NetgraphConfiguredNode {
     bool present{false};
     std::optional<std::uint32_t> id;
     std::optional<std::uint32_t> hookCount;
+    // PPP bypass-daemon session state (ppp/session/state), when
+    // the node has a session. Empty when none is configured.
+    std::optional<bool> pppDaemonReachable;
+    std::string pppSessionPhase;
+    std::string pppSessionError;
+    std::string pppBypassNode;
+    std::string pppLocalAddress;
+    std::string pppPeerAddress;
+    std::string pppPrimaryDns;
+    std::string pppSecondaryDns;
+    std::string pppCompression;
+    std::string pppMultilinkBundle;
+    std::optional<std::uint32_t> pppLinksUp;
 };
 
 struct NetgraphConnection {
@@ -103,6 +116,17 @@ struct NetgraphBpfProgramEdit {
 /// node-relative leaf paths to delete (e.g. "bridge/loop-timeout",
 /// "managed", "ether/multicast-address" with the value in
 /// `removeValues` at the same position for leaf-lists).
+/// One node-relative leaf merge (e.g.
+/// "ppp/session/lcp/mru" = "1492", "atm/cpcs[hook='vcc0']/vpi" =
+/// "0"). Covers typed containers without a dedicated field above;
+/// an unset value creates a presence container/entry. Paths are
+/// validated relative YANG paths -- never absolute, never a
+/// module prefix -- so a caller cannot escape the node entry.
+struct NetgraphLeafEdit {
+    std::string path;
+    std::optional<std::string> value;
+};
+
 struct NetgraphEdit {
     std::string name;
     std::optional<std::string> type;
@@ -149,6 +173,7 @@ struct NetgraphEdit {
     std::optional<std::string> one2manyTransmitAlgorithm;
     std::optional<std::string> one2manyFailureAlgorithm;
     std::vector<std::uint32_t> one2manyEnabledLinks;
+    std::vector<NetgraphLeafEdit> leafEdits;
 };
 
 } // namespace stelleri::client

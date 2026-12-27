@@ -186,6 +186,16 @@ stelleri::client::SystemEdit systemEditFromDict(const py::dict& kwargs)
             edit.dnsServers.push_back(std::move(server));
         }
     }
+    if (kwargs.contains("gps_devices") && !kwargs["gps_devices"].is_none()) {
+        for (const auto& item : py::cast<py::list>(kwargs["gps_devices"])) {
+            auto dict = py::cast<py::dict>(item);
+            stelleri::client::SystemEdit::GpsDevice device;
+            device.name = py::cast<std::string>(dict["name"]);
+            device.path = kwOpt<std::string>(dict, "path");
+            device.remove = kwOpt<bool>(dict, "remove").value_or(false);
+            edit.gpsDevices.push_back(std::move(device));
+        }
+    }
     return edit;
 }
 
@@ -449,6 +459,21 @@ stelleri::client::WirelessEdit wirelessEditFromDict(const py::dict& dict)
     edit.bgscanShortIntervalSeconds = kwOpt<std::uint32_t>(dict, "short_interval");
     edit.bgscanLongIntervalSeconds = kwOpt<std::uint32_t>(dict, "long_interval");
     edit.relativeRssi = kwOpt<std::int32_t>(dict, "relative_rssi");
+    if (dict.contains("long_tail") && !dict["long_tail"].is_none()) {
+        edit.longTail = py::cast<std::map<std::string, std::string>>(
+            dict["long_tail"]);
+    }
+    if (dict.contains("long_tail_lists")
+        && !dict["long_tail_lists"].is_none()) {
+        edit.longTailLists = py::cast<
+            std::map<std::string, std::vector<std::string>>>(
+            dict["long_tail_lists"]);
+    }
+    if (dict.contains("remove_long_tail_fields")
+        && !dict["remove_long_tail_fields"].is_none()) {
+        edit.removeLongTailFields = py::cast<std::vector<std::string>>(
+            dict["remove_long_tail_fields"]);
+    }
     edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
     return edit;
 }
@@ -577,6 +602,18 @@ stelleri::client::NetgraphEdit netgraphEditFromDict(const py::dict& dict)
         && !dict["one2many_enabled_links"].is_none()) {
         edit.one2manyEnabledLinks = py::cast<std::vector<std::uint32_t>>(
             dict["one2many_enabled_links"]);
+    }
+    // leaf_edits: {node-relative path: value or None} for typed
+    // containers without a dedicated field (ppp session, atm
+    // cpcs, pipe, tcpmss, l2tp initial-sequence, ...).
+    if (dict.contains("leaf_edits") && !dict["leaf_edits"].is_none()) {
+        for (const auto& [k, v] : py::cast<py::dict>(dict["leaf_edits"])) {
+            stelleri::client::NetgraphLeafEdit leafEdit;
+            leafEdit.path = py::cast<std::string>(k);
+            if (!v.is_none())
+                leafEdit.value = py::cast<std::string>(v);
+            edit.leafEdits.push_back(std::move(leafEdit));
+        }
     }
     return edit;
 }
@@ -779,6 +816,30 @@ stelleri::client::EpairPairEdit epairPairEditFromDict(const py::dict& dict)
     return edit;
 }
 
+// Jail/VM/ZFS edits: {name, fields={relative leaf path: value},
+// lists={relative leaf-list path: [values]}, remove_fields=[...],
+// remove=bool}. Relative paths are validated against the domain
+// allowlist in the client library.
+stelleri::client::DomainFieldEdit domainFieldEditFromDict(const py::dict& dict)
+{
+    stelleri::client::DomainFieldEdit edit;
+    edit.name = kwOpt<std::string>(dict, "name").value_or("");
+    if (dict.contains("fields") && !dict["fields"].is_none()) {
+        edit.fields = py::cast<std::map<std::string, std::string>>(
+            dict["fields"]);
+    }
+    if (dict.contains("lists") && !dict["lists"].is_none()) {
+        edit.lists = py::cast<
+            std::map<std::string, std::vector<std::string>>>(dict["lists"]);
+    }
+    if (dict.contains("remove_fields") && !dict["remove_fields"].is_none()) {
+        edit.removeFields
+            = py::cast<std::vector<std::string>>(dict["remove_fields"]);
+    }
+    edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
+    return edit;
+}
+
 stelleri::client::SymmetricKeyEdit symmetricKeyEditFromDict(const py::dict& dict)
 {
     stelleri::client::SymmetricKeyEdit edit;
@@ -912,6 +973,13 @@ stelleri::client::EditBatch editBatchFromDict(const py::dict& dict)
                 batch.vnetJails.push_back(vnetJailEditFromDict(editDict));
             } else if (domain == "epair_pairs") {
                 batch.epairPairs.push_back(epairPairEditFromDict(editDict));
+            } else if (domain == "jails") {
+                batch.jails.push_back(domainFieldEditFromDict(editDict));
+            } else if (domain == "virtual_machines") {
+                batch.virtualMachines.push_back(
+                    domainFieldEditFromDict(editDict));
+            } else if (domain == "zfs_pools") {
+                batch.zfsPools.push_back(domainFieldEditFromDict(editDict));
             } else if (domain == "system") {
                 batch.system.push_back(systemEditFromDict(editDict));
             } else if (domain == "nacm") {
@@ -932,7 +1000,8 @@ stelleri::client::EditBatch editBatchFromDict(const py::dict& dict)
                 throw std::runtime_error("unknown edit batch domain '" + domain
                     + "' (want interfaces/addresses/neighbors/static_routes/"
                       "network_instances/lldp/acls/acl_attachments/wireless/"
-                      "wireless_radios/netgraph/vnet_jails/epair_pairs/system/nacm/"
+                      "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/"
+                      "virtual_machines/zfs_pools/system/nacm/"
                       "ipfw/symmetric_keys/asymmetric_keys/"
                       "truststore_certificates/truststore_public_keys/"
                       "leaf_edits)");
@@ -1236,7 +1305,9 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("regdomain_sku",
             &stelleri::client::WirelessState::regdomainSku)
         .def_readonly("scan_results",
-            &stelleri::client::WirelessState::scanResults);
+            &stelleri::client::WirelessState::scanResults)
+        .def_readonly("long_tail",
+            &stelleri::client::WirelessState::longTail);
 
     py::class_<stelleri::client::WirelessRadioChannel>(module, "WirelessRadioChannel")
         .def_readonly("frequency", &stelleri::client::WirelessRadioChannel::frequency)
@@ -1317,7 +1388,29 @@ PYBIND11_MODULE(stelleri, module)
             &stelleri::client::NetgraphConfiguredNode::present)
         .def_readonly("id", &stelleri::client::NetgraphConfiguredNode::id)
         .def_readonly("hook_count",
-            &stelleri::client::NetgraphConfiguredNode::hookCount);
+            &stelleri::client::NetgraphConfiguredNode::hookCount)
+        .def_readonly("ppp_daemon_reachable",
+            &stelleri::client::NetgraphConfiguredNode::pppDaemonReachable)
+        .def_readonly("ppp_session_phase",
+            &stelleri::client::NetgraphConfiguredNode::pppSessionPhase)
+        .def_readonly("ppp_session_error",
+            &stelleri::client::NetgraphConfiguredNode::pppSessionError)
+        .def_readonly("ppp_bypass_node",
+            &stelleri::client::NetgraphConfiguredNode::pppBypassNode)
+        .def_readonly("ppp_local_address",
+            &stelleri::client::NetgraphConfiguredNode::pppLocalAddress)
+        .def_readonly("ppp_peer_address",
+            &stelleri::client::NetgraphConfiguredNode::pppPeerAddress)
+        .def_readonly("ppp_primary_dns",
+            &stelleri::client::NetgraphConfiguredNode::pppPrimaryDns)
+        .def_readonly("ppp_secondary_dns",
+            &stelleri::client::NetgraphConfiguredNode::pppSecondaryDns)
+        .def_readonly("ppp_compression",
+            &stelleri::client::NetgraphConfiguredNode::pppCompression)
+        .def_readonly("ppp_multilink_bundle",
+            &stelleri::client::NetgraphConfiguredNode::pppMultilinkBundle)
+        .def_readonly("ppp_links_up",
+            &stelleri::client::NetgraphConfiguredNode::pppLinksUp);
 
     py::class_<stelleri::client::NetgraphConnection>(module,
         "NetgraphConnection")
@@ -1373,6 +1466,70 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("a_location", &stelleri::client::EpairPair::aLocation)
         .def_readonly("b_location", &stelleri::client::EpairPair::bLocation);
 
+    py::class_<stelleri::client::Jail>(module, "Jail")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::Jail::name)
+        .def_readonly("enabled", &stelleri::client::Jail::enabled)
+        .def_readonly("path", &stelleri::client::Jail::path)
+        .def_readonly("dataset", &stelleri::client::Jail::dataset)
+        .def_readonly("hostname", &stelleri::client::Jail::hostname)
+        .def_readonly("vnet", &stelleri::client::Jail::vnet)
+        .def_readonly("supervisor", &stelleri::client::Jail::supervisor)
+        .def_readonly("jid", &stelleri::client::Jail::jid)
+        .def_readonly("present", &stelleri::client::Jail::present)
+        .def_readonly("error", &stelleri::client::Jail::error)
+        .def_readonly("entries", &stelleri::client::Jail::entries);
+
+    py::class_<stelleri::client::VirtualMachine>(module, "VirtualMachine")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::VirtualMachine::name)
+        .def_readonly("enabled", &stelleri::client::VirtualMachine::enabled)
+        .def_readonly("cpus", &stelleri::client::VirtualMachine::cpus)
+        .def_readonly("memory_mib",
+            &stelleri::client::VirtualMachine::memoryMib)
+        .def_readonly("supervisor",
+            &stelleri::client::VirtualMachine::supervisor)
+        .def_readonly("pid", &stelleri::client::VirtualMachine::pid)
+        .def_readonly("console_device",
+            &stelleri::client::VirtualMachine::consoleDevice)
+        .def_readonly("error", &stelleri::client::VirtualMachine::error)
+        .def_readonly("entries", &stelleri::client::VirtualMachine::entries);
+
+    py::class_<stelleri::client::ZfsDataset>(module, "ZfsDataset")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::ZfsDataset::name)
+        .def_readonly("type", &stelleri::client::ZfsDataset::type)
+        .def_readonly("mountpoint", &stelleri::client::ZfsDataset::mountpoint)
+        .def_readonly("present", &stelleri::client::ZfsDataset::present)
+        .def_readonly("used_bytes", &stelleri::client::ZfsDataset::usedBytes)
+        .def_readonly("available_bytes",
+            &stelleri::client::ZfsDataset::availableBytes)
+        .def_readonly("error", &stelleri::client::ZfsDataset::error);
+
+    py::class_<stelleri::client::ZfsSnapshot>(module, "ZfsSnapshot")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::ZfsSnapshot::name)
+        .def_readonly("present", &stelleri::client::ZfsSnapshot::present)
+        .def_readonly("creation", &stelleri::client::ZfsSnapshot::creation)
+        .def_readonly("used_bytes", &stelleri::client::ZfsSnapshot::usedBytes)
+        .def_readonly("error", &stelleri::client::ZfsSnapshot::error);
+
+    py::class_<stelleri::client::ZfsPool>(module, "ZfsPool")
+        .def(py::init<>())
+        .def_readonly("name", &stelleri::client::ZfsPool::name)
+        .def_readonly("enabled", &stelleri::client::ZfsPool::enabled)
+        .def_readonly("supervisor", &stelleri::client::ZfsPool::supervisor)
+        .def_readonly("health", &stelleri::client::ZfsPool::health)
+        .def_readonly("size_bytes", &stelleri::client::ZfsPool::sizeBytes)
+        .def_readonly("allocated_bytes",
+            &stelleri::client::ZfsPool::allocatedBytes)
+        .def_readonly("free_bytes", &stelleri::client::ZfsPool::freeBytes)
+        .def_readonly("scrub_state", &stelleri::client::ZfsPool::scrubState)
+        .def_readonly("error", &stelleri::client::ZfsPool::error)
+        .def_readonly("datasets", &stelleri::client::ZfsPool::datasets)
+        .def_readonly("snapshots", &stelleri::client::ZfsPool::snapshots)
+        .def_readonly("entries", &stelleri::client::ZfsPool::entries);
+
     py::class_<stelleri::client::ConfigEntry>(module, "ConfigEntry")
         .def_readonly("path", &stelleri::client::ConfigEntry::path)
         .def_readonly("value", &stelleri::client::ConfigEntry::value);
@@ -1388,6 +1545,20 @@ PYBIND11_MODULE(stelleri, module)
     py::class_<stelleri::client::SystemConfig::DnsServer>(module, "SystemDnsServer")
         .def_readonly("name", &stelleri::client::SystemConfig::DnsServer::name)
         .def_readonly("address", &stelleri::client::SystemConfig::DnsServer::address);
+
+    py::class_<stelleri::client::SystemConfig::GpsDevice>(module, "SystemGpsDevice")
+        .def_readonly("name", &stelleri::client::SystemConfig::GpsDevice::name)
+        .def_readonly("path", &stelleri::client::SystemConfig::GpsDevice::path);
+
+    py::class_<stelleri::client::SystemState::GpsFix>(module, "SystemGpsFix")
+        .def_readonly("fix_mode", &stelleri::client::SystemState::GpsFix::fixMode)
+        .def_readonly("device", &stelleri::client::SystemState::GpsFix::device)
+        .def_readonly("timestamp", &stelleri::client::SystemState::GpsFix::timestamp)
+        .def_readonly("latitude", &stelleri::client::SystemState::GpsFix::latitude)
+        .def_readonly("longitude", &stelleri::client::SystemState::GpsFix::longitude)
+        .def_readonly("height", &stelleri::client::SystemState::GpsFix::height)
+        .def_readonly("speed", &stelleri::client::SystemState::GpsFix::speed)
+        .def_readonly("track", &stelleri::client::SystemState::GpsFix::track);
 
     module.def("interface_clone_types",
         &stelleri::client::interfaceCloneTypes,
@@ -1416,6 +1587,7 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("dns_servers", &stelleri::client::SystemConfig::dnsServers)
         .def_readonly("dns_timeout", &stelleri::client::SystemConfig::dnsTimeout)
         .def_readonly("dns_attempts", &stelleri::client::SystemConfig::dnsAttempts)
+        .def_readonly("gps_devices", &stelleri::client::SystemConfig::gpsDevices)
         .def_readonly("entries", &stelleri::client::SystemConfig::entries);
 
     py::class_<stelleri::client::SystemState>(module, "SystemState")
@@ -1428,6 +1600,7 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("current_datetime",
             &stelleri::client::SystemState::currentDatetime)
         .def_readonly("boot_datetime", &stelleri::client::SystemState::bootDatetime)
+        .def_readonly("gps_fix", &stelleri::client::SystemState::gpsFix)
         .def_readonly("entries", &stelleri::client::SystemState::entries);
 
     py::class_<stelleri::client::SubscriptionEstablished>(module, "SubscriptionEstablished")
@@ -1730,8 +1903,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *jails;
             },
-            "Vnet jail bindings with kernel state (operational). "
-            "Jails are bound, never created, by stelleri.")
+            "Vnet jail bindings with kernel state (operational).")
         .def("epair_pairs",
             [](stelleri::client::NetconfSession& session) {
                 auto pairs = session.epairPairs();
@@ -1741,6 +1913,35 @@ PYBIND11_MODULE(stelleri, module)
                 return *pairs;
             },
             "Epair pairs with peer ends and locations (operational).")
+        .def("jails",
+            [](stelleri::client::NetconfSession& session) {
+                auto jails = session.jails();
+                if (!jails) {
+                    throw std::runtime_error(jails.error().message);
+                }
+                return *jails;
+            },
+            "Jails with supervisor/kernel state (operational). "
+            "Lifecycle is the server's commit through sparverius.")
+        .def("virtual_machines",
+            [](stelleri::client::NetconfSession& session) {
+                auto vms = session.virtualMachines();
+                if (!vms) {
+                    throw std::runtime_error(vms.error().message);
+                }
+                return *vms;
+            },
+            "bhyve guests with supervisor state (operational).")
+        .def("zfs_pools",
+            [](stelleri::client::NetconfSession& session) {
+                auto pools = session.zfsPools();
+                if (!pools) {
+                    throw std::runtime_error(pools.error().message);
+                }
+                return *pools;
+            },
+            "ZFS pools/datasets/snapshots with supervisor state "
+            "(operational).")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();
@@ -1888,7 +2089,7 @@ PYBIND11_MODULE(stelleri, module)
             },
             "Apply a vnet jail binding edit (keyword arguments: "
             "name, enabled, interfaces, remove_interfaces, remove). "
-            "Creating a binding does not create a jail.")
+            "The jail definition itself is apply_jail_edit.")
         .def("apply_epair_pair_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyVnetEdits({},
@@ -1900,6 +2101,40 @@ PYBIND11_MODULE(stelleri, module)
             },
             "Apply an epair pair edit (keyword arguments: name, "
             "a_jail, b_jail, remove_fields, remove).")
+        .def("apply_jail_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyJailEdits(
+                    {domainFieldEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a jail edit (keyword arguments: name, "
+            "fields={relative leaf path: value}, "
+            "lists={leaf-list path: [values]}, remove_fields, remove).")
+        .def("apply_vm_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyVmEdits(
+                    {domainFieldEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a virtual machine edit (same keyword shape as "
+            "apply_jail_edit).")
+        .def("apply_zfs_pool_edit",
+            [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
+                auto result = session.applyZfsEdits(
+                    {domainFieldEditFromDict(kwargs)},
+                    kwBool(kwargs, "commit", true));
+                if (!result) {
+                    throw std::runtime_error(result.error().message);
+                }
+            },
+            "Apply a ZFS pool edit (same keyword shape as "
+            "apply_jail_edit).")
         .def("apply_neighbor_edit",
             [](stelleri::client::NetconfSession& session, const std::string& interface,
                 const std::string& family, const std::string& ip,
@@ -2148,8 +2383,8 @@ PYBIND11_MODULE(stelleri, module)
             "discard on failure. batch is {domain: [edit dicts]} with "
             "domains interfaces/addresses/neighbors/static_routes/"
             "network_instances/lldp/acls/acl_attachments/wireless/"
-            "wireless_radios/netgraph/vnet_jails/epair_pairs/system/"
-            "nacm/ipfw/symmetric_keys/asymmetric_keys/"
+            "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/"
+            "virtual_machines/zfs_pools/system/nacm/ipfw/symmetric_keys/asymmetric_keys/"
             "truststore_certificates/truststore_public_keys, "
             "plus leaf_edits=[(path, value_or_None[, operation])]. "
             "Edit dict keys are the apply_* keyword names.")

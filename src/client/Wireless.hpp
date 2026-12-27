@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -69,6 +70,12 @@ struct WirelessState {
     std::string country; // kernel regdomain country
     std::optional<std::uint32_t> regdomainSku;
     std::vector<WirelessScanResult> scanResults;
+    /// Long-tail state leaves (wireless/long-tail/state),
+    /// flattened relative path -> value (e.g. "ampdu-tx",
+    /// "desired-channel/channel", "tx-params[mode='ieee11a']/
+    /// unicast-rate", "chan-list" entries comma-joined).
+    /// Absent leaf = driver did not report it.
+    std::map<std::string, std::string> longTail;
 };
 
 /// A change to one desired wireless network on one interface. With
@@ -131,6 +138,22 @@ struct WirelessEdit {
     std::optional<std::uint32_t> bgscanShortIntervalSeconds;
     std::optional<std::uint32_t> bgscanLongIntervalSeconds;
     std::optional<std::int32_t> relativeRssi;
+    /// Long-tail leaves (wireless/long-tail), field-structured
+    /// like DomainFieldEdit: `longTail` maps a leaf path
+    /// relative to the container (e.g. "ampdu-tx",
+    /// "desired-channel/channel",
+    /// "tx-params[mode='ieee11a']/unicast-rate",
+    /// "wme-ac[ac='VO']/aifs", "wep-key[index='1']/key" with a
+    /// base64 value) to its value; `longTailLists` maps a
+    /// leaf-list name (chan-list, mac-acl-entry) to values to
+    /// add; `removeLongTailFields` are relative paths to
+    /// delete (removing a leaf does not revert the kernel --
+    /// most long-tail ioctls have no unset). Paths are
+    /// validated against the long-tail leaf allowlist before
+    /// edit nodes are built.
+    std::map<std::string, std::string> longTail;
+    std::map<std::string, std::vector<std::string>> longTailLists;
+    std::vector<std::string> removeLongTailFields;
     bool remove{false};
 };
 

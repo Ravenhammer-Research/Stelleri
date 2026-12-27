@@ -10,6 +10,7 @@ from .tables import (
     ADDRESS_OPTION_LEAVES, BRIDGE_MEMBER_LEAVES, CARP_LEAVES, CLONE_TYPES,
     INTERFACE_CONTAINER_LEAVES, INTERFACE_LEAVES, INTERFACE_TABLE_TYPES,
     SPECIAL_NEXT_HOPS, WIRELESS_INTERFACE_LEAVES, format_mac, friendly_type,
+    wireless_long_tail_kind,
     interface_driver, network_instance_label,
 )
 
@@ -156,6 +157,13 @@ class InterfacesMixin:
                     ("interfaces", "interface", name, "carp", rest[1],
                      rest[2]), rest[3]))
                 rest = rest[4:]
+            elif key == "long-tail" and len(rest) >= 3 \
+                    and wireless_long_tail_kind((rest[1],)) is not None:
+                ops.append(ConfigOperation(
+                    ("interfaces", "interface", name, "wireless",
+                     "long-tail", rest[1]), rest[2]))
+                params[f"long-tail {rest[1]}"] = rest[2]
+                rest = rest[3:]
             elif key in WIRELESS_INTERFACE_LEAVES and len(rest) >= 2:
                 ops.append(ConfigOperation(
                     ("interfaces", "interface", name, "wireless", key),

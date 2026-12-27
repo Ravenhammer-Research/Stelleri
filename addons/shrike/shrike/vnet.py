@@ -17,9 +17,10 @@ class VnetMixin:
           vnet epair <epairN> a-jail|b-jail <name>
           create epair <epairN> [a-jail <name>] [b-jail <name>]
         With delete / `no`, the same forms reclaim and unbind.
-        Creating a binding does not create a jail: sparverius
-        supervises jails, and assigning an interface to a jail
-        that does not exist fails the commit naming that.
+        Creating a binding does not create a jail; that is
+        `jail <name> ...` (sparverius supervises, stelleri
+        configures). Assigning an interface to a jail that does
+        not exist fails the commit naming that.
         """
         if tokens[:2] == ["create", "epair"] and len(tokens) >= 3:
             tokens = ["vnet", "epair", *tokens[2:]]

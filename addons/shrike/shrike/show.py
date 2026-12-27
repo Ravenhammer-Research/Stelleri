@@ -290,11 +290,17 @@ class ShowMixin:
         if config.get("dns_servers"):
             rows = [[server["name"], server["address"] or "-"]
                     for server in config["dns_servers"]]
-            output.print_table("DNS servers", ["name", "address"], rows)
+            output.print_table("DNS servers (unbound root forwarders)",
+                               ["name", "address"], rows)
         for label, key in (("dns timeout", "dns_timeout"),
                            ("dns attempts", "dns_attempts")):
             if config.get(key) is not None:
-                output.print_line(f"{label}: {config[key]}")
+                output.print_line(f"{label}: {config[key]} (unsupported stub-resolver setting)")
+        if config.get("gps_devices"):
+            rows = [[device["name"], device["path"] or "-"]
+                    for device in config["gps_devices"]]
+            output.print_table("GPS devices (gpsd pool)",
+                               ["name", "path"], rows)
         self.do_show_system_state(params)
 
     def do_show_system_state(self, params: dict[str, str]) -> None:
@@ -310,6 +316,22 @@ class ShowMixin:
                            ("current-datetime", "current_datetime"),
                            ("boot-datetime", "boot_datetime")):
             output.print_line(f"{label}: {state.get(key) or '-'}")
+        fix = state.get("gps_fix")
+        if fix:
+            mode = {0: "no mode yet", 1: "no fix", 2: "2D", 3: "3D"}.get(
+                fix.get("fix_mode"), str(fix.get("fix_mode")))
+            output.print_line(f"gps fix: {mode}")
+            for label, key in (("gps device", "device"),
+                               ("gps timestamp", "timestamp"),
+                               ("gps latitude", "latitude"),
+                               ("gps longitude", "longitude"),
+                               ("gps height (m)", "height"),
+                               ("gps speed (m/s)", "speed"),
+                               ("gps track (deg)", "track")):
+                if fix.get(key):
+                    output.print_line(f"{label}: {fix[key]}")
+        else:
+            output.print_line("gps fix: - (no gpsd report)")
 
     def do_show_schema(self, params: dict[str, str]) -> None:
         output.print_line(self.client.get_schema(params["module"]))

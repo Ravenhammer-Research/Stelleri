@@ -8,8 +8,10 @@ from .client import ClientError
 from .session import ConfigOperation
 from .tables import (
     BRIDGE_MEMBER_LEAVES, CARP_LEAVES, INTERFACE_CONTAINER_LEAVES,
-    INTERFACE_LOCAL_LEAVES, NETGRAPH_TYPED_LEAVES, WIRELESS_INTERFACE_LEAVES,
-    WIRELESS_NETWORK_LEAVES, WIRELESS_RADIO_LEAVES,
+    INTERFACE_LOCAL_LEAVES, NETGRAPH_LEAF_PATHS, NETGRAPH_LIST_LEAVES,
+    NETGRAPH_TYPED_LEAVES, WIRELESS_INTERFACE_LEAVES,
+    WIRELESS_LONG_TAIL_LISTS, WIRELESS_NETWORK_LEAVES,
+    WIRELESS_RADIO_LEAVES, wireless_long_tail_relative,
 )
 from .validate import validate_operation
 
@@ -43,6 +45,8 @@ class CommitMixin:
         netgraph_edits: dict[str, dict] = {}
         vnet_jail_edits: dict[str, dict] = {}
         epair_edits: dict[str, dict] = {}
+        lifecycle_edits: dict[str, dict[str, dict]] = {
+            "jails": {}, "virtual_machines": {}, "zfs_pools": {}}
         symmetric_key_edits: dict[str, dict] = {}
         asymmetric_key_edits: dict[str, dict] = {}
         truststore_cert_edits: dict[tuple[str, str], dict] = {}
@@ -50,6 +54,42 @@ class CommitMixin:
 
         def add(domain, edit):
             batch.setdefault(domain, []).append(edit)
+
+
+        def lifecycle(domain, name, operation):
+            entry = lifecycle_edits[domain].setdefault(
+                name, {"fields": {}, "lists": {}, "remove_fields": [],
+                       "_ops": []})
+            entry["_ops"].append(operation)
+            return entry
+
+        def keyed(list_name, key_leaf, key):
+            quote = '"' if "'" in key else "'"
+            return f"{list_name}[{key_leaf}={quote}{key}{quote}]"
+
+        def lifecycle_leaf(domain, name, relative, operation):
+            """One recorded lifecycle leaf/list/subentry operation
+            into the domain edit's fields/lists/remove_fields."""
+            entry = lifecycle(domain, name, operation)
+            value = operation.value
+            if value is None:
+                if relative not in entry["remove_fields"]:
+                    entry["remove_fields"].append(relative)
+                entry["fields"].pop(relative, None)
+            elif relative in (
+                    "ip4-address", "ip6-address", "depends",
+                    "passthrough") or relative.endswith(
+                    ("/option", "/device")) or "/exec-" in relative \
+                    or relative.startswith("exec-"):
+                values = entry["lists"].setdefault(relative, [])
+                # exec argv keeps repeats and order; other
+                # leaf-lists are sets.
+                if relative.startswith("exec-") or value not in values:
+                    values.append(value)
+            else:
+                entry["fields"][relative] = value
+                if relative in entry["remove_fields"]:
+                    entry["remove_fields"].remove(relative)
 
         for operation in operations:
             path, value = operation.path, operation.value
@@ -132,6 +172,32 @@ class CommitMixin:
                                 "scan_interval", "signal_threshold_db",
                                 "short_interval", "long_interval",
                                 "relative_rssi") else value
+                        entry["_ops"].append(operation)
+                    elif len(path) >= 6 and path[4] == "long-tail":
+                        tail = path[5:]
+                        relative = wireless_long_tail_relative(tail)
+                        if relative is None:
+                            raise ValueError(
+                                f"cannot commit {' '.join(path)}")
+                        entry = wireless_edits.setdefault(
+                            (name, ""), {"_ops": []})
+                        if remove:
+                            if tail[0] in WIRELESS_LONG_TAIL_LISTS:
+                                raise ValueError(
+                                    f"cannot delete one {tail[0]} "
+                                    "entry; delete the long-tail "
+                                    "leaf-list via yang or set the "
+                                    "complete desired list")
+                            entry.setdefault(
+                                "remove_long_tail_fields",
+                                []).append(relative)
+                        elif tail[0] in WIRELESS_LONG_TAIL_LISTS:
+                            entry.setdefault(
+                                "long_tail_lists", {}).setdefault(
+                                tail[0], []).append(value)
+                        else:
+                            entry.setdefault("long_tail", {})[
+                                relative] = value
                         entry["_ops"].append(operation)
                     elif len(path) == 6 and path[4] == "network":
                         if not remove:
@@ -538,6 +604,62 @@ class CommitMixin:
                             or fields[1] == "-" else fields[1],
                             "instructions": instructions,
                             "remove": remove})
+                    elif tuple(path[3:]) in NETGRAPH_LEAF_PATHS or (
+                            len(path) >= 5
+                            and tuple(path[3:-1]) in NETGRAPH_LEAF_PATHS
+                            and NETGRAPH_LEAF_PATHS[
+                                tuple(path[3:-1])].startswith(
+                                    "leaf-list:")) or (
+                            len(path) in (7, 8)
+                            and tuple(path[3:5]) in NETGRAPH_LIST_LEAVES) or (
+                            tuple(path[3:]) == ("ppp", "session")) or (
+                            len(path) == 6
+                            and tuple(path[3:5]) in NETGRAPH_LIST_LEAVES):
+                        # Generic leaf edit / list-entry leaf /
+                        # whole-entry delete, as a node-relative
+                        # YANG path for the client's leaf_edits.
+                        tail = tuple(path[3:])
+                        leaf_list_value = None
+                        if tail in NETGRAPH_LEAF_PATHS:
+                            relative = "/".join(tail)
+                            kind = NETGRAPH_LEAF_PATHS[tail]
+                        elif len(tail) >= 2 and tail[:-1] in \
+                                NETGRAPH_LEAF_PATHS:
+                            relative = "/".join(tail[:-1])
+                            leaf_list_value = tail[-1]
+                            kind = "leaf-list"
+                        elif len(tail) == 3:
+                            key_leaf = NETGRAPH_LIST_LEAVES[
+                                tail[:2]][0]
+                            relative = (f"{tail[0]}/{tail[1]}"
+                                        f"[{key_leaf}='{tail[2]}']")
+                            kind = "entry"
+                        else:
+                            key_leaf = NETGRAPH_LIST_LEAVES[
+                                tail[:2]][0]
+                            relative = (f"{tail[0]}/{tail[1]}"
+                                        f"[{key_leaf}='{tail[2]}']"
+                                        f"/{tail[3]}")
+                            kind = NETGRAPH_LIST_LEAVES[
+                                tail[:2]][1][tail[3]]
+                            if len(tail) == 5:
+                                leaf_list_value = tail[4]
+                                kind = "leaf-list"
+                        if remove:
+                            entry.setdefault("remove_fields", []).append(
+                                relative)
+                            entry.setdefault("remove_values", []).append(
+                                leaf_list_value or "")
+                            if "leaf_edits" in entry:
+                                entry["leaf_edits"].pop(relative, None)
+                        else:
+                            edits = entry.setdefault("leaf_edits", {})
+                            if kind == "presence" or kind == "entry":
+                                edits[relative] = None
+                            elif leaf_list_value is not None:
+                                edits[relative] = leaf_list_value
+                            else:
+                                edits[relative] = value
                     else:
                         raise ValueError(f"cannot commit {' '.join(path)}")
                     entry["_ops"].append(operation)
@@ -599,6 +721,71 @@ class CommitMixin:
                         entry["_ops"].append(operation)
                     else:
                         raise ValueError(f"cannot commit {' '.join(path)}")
+                else:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+
+            elif path and path[0] in ("jail", "vm"):
+                domain = "jails" if path[0] == "jail" \
+                    else "virtual_machines"
+                if len(path) < 2:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+                name = path[1]
+                if len(path) == 2:
+                    if remove:
+                        lifecycle_edits[domain].pop(name, None)
+                        add(domain, {"name": name, "remove": True})
+                    else:
+                        lifecycle(domain, name, operation)
+                elif path[2] in ("mount", "rctl", "disk", "network") \
+                        and len(path) >= 4:
+                    key_leaf = {"mount": "destination",
+                                "rctl": "resource"}.get(path[2], "name")
+                    relative = keyed(path[2], key_leaf, path[3])
+                    if len(path) == 4:
+                        lifecycle_leaf(domain, name, relative, operation)
+                    elif len(path) == 5:
+                        lifecycle_leaf(domain, name,
+                                       f"{relative}/{path[4]}", operation)
+                    elif len(path) == 6:
+                        # leaf-list value under a subentry
+                        # (mount option): path carries the value.
+                        lifecycle_leaf(domain, name,
+                                       f"{relative}/{path[4]}", operation)
+                    else:
+                        raise ValueError(
+                            f"cannot commit {' '.join(path)}")
+                elif len(path) == 3:
+                    lifecycle_leaf(domain, name, path[2], operation)
+                elif len(path) == 4:
+                    # leaf-list value (exec argv, addresses,
+                    # depends, passthrough): path carries it.
+                    lifecycle_leaf(domain, name, path[2], operation)
+                else:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+            elif path and path[0] == "zfs":
+                if len(path) < 3 or path[1] != "pool":
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+                name = path[2]
+                if len(path) == 3:
+                    if remove:
+                        lifecycle_edits["zfs_pools"].pop(name, None)
+                        add("zfs_pools", {"name": name, "remove": True})
+                    else:
+                        lifecycle("zfs_pools", name, operation)
+                elif path[3] in ("vdev", "dataset", "snapshot") \
+                        and len(path) >= 5:
+                    relative = keyed(path[3], "name", path[4])
+                    if len(path) == 5:
+                        lifecycle_leaf("zfs_pools", name, relative,
+                                       operation)
+                    elif len(path) in (6, 7):
+                        lifecycle_leaf("zfs_pools", name,
+                                       f"{relative}/{path[5]}", operation)
+                    else:
+                        raise ValueError(
+                            f"cannot commit {' '.join(path)}")
+                elif len(path) == 4:
+                    lifecycle_leaf("zfs_pools", name, path[3], operation)
                 else:
                     raise ValueError(f"cannot commit {' '.join(path)}")
             elif path and path[0] in ("keystore", "truststore"):
@@ -713,8 +900,21 @@ class CommitMixin:
                             int(value) if key in ("timezone_utc_offset", "dns_timeout",
                                                   "dns_attempts") else value
                 elif len(path) == 3 and path[1] == "dns-search":
-                    key = "remove_dns_search" if remove else "dns_search"
-                    system_edit.setdefault(key, []).append(path[2])
+                    raise ValueError(
+                        "dns search domains are stub-resolver settings "
+                        "and are not supported (unbound root forwarders)")
+                elif len(path) in (3, 4) and path[1] == "gps-device":
+                    devices = system_edit.setdefault("gps_devices", {})
+                    device = devices.setdefault(path[2], {"name": path[2]})
+                    if len(path) == 3:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        device["remove"] = True
+                    elif remove:
+                        raise ValueError(
+                            "cannot delete path; delete the gps-device or set a value")
+                    else:
+                        device["path"] = value
                 elif len(path) in (3, 4) and path[1] in ("ntp-server", "dns-server"):
                     servers = system_edit.setdefault(
                         "ntp_servers" if path[1] == "ntp-server" else "dns_servers", {})
@@ -852,6 +1052,10 @@ class CommitMixin:
         for name, entry in epair_edits.items():
             entry.pop("_ops")
             add("epair_pairs", {"name": name, **entry})
+        for domain, edits in lifecycle_edits.items():
+            for name, entry in edits.items():
+                entry.pop("_ops")
+                add(domain, {"name": name, **entry})
         if lldp_global:
             if "_custom_tlvs" in lldp_global:
                 lldp_global["custom_tlvs"] = list(
@@ -895,7 +1099,7 @@ class CommitMixin:
             add("acls", {"name": name, "aces": ace_tuples, **entry})
         if system_edit["_ops"]:
             system_edit.pop("_ops")
-            for key in ("ntp_servers", "dns_servers"):
+            for key in ("ntp_servers", "dns_servers", "gps_devices"):
                 if key in system_edit:
                     system_edit[key] = list(system_edit[key].values())
             add("system", dict(system_edit))

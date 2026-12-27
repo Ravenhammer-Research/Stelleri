@@ -55,8 +55,27 @@ def build_value_sources(shell) -> dict[str, object]:
                 if name.startswith(prefix)]
 
     def jails(prefix: str) -> list[str]:
+        names = []
+        for getter in ("jails", "vnet_jails"):
+            try:
+                names += [jail["name"]
+                          for jail in getattr(shell.client, getter)()]
+            except (ClientError, AttributeError):
+                pass
+        return [name for name in sorted(set(names))
+                if name.startswith(prefix)]
+
+    def vms(prefix: str) -> list[str]:
         try:
-            names = [jail["name"] for jail in shell.client.vnet_jails()]
+            names = [vm["name"]
+                     for vm in shell.client.virtual_machines()]
+        except (ClientError, AttributeError):
+            return []
+        return [name for name in names if name.startswith(prefix)]
+
+    def pools(prefix: str) -> list[str]:
+        try:
+            names = [pool["name"] for pool in shell.client.zfs_pools()]
         except (ClientError, AttributeError):
             return []
         return [name for name in names if name.startswith(prefix)]
@@ -70,6 +89,7 @@ def build_value_sources(shell) -> dict[str, object]:
 
     return {"interface": interfaces, "radio": radios, "state": states,
             "node": netgraph_nodes, "jail": jails, "epair": epairs,
+            "vm": vms, "pool": pools,
             "instance": instances,
             "datastore": datastores, "source": datastores,
             "target": datastores, "kind": kinds}

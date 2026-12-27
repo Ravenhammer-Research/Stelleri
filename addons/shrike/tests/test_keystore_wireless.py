@@ -350,5 +350,55 @@ class WirelessRpcTest(unittest.TestCase):
             for title, _cols, _rows in tables))
         self.assertEqual(len(errors), 4)
 
+class WirelessLongTailTest(unittest.TestCase):
+    def test_long_tail_forms_commit_in_one_batch(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        shell.execute(
+            "set interfaces interface wlan0 wireless long-tail "
+            "ampdu-tx true")
+        shell.execute(
+            "set interfaces interface wlan0 wireless long-tail "
+            "desired-channel channel 36")
+        shell.execute(
+            "set interfaces interface wlan0 wireless long-tail "
+            "tx-params ieee11a unicast-rate 54.0")
+        shell.execute(
+            "set interfaces interface wlan0 wireless long-tail "
+            "chan-list 36")
+        shell.execute(
+            "set interfaces interface wlan0 wireless long-tail "
+            "chan-list 40")
+        shell.execute(
+            "delete interfaces interface wlan0 wireless long-tail "
+            "hide-ssid")
+        shell.execute("commit")
+        self.assertEqual(client.batch["wireless"], [{
+            "interface": "wlan0",
+            "long_tail": {
+                "ampdu-tx": "true",
+                "desired-channel/channel": "36",
+                "tx-params[mode='ieee11a']/unicast-rate": "54.0",
+            },
+            "long_tail_lists": {"chan-list": ["36", "40"]},
+            "remove_long_tail_fields": ["hide-ssid"],
+        }])
+
+    def test_long_tail_invalid_leaf_rejected(self):
+        client = FakeClient()
+        shell = config_shell(client)
+        errors = []
+        with mock.patch("shrike.shell.output.print_error",
+                        errors.append):
+            shell.execute(
+                "set interfaces interface wlan0 wireless long-tail "
+                "ampdu-tx maybe")
+            shell.execute(
+                "set interfaces interface wlan0 wireless long-tail "
+                "not-a-leaf true")
+        self.assertEqual(shell.session.operations, [])
+        self.assertEqual(len(errors), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

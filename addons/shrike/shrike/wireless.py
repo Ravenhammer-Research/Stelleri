@@ -17,7 +17,7 @@ class WirelessMixin:
         if len(tokens) < 4:
             output.print_error(
                 "usage: create wireless vap <wlanN> parent <radio> "
-                "mode <station|adhoc|ibss|mesh|monitor|hostap|wds> "
+                "mode <station|adhoc|ibss|mesh|monitor|hostap|wds|ahdemo|tdma> "
                 "[param value]...")
             return True
         name, rest = tokens[3], list(tokens[4:])
@@ -61,6 +61,15 @@ class WirelessMixin:
         output.print_table("Wireless interfaces",
             ["interface", "parent", "state", "ssid", "bssid", "channel",
              "frequency", "signal", "key-mgmt", "wpa_supplicant"], rows)
+        long_tail = [(state["interface"], leaf, value)
+                     for state in states
+                     for leaf, value in sorted(
+                         (state.get("long_tail") or {}).items())]
+        if long_tail:
+            output.print_table("Wireless long-tail state",
+                ["interface", "leaf", "value"],
+                [[iface, leaf, value]
+                 for iface, leaf, value in long_tail])
         networks = []
         try:
             networks = self.client.wireless_networks()

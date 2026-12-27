@@ -31,6 +31,13 @@ Candidate operation paths (value None deletes):
   protocols lldp interface <name> enabled
   interfaces interface <name> wireless country|roaming|power-save|
       background-scan
+  interfaces interface <name> wireless long-tail <leaf> <value>
+      (net80211 long tail: ampdu-*/ht-*/wme/mesh-*/tdma-*/...;
+      nested: desired-channel <leaf>, tx-params|roam-params
+      <mode> <leaf>, wme-ac <ac> <leaf>, wep-key <index> key
+      <base64>, app-ie <frame-type> data <base64>, leaf-lists
+      chan-list|mac-acl-entry <entry>; deleting a leaf stops
+      managing it, the kernel value stays -- no unset ioctl)
   interfaces interface <name> wireless network <ssid> security|
       passphrase|enabled|priority|hidden|bssid|eap-method|identity|
       anonymous-identity|password|phase2|ca-certificate|
@@ -79,7 +86,9 @@ Candidate operation paths (value None deletes):
       (key/cert values are base64 binary; secret values are masked
       in candidate/show output, never echoed)
   system <leaf> / system ntp-server|dns-server <name> <leaf> /
-      system dns-search <domain>
+      system gps-device <name> path <device-or-gpsd-url>
+      (dns servers are unbound root forwarders; dns search/
+      timeout/attempts are stub-resolver settings, refused)
   nacm <leaf> / nacm group <name> user <user> /
       nacm rule-list <name> [group <group>] /
       nacm rule-list <name> rule <rule> <leaf>
@@ -102,6 +111,18 @@ Candidate operation paths (value None deletes):
       (value: "client|listen|offer [service-name...]")
   netgraph node <name> bpf program <hook>
       (value: "<match-hook|-> <not-match-hook|-> <code,jt,jf,k;...>")
+  netgraph node <name> ppp session <leaf...> <value>
+      (bypass-daemon session bounds: enabled|daemon-socket|
+      bypass-node|role|passive|restart-timer|max-* and
+      lcp|auth|ipcp|ipv6cp|ccp|multilink leaves; auth password
+      is never echoed; delete ppp session removes the session)
+  netgraph node <name> ppp|pipe|l2tp|cisco|hub|eiface <leaf> <value>
+      (pipe also downstream|upstream <leaf>; l2tp also
+      initial-sequence <leaf>)
+  netgraph node <name> atm cpcs <hook> <leaf> <value>
+  netgraph node <name> tcpmss hook <in-hook> <leaf> <value>
+  netgraph node <name> ppp link|pptpgre session|l2tp session|
+      etf filter <key> <leaf> <value>
   netgraph node <name>                      (delete; shutdown if managed)
   netgraph connection <node> <hook> <peer-node> <peer-hook>
       (value "connect"; delete disconnects)
@@ -112,6 +133,20 @@ Candidate operation paths (value None deletes):
   vnet epair <epairN>                      (ensure/delete the pair)
   vnet epair <epairN> a-jail|b-jail <name> (loan that end; delete
       reclaims it to the host)
+  jail <name> [leaf value ...]             (define a jail; sparverius
+      supervises it, commit reconciles through it)
+  jail <name> mount <dest> source <src> [fstype <type>]
+  jail <name> rctl <resource> <limit>
+  jail <name> exec-start|exec-stop <argv...> (argv, never a shell)
+  vm <name> [leaf value ...]               (bhyve guest definition)
+  vm <name> disk <disk> leaf value [...]   (source file|zvol|device)
+  vm <name> network <net> leaf value [...] (host-interface, mac)
+  zfs pool <name> [leaf value ...]
+  zfs pool <name> vdev <vdev> type <type> device <dev> [...]
+  zfs dataset <pool> <dataset> [leaf value ...]
+  zfs snapshot <pool> <snapshot> [leaf value ...]
+      (pool/dataset/snapshot removal only forgets unless
+      destroy-on-remove was already committed true)
   yang <absolute-yang-path>   (any configurable leaf of any module,
       e.g. ietf-netconf-server/SCTP endpoints, keystore/truststore;
       value None deletes)
@@ -132,6 +167,7 @@ from .session import ConfigOperation, display_value
 from .tables import (
     BRIDGE_MEMBER_LEAVES, CARP_LEAVES, INTERFACE_CONTAINER_LEAVES, INTERFACE_LEAVES,
     WIRELESS_INTERFACE_LEAVES, WIRELESS_NETWORK_LEAVES, WIRELESS_RADIO_LEAVES,
+    wireless_long_tail_kind,
 )
 from .validate import validate_operation
 
@@ -342,6 +378,8 @@ class ConfigMixin:
             return self._record_netgraph_tokens(rest, True)
         if rest and (rest[0] == "vnet" or rest[:2] == ["create", "epair"]):
             return self._record_vnet_tokens(rest, True)
+        if rest and rest[0] in ("jail", "vm", "zfs"):
+            return self._record_lifecycle_tokens(rest, True)
         # `no <set-path>` as a delete, for compatibility.
         return self.translate_set(rest, True)
 
@@ -429,7 +467,15 @@ class ConfigMixin:
                                             tokens[3:])
             if tokens[0] == "wireless":
                 # wireless network <ssid> <leaf> <value...>
+                # wireless long-tail <tail...> <value>
                 # wireless <interface-leaf> <value>
+                if len(tokens) >= 4 and tokens[1] == "long-tail" \
+                        and wireless_long_tail_kind(
+                            tuple(tokens[2:-1])) is not None:
+                    self.record_wireless(
+                        name, ("long-tail", *tokens[2:-1]),
+                        tokens[-1])
+                    return True
                 if len(tokens) >= 5 and tokens[1] == "network" \
                         and tokens[3] in WIRELESS_NETWORK_LEAVES:
                     self.record_wireless(name, ("network", tokens[2], tokens[3]),
@@ -510,8 +556,11 @@ class ConfigMixin:
                 return True
             if len(tokens) == 3 and tokens[:2] in (["ip", "domain-list"],
                                                    ["ip", "domain-search"]):
-                self.record(ConfigOperation(
-                    ("system", "dns-search", tokens[2]), tokens[2]))
+                output.print_error(
+                    "dns search domains are stub-resolver (resolv.conf) "
+                    "settings and are not supported: stelleri DNS servers "
+                    "are unbound root forwarders, which have no search "
+                    "list; configure name-servers only")
                 return True
             if tokens[0] == "netgraph":
                 if self._record_netgraph_tokens(tokens, False):
@@ -520,6 +569,11 @@ class ConfigMixin:
                 return True
             if tokens[0] == "vnet" or tokens[:2] == ["create", "epair"]:
                 if self._record_vnet_tokens(tokens, False):
+                    return True
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
+            if tokens[0] in ("jail", "vm", "zfs"):
+                if self._record_lifecycle_tokens(tokens, False):
                     return True
                 output.print_error(f"unknown command: {' '.join(tokens)}")
                 return True
@@ -706,11 +760,29 @@ class ConfigMixin:
                     return rec(base + ("dns-server", name, "address"),
                                tail[3] if len(tail) == 4 else "")
                 return False
-            if tail and tail[0] in ("domain-search", "dns-search") and len(tail) == 2:
-                return rec(base + ("dns-search", tail[1]), tail[1])
-            if tail[:1] == ["dns"] and len(tail) in (2, 3) and tail[1] in (
+            if tail and tail[0] in ("domain-search", "dns-search"):
+                output.print_error(
+                    "dns search domains are stub-resolver (resolv.conf) "
+                    "settings and are not supported: stelleri DNS servers "
+                    "are unbound root forwarders; configure dns-server "
+                    "addresses only")
+                return True
+            if tail and tail[0] == "gps-device" and len(tail) >= 2:
+                name = tail[1]
+                if len(tail) == 2:
+                    return rec(base + ("gps-device", name)) if delete else False
+                if len(tail) in (3, 4) and tail[2] == "path":
+                    return rec(base + ("gps-device", name, "path"),
+                               tail[3] if len(tail) == 4 else "")
+                return False
+            if tail[:1] == ["dns"] and len(tail) >= 2 and tail[1] in (
                     "timeout", "attempts"):
-                return rec(base + (f"dns-{tail[1]}",), tail[2] if len(tail) == 3 else "")
+                output.print_error(
+                    "dns timeout/attempts are stub-resolver (resolv.conf) "
+                    "settings and are not supported: stelleri DNS servers "
+                    "are unbound root forwarders; configure dns-server "
+                    "addresses only")
+                return True
             return False
 
         if rest and rest[0] == "nacm":
@@ -776,6 +848,9 @@ class ConfigMixin:
         if rest and (rest[0] == "vnet"
                      or rest[:2] == ["create", "epair"]):
             return self._record_vnet_tokens(rest, delete)
+
+        if rest and rest[0] in ("jail", "vm", "zfs"):
+            return self._record_lifecycle_tokens(rest, delete)
 
         if rest and rest[0] in ("keystore", "truststore"):
             return self._translate_keystore(rest, delete)
@@ -853,6 +928,18 @@ class ConfigMixin:
                             and values[2] in WIRELESS_NETWORK_LEAVES:
                         return rec(base + ("wireless", "network", values[1],
                                            values[2]))
+                    return False
+                if values[0] == "long-tail" and len(values) >= 2:
+                    # set ... wireless long-tail <tail...> <value>
+                    # delete ... wireless long-tail <tail...>
+                    if delete and wireless_long_tail_kind(
+                            tuple(values[1:])) is not None:
+                        return rec(base + ("wireless", *values))
+                    if not delete and len(values) >= 3 \
+                            and wireless_long_tail_kind(
+                                tuple(values[1:-1])) is not None:
+                        return rec(base + ("wireless", *values[:-1]),
+                                   values[-1])
                     return False
                 if values[0] in WIRELESS_INTERFACE_LEAVES and (
                         len(values) == 2 or (delete and len(values) == 1)):

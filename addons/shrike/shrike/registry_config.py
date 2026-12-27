@@ -190,6 +190,15 @@ def build(cmd, L, P, modesets):
                 p["interface"], ("country",), p["code"]), config,
             "set the wireless regulatory country code",
             "wireless interface wlan0 country US"),
+        cmd((L("wireless"), L("interface"), P("interface"),
+             L("long-tail"), P("leaf"), P("value")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("long-tail", p["leaf"]), p["value"]),
+            config,
+            "set a wlan long-tail leaf (ampdu/ht/wme/mesh/tdma/...; "
+            "nested forms via set interfaces interface <name> "
+            "wireless long-tail ...)",
+            "wireless interface wlan0 long-tail ampdu-tx true"),
         cmd((L("wireless"), L("radio"), P("radio"), L("country"),
              P("code")),
             lambda s, p: s.record_wireless_radio(
@@ -215,10 +224,9 @@ def build(cmd, L, P, modesets):
         cmd((L("vnet"), L("jail"), P("jail")),
             lambda s, p: s._record_vnet_tokens(
                 ["vnet", "jail", p["jail"]], False), config,
-            "create/enable a vnet jail binding (binds to an existing "
-            "jail by name; sparverius creates jails, stelleri does "
-            "not -- assigning interfaces to an absent jail fails "
-            "the commit)",
+            "create/enable a vnet jail binding by name (the jail "
+            "definition is 'jail <name> ...'; assigning interfaces "
+            "to an absent jail fails the commit)",
             "vnet jail web"),
         cmd((L("vnet"), L("jail"), P("jail"), L("enabled"), P("state")),
             lambda s, p: s._record_vnet_tokens(
@@ -281,6 +289,102 @@ def build(cmd, L, P, modesets):
             "[param value] pairs (mac-address, vap-bssid, "
             "unique-bssid, beacons, country, address, description)",
             "create wireless vap wlan0 parent iwlwifi0 mode station"),
+        cmd((L("jail"), P("jail")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["jail", p["jail"]], False), config,
+            "define a jail (sparverius supervises it; commit "
+            "reconciles through sparverius IPC)",
+            "jail web path /srv/jails/web vnet new"),
+        cmd((L("jail"), P("jail"), P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["jail", p["jail"], p["leaf"], p["value"]], False),
+            config,
+            "set a jail leaf (enabled/path/dataset/hostname/persist/"
+            "vnet/allow-*/children-max/enforce-statfs/devfs-ruleset/"
+            "restart-policy/ip4-address/ip6-address/depends)",
+            "jail web vnet new"),
+        cmd((L("jail"), P("jail"), L("mount"), P("destination"),
+             L("source"), P("source")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["jail", p["jail"], "mount", p["destination"],
+                 "source", p["source"]], False), config,
+            "mount a filesystem for the jail (sparverius mounts it "
+            "at jail start)", "jail web mount /dev source /dev"),
+        cmd((L("jail"), P("jail"), L("rctl"), P("resource"), P("limit")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["jail", p["jail"], "rctl", p["resource"], p["limit"]],
+                False), config,
+            "rctl resource limit for the jail (deny action)",
+            "jail web rctl maxproc 512"),
+        cmd((L("vm"), P("vm")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["vm", p["vm"]], False), config,
+            "define a bhyve guest (sparverius supervises it)",
+            "vm web memory-mib 4096 cpus 2"),
+        cmd((L("vm"), P("vm"), P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["vm", p["vm"], p["leaf"], p["value"]], False), config,
+            "set a VM leaf (enabled/cpus/memory-mib/firmware/"
+            "bootrom/uuid/restart-policy/console/framebuffer/"
+            "depends/passthrough)", "vm web memory-mib 4096"),
+        cmd((L("vm"), P("vm"), L("disk"), P("disk"), P("leaf"),
+             P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["vm", p["vm"], "disk", p["disk"], p["leaf"],
+                 p["value"]], False), config,
+            "set a VM disk leaf (source file|zvol|device, path, "
+            "dataset, format, readonly, boot)",
+            "vm web disk root source zvol"),
+        cmd((L("vm"), P("vm"), L("network"), P("network"), P("leaf"),
+             P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["vm", p["vm"], "network", p["network"], p["leaf"],
+                 p["value"]], False), config,
+            "set a VM network leaf (model, host-interface, "
+            "mac-address)", "vm web network net0 host-interface tap0"),
+        cmd((L("zfs"), L("pool"), P("pool")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "pool", p["pool"]], False), config,
+            "define/import a ZFS pool (sparverius imports it)",
+            "zfs pool tank enabled true"),
+        cmd((L("zfs"), L("pool"), P("pool"), P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "pool", p["pool"], p["leaf"], p["value"]],
+                False), config,
+            "set a pool leaf (enabled/create/destroy-on-remove/"
+            "altroot/cachefile/scrub)", "zfs pool tank scrub scrubbing"),
+        cmd((L("zfs"), L("pool"), P("pool"), L("vdev"), P("vdev"),
+             P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "pool", p["pool"], "vdev", p["vdev"],
+                 p["leaf"], p["value"]], False), config,
+            "pool creation vdev (type mirror|raidz1|..., device "
+            "<dev> repeated)", "zfs pool tank vdev data type mirror"),
+        cmd((L("zfs"), L("dataset"), P("pool"), P("dataset")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "dataset", p["pool"], p["dataset"]], False),
+            config, "define a ZFS dataset",
+            "zfs dataset tank tank/jails/web"),
+        cmd((L("zfs"), L("dataset"), P("pool"), P("dataset"),
+             P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "dataset", p["pool"], p["dataset"],
+                 p["leaf"], p["value"]], False), config,
+            "set a dataset leaf (type/mountpoint/quota-mib/"
+            "compression/volsize-mib/rollback-snapshot/...)",
+            "zfs dataset tank tank/jails/web mountpoint /srv/jails/web"),
+        cmd((L("zfs"), L("snapshot"), P("pool"), P("snapshot")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "snapshot", p["pool"], p["snapshot"]], False),
+            config, "create a ZFS snapshot",
+            "zfs snapshot tank tank/jails/web@before-upgrade"),
+        cmd((L("zfs"), L("snapshot"), P("pool"), P("snapshot"),
+             P("leaf"), P("value")),
+            lambda s, p: s._record_lifecycle_tokens(
+                ["zfs", "snapshot", p["pool"], p["snapshot"],
+                 p["leaf"], p["value"]], False), config,
+            "set a snapshot leaf (recursive/hold/destroy-on-remove)",
+            "zfs snapshot tank tank/jails/web@before-upgrade hold true"),
         # config-if hierarchical forms.
         cmd((L("description"), P("text")),
             lambda s, p: s.record_interface("description", p["text"]), config_if,

@@ -271,6 +271,7 @@ class StelleriClient:
                 "operating_mode": getattr(state, "operating_mode", ""),
                 "country": getattr(state, "country", ""),
                 "regdomain_sku": getattr(state, "regdomain_sku", None),
+                "long_tail": dict(getattr(state, "long_tail", {}) or {}),
                 "scan_results": [
                     {
                         "bssid": scan.bssid,
@@ -386,6 +387,27 @@ class StelleriClient:
                     "present": bool(node.present),
                     "id": node.id,
                     "hook_count": node.hook_count,
+                    "ppp_daemon_reachable": getattr(
+                        node, "ppp_daemon_reachable", None),
+                    "ppp_session_phase": getattr(
+                        node, "ppp_session_phase", ""),
+                    "ppp_session_error": getattr(
+                        node, "ppp_session_error", ""),
+                    "ppp_bypass_node": getattr(
+                        node, "ppp_bypass_node", ""),
+                    "ppp_local_address": getattr(
+                        node, "ppp_local_address", ""),
+                    "ppp_peer_address": getattr(
+                        node, "ppp_peer_address", ""),
+                    "ppp_primary_dns": getattr(
+                        node, "ppp_primary_dns", ""),
+                    "ppp_secondary_dns": getattr(
+                        node, "ppp_secondary_dns", ""),
+                    "ppp_compression": getattr(
+                        node, "ppp_compression", ""),
+                    "ppp_multilink_bundle": getattr(
+                        node, "ppp_multilink_bundle", ""),
+                    "ppp_links_up": getattr(node, "ppp_links_up", None),
                 }
                 for node in state.configured
             ],
@@ -429,8 +451,7 @@ class StelleriClient:
 
         Read from stellerid over NETCONF like everything else;
         shrike never talks to the kernel. A binding with
-        present=False names a jail that does not exist yet --
-        stelleri binds to existing jails, sparverius creates them.
+        present=False names a jail that does not exist yet.
         """
         session = self._session()
         try:
@@ -476,6 +497,97 @@ class StelleriClient:
                 "b_location": pair.b_location,
             }
             for pair in pairs
+        ]
+
+    def jails(self) -> list[dict]:
+        """Jail definitions + supervisor/kernel state (NETCONF)."""
+        session = self._session()
+        try:
+            jails = session.jails()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": jail.name,
+                "enabled": bool(jail.enabled),
+                "path": jail.path,
+                "dataset": jail.dataset,
+                "hostname": jail.hostname,
+                "vnet": jail.vnet,
+                "supervisor": jail.supervisor,
+                "jid": jail.jid,
+                "present": bool(jail.present),
+                "error": jail.error,
+                "entries": list(jail.entries),
+            }
+            for jail in jails
+        ]
+
+    def virtual_machines(self) -> list[dict]:
+        """bhyve guests + supervisor state (NETCONF)."""
+        session = self._session()
+        try:
+            vms = session.virtual_machines()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": vm.name,
+                "enabled": bool(vm.enabled),
+                "cpus": int(vm.cpus),
+                "memory_mib": int(vm.memory_mib),
+                "supervisor": vm.supervisor,
+                "pid": vm.pid,
+                "console_device": vm.console_device,
+                "error": vm.error,
+                "entries": list(vm.entries),
+            }
+            for vm in vms
+        ]
+
+    def zfs_pools(self) -> list[dict]:
+        """ZFS pools/datasets/snapshots + supervisor state."""
+        session = self._session()
+        try:
+            pools = session.zfs_pools()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "name": pool.name,
+                "enabled": bool(pool.enabled),
+                "supervisor": pool.supervisor,
+                "health": pool.health,
+                "size_bytes": int(pool.size_bytes),
+                "allocated_bytes": int(pool.allocated_bytes),
+                "free_bytes": int(pool.free_bytes),
+                "scrub_state": pool.scrub_state,
+                "error": pool.error,
+                "datasets": [
+                    {
+                        "name": dataset.name,
+                        "type": dataset.type,
+                        "mountpoint": dataset.mountpoint,
+                        "present": bool(dataset.present),
+                        "used_bytes": int(dataset.used_bytes),
+                        "available_bytes": int(dataset.available_bytes),
+                        "error": dataset.error,
+                    }
+                    for dataset in pool.datasets
+                ],
+                "snapshots": [
+                    {
+                        "name": snapshot.name,
+                        "present": bool(snapshot.present),
+                        "creation": snapshot.creation,
+                        "used_bytes": int(snapshot.used_bytes),
+                        "error": snapshot.error,
+                    }
+                    for snapshot in pool.snapshots
+                ],
+                "entries": list(pool.entries),
+            }
+            for pool in pools
         ]
 
     def neighbors(self) -> list[dict]:
@@ -1094,6 +1206,10 @@ class StelleriClient:
             ],
             "dns_timeout": config.dns_timeout,
             "dns_attempts": config.dns_attempts,
+            "gps_devices": [
+                {"name": device.name, "path": device.path}
+                for device in getattr(config, "gps_devices", [])
+            ],
             "entries": [(path, value) for path, value in config.entries],
         }
 
@@ -1112,6 +1228,16 @@ class StelleriClient:
             "machine": state.machine,
             "current_datetime": state.current_datetime,
             "boot_datetime": state.boot_datetime,
+            "gps_fix": None if getattr(state, "gps_fix", None) is None else {
+                "fix_mode": state.gps_fix.fix_mode,
+                "device": state.gps_fix.device,
+                "timestamp": state.gps_fix.timestamp,
+                "latitude": state.gps_fix.latitude,
+                "longitude": state.gps_fix.longitude,
+                "height": state.gps_fix.height,
+                "speed": state.gps_fix.speed,
+                "track": state.gps_fix.track,
+            },
             "entries": [(path, value) for path, value in state.entries],
         }
 

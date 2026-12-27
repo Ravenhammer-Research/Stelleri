@@ -210,6 +210,19 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
         for (const auto link : edit.one2manyEnabledLinks)
             set(base + "/one2many/enabled-link", std::to_string(link));
 
+        for (const auto& leafEdit : edit.leafEdits) {
+            const std::string& path = leafEdit.path;
+            const bool valid = !path.empty() && path.front() != '/'
+                && path.find("..") == std::string::npos
+                && path.find("//") == std::string::npos
+                && path.find(':') == std::string::npos
+                && path.find_first_of(" \t\n\"") == std::string::npos;
+            if (!valid)
+                return fail("invalid netgraph leaf path '" + path
+                    + "' for node '" + edit.name + "'");
+            leafEdits.push_back(
+                { base + "/" + path, leafEdit.value, "merge" });
+        }
         for (std::size_t i = 0; i < edit.removeFields.size(); ++i) {
             std::optional<std::string> value;
             if (i < edit.removeValues.size()
@@ -247,6 +260,34 @@ Result<NetgraphState> NetconfSession::netgraphState()
                                .value_or(false);
             node.id = optionalUnsignedLeaf(entry, "id");
             node.hookCount = optionalUnsignedLeaf(entry, "hook-count");
+            if (auto ppp = yang::child(entry, "ppp", kModule)) {
+                if (auto sessionNode = yang::child(*ppp, "session",
+                        kModule)) {
+                    if (auto state = yang::child(*sessionNode, "state",
+                            kModule)) {
+                        node.pppDaemonReachable = yang::boolean(*state,
+                            "daemon-reachable", kModule);
+                        node.pppSessionPhase = leaf(*state, "phase");
+                        node.pppSessionError = leaf(*state, "error");
+                        if (node.pppSessionError.empty())
+                            node.pppSessionError = leaf(*state,
+                                "last-error");
+                        node.pppBypassNode = leaf(*state, "bypass-node");
+                        node.pppLocalAddress = leaf(*state,
+                            "local-address");
+                        node.pppPeerAddress = leaf(*state,
+                            "peer-address");
+                        node.pppPrimaryDns = leaf(*state, "primary-dns");
+                        node.pppSecondaryDns = leaf(*state,
+                            "secondary-dns");
+                        node.pppCompression = leaf(*state, "compression");
+                        node.pppMultilinkBundle = leaf(*state,
+                            "multilink-bundle");
+                        node.pppLinksUp = optionalUnsignedLeaf(*state,
+                            "links-up");
+                    }
+                }
+            }
             result.configured.push_back(std::move(node));
         }
         for (auto entry : yang::children(*container, "connection", kModule)) {

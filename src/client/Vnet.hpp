@@ -15,11 +15,13 @@ struct VnetAssignedInterface {
 };
 
 /// One vnet jail binding (/stelleri-vnet:vnet/jail): configured
-/// assignment plus kernel state when the jail exists. stelleri
-/// binds to existing jails only -- it does not create, start,
-/// stop or remove them (sparverius supervises jails) -- so
-/// `present` false means no such jail exists in the kernel, and
-/// assigning interfaces to it will fail at commit until it does.
+/// assignment plus kernel state when the jail exists. The jail
+/// definition is stelleri-jail (Jail/JailEdit); sparverius
+/// supervises the prison and stelleri loans interfaces into it,
+/// so `present` false means no such jail exists in the kernel
+/// yet, and assigning interfaces to it will fail at commit
+/// until sparverius has created it (same-commit definition in
+/// stelleri-jail works: the jail plugin reconciles first).
 struct VnetJail {
     std::string name;
     bool enabled{true};
@@ -51,7 +53,8 @@ struct EpairPair {
 };
 
 /// A change to one vnet jail binding. Creating a binding does
-/// not create a jail. `interfaces` are added to the assignment,
+/// not create a jail; that is a JailEdit. `interfaces` are added
+/// to the assignment,
 /// `removeInterfaces` are reclaimed to the host. With `remove`,
 /// the whole binding is deleted (its interfaces are reclaimed;
 /// the jail itself is untouched).

@@ -7,9 +7,11 @@ import ipaddress
 from .session import ConfigOperation
 from .tables import (
     ADDRESS_OPTION_LEAVES, BRIDGE_MEMBER_LEAVES, CARP_LEAVES, CLONE_TYPES,
-    INTERFACE_CONTAINER_LEAVES, INTERFACE_LOCAL_LEAVES, NETGRAPH_NODE_LEAVES,
+    INTERFACE_CONTAINER_LEAVES, INTERFACE_LOCAL_LEAVES, NETGRAPH_LEAF_PATHS,
+    NETGRAPH_LIST_LEAVES, NETGRAPH_NODE_LEAVES,
     NETGRAPH_TYPED_LEAVES, ROOT_TYPES, SPECIAL_NEXT_HOPS, WIRELESS_EAP_METHODS,
-    WIRELESS_MODES, WIRELESS_SECURITY, _epair_pair_name, _int_in_range, _jail_name,
+    WIRELESS_LONG_TAIL_LISTS, WIRELESS_MODES, WIRELESS_SECURITY,
+    _epair_pair_name, _int_in_range, wireless_long_tail_kind, _jail_name,
     _netgraph_token, interface_driver,
 )
 
@@ -144,6 +146,38 @@ def validate_operation(operation: ConfigOperation) -> str | None:
     leaf = path[-1] if path else ""
     if path and path[0] == "vnet":
         return _validate_vnet(path, value)
+    if path and path[0] in ("jail", "vm"):
+        if len(path) < 2 or not _jail_name(path[1]):
+            return (f"invalid {path[0]} name "
+                    f"'{path[1] if len(path) > 1 else ''}' "
+                    "(no dot, slash or whitespace, 1..64 chars)")
+        if value is not None and leaf in (
+                "enabled", "persist", "allow-raw-sockets",
+                "allow-sysvipc", "allow-chflags", "allow-mount",
+                "allow-quotas", "allow-socket-af", "readonly", "boot",
+                "framebuffer"):
+            if value not in ("true", "false"):
+                return f"{leaf} must be true or false, not '{value}'"
+        if value is not None and leaf in (
+                "children-max", "enforce-statfs", "devfs-ruleset",
+                "cpus", "memory-mib") and not value.isdigit():
+            return f"{leaf} must be a number, not '{value}'"
+        if value is not None and leaf == "vnet" and value not in (
+                "new", "inherit"):
+            return f"vnet must be new or inherit, not '{value}'"
+        return None
+    if path and path[0] == "zfs":
+        if len(path) < 3 or path[1] != "pool" or not path[2]:
+            return f"invalid zfs path {' '.join(path)}"
+        if value is not None and leaf in (
+                "enabled", "create", "destroy-on-remove", "atime",
+                "readonly", "exec", "setuid", "recursive", "hold"):
+            if value not in ("true", "false"):
+                return f"{leaf} must be true or false, not '{value}'"
+        if value is not None and leaf.endswith("-mib") \
+                and not value.isdigit():
+            return f"{leaf} must be a number, not '{value}'"
+        return None
     if path[:2] == ("interfaces", "interface"):
         error = _validate_interface_operation(path, value)
         if error:
@@ -278,6 +312,32 @@ def validate_operation(operation: ConfigOperation) -> str | None:
     if path and path[0] == "acl-attachment":
         if len(path) != 4 or path[2] not in ("ingress", "egress"):
             return "acl-attachment needs <interface> ingress|egress <acl>"
+        return None
+    if "long-tail" in path:
+        tail = path[path.index("long-tail") + 1:]
+        kind = wireless_long_tail_kind(tail)
+        if kind is None:
+            return f"invalid wireless long-tail path {' '.join(path)}"
+        if value is None:
+            return None
+        if kind == "bool" and value not in ("true", "false"):
+            return f"{tail[-1]} must be true or false, not '{value}'"
+        if kind == "int" and not value.isdigit():
+            return f"{tail[-1]} must be a number, not '{value}'"
+        if kind == "decimal":
+            try:
+                float(value)
+            except ValueError:
+                return f"{tail[-1]} must be a number, not '{value}'"
+        if kind == "mac" and not (
+                len(value.split(":")) == 6 and all(
+                    len(part) == 2 and all(
+                        c in "0123456789abcdefABCDEF" for c in part)
+                    for part in value.split(":"))):
+            return f"mac-acl-entry must be a MAC address, not '{value}'"
+        if isinstance(kind, tuple) and value not in kind[1]:
+            return (f"{tail[-1]} must be one of "
+                    f"{'/'.join(sorted(kind[1]))}, not '{value}'")
         return None
     if value is not None and "wireless" in path:
         if leaf == "security" and value not in WIRELESS_SECURITY:
@@ -514,4 +574,65 @@ def _validate_netgraph(path: tuple[str, ...], value: str | None) -> str | None:
                         parts[1], 0, 255) or not _int_in_range(parts[2], 0, 255):
                     return f"bpf instruction field out of range: '{instruction}'"
         return None
+        # Generic leaf paths (ppp session, pipe, l2tp, ...) and
+    # list-entry leaves (atm cpcs, tcpmss hook, ...), sent as
+    # leaf_edits. A secret value is never echoed in an error.
+    def check_kind(leaf: str, kind: str, text: str) -> str | None:
+        if kind == "presence":
+            return None if text in ("", "true") else \
+                f"{leaf} takes no value"
+        if kind.startswith("leaf-list:"):
+            kind = kind[len("leaf-list:"):]
+        if kind == "bool" and text not in ("true", "false"):
+            return f"{leaf} must be true or false, not '{text}'"
+        if kind == "int" and not text.isdigit():
+            return f"{leaf} must be a number, not '{text}'"
+        if kind == "mac":
+            parts = text.split(":")
+            if len(parts) != 6 or any(
+                    len(part) != 2 or any(
+                        c not in "0123456789abcdefABCDEF" for c in part)
+                    for part in parts):
+                return f"{leaf} must be a MAC address, not '{text}'"
+        if kind in ("ip", "ip4"):
+            try:
+                address = ipaddress.ip_address(text)
+            except ValueError:
+                return f"{leaf} must be an IP address, not '{text}'"
+            if kind == "ip4" and address.version != 4:
+                return f"{leaf} must be an IPv4 address, not '{text}'"
+        if kind == "socket" and not text.startswith("/"):
+            return f"{leaf} must be an absolute socket path"
+        if kind.startswith("enum:") and text not in kind[5:].split(","):
+            return f"{leaf} must be one of {kind[5:]}, not '{text}'"
+        return None
+
+    tail = path[3:]
+    if tail in NETGRAPH_LEAF_PATHS:
+        if value is None:
+            return None
+        return check_kind(tail[-1], NETGRAPH_LEAF_PATHS[tail], value)
+    if len(tail) >= 2 and tail[:-1] in NETGRAPH_LEAF_PATHS and \
+            NETGRAPH_LEAF_PATHS[tail[:-1]].startswith("leaf-list:"):
+        return check_kind(tail[-2], NETGRAPH_LEAF_PATHS[tail[:-1]],
+                          tail[-1])
+    if len(tail) in (4, 5) and tail[:2] in NETGRAPH_LIST_LEAVES:
+        _key_leaf, leaves = NETGRAPH_LIST_LEAVES[tail[:2]]
+        if not _netgraph_token(tail[2]):
+            return f"invalid netgraph list key '{tail[2]}'"
+        if tail[3] not in leaves:
+            return f"unknown netgraph leaf '{tail[0]} {tail[1]} {tail[3]}'"
+        kind = leaves[tail[3]]
+        if len(tail) == 5:
+            if not kind.startswith("leaf-list:"):
+                return f"invalid netgraph path {' '.join(path)}"
+            return check_kind(tail[3], kind, tail[4])
+        if value is None:
+            return None
+        return check_kind(tail[3], kind, value)
+    # Deleting a whole list entry / session container.
+    if tail in (("ppp", "session"),) or (
+            len(tail) == 3 and tail[:2] in NETGRAPH_LIST_LEAVES):
+        return None if value is None else \
+            f"{' '.join(tail)} entry takes no value"
     return f"invalid netgraph path {' '.join(path)}"

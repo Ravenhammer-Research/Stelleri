@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from . import output
-from .tables import NETGRAPH_NODE_LEAVES, NETGRAPH_TYPED_LEAVES
+from .tables import (NETGRAPH_LEAF_PATHS, NETGRAPH_LIST_LEAVES,
+                     NETGRAPH_NODE_LEAVES, NETGRAPH_TYPED_LEAVES)
 
 
 class NetgraphMixin:
@@ -19,6 +20,13 @@ class NetgraphMixin:
           netgraph node <name> vlan filter <vid> <hook> [pcp cfi]
           netgraph node <name> pppoe session <hook> <role> [service...]
           netgraph node <name> bpf program <hook> <match|-> <not|-> <insns>
+          netgraph node <name> ppp session <leaf...> <value>
+              (lcp/auth/ipcp/ipv6cp/ccp/multilink bounds for the
+              bypass daemon; delete ppp session removes it)
+          netgraph node <name> pipe [downstream|upstream] <leaf> <value>
+          netgraph node <name> atm cpcs <hook> <leaf> <value>
+          netgraph node <name> tcpmss hook <in-hook> <leaf> <value>
+          netgraph node <name> l2tp initial-sequence <leaf> <value>
           netgraph node <name> shutdown
           netgraph connect|disconnect <node> <hook> <peer> <peer-hook>
           netgraph connection <node> <hook> <peer> <peer-hook>
@@ -94,6 +102,53 @@ class NetgraphMixin:
                 ("node", name, "bpf", "program", tail[2]),
                 None if delete else " ".join(tail[3:]))
             return True
+        # Generic leaf paths: the longest known path prefix of
+        # tail, with the remaining token(s) as the value. A
+        # leaf-list path carries its value as the last token.
+        for length in range(len(tail), 0, -1):
+            candidate = tuple(tail[:length])
+            if candidate in NETGRAPH_LEAF_PATHS:
+                kind = NETGRAPH_LEAF_PATHS[candidate]
+                rest = tail[length:]
+                if kind == "presence" and not rest:
+                    self.record_netgraph(("node", name, *candidate),
+                                         None if delete else "true")
+                    return True
+                if kind.startswith("leaf-list:") and len(rest) == 1:
+                    self.record_netgraph(
+                        ("node", name, *candidate, rest[0]),
+                        None if delete else rest[0])
+                    return True
+                if delete and not rest:
+                    self.record_netgraph(("node", name, *candidate),
+                                         None)
+                    return True
+                if not delete and rest:
+                    self.record_netgraph(("node", name, *candidate),
+                                         " ".join(rest))
+                    return True
+                break
+        if len(tail) >= 3 and tuple(tail[:2]) in NETGRAPH_LIST_LEAVES:
+            leaves = NETGRAPH_LIST_LEAVES[tuple(tail[:2])][1]
+            if len(tail) == 3 and delete:
+                self.record_netgraph(("node", name, *tail), None)
+                return True
+            if len(tail) >= 4 and tail[3] in leaves:
+                kind = leaves[tail[3]]
+                if kind.startswith("leaf-list:") and len(tail) == 5:
+                    self.record_netgraph(("node", name, *tail),
+                                         None if delete else tail[4])
+                    return True
+                if delete and len(tail) == 4:
+                    self.record_netgraph(("node", name, *tail), None)
+                    return True
+                if not delete and len(tail) >= 5:
+                    self.record_netgraph(("node", name, *tail[:4]),
+                                         " ".join(tail[4:]))
+                    return True
+        if tail == ["ppp", "session"] and delete:
+            self.record_netgraph(("node", name, "ppp", "session"), None)
+            return True
         if delete and len(tail) == 1 and tail[0] in NETGRAPH_NODE_LEAVES:
             self.record_netgraph(("node", name, tail[0]), None)
             return True
@@ -142,6 +197,24 @@ class NetgraphMixin:
         output.print_table("Netgraph nodes",
             ["node", "type", "id", "hooks", "configured", "managed",
              "interface"], rows)
+        sessions = [
+            [name, entry.get("ppp_session_phase") or "-",
+             "yes" if entry.get("ppp_daemon_reachable") else "no",
+             entry.get("ppp_local_address") or "-",
+             entry.get("ppp_peer_address") or "-",
+             entry.get("ppp_primary_dns") or "-",
+             entry.get("ppp_compression") or "-",
+             entry.get("ppp_multilink_bundle") or "-",
+             str(entry["ppp_links_up"])
+             if entry.get("ppp_links_up") is not None else "-",
+             entry.get("ppp_session_error") or "-"]
+            for name, entry in configured.items()
+            if entry.get("ppp_daemon_reachable") is not None
+            or entry.get("ppp_session_phase")]
+        if sessions:
+            output.print_table("PPP sessions",
+                ["node", "phase", "daemon", "local", "peer", "dns",
+                 "compression", "bundle", "links", "error"], sessions)
 
     def do_show_netgraph_hooks(self, params: dict[str, str]) -> None:
         state = self.client.netgraph_state()

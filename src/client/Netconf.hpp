@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/JailVmZfs.hpp"
 #include "client/Lldp.hpp"
 #include "client/Netgraph.hpp"
 #include "client/Vnet.hpp"
@@ -558,8 +559,19 @@ struct SystemEdit {
         bool remove{false};
     };
     std::vector<DnsServer> dnsServers;
+    // dnsSearch/dnsTimeout/dnsAttempts are refused by
+    // applySystemEdits: they are stub-resolver (resolv.conf)
+    // settings; stelleri's DNS servers are unbound root
+    // forwarders, which have no equivalent. Kept in the struct
+    // so callers get the explanation, not a silent drop.
     std::optional<std::uint32_t> dnsTimeout;
     std::optional<std::uint32_t> dnsAttempts;
+    struct GpsDevice {
+        std::string name;
+        std::optional<std::string> path; // /dev/cuaU0 or gpsd URL
+        bool remove{false};
+    };
+    std::vector<GpsDevice> gpsDevices;
     // Leaf names to delete: contact, hostname, location, timezone-name,
     // timezone-utc-offset, ntp-enabled, dns-timeout, dns-attempts.
     std::vector<std::string> removeFields;
@@ -591,6 +603,11 @@ struct SystemConfig {
     std::vector<DnsServer> dnsServers;
     std::optional<std::uint32_t> dnsTimeout;
     std::optional<std::uint32_t> dnsAttempts;
+    struct GpsDevice {
+        std::string name;
+        std::string path;
+    };
+    std::vector<GpsDevice> gpsDevices;
     std::vector<std::pair<std::string, std::string>> entries;
 };
 
@@ -604,6 +621,18 @@ struct SystemState {
     std::string machine;
     std::string currentDatetime;
     std::string bootDatetime;
+    /// stelleri-system GPS fix (gpsd TPV), absent fields empty.
+    struct GpsFix {
+        std::optional<std::uint32_t> fixMode; // 0 none, 1 no fix, 2 2D, 3 3D
+        std::string device;
+        std::string timestamp;
+        std::string latitude; // decimal degrees, as reported
+        std::string longitude;
+        std::string height; // metres above WGS-84 ellipsoid
+        std::string speed; // metres/second
+        std::string track; // degrees true
+    };
+    std::optional<GpsFix> gpsFix;
     std::vector<std::pair<std::string, std::string>> entries;
 };
 
@@ -737,6 +766,17 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
 Result<std::vector<LeafEdit>> vnetLeafEdits(
     const std::vector<VnetJailEdit>& jailEdits,
     const std::vector<EpairPairEdit>& pairEdits);
+/// The leaf edits jail / VM / ZFS edits expand to
+/// (/stelleri-jail:jails, /stelleri-vm:virtual-machines,
+/// /stelleri-zfs:zfs leaves), validated against each domain's
+/// leaf allowlist. Exposed so they can join a batched edit
+/// forest (one commit creating a dataset, a jail on it, its
+/// vnet binding and a VM disk on a zvol).
+Result<std::vector<LeafEdit>> jailLeafEdits(
+    const std::vector<JailEdit>& edits);
+Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits);
+Result<std::vector<LeafEdit>> zfsLeafEdits(
+    const std::vector<ZfsPoolEdit>& edits);
 
 /// One batched multi-domain edit: every domain's typed edits plus
 /// generic leaf edits, built into a single libyang edit forest and
@@ -761,6 +801,9 @@ struct EditBatch {
     std::vector<NetgraphEdit> netgraph;
     std::vector<VnetJailEdit> vnetJails;
     std::vector<EpairPairEdit> epairPairs;
+    std::vector<JailEdit> jails;
+    std::vector<VmEdit> virtualMachines;
+    std::vector<ZfsPoolEdit> zfsPools;
     std::vector<SystemEdit> system;
     std::vector<NacmEdit> nacm;
     std::vector<IpfwEdit> ipfw;
@@ -777,6 +820,7 @@ struct EditBatch {
             && acls.empty() && aclAttachments.empty() && wireless.empty()
             && wirelessRadios.empty() && netgraph.empty()
             && vnetJails.empty() && epairPairs.empty()
+            && jails.empty() && virtualMachines.empty() && zfsPools.empty()
             && system.empty() && nacm.empty() && ipfw.empty()
             && symmetricKeys.empty() && asymmetricKeys.empty()
             && truststoreCertificates.empty() && truststorePublicKeys.empty()
@@ -851,6 +895,10 @@ struct DtlsSctpOptions {
     std::string yangDir;
     std::string username; // defaults to the current user
     std::string password; // optional, sent inside the DTLS tunnel (PAM)
+    /// SCTP INIT stream counts. NETCONF runs on stream 0; extra
+    /// streams are negotiated but carry no NETCONF traffic yet.
+    std::uint16_t outboundStreams{10};
+    std::uint16_t inboundStreams{10};
 };
 
 /// Yang-push update trigger (ietf-yang-push). Periods are centiseconds,
@@ -965,6 +1013,14 @@ std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data
 std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data);
 /// Parses /stelleri-vnet:vnet epair pairs out of a data tree forest.
 std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data);
+/// Parses /stelleri-jail:jails (config + supervisor/kernel
+/// state) out of a data tree forest.
+std::vector<Jail> parseJails(const libyang::DataNode& data);
+/// Parses /stelleri-vm:virtual-machines out of a data tree forest.
+std::vector<VirtualMachine> parseVirtualMachines(
+    const libyang::DataNode& data);
+/// Parses /stelleri-zfs:zfs out of a data tree forest.
+std::vector<ZfsPool> parseZfsPools(const libyang::DataNode& data);
 /// Parses /ietf-system:system out of a data tree forest.
 SystemConfig parseSystemConfig(const libyang::DataNode& data);
 /// Parses /ietf-system:system-state out of a data tree forest.
@@ -1068,6 +1124,15 @@ public:
     Result<std::vector<VnetJail>> vnetJails();
     /// Epair pairs with peer ends and locations, operational.
     Result<std::vector<EpairPair>> epairPairs();
+    /// Jails (configured definition + supervisor/kernel state),
+    /// operational. Lifecycle is the server's commit through
+    /// sparverius; the client only speaks NETCONF.
+    Result<std::vector<Jail>> jails();
+    /// bhyve guests (definition + supervisor state), operational.
+    Result<std::vector<VirtualMachine>> virtualMachines();
+    /// ZFS pools/datasets/snapshots (definition + supervisor
+    /// state), operational.
+    Result<std::vector<ZfsPool>> zfsPools();
     /// The running configuration as flattened leaf entries.
     Result<std::vector<ConfigEntry>> runningConfig();
     /// ietf-system configuration (hostname/timezone/DNS/NTP) from the
@@ -1089,6 +1154,12 @@ public:
         bool commit = true);
     Result<> applyVnetEdits(const std::vector<VnetJailEdit>& jailEdits,
         const std::vector<EpairPairEdit>& pairEdits, bool commit = true);
+    Result<> applyJailEdits(const std::vector<JailEdit>& edits,
+        bool commit = true);
+    Result<> applyVmEdits(const std::vector<VmEdit>& edits,
+        bool commit = true);
+    Result<> applyZfsEdits(const std::vector<ZfsPoolEdit>& edits,
+        bool commit = true);
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits, bool commit = true);
     Result<> applyAddressEdits(const std::vector<AddressEdit>& edits, bool commit = true);
     Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits, bool commit = true);

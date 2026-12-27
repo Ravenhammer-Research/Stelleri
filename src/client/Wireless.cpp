@@ -5,6 +5,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdio>
+#include <set>
 #include <cstdlib>
 
 namespace stelleri::client {
@@ -141,6 +142,51 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                     state.scanResults.push_back(std::move(scan));
                 }
             }
+            if (auto longTail = yang::child(*wireless, "long-tail",
+                    kModule)) {
+                if (auto ltState = yang::child(*longTail, "state",
+                        kModule)) {
+                    for (auto node : ltState->immediateChildren()) {
+                        const std::string name = node.schema().name();
+                        if (node.isTerm()) {
+                            // Leaf-list entries comma-join.
+                            const std::string value
+                                = node.asTerm().valueStr();
+                            auto [it, inserted]
+                                = state.longTail.emplace(name, value);
+                            if (!inserted) {
+                                it->second += "," + value;
+                            }
+                            continue;
+                        }
+                        // Container/list entry: flatten its
+                        // term leaves under name[key]/leaf (key
+                        // is the first term leaf, when present).
+                        std::string prefix = name;
+                        for (auto childNode :
+                             node.immediateChildren()) {
+                            if (childNode.isTerm()) {
+                                prefix = name + "["
+                                    + childNode.schema().name() + "='"
+                                    + childNode.asTerm().valueStr()
+                                    + "']";
+                                break;
+                            }
+                        }
+                        if (name == "desired-channel") {
+                            prefix = name;
+                        }
+                        for (auto childNode :
+                             node.immediateChildren()) {
+                            if (childNode.isTerm()) {
+                                state.longTail[prefix + "/"
+                                    + childNode.schema().name()]
+                                    = childNode.asTerm().valueStr();
+                            }
+                        }
+                    }
+                }
+            }
             if (!state.interface.empty()) {
                 result.push_back(std::move(state));
             }
@@ -207,6 +253,56 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
         return fail(std::string("cannot read wireless networks: ")
             + exception.what());
     }
+}
+
+
+/// Long-tail leaf allowlist for typed edits: first path segment
+/// must be one of these (scalar leaves, desired-channel,
+/// tx-params/roam-params/wme-ac/wep-key/app-ie lists, and the
+/// chan-list/mac-acl-entry leaf-lists). Deeper segments are
+/// shape-checked only; libyang validates the actual leaf.
+bool validLongTailPath(const std::string& path)
+{
+    static const std::set<std::string> kFirst = {
+        "ampdu-tx", "ampdu-rx", "amsdu-tx", "amsdu-rx", "vht",
+        "vht40", "vht80", "vht160", "vht80p80", "vht-stbc-tx",
+        "vht-stbc-rx", "ht-compat", "short-gi", "rifs",
+        "greenfield", "stbc", "ldpc", "uapsd", "pure-g", "pure-n",
+        "ap-bridge", "hide-ssid", "inactivity", "tsn", "dwds",
+        "burst", "fast-frames", "dynamic-turbo", "dfs", "dotd",
+        "doth", "wps", "quiet", "mesh-peering", "mesh-forward",
+        "mesh-gate", "wme", "ampdu-density", "ampdu-limit",
+        "amsdu-limit", "ht-conf", "smps", "ht-prot-mode",
+        "prot-mode", "auth-mode", "station-name",
+        "desired-channel", "chan-list", "beacon-interval",
+        "dtim-period", "bmiss-threshold", "bgscan-idle",
+        "bgscan-interval", "scan-valid", "frag-threshold",
+        "rts-threshold", "powersave-sleep", "quiet-period",
+        "quiet-count", "quiet-offset", "quiet-duration",
+        "mesh-ttl", "hwmp-max-hops", "hwmp-ttl", "tdma-slot",
+        "tdma-slot-count", "tdma-slot-length",
+        "tdma-beacon-interval", "wep-tx-key", "tx-power",
+        "wep-mode", "mesh-id", "mesh-metric", "mesh-path",
+        "hwmp-root-mode", "mac-acl-policy", "mac-acl-entry",
+        "tx-params", "roam-params", "wme-ac", "wep-key", "app-ie",
+    };
+    if (path.empty() || path.front() == '/' || path.back() == '/'
+        || path.find("..") != std::string::npos
+        || path.find("//") != std::string::npos
+        || path.find(':') != std::string::npos) {
+        return false;
+    }
+    for (const char ch : path) {
+        const bool ok = (ch >= 'a' && ch <= 'z')
+            || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+            || ch == '-' || ch == '_' || ch == '/' || ch == '['
+            || ch == ']' || ch == '=' || ch == '\'' || ch == '.';
+        if (!ok) {
+            return false;
+        }
+    }
+    const auto end = path.find_first_of("/[");
+    return kFirst.contains(path.substr(0, end));
 }
 
 Result<std::vector<LeafEdit>> wirelessLeafEdits(
@@ -289,6 +385,31 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
         if (edit.backgroundScan) {
             set(wireless + "/background-scan",
                 *edit.backgroundScan ? "true" : "false");
+        }
+        const std::string longTail = wireless + "/long-tail";
+        for (const auto& [path, value] : edit.longTail) {
+            if (!validLongTailPath(path)) {
+                return fail("invalid wireless long-tail leaf path '"
+                    + path + "'");
+            }
+            set(longTail + "/" + path, value);
+        }
+        for (const auto& [name, values] : edit.longTailLists) {
+            if (name != "chan-list" && name != "mac-acl-entry") {
+                return fail("wireless long-tail leaf-list '" + name
+                    + "' is not chan-list or mac-acl-entry");
+            }
+            for (const auto& value : values) {
+                set(longTail + "/" + name, value);
+            }
+        }
+        for (const auto& path : edit.removeLongTailFields) {
+            if (!validLongTailPath(path)) {
+                return fail("invalid wireless long-tail leaf path '"
+                    + path + "'");
+            }
+            leafEdits.push_back(
+                LeafEdit{longTail + "/" + path, std::nullopt, "delete"});
         }
         if (edit.ssid.empty()) {
             continue;

@@ -10,7 +10,8 @@ candidate-operation catalogue).
 
 Layout: session.py (candidate operations), tables.py (leaf tables),
 validate.py (record-time validation), config.py / interfaces.py /
-wireless.py / netgraph.py / vnet.py / keystore.py / show.py /
+wireless.py / netgraph.py / vnet.py / lifecycle.py /
+keystore.py / show.py /
 commit.py (Shell mixins by area), registry*.py (the command tree).
 This module keeps the Shell core and re-exports the names other
 code imports from shrike.shell.
@@ -27,6 +28,7 @@ from .commit import CommitMixin
 from .config import ConfigMixin
 from .interfaces import InterfacesMixin
 from .keystore import KeystoreMixin
+from .lifecycle import LifecycleMixin
 from .netgraph import NetgraphMixin
 # Re-exported for existing importers (tests, main):
 from .registry import build_commands, build_value_sources
@@ -39,7 +41,8 @@ from .wireless import WirelessMixin
 
 
 class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
-            NetgraphMixin, VnetMixin, KeystoreMixin, ShowMixin,
+            NetgraphMixin, VnetMixin, LifecycleMixin, KeystoreMixin,
+            ShowMixin,
             CommitMixin):
     def __init__(self, client: StelleriClient | None = None):
         self.client = client or StelleriClient()

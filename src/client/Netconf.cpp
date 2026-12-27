@@ -20,6 +20,15 @@
 #include <string_view>
 #include <tuple>
 
+// libnetconf2 DTLS-over-SCTP delta client entry point with INIT
+// stream counts (docs/libnetconf2-sctp-delta.md); belongs in the
+// delta's nc_client.h, repeated here until the subtree carries it.
+extern "C" nc_session* nc_connect_sctp_dtls_ex(const char* host,
+    std::uint16_t port, const char* cert_path, const char* key_path,
+    const char* ca_path, const char* username, const char* password,
+    ly_ctx* ctx, std::uint16_t outbound_streams,
+    std::uint16_t inbound_streams);
+
 namespace stelleri::client {
 namespace {
 
@@ -273,6 +282,11 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             {"stelleri-ipfw", {"ipfw-nat", "ipfw-dummynet"}},
             {"stelleri-if-type", {}},
             {"stelleri-wireless", {}},
+            // ZFS before jail/vm (dataset leafrefs), jail before
+            // vnet (vnet-root augments the jail list).
+            {"stelleri-zfs", {}},
+            {"stelleri-jail", {}},
+            {"stelleri-vm", {}},
             {"stelleri-vnet", {}},
             {"stelleri-netgraph", {}},
             // Keystore/truststore containers and every key/cert leaf
@@ -579,6 +593,16 @@ SystemConfig parseSystemConfig(const libyang::DataNode& data)
             config.dnsAttempts = yang::u32(*options, "attempts", "ietf-system");
         }
     }
+    if (auto gps = yang::child(*system, "gps", "stelleri-system")) {
+        for (auto node : yang::children(*gps, "device", "stelleri-system")) {
+            SystemConfig::GpsDevice device;
+            device.name = leaf(node, "name", "stelleri-system");
+            device.path = leaf(node, "path", "stelleri-system");
+            if (!device.name.empty()) {
+                config.gpsDevices.push_back(std::move(device));
+            }
+        }
+    }
     return config;
 }
 
@@ -602,6 +626,18 @@ SystemState parseSystemState(const libyang::DataNode& data)
     if (auto clock = yang::child(*systemState, "clock", "ietf-system")) {
         state.currentDatetime = leaf(*clock, "current-datetime", "ietf-system");
         state.bootDatetime = leaf(*clock, "boot-datetime", "ietf-system");
+    }
+    if (auto gps = yang::child(*systemState, "gps", "stelleri-system")) {
+        SystemState::GpsFix fix;
+        fix.fixMode = yang::u32(*gps, "fix-mode", "stelleri-system");
+        fix.device = leaf(*gps, "device", "stelleri-system");
+        fix.timestamp = leaf(*gps, "timestamp", "stelleri-system");
+        fix.latitude = leaf(*gps, "latitude", "stelleri-system");
+        fix.longitude = leaf(*gps, "longitude", "stelleri-system");
+        fix.height = leaf(*gps, "height", "stelleri-system");
+        fix.speed = leaf(*gps, "speed", "stelleri-system");
+        fix.track = leaf(*gps, "track", "stelleri-system");
+        state.gpsFix = std::move(fix);
     }
     return state;
 }
@@ -761,10 +797,11 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
         auto context = std::move(*contextResult);
 
         const uint32_t previousLogOptions = ly_log_options(0);
-        nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
+        nc_session* raw = nc_connect_sctp_dtls_ex(options.host.c_str(), options.port,
             options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(),
             user.c_str(), options.password.empty() ? nullptr : options.password.c_str(),
-            context ? retrieveContext(*context) : nullptr);
+            context ? retrieveContext(*context) : nullptr,
+            options.outboundStreams, options.inboundStreams);
         ly_log_options(previousLogOptions);
         if (!raw) {
             return fail("cannot connect over DTLS/SCTP to '" + options.host + "'");
@@ -2790,6 +2827,13 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
     const LeafSetter set{ctx, forest};
     const std::string base = "/ietf-system:system";
     for (const auto& edit : edits) {
+        if (!edit.dnsSearch.empty() || edit.dnsTimeout || edit.dnsAttempts) {
+            return fail("dns search/timeout/attempts are stub-resolver "
+                        "(resolv.conf) settings and are not supported: "
+                        "stelleri DNS servers are unbound root forwarders "
+                        "set over the unbound-control socket, which has no "
+                        "equivalent; configure dns server addresses only");
+        }
         const Result<> fields[] = {
             set.text(base + "/contact", edit.contact),
             set.text(base + "/hostname", edit.hostname),
@@ -2797,8 +2841,6 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
             set.text(base + "/clock/timezone-name", edit.timezoneName),
             set.number(base + "/clock/timezone-utc-offset", edit.timezoneUtcOffset),
             set.boolean(base + "/ntp/enabled", edit.ntpEnabled),
-            set.number(base + "/dns-resolver/options/timeout", edit.dnsTimeout),
-            set.number(base + "/dns-resolver/options/attempts", edit.dnsAttempts),
         };
         for (const auto& result : fields) {
             if (!result) {
@@ -2830,11 +2872,6 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
                 }
             }
         }
-        for (const auto& search : edit.dnsSearch) {
-            if (auto res = setLeaf(ctx, forest, base + "/dns-resolver/search", search); !res) {
-                return res;
-            }
-        }
         for (const auto& search : edit.removeDnsSearch) {
             if (auto res = setLeaf(ctx, forest, base + "/dns-resolver/search", search, true);
                 !res) {
@@ -2856,6 +2893,30 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
             }
             if (auto res = set.text(serverBase + "/udp-and-tcp/address", server.address);
                 !res) {
+                return res;
+            }
+        }
+        for (const auto& device : edit.gpsDevices) {
+            const std::string deviceBase
+                = base + "/stelleri-system:gps/device[name='" + device.name + "']";
+            if (device.remove) {
+                if (auto res = setLeaf(ctx, forest, deviceBase + "/name",
+                        device.name, true);
+                    !res) {
+                    return res;
+                }
+                continue;
+            }
+            if (!device.path || device.path->empty()
+                || device.path->find_first_of(" \t\r\n") != std::string::npos) {
+                return fail("gps device '" + device.name
+                    + "' needs a path without whitespace (device path or gpsd URL)");
+            }
+            if (auto res = setLeaf(ctx, forest, deviceBase + "/name", device.name);
+                !res) {
+                return res;
+            }
+            if (auto res = set.text(deviceBase + "/path", device.path); !res) {
                 return res;
             }
         }
@@ -2903,6 +2964,13 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
     const LeafSetter set{ctx, forest};
     const std::string base = "/ietf-netconf-acm:nacm";
     for (const auto& edit : edits) {
+        if (!edit.dnsSearch.empty() || edit.dnsTimeout || edit.dnsAttempts) {
+            return fail("dns search/timeout/attempts are stub-resolver "
+                        "(resolv.conf) settings and are not supported: "
+                        "stelleri DNS servers are unbound root forwarders "
+                        "set over the unbound-control socket, which has no "
+                        "equivalent; configure dns server addresses only");
+        }
         const Result<> fields[] = {
             set.boolean(base + "/enable-nacm", edit.enableNacm),
             set.text(base + "/read-default", edit.readDefault),
@@ -2999,6 +3067,30 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
                         return result;
                     }
                 }
+            }
+        }
+        for (const auto& device : edit.gpsDevices) {
+            const std::string deviceBase
+                = base + "/stelleri-system:gps/device[name='" + device.name + "']";
+            if (device.remove) {
+                if (auto res = setLeaf(ctx, forest, deviceBase + "/name",
+                        device.name, true);
+                    !res) {
+                    return res;
+                }
+                continue;
+            }
+            if (!device.path || device.path->empty()
+                || device.path->find_first_of(" \t\r\n") != std::string::npos) {
+                return fail("gps device '" + device.name
+                    + "' needs a path without whitespace (device path or gpsd URL)");
+            }
+            if (auto res = setLeaf(ctx, forest, deviceBase + "/name", device.name);
+                !res) {
+                return res;
+            }
+            if (auto res = set.text(deviceBase + "/path", device.path); !res) {
+                return res;
             }
         }
         if (auto res = set.removeFields(edit.removeFields,
@@ -3689,11 +3781,26 @@ Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& co
     if (!vnet) {
         return std::unexpected(vnet.error());
     }
+    auto jails = jailLeafEdits(batch.jails);
+    if (!jails) {
+        return std::unexpected(jails.error());
+    }
+    auto virtualMachines = vmLeafEdits(batch.virtualMachines);
+    if (!virtualMachines) {
+        return std::unexpected(virtualMachines.error());
+    }
+    auto zfsPools = zfsLeafEdits(batch.zfsPools);
+    if (!zfsPools) {
+        return std::unexpected(zfsPools.error());
+    }
     const Result<> rest[] = {
         buildLeafEditsInto(context, *wireless, current, forest),
         buildLeafEditsInto(context, *wirelessRadios, current, forest),
         buildLeafEditsInto(context, *netgraph, current, forest),
         buildLeafEditsInto(context, *vnet, current, forest),
+        buildLeafEditsInto(context, *jails, current, forest),
+        buildLeafEditsInto(context, *virtualMachines, current, forest),
+        buildLeafEditsInto(context, *zfsPools, current, forest),
         buildSystemForest(context, batch.system, forest),
         buildNacmForest(context, batch.nacm, forest),
         buildIpfwForest(context, batch.ipfw, forest),
