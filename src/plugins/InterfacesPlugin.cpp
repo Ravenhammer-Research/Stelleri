@@ -302,10 +302,31 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     kernel::Interface handle(*name);
     auto state = kernel::Interface::get(*name);
     if (!state) {
-      const auto cloneType = yang::value(iface, "clone-type", "stelleri");
+      auto cloneType = yang::value(iface, "clone-type", "stelleri");
+      if (!cloneType) {
+        if (auto ifType = yang::value(iface, "type", "ietf-interfaces")) {
+          const auto t = yang::identitySuffix(*ifType);
+          if (t == "l2vlan") {
+            cloneType = "vlan";
+          } else if (t == "ieee8023adLag") {
+            cloneType = "lagg";
+          } else if (t == "ieee8021dBridge" || t == "bridge") {
+            cloneType = "bridge";
+          } else if (t == "softwareLoopback") {
+            cloneType = "lo";
+          } else if (t == "other" || t == "propVirtual") {
+            // No single driver mapping; require explicit clone-type.
+          } else if (t == "ethernetCsmacd" || t == "ieee80211") {
+            // Physical interfaces are not cloned.
+          } else {
+            // Best-effort: use the IANA identity name as the FreeBSD clone driver.
+            cloneType = t;
+          }
+        }
+      }
       if (!cloneType) {
         return fail("interface " + *name +
-                    " does not exist and has no stelleri:clone-type");
+                    " does not exist and has no stelleri:clone-type (or mappable ietf-interfaces:type)");
       }
       const auto createName = cloneCreateName(*cloneType, *name);
       if (auto res = kernel::Interface::create(createName);

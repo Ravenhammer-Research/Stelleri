@@ -119,6 +119,12 @@ inline std::optional<bool> boolean(const libyang::DataNode& parent,
     return *text == "true";
 }
 
+inline std::string identitySuffix(std::string_view value)
+{
+    const auto pos = value.rfind(':');
+    return std::string(pos == std::string_view::npos ? value : value.substr(pos + 1));
+}
+
 inline std::string canonical(const std::optional<libyang::DataNode>& node)
 {
     if (!node) {
