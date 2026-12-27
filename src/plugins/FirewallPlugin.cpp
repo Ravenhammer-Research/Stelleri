@@ -426,17 +426,28 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
         if (!aces) {
             continue;
         }
-        std::size_t index = 0;
+        std::vector<libyang::DataNode> aceNodes;
         for (auto ace : yang::children(*aces, "ace")) {
-            if (index >= setRules.size()) {
-                break;
+            aceNodes.push_back(std::move(ace));
+        }
+        const std::size_t aceCount = aceNodes.size();
+        const std::size_t rulesPerAce = (aceCount > 0 && setRules.size() % aceCount == 0)
+            ? (setRules.size() / aceCount)
+            : 1;
+        std::size_t index = 0;
+        for (auto& aceNode : aceNodes) {
+            std::uint64_t packets = 0;
+            std::uint64_t bytes = 0;
+            for (std::size_t i = 0; i < rulesPerAce && index < setRules.size(); ++i) {
+                packets += setRules[index]->packets;
+                bytes += setRules[index]->bytes;
+                ++index;
             }
-            const auto* rule = setRules[index++];
-            if (!yang::child(ace, "statistics")) {
-                ace.newPath("ietf-access-control-list:statistics/matched-packets",
-                    std::to_string(rule->packets));
-                ace.newPath("ietf-access-control-list:statistics/matched-octets",
-                    std::to_string(rule->bytes));
+            if (!yang::child(aceNode, "statistics")) {
+                aceNode.newPath("ietf-access-control-list:statistics/matched-packets",
+                    std::to_string(packets));
+                aceNode.newPath("ietf-access-control-list:statistics/matched-octets",
+                    std::to_string(bytes));
             }
         }
     }
