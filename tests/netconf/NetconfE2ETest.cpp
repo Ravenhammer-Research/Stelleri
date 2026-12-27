@@ -455,6 +455,48 @@ TEST_F(NetconfE2ETest, NetworkInstanceEditsViaClient)
         [](const stelleri::client::NetworkInstance& i) { return i.name == "green"; }));
 }
 
+TEST_F(NetconfE2ETest, InterfaceMediaBindingViaClient)
+{
+    auto client = stelleri::client::NetconfSession::connectUnix(
+        socketPath.string(), STELLERI_YANG_DIR);
+    ASSERT_TRUE(client.has_value()) << client.error().message;
+
+    // Referenced instance must exist for the leafref validation.
+    stelleri::client::NetworkInstanceEdit instance;
+    instance.name = "blue";
+    instance.fib = 20;
+    auto applied = client->applyNetworkInstanceEdits({instance});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    stelleri::client::InterfaceEdit iface;
+    iface.name = "em2";
+    iface.media = "1000baseT";
+    iface.mediaOptions = {"full-duplex", "flowcontrol"};
+    iface.capabilities = {"tso4", "-rxcsum"};
+    iface.networkInstance = "blue";
+    iface.managed = false;
+    applied = client->applyInterfaceEdits({iface});
+    ASSERT_TRUE(applied.has_value()) << applied.error().message;
+
+    auto entries = client->runningConfig();
+    ASSERT_TRUE(entries.has_value());
+    const auto hasLeaf = [&entries](const std::string& pathPart, const std::string& value) {
+        for (const auto& entry : *entries) {
+            if (entry.path.find(pathPart) != std::string::npos && entry.value == value) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(hasLeaf("stelleri:media", "1000baseT"));
+    EXPECT_TRUE(hasLeaf("media-options", "full-duplex"));
+    EXPECT_TRUE(hasLeaf("media-options", "flowcontrol"));
+    EXPECT_TRUE(hasLeaf("capabilities", "tso4"));
+    EXPECT_TRUE(hasLeaf("capabilities", "-rxcsum"));
+    EXPECT_TRUE(hasLeaf("network-instance", "blue"));
+    EXPECT_TRUE(hasLeaf("managed", "false"));
+}
+
 TEST_F(NetconfE2ETest, DiscardChanges)
 {
     auto session = connect();

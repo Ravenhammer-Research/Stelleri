@@ -251,12 +251,21 @@ PYBIND11_MODULE(stelleri, module)
         .def("apply_interface_edit",
             [](stelleri::client::NetconfSession& session, const std::string& name,
                 std::optional<std::string> description, std::optional<bool> enabled,
-                std::optional<std::uint32_t> mtu, bool remove) {
+                std::optional<std::uint32_t> mtu, std::optional<std::string> media,
+                std::vector<std::string> media_options,
+                std::vector<std::string> capabilities,
+                std::optional<std::string> network_instance,
+                std::optional<bool> managed, bool remove) {
                 stelleri::client::InterfaceEdit edit;
                 edit.name = name;
                 edit.description = std::move(description);
                 edit.enabled = enabled;
                 edit.mtu = mtu;
+                edit.media = std::move(media);
+                edit.mediaOptions = std::move(media_options);
+                edit.capabilities = std::move(capabilities);
+                edit.networkInstance = std::move(network_instance);
+                edit.managed = managed;
                 edit.remove = remove;
                 auto result = session.applyInterfaceEdits({edit});
                 if (!result) {
@@ -265,6 +274,9 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("name"), py::arg("description") = std::nullopt,
             py::arg("enabled") = std::nullopt, py::arg("mtu") = std::nullopt,
+            py::arg("media") = std::nullopt, py::arg("media_options") = std::vector<std::string>{},
+            py::arg("capabilities") = std::vector<std::string>{},
+            py::arg("network_instance") = std::nullopt, py::arg("managed") = std::nullopt,
             py::arg("remove") = false,
             "Apply and commit interface settings.")
         .def("apply_lldp_edit",

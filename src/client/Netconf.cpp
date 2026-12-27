@@ -738,6 +738,33 @@ Result<> NetconfSession::applyInterfaceEdits(const std::vector<InterfaceEdit>& e
                 return res;
             }
         }
+        if (edit.media) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:media", *edit.media); !res) {
+                return res;
+            }
+        }
+        for (const auto& option : edit.mediaOptions) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:media-options", option); !res) {
+                return res;
+            }
+        }
+        for (const auto& capability : edit.capabilities) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:capabilities", capability); !res) {
+                return res;
+            }
+        }
+        if (edit.networkInstance) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:network-instance",
+                    *edit.networkInstance); !res) {
+                return res;
+            }
+        }
+        if (edit.managed) {
+            if (auto res = setLeaf(ctx, forest, base + "/stelleri:managed",
+                    *edit.managed ? "true" : "false"); !res) {
+                return res;
+            }
+        }
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest);
 }

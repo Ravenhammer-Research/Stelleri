@@ -85,6 +85,11 @@ struct InterfaceEdit {
     std::optional<std::string> description;
     std::optional<bool> enabled;
     std::optional<std::uint32_t> mtu;
+    std::optional<std::string> media;
+    std::vector<std::string> mediaOptions;
+    std::vector<std::string> capabilities;
+    std::optional<std::string> networkInstance;
+    std::optional<bool> managed;
     bool remove = false;
 };
 
