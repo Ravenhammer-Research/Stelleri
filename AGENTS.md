@@ -69,15 +69,17 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   through `FibScope` in `src/kernel/Route.cpp`; any new socket creation that
   cares about FIB must use the same path.
 - Network instances use `stelleri:fib-root`, a local case of the mandatory
-  `root-type` choice. Schema-mount cases (`vrf-root`, ...) are not supported
-  yet; do not enable cwd search in libyang to make them "work".
+  `root-type` choice. `vrf-root` schema-mount is supported; `vsi-root`/`vv-root`
+  are registered in core but not fully implemented by plugins. Do not enable
+  cwd search in libyang to make unsupported cases "work".
 - ipfw sets named by `stelleri:ipfw-set` are owned by stelleri and rebuilt on
   commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
 - Schema mount: the ext-data callback serves the consolidated operational
   datastore (like sysrepo's sr_ly_ext_data_clb), never a hand-built XML string.
-  Mount mode and mounted yang-library come from operational data. The inline
-  fallback when no operational data exists is only for schema-only tests.
+  Mount mode and mounted yang-library come from operational data. When no
+  operational mount data exists, the ext-data callback falls back to an inline
+  yang-library tree.
 - Shared mount contexts are created from operational data before configuration
   is parsed. When schema-mount operational data changes while mounted data
   exists, the migration is deferred to Datastore::tick() between RPCs: all
@@ -93,7 +95,7 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   consumes structured client results and treats XML only as display text.
 - `<operational>` (NMDA get-data) is the merged running + state view per
   RFC 8342, not the state-only tree. `Datastore::getOperational` remains the
-  state-only accessor for tests and schema mount internals.
+  state-only accessor used by tests.
 - lldpd is built from `3rdparty/lldpd` by CMake (`cmake/Lldpd.cmake`) together
   with the client library: its control protocol marshals C structs, so a
   ports lldpd daemon must never be paired with our client library (or vice
@@ -107,23 +109,21 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   unless a configured rule denies them. Root gets no special pass beyond
   group membership (for UNIX-socket sessions the subject's system groups
   are used when `enable-external-groups` is on).
-- libnetconf2 carries local SCTP + DTLS-over-SCTP transports
-  (`NC_TI_SCTP`/`NC_TI_SCTP_DTLS`, `session_{server,client}_sctp.c`): plain
-  SCTP sends a NUL-terminated username line before `<hello>` (no transport
-  security, username only feeds NACM); DTLS (OpenSSL backend only, custom
-  datagram BIO in `session_openssl.c`) requires client certificates and
-  optionally a PAM password sent inside the tunnel. SCTP listeners bypass
-  the YANG endpoint choice and register in the server bind registry
-  (`nc_server_add_sctp_listener`); make that a proper endpoint transport
-  when upstreaming the patch. The build forces the OpenSSL backend
-  (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and needs libssh/libcurl/OpenSSL
-  at runtime on the target.
-- `Datastore::loadStartup()` ensures the loopback baseline (`lo0` up,
-  127.0.0.1/8, ::1/128) as data nodes before duplicating startup into
-  running/candidate, then reconciles so plugins apply the loaded config
-  (including lo0) to the kernel at boot. `stellerid --wait-online` only
-  checks that the daemon is serving NETCONF; Sparverius must not inspect
-  interfaces, addresses or routes.
+- libnetconf2 carries a local DTLS-over-SCTP transport
+  (`NC_TI_SCTP_DTLS`, `session_{server,client}_sctp.c`; plain SCTP removed by
+  policy). DTLS (OpenSSL backend only, custom datagram BIO in
+  `session_openssl.c`) requires client certificates and optionally a PAM
+  password sent inside the tunnel. SCTP listeners bypass the YANG endpoint
+  choice and register in the server bind registry
+  (`nc_server_add_sctp_listener`); make that a proper endpoint transport when
+  upstreaming the patch. The build forces the OpenSSL backend
+  (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and needs libssh/libcurl/OpenSSL at
+  runtime on the target.
+- `Datastore::loadStartup()` loads startup and reconciles it into the kernel at
+  boot (including plugin-owned baseline such as loopback via
+  `InterfacesPlugin::ensureLoopback()`). `stellerid --wait-online` only checks
+  that the daemon is serving NETCONF; Sparverius must not inspect interfaces,
+  addresses or routes.
 - The libnetconf2 SCTP/DTLS support is a local delta inside the
   `3rdparty/libnetconf2` subtree (not upstreamed, not yet a patch series).
   It is the one documented exception to the no-hand-edit rule: before the
