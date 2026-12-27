@@ -202,14 +202,29 @@ std::string formatTime(std::uint64_t epochSeconds) {
 std::map<std::string, libyang::DataNode>
 interfaceEntries(const std::optional<libyang::DataNode> &tree) {
   std::map<std::string, libyang::DataNode> result;
-  auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces");
-  if (!interfaces) {
-    return result;
+  auto collect = [&result](const libyang::DataNode &container) {
+    for (auto iface :
+         yang::children(container, "interface", "ietf-interfaces")) {
+      if (auto name = yang::value(iface, "name", "ietf-interfaces")) {
+        result.emplace(*name, iface);
+      }
+    }
+  };
+
+  if (auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces")) {
+    collect(*interfaces);
   }
-  for (auto iface :
-       yang::children(*interfaces, "interface", "ietf-interfaces")) {
-    if (auto name = yang::value(iface, "name", "ietf-interfaces")) {
-      result.emplace(*name, iface);
+  if (auto instances =
+          yang::subtree(tree, "/ietf-network-instance:network-instances")) {
+    for (auto instance : yang::children(*instances, "network-instance",
+                                        "ietf-network-instance")) {
+      auto vrf = yang::child(instance, "vrf-root", "ietf-network-instance");
+      if (!vrf) {
+        continue;
+      }
+      if (auto mounted = yang::child(*vrf, "interfaces", "ietf-interfaces")) {
+        collect(*mounted);
+      }
     }
   }
   return result;

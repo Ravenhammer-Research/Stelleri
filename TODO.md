@@ -74,7 +74,7 @@
 - [x] Interfaces plugin: flags, MTU, description, IPv4/IPv6 addresses via ioctl
   - [ ] Revert kernel state when leaves are removed from config (mtu/description/enabled/media/capabilities/FIB currently only applied when present)
   - [x] Clean up addresses and neighbors when an interface entry is removed from config (currently only removals for still-present interfaces)
-  - [ ] Destroy mounted clones (currently global-tree scan only)
+  - [x] Destroy mounted clones (currently global-tree scan only)
   - [ ] Clone types beyond VLAN: `bridge/tap/tun/lagg/gif/...` are bare creates with no member/parent config; implement or restrict/validate `clone-type` (incl. name-prefix check)
   - [ ] Honour or explicitly reject silently-ignored config: interface `type`, `link-up-down-trap-enable`, `ietf-ip` ipv4/ipv6 `enabled`/`forwarding`/`mtu`, IPv6 `dup-addr-detect-transmits`/`autoconf/*`, IPv4 `netmask` leaf
   - [ ] Media/capability name tables are finite (shared+ethernet media, 18 hardcoded caps); unsupported caps silently masked — error instead; leaf removal must revert
