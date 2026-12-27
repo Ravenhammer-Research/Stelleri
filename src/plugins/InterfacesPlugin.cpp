@@ -298,6 +298,34 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         managed && !*managed) {
       return {};
     }
+    if (yang::value(iface, "link-up-down-trap-enable", "ietf-interfaces")) {
+      return fail("interface " + *name + ": link-up-down-trap-enable is not supported");
+    }
+    if (auto ipv4 = yang::child(iface, "ipv4", "ietf-ip")) {
+      if (yang::value(*ipv4, "enabled", "ietf-ip") || yang::value(*ipv4, "forwarding", "ietf-ip") || yang::value(*ipv4, "mtu", "ietf-ip")) {
+        return fail("interface " + *name + ": ietf-ip ipv4 enabled/forwarding/mtu is not supported");
+      }
+      for (auto addr : yang::children(*ipv4, "address", "ietf-ip")) {
+        if (yang::value(addr, "netmask", "ietf-ip")) {
+          return fail("interface " + *name + ": ietf-ip ipv4 netmask is not supported (use prefix-length)");
+        }
+      }
+    }
+    if (auto ipv6 = yang::child(iface, "ipv6", "ietf-ip")) {
+      if (yang::value(*ipv6, "enabled", "ietf-ip") || yang::value(*ipv6, "forwarding", "ietf-ip") || yang::value(*ipv6, "mtu", "ietf-ip") ||
+          yang::value(*ipv6, "dup-addr-detect-transmits", "ietf-ip")) {
+        return fail("interface " + *name + ": ietf-ip ipv6 enabled/forwarding/mtu/dup-addr-detect-transmits is not supported");
+      }
+      auto autoconf = yang::child(*ipv6, "autoconf", "ietf-ip");
+      if (autoconf) {
+        if (yang::value(*autoconf, "create-global-addresses", "ietf-ip") ||
+            yang::value(*autoconf, "create-temporary-addresses", "ietf-ip") ||
+            yang::value(*autoconf, "temporary-valid-lifetime", "ietf-ip") ||
+            yang::value(*autoconf, "temporary-preferred-lifetime", "ietf-ip")) {
+          return fail("interface " + *name + ": ietf-ip ipv6 autoconf is not supported");
+        }
+      }
+    }
 
     kernel::Interface handle(*name);
     auto state = kernel::Interface::get(*name);
