@@ -12,6 +12,7 @@
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <optional>
 #include <string>
@@ -33,6 +34,9 @@ public:
         lastCandidate = candidate ? candidate->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings) : std::nullopt;
         if (failApply && candidate && candidate->findPath("/ietf-interfaces:interfaces")) {
             return fail("injected failure");
+        }
+        if (failRollback && !(candidate && candidate->findPath("/ietf-interfaces:interfaces"))) {
+            return fail("injected rollback failure");
         }
         if (previous && previous->findPath("/ietf-interfaces:interfaces")) {
             ++rollbacks;
@@ -60,19 +64,43 @@ public:
     int applied = 0;
     int rollbacks = 0;
     bool failApply = false;
+    bool failRollback = false;
     std::optional<std::string> lastCandidate;
 };
 
-constexpr auto kInterfaceEdit = R"(
-<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface>
-    <name>em0</name>
-    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-    <enabled>true</enabled>
-    <description>uplink</description>
-  </interface>
-</interfaces>
-)";
+/// Edit forests are built as libyang data nodes; no XML strings.
+libyang::DataNode interfaceEdit(SchemaContext& schema, const std::string& name = "em0")
+{
+    auto& ctx = schema.context();
+    const std::string base = "/ietf-interfaces:interfaces/interface[name='" + name + "']";
+    auto root = ctx.newPath(base + "/type", "iana-if-type:ethernetCsmacd");
+    root.newPath(base + "/enabled", "true", libyang::CreationOptions::Update);
+    root.newPath(base + "/description", "uplink", libyang::CreationOptions::Update);
+    return root.firstSibling();
+}
+
+libyang::DataNode interfaceTypeEdit(SchemaContext& schema, const std::string& name)
+{
+    auto root = schema.context().newPath(
+        "/ietf-interfaces:interfaces/interface[name='" + name + "']/type",
+        "iana-if-type:ethernetCsmacd");
+    return root.firstSibling();
+}
+
+/// An interface entry with only its key: no mandatory type leaf.
+libyang::DataNode interfaceKeyOnlyEdit(SchemaContext& schema, const std::string& name)
+{
+    auto root = schema.context().newPath(
+        "/ietf-interfaces:interfaces/interface[name='" + name + "']");
+    return root.firstSibling();
+}
+
+libyang::DataNode nacmDeniedOperationsEdit(SchemaContext& schema, const std::string& value)
+{
+    auto root = schema.context().newPath(
+        "/ietf-netconf-acm:nacm/denied-operations", value);
+    return root.firstSibling();
+}
 
 class DatastoreTest : public ::testing::Test {
 protected:
@@ -108,12 +136,24 @@ protected:
 
 TEST_F(DatastoreTest, SchemaLoadsBundledModules)
 {
-    EXPECT_GE(schema.loadedModules().size(), 10u);
+    const std::vector<std::string> expected{
+        "ietf-yang-types", "ietf-inet-types", "ietf-datastores", "ietf-yang-library",
+        "ietf-netconf", "ietf-netconf-acm", "ietf-netconf-monitoring", "ietf-netconf-nmda",
+        "ietf-netconf-notifications", "ietf-netconf-with-defaults", "ietf-interfaces",
+        "ietf-ip", "ietf-routing", "ietf-routing-types", "ietf-ipv4-unicast-routing",
+        "ietf-ipv6-unicast-routing", "ietf-network-instance", "ietf-yang-schema-mount",
+        "ietf-access-control-list", "iana-if-type", "iana-routing-types", "openconfig-lldp",
+        "stelleri-if-type", "stelleri-interfaces", "stelleri-routing",
+        "stelleri-network-instance", "stelleri-ipfw", "ietf-subscribed-notifications",
+        "ietf-yang-push", "ietf-system-capabilities", "ietf-notification-capabilities",
+        "stelleri-sctp-server",
+    };
+    EXPECT_EQ(schema.loadedModules(), expected);
 }
 
 TEST_F(DatastoreTest, MergeEditCreatesCandidate)
 {
-    auto res = datastore.editConfig(1, kInterfaceEdit);
+    auto res = datastore.editConfig(1, interfaceEdit(schema));
     ASSERT_TRUE(res.has_value()) << res.error().message;
 
     auto node = datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces/interface[name='em0']");
@@ -126,7 +166,7 @@ TEST_F(DatastoreTest, MergeEditCreatesCandidate)
 
 TEST_F(DatastoreTest, CommitAppliesPluginAndUpdatesRunning)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     auto res = datastore.commit(1);
     ASSERT_TRUE(res.has_value()) << res.error().message;
 
@@ -136,7 +176,7 @@ TEST_F(DatastoreTest, CommitAppliesPluginAndUpdatesRunning)
 
 TEST_F(DatastoreTest, FailedCommitKeepsRunning)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     plugin.failApply = true;
     auto res = datastore.commit(1);
     EXPECT_FALSE(res.has_value());
@@ -150,14 +190,13 @@ TEST_F(DatastoreTest, FailedCommitKeepsRunning)
 
 TEST_F(DatastoreTest, DeleteEditRemovesNode)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
-    const auto deleteEdit = R"(
-<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0" nc:operation="delete">
-    <name>em0</name>
-  </interface>
-</interfaces>
-)";
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    auto deleteEdit = interfaceKeyOnlyEdit(schema, "em0");
+    auto entry = deleteEdit.findPath("/ietf-interfaces:interfaces/interface[name='em0']");
+    ASSERT_TRUE(entry.has_value());
+    auto nc = schema.context().getModuleImplemented("ietf-netconf");
+    ASSERT_TRUE(nc.has_value());
+    entry->newMeta(*nc, "operation", "delete");
     auto res = datastore.editConfig(1, deleteEdit);
     ASSERT_TRUE(res.has_value()) << res.error().message;
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate, "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
@@ -183,7 +222,7 @@ TEST_F(DatastoreTest, DeleteKeyLeafRemovesListEntry)
 
 TEST_F(DatastoreTest, OperationalDataIsMerged)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
 
     auto data = datastore.getData("/ietf-interfaces:interfaces/interface[name='em0']");
@@ -198,7 +237,7 @@ TEST_F(DatastoreTest, CommitPersistsStartupWhenEnabled)
 {
     Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
     ASSERT_TRUE(persistent.loadStartup().has_value());
-    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(persistent.commit(1).has_value());
 
     Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
@@ -210,7 +249,7 @@ TEST_F(DatastoreTest, LoadStartupAppliesPlugins)
 {
     Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
     ASSERT_TRUE(persistent.loadStartup().has_value());
-    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(persistent.commit(1).has_value());
 
     const int appliedBefore = plugin.applied;
@@ -223,7 +262,7 @@ TEST_F(DatastoreTest, PersistedImplicitDefaultsStayImplicit)
 {
     Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
     ASSERT_TRUE(persistent.loadStartup().has_value());
-    ASSERT_TRUE(persistent.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(persistent.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(persistent.commit(1).has_value());
 
     Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
@@ -244,11 +283,9 @@ TEST_F(DatastoreTest, PersistedExplicitDefaultValueStaysExplicit)
 {
     Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
     ASSERT_TRUE(persistent.loadStartup().has_value());
-    const auto nacmEdit = R"(
-<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm">
-  <write-default>deny</write-default>
-</nacm>
-)";
+    const auto nacmEdit = schema.context()
+                              .newPath("/ietf-netconf-acm:nacm/write-default", "deny")
+                              .firstSibling();
     ASSERT_TRUE(persistent.editConfig(1, nacmEdit).has_value());
     ASSERT_TRUE(persistent.commit(1).has_value());
 
@@ -266,9 +303,7 @@ TEST_F(DatastoreTest, LldpGlobalConfigEdit)
     ASSERT_TRUE(root.has_value());
     root->newPath("/openconfig-lldp:lldp/config/system-name", "lab1");
     root->newPath("/openconfig-lldp:lldp/config/hello-timer", "10");
-    const auto edit = root->printStr(libyang::DataFormat::XML,
-        libyang::PrintFlags::Siblings).value_or("");
-    auto res = datastore.editConfig(1, edit);
+    auto res = datastore.editConfig(1, root->firstSibling());
     ASSERT_TRUE(res.has_value()) << res.error().message;
     EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/openconfig-lldp:lldp").has_value());
 }
@@ -288,9 +323,8 @@ TEST_F(DatastoreTest, LldpInterfaceConfigEdit)
         "/openconfig-interfaces:interfaces/interface[name='swp0']/config/name", "swp0");
     ocRoot->newPath("/openconfig-interfaces:interfaces/interface[name='swp0']/config/type",
         "iana-if-type:ethernetCsmacd");
-    const auto edit = root->printStr(libyang::DataFormat::XML,
-            libyang::PrintFlags::Siblings).value_or("")
-        + ocRoot->printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings).value_or("");
+    auto edit = root->firstSibling();
+    edit.mergeWithSiblings(ocRoot->firstSibling());
     auto res = datastore.editConfig(1, edit);
     ASSERT_TRUE(res.has_value()) << res.error().message;
     EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate, "/openconfig-lldp:lldp").has_value());
@@ -298,7 +332,7 @@ TEST_F(DatastoreTest, LldpInterfaceConfigEdit)
 
 TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 0; // expire before the next tick
@@ -318,7 +352,7 @@ TEST_F(DatastoreTest, ConfirmedCommitRollsBackOnTimeout)
 
 TEST_F(DatastoreTest, PlainCommitConfirmsPendingCommit)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 600;
@@ -335,7 +369,7 @@ TEST_F(DatastoreTest, PlainCommitConfirmsPendingCommit)
 
 TEST_F(DatastoreTest, PersistentConfirmedCommitRequiresPersistId)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 600;
@@ -357,7 +391,7 @@ TEST_F(DatastoreTest, PersistentConfirmedCommitRequiresPersistId)
 
 TEST_F(DatastoreTest, CancelCommitRollsBack)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 600;
@@ -371,7 +405,7 @@ TEST_F(DatastoreTest, CancelCommitRollsBack)
 
 TEST_F(DatastoreTest, ConfirmedCommitRejectsOtherSession)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 600;
@@ -390,7 +424,7 @@ TEST_F(DatastoreTest, ConfirmedCommitRejectsOtherSession)
 
 TEST_F(DatastoreTest, SessionCloseDropsNonPersistentCommit)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 600;
@@ -424,8 +458,8 @@ TEST_F(DatastoreTest, SessionCloseReleasesLocks)
 
 TEST_F(DatastoreTest, OperationalDataRoundTrip)
 {
-    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>7</denied-operations></nacm>)";
-    ASSERT_TRUE(datastore.editData(1, xml).has_value());
+    const auto edit = nacmDeniedOperationsEdit(schema, "7");
+    ASSERT_TRUE(datastore.editData(1, edit).has_value());
 
     auto operational = datastore.getOperational("/ietf-netconf-acm:nacm/denied-operations");
     ASSERT_TRUE(operational.has_value()) << operational.error().message;
@@ -448,8 +482,8 @@ TEST_F(DatastoreTest, OperationalDataRoundTrip)
 
 TEST_F(DatastoreTest, OperationalDataPersists)
 {
-    const std::string xml = R"(<nacm xmlns="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><denied-operations>9</denied-operations></nacm>)";
-    ASSERT_TRUE(datastore.editData(1, xml).has_value());
+    const auto edit = nacmDeniedOperationsEdit(schema, "9");
+    ASSERT_TRUE(datastore.editData(1, edit).has_value());
     ASSERT_TRUE(std::filesystem::exists(operationalPath));
 
     Datastore reloaded(schema, pluginList, startupPath, false, operationalPath);
@@ -473,7 +507,7 @@ TEST_F(DatastoreTest, LocksAreExclusive)
 TEST_F(DatastoreTest, EditRejectedWhenLockedByAnotherSession)
 {
     ASSERT_TRUE(datastore.lock(1, DatastoreType::Candidate).has_value());
-    EXPECT_FALSE(datastore.editConfig(2, kInterfaceEdit).has_value());
+    EXPECT_FALSE(datastore.editConfig(2, interfaceEdit(schema)).has_value());
 }
 
 TEST_F(DatastoreTest, ChangeSubscriberReceivesChangeAndDone)
@@ -486,7 +520,7 @@ TEST_F(DatastoreTest, ChangeSubscriberReceivesChangeAndDone)
         });
     ASSERT_TRUE(id.has_value()) << id.error().message;
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
 
     ASSERT_EQ(events.size(), 2u);
@@ -519,7 +553,7 @@ TEST_F(DatastoreTest, ChangeSubscriberCanVetoCommit)
         });
     ASSERT_TRUE(second.has_value()) << second.error().message;
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     auto res = datastore.commit(1);
     EXPECT_FALSE(res.has_value());
     EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
@@ -544,7 +578,7 @@ TEST_F(DatastoreTest, DoneOnlySubscriberSkipsChange)
         });
     ASSERT_TRUE(id.has_value()) << id.error().message;
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
 
     ASSERT_EQ(events.size(), 1u);
@@ -562,7 +596,7 @@ TEST_F(DatastoreTest, UpdateSubscriberRunsFirst)
         });
     ASSERT_TRUE(id.has_value()) << id.error().message;
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
 
     ASSERT_EQ(events.size(), 3u);
@@ -583,18 +617,11 @@ TEST_F(DatastoreTest, ChangeSubscriberXPathFilter)
     ASSERT_TRUE(id.has_value()) << id.error().message;
 
     // A change of another interface does not match the filter.
-    ASSERT_TRUE(datastore.editConfig(1, R"(
-<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface>
-    <name>em1</name>
-    <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type>
-  </interface>
-</interfaces>)")
-            .has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceTypeEdit(schema, "em1")).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
     EXPECT_EQ(matched, 0);
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
     EXPECT_EQ(matched, 2); // Change and Done
 }
@@ -609,7 +636,7 @@ TEST_F(DatastoreTest, SubscriptionRejectsUnknownXPathModule)
 TEST_F(DatastoreTest, CommitNotificationSinkReceivesModInfo)
 {
     int calls = 0;
-    datastore.setCommitNotification([&calls](const ModInfo& info, SessionId session) {
+    datastore.setCommitNotification([this, &calls](const ModInfo& info, SessionId session) {
         ++calls;
         EXPECT_EQ(session, 1u);
         EXPECT_EQ(info.datastore(), DatastoreType::Running);
@@ -617,10 +644,12 @@ TEST_F(DatastoreTest, CommitNotificationSinkReceivesModInfo)
         EXPECT_TRUE(info.notifyDiff()->findPath(
             "/ietf-interfaces:interfaces/interface[name='em0']")
                         .has_value());
-        EXPECT_TRUE(info.diffAt("/ietf-interfaces:interfaces"));
+        auto changed = info.diffAt(schema.context(), "/ietf-interfaces:interfaces");
+        ASSERT_TRUE(changed.has_value());
+        EXPECT_TRUE(*changed);
     });
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
     EXPECT_EQ(calls, 1);
 
@@ -648,7 +677,7 @@ TEST_F(DatastoreTest, RollingBackConfirmedCommitNotifiesSubscribers)
         });
     ASSERT_TRUE(id.has_value()) << id.error().message;
 
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     CommitOptions options;
     options.confirmed = true;
     options.confirmTimeout = 0;
@@ -659,13 +688,14 @@ TEST_F(DatastoreTest, RollingBackConfirmedCommitNotifiesSubscribers)
     ASSERT_TRUE(ticked.has_value()) << ticked.error().message;
     ASSERT_TRUE(*ticked);
 
-    ASSERT_EQ(events.size(), 1u);
-    EXPECT_EQ(events[0], ChangeEvent::Done);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
 }
 
 TEST_F(DatastoreTest, CopyConfigCopiesConfigAndEnforcesLock)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
 
     ASSERT_TRUE(datastore.lock(2, DatastoreType::Startup).has_value());
@@ -679,11 +709,9 @@ TEST_F(DatastoreTest, CopyConfigCopiesConfigAndEnforcesLock)
 
 TEST_F(DatastoreTest, DiscardResetsCandidateToRunning)
 {
-    ASSERT_TRUE(datastore.editConfig(1, kInterfaceEdit).has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
     ASSERT_TRUE(datastore.commit(1).has_value());
-    ASSERT_TRUE(datastore.editConfig(1, R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface><name>em1</name><type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:ethernetCsmacd</type></interface>
-</interfaces>)").has_value());
+    ASSERT_TRUE(datastore.editConfig(1, interfaceTypeEdit(schema, "em1")).has_value());
 
     ASSERT_TRUE(datastore.discard(1).has_value());
 
@@ -695,13 +723,356 @@ TEST_F(DatastoreTest, DiscardResetsCandidateToRunning)
 
 TEST_F(DatastoreTest, ValidateRejectsInvalidConfig)
 {
-    auto bad = datastore.editConfig(1, R"(<interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
-  <interface><name>em0</name></interface>
-</interfaces>)");
+    auto bad = datastore.editConfig(1, interfaceKeyOnlyEdit(schema, "em0"));
     // edit-config may already reject; if accepted, validate must reject.
     if (bad) {
         EXPECT_FALSE(datastore.validate(DatastoreType::Candidate).has_value());
     }
+}
+
+
+TEST_F(DatastoreTest, CandidateSubscriberFiresOnEditAndDiscard)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Candidate,
+        std::nullopt, 0, ChangeSubscriptionOptions{.update = true},
+        [&events](ChangeEvent event, const ModInfo& info) -> Result<> {
+            EXPECT_EQ(info.datastore(), DatastoreType::Candidate);
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], ChangeEvent::Update);
+    EXPECT_EQ(events[1], ChangeEvent::Change);
+    EXPECT_EQ(events[2], ChangeEvent::Done);
+
+    events.clear();
+    ASSERT_TRUE(datastore.discard(1).has_value());
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], ChangeEvent::Update);
+    EXPECT_EQ(events[1], ChangeEvent::Change);
+    EXPECT_EQ(events[2], ChangeEvent::Done);
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, CandidateSubscriberCanVetoEditAndDiscard)
+{
+    std::vector<ChangeEvent> first;
+    bool veto = true;
+    auto high = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Candidate,
+        std::nullopt, 10, {},
+        [&first](ChangeEvent event, const ModInfo&) -> Result<> {
+            first.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(high.has_value());
+    auto low = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Candidate,
+        std::nullopt, 0, {},
+        [&veto](ChangeEvent event, const ModInfo&) -> Result<> {
+            if (veto && event == ChangeEvent::Change) {
+                return fail("vetoed");
+            }
+            return {};
+        });
+    ASSERT_TRUE(low.has_value());
+
+    EXPECT_FALSE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[0], ChangeEvent::Change);
+    EXPECT_EQ(first[1], ChangeEvent::Abort);
+
+    veto = false;
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    veto = true;
+    first.clear();
+    EXPECT_FALSE(datastore.discard(1).has_value());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[1], ChangeEvent::Abort);
+}
+
+TEST_F(DatastoreTest, OperationalSubscriberFiresOnEditDataAndCanVeto)
+{
+    std::vector<ChangeEvent> events;
+    bool veto = false;
+    auto id = datastore.subscribeModuleChange("ietf-netconf-acm", DatastoreType::Operational,
+        std::nullopt, 0, {},
+        [&events, &veto](ChangeEvent event, const ModInfo& info) -> Result<> {
+            EXPECT_EQ(info.datastore(), DatastoreType::Operational);
+            events.push_back(event);
+            if (veto && event == ChangeEvent::Change) {
+                return fail("vetoed");
+            }
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    const auto edit = nacmDeniedOperationsEdit(schema, "3");
+    ASSERT_TRUE(datastore.editData(1, edit).has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
+
+    veto = true;
+    const auto edit2 = nacmDeniedOperationsEdit(schema, "4");
+    EXPECT_FALSE(datastore.editData(1, edit2).has_value());
+    auto operational = datastore.getOperational("/ietf-netconf-acm:nacm/denied-operations");
+    ASSERT_TRUE(operational.has_value() && operational->has_value());
+    auto leaf = (*operational)->findPath("ietf-netconf-acm:denied-operations");
+    ASSERT_TRUE(leaf.has_value());
+    EXPECT_EQ(leaf->asTerm().valueStr(), "3");
+}
+
+TEST_F(DatastoreTest, EditDataInvalidIsRejectedAndUnchanged)
+{
+    // interface/type is mandatory; operational validation must reject this
+    // and leave the operational datastore untouched.
+    const auto edit = interfaceKeyOnlyEdit(schema, "em0");
+    EXPECT_FALSE(datastore.editData(1, edit).has_value());
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Operational,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+}
+
+TEST_F(DatastoreTest, StartupSubscriberFiresOnCopyAndCommitPersist)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Startup,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo& info) -> Result<> {
+            EXPECT_EQ(info.datastore(), DatastoreType::Startup);
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    // This datastore does not persist on commit, so startup is untouched.
+    EXPECT_TRUE(events.empty());
+
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Running, DatastoreType::Startup).has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
+    // The copy is persisted even though persistOnCommit is off.
+    EXPECT_TRUE(std::filesystem::exists(startupPath));
+
+    Datastore persistent(schema, pluginList, startupPath, true, operationalPath);
+    std::vector<ChangeEvent> persistEvents;
+    auto persistId = persistent.subscribeModuleChange("ietf-interfaces", DatastoreType::Startup,
+        std::nullopt, 0, {},
+        [&persistEvents](ChangeEvent event, const ModInfo&) -> Result<> {
+            persistEvents.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(persistId.has_value());
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+    auto em1 = schema.context().newPath(
+        "/ietf-interfaces:interfaces/interface[name='em1']/type", "iana-if-type:ethernetCsmacd");
+    ASSERT_TRUE(persistent.editConfig(1, em1).has_value());
+    ASSERT_TRUE(persistent.commit(1).has_value());
+    ASSERT_EQ(persistEvents.size(), 2u);
+    EXPECT_EQ(persistEvents[0], ChangeEvent::Change);
+    EXPECT_EQ(persistEvents[1], ChangeEvent::Done);
+}
+
+TEST_F(DatastoreTest, CopyConfigToCandidateNotifiesAndReconcilesOnCommit)
+{
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_TRUE(datastore.commit(1).has_value());
+    const int appliedAfterCommit = plugin.applied;
+
+    // Dirty the candidate, then copy running over it.
+    auto em1 = schema.context().newPath(
+        "/ietf-interfaces:interfaces/interface[name='em1']/type", "iana-if-type:ethernetCsmacd");
+    ASSERT_TRUE(datastore.editConfig(1, em1).has_value());
+
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Candidate,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value());
+
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Running, DatastoreType::Candidate).has_value());
+    EXPECT_EQ(plugin.applied, appliedAfterCommit); // no kernel change until commit
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em1']").has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
+
+}
+
+TEST_F(DatastoreTest, CopyConfigToRunningReconcilesAndNotifies)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value());
+    int notifications = 0;
+    datastore.setCommitNotification([&notifications](const ModInfo&, SessionId) {
+        ++notifications;
+    });
+
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Candidate, DatastoreType::Running).has_value());
+    EXPECT_EQ(plugin.applied, 1);
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    // The candidate is left untouched by a copy to running.
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Done);
+    EXPECT_EQ(notifications, 1);
+
+    // Copying the empty startup over running removes the interface again.
+    ASSERT_TRUE(datastore.copyConfig(1, DatastoreType::Startup, DatastoreType::Running).has_value());
+    EXPECT_EQ(plugin.applied, 2);
+    EXPECT_FALSE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    EXPECT_EQ(notifications, 2);
+    datastore.setCommitNotification({});
+}
+
+TEST_F(DatastoreTest, RollbackDeliversUpdateChangeDoneAndVetoRetainsPending)
+{
+    std::vector<ChangeEvent> events;
+    bool veto = false;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        std::nullopt, 0, ChangeSubscriptionOptions{.update = true},
+        [&events, &veto](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            if (veto && event == ChangeEvent::Change) {
+                return fail("vetoed");
+            }
+            return {};
+        });
+    ASSERT_TRUE(id.has_value()) << id.error().message;
+
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+    events.clear();
+
+    veto = true;
+    EXPECT_FALSE(datastore.cancelCommit(1).has_value());
+    EXPECT_TRUE(datastore.hasPendingConfirmedCommit());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    // The vetoing subscriber itself does not receive Abort.
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Update);
+    EXPECT_EQ(events[1], ChangeEvent::Change);
+
+    veto = false;
+    events.clear();
+    ASSERT_TRUE(datastore.cancelCommit(1).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], ChangeEvent::Update);
+    EXPECT_EQ(events[1], ChangeEvent::Change);
+    EXPECT_EQ(events[2], ChangeEvent::Done);
+}
+
+TEST_F(DatastoreTest, RollbackPluginFailureRetainsPendingAndAborts)
+{
+    std::vector<ChangeEvent> events;
+    auto id = datastore.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value());
+
+    ASSERT_TRUE(datastore.editConfig(1, interfaceEdit(schema)).has_value());
+    CommitOptions options;
+    options.confirmed = true;
+    options.confirmTimeout = 600;
+    ASSERT_TRUE(datastore.commit(1, options).has_value());
+    events.clear();
+
+    plugin.failRollback = true;
+    EXPECT_FALSE(datastore.cancelCommit(1).has_value());
+    EXPECT_TRUE(datastore.hasPendingConfirmedCommit());
+    EXPECT_TRUE(datastore.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Abort);
+
+    plugin.failRollback = false;
+    ASSERT_TRUE(datastore.cancelCommit(1).has_value());
+    EXPECT_FALSE(datastore.hasPendingConfirmedCommit());
+}
+
+TEST_F(DatastoreTest, CommitPersistFailureKeepsCandidateAndAborts)
+{
+    const auto blocker = std::filesystem::temp_directory_path()
+        / ("stelleri-test-blocker-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(blocker);
+    {
+        std::ofstream out(blocker);
+        out << "not a directory";
+    }
+    Datastore persistent(schema, pluginList, blocker / "startup.json", true, operationalPath);
+    ASSERT_TRUE(persistent.loadStartup().has_value());
+
+    std::vector<ChangeEvent> events;
+    auto id = persistent.subscribeModuleChange("ietf-interfaces", DatastoreType::Running,
+        std::nullopt, 0, {},
+        [&events](ChangeEvent event, const ModInfo&) -> Result<> {
+            events.push_back(event);
+            return {};
+        });
+    ASSERT_TRUE(id.has_value());
+
+    ASSERT_TRUE(persistent.editConfig(1, interfaceEdit(schema)).has_value());
+    EXPECT_FALSE(persistent.commit(1).has_value());
+    EXPECT_FALSE(persistent.getConfig(DatastoreType::Running,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    // The candidate is kept so the commit can be retried.
+    EXPECT_TRUE(persistent.getConfig(DatastoreType::Candidate,
+        "/ietf-interfaces:interfaces/interface[name='em0']").has_value());
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0], ChangeEvent::Change);
+    EXPECT_EQ(events[1], ChangeEvent::Abort);
+    std::filesystem::remove(blocker);
+}
+
+TEST_F(DatastoreTest, LoadOperationalMalformedFileFailsAndKeepsPrevious)
+{
+    const auto edit = nacmDeniedOperationsEdit(schema, "5");
+    ASSERT_TRUE(datastore.editData(1, edit).has_value());
+    ASSERT_TRUE(std::filesystem::is_directory(operationalPath));
+    {
+        std::ofstream out(operationalPath / "ietf-netconf-acm.json", std::ios::trunc);
+        out << "{not json";
+    }
+    EXPECT_FALSE(datastore.loadOperational().has_value());
+    auto operational = datastore.getOperational("/ietf-netconf-acm:nacm/denied-operations");
+    ASSERT_TRUE(operational.has_value() && operational->has_value());
+    auto leaf = (*operational)->findPath("ietf-netconf-acm:denied-operations");
+    ASSERT_TRUE(leaf.has_value());
+    EXPECT_EQ(leaf->asTerm().valueStr(), "5");
 }
 
 } // namespace

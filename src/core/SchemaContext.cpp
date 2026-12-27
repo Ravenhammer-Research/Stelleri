@@ -36,8 +36,16 @@ constexpr std::array kModules{
     "iana-if-type",
     "iana-routing-types",
     "openconfig-lldp",
-    "stelleri",
-    "stelleri-notifications",
+    "stelleri-if-type",
+    "stelleri-interfaces",
+    "stelleri-routing",
+    "stelleri-network-instance",
+    "stelleri-ipfw",
+    "ietf-subscribed-notifications",
+    "ietf-yang-push",
+    "ietf-system-capabilities",
+    "ietf-notification-capabilities",
+    "stelleri-sctp-server",
 };
 
 std::vector<std::string> featuresFor(std::string_view module)
@@ -58,21 +66,37 @@ std::vector<std::string> featuresFor(std::string_view module)
         return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
             "match-on-tcp", "match-on-udp", "match-on-icmp", "acl-aggregate-stats", "interface-attachment"};
     }
+    if (module == "ietf-subscribed-notifications") {
+        // Dynamic subscriptions only: no configured subscriptions,
+        // no JSON encoding, no DSCP/QoS (features not implemented).
+        return {"encode-xml", "replay", "subtree", "xpath"};
+    }
+    if (module == "ietf-yang-push") {
+        return {"on-change"};
+    }
+    if (module == "stelleri-sctp-server") {
+        return {"sctp-listen"};
+    }
+    if (module == "stelleri-ipfw") {
+        // NAT44 instances and dummynet pipes/queues are configured by
+        // FirewallPlugin from /stelleri-ipfw:ipfw; the action leaves
+        // compile to O_NAT/O_PIPE/O_QUEUE.
+        return {"ipfw-nat", "ipfw-dummynet"};
+    }
     return {};
 }
 
 } // namespace
 
 SchemaContext::SchemaContext(std::filesystem::path yangDir)
-    : m_yangDir(std::move(yangDir))
-    , m_context(m_yangDir / "libyang",
+    : m_context(yangDir / "libyang",
           libyang::ContextOptions::DisableSearchCwd)
 {
-    m_context.setSearchDir(m_yangDir / "ietf");
-    m_context.setSearchDir(m_yangDir / "iana");
-    m_context.setSearchDir(m_yangDir / "libnetconf2");
-    m_context.setSearchDir(m_yangDir / "openconfig");
-    m_context.setSearchDir(m_yangDir);
+    m_context.setSearchDir(yangDir / "ietf");
+    m_context.setSearchDir(yangDir / "iana");
+    m_context.setSearchDir(yangDir / "libnetconf2");
+    m_context.setSearchDir(yangDir / "openconfig");
+    m_context.setSearchDir(yangDir);
     installSchemaMountCallback(m_context);
 
     m_loaded.reserve(kModules.size());
@@ -87,6 +111,15 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     // (implementing a module afterwards invalidates schema pointers).
     if (auto ipModule = m_context.getModuleLatest("ietf-ip"); ipModule && !ipModule->implemented()) {
         ipModule->setImplemented();
+    }
+    // Subscription/SCTP modules likewise: their notifications, RPCs
+    // and operational trees must exist before any data trees do.
+    for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-push",
+             "ietf-system-capabilities", "ietf-notification-capabilities",
+             "stelleri-sctp-server"}) {
+        if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
+            module->setImplemented();
+        }
     }
 }
 
