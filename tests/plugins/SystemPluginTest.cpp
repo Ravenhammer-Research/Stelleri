@@ -1,0 +1,252 @@
+#include "core/SchemaContext.hpp"
+#include "core/YangUtils.hpp"
+#include "plugins/SystemPlugin.hpp"
+
+#include <gtest/gtest.h>
+#include <libyang-cpp/DataNode.hpp>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
+
+using namespace stelleri;
+
+namespace {
+
+class SystemPluginTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        dir = std::filesystem::temp_directory_path()
+            / ("stelleri-system-plugin-test-" + std::to_string(::getpid()));
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir / "zoneinfo" / "America");
+        std::filesystem::create_directories(dir / "db");
+        paths.resolvConf = dir / "resolv.conf";
+        paths.ntpConf = dir / "ntp.conf";
+        paths.localtime = dir / "localtime";
+        paths.zoneinfoDb = dir / "db" / "zoneinfo";
+        paths.zoneinfoDir = dir / "zoneinfo";
+        write(paths.zoneinfoDir / "America" / "Los_Angeles", "TZif-fake-zone-data");
+        write(paths.zoneinfoDir / "UTC", "TZif-utc-zone-data");
+        write(paths.localtime, "TZif-utc-zone-data");
+        write(paths.zoneinfoDb, "UTC\n");
+        write(paths.resolvConf, "# baseline\nnameserver 192.0.2.1\n");
+        write(paths.ntpConf, "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+
+        hostnameBackend.get = [this] { return Result<std::string>(currentHostname); };
+        hostnameBackend.set = [this](const std::string& name) {
+            currentHostname = name;
+            return Result<>{};
+        };
+    }
+
+    void TearDown() override { std::filesystem::remove_all(dir); }
+
+    static void write(const std::filesystem::path& path, const std::string& content)
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+    }
+
+    static std::string read(const std::filesystem::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        std::ostringstream content;
+        content << in.rdbuf();
+        return content.str();
+    }
+
+    std::optional<libyang::DataNode> build(
+        const std::vector<std::pair<std::string, std::string>>& leaves)
+    {
+        std::optional<libyang::DataNode> root;
+        for (const auto& [path, value] : leaves) {
+            if (!root) {
+                root = schema.context().newPath(path, value);
+                if (!root) {
+                    return std::nullopt;
+                }
+            } else if (!root->newPath(path, value, libyang::CreationOptions::Update)) {
+                return std::nullopt;
+            }
+        }
+        return root;
+    }
+
+    SchemaContext schema{STELLERI_YANG_DIR};
+    std::filesystem::path dir;
+    kernel::SystemPaths paths;
+    std::string currentHostname{"baseline-host"};
+    SystemPlugin::HostnameBackend hostnameBackend;
+};
+
+} // namespace
+
+TEST_F(SystemPluginTest, DesiredSettingsExtraction)
+{
+    auto tree = build({
+        {"/ietf-system:system/hostname", "lab1.example.com"},
+        {"/ietf-system:system/contact", "ops@example.com"},
+        {"/ietf-system:system/location", "rack 4"},
+        {"/ietf-system:system/clock/timezone-name", "America/Los_Angeles"},
+        {"/ietf-system:system/dns-resolver/search", "example.com"},
+        {"/ietf-system:system/dns-resolver/server[name='primary']/udp-and-tcp/address",
+            "192.0.2.53"},
+        {"/ietf-system:system/dns-resolver/options/timeout", "3"},
+        {"/ietf-system:system/ntp/server[name='pool']/udp/address",
+            "0.freebsd.pool.ntp.org"},
+        {"/ietf-system:system/ntp/server[name='pool']/association-type", "pool"},
+        {"/ietf-system:system/ntp/server[name='pool']/iburst", "true"},
+    });
+    ASSERT_TRUE(tree.has_value());
+
+    const auto settings = SystemPlugin::desiredSettings(tree);
+    EXPECT_EQ(settings.hostname, "lab1.example.com");
+    EXPECT_EQ(settings.contact, "ops@example.com");
+    EXPECT_EQ(settings.location, "rack 4");
+    EXPECT_EQ(settings.timezoneName, "America/Los_Angeles");
+    EXPECT_FALSE(settings.timezoneUtcOffsetPresent);
+    ASSERT_TRUE(settings.dns.has_value());
+    EXPECT_EQ(settings.dns->search, (std::vector<std::string>{"example.com"}));
+    EXPECT_EQ(settings.dns->servers, (std::vector<std::string>{"192.0.2.53"}));
+    EXPECT_EQ(settings.dns->timeoutSeconds, 3);
+    ASSERT_TRUE(settings.ntpServers.has_value());
+    ASSERT_EQ(settings.ntpServers->size(), 1u);
+    EXPECT_EQ(settings.ntpServers->front().address, "0.freebsd.pool.ntp.org");
+    EXPECT_EQ(settings.ntpServers->front().associationType, "pool");
+    EXPECT_TRUE(settings.ntpServers->front().iburst);
+    EXPECT_TRUE(settings.ntpEnabled);
+    EXPECT_FALSE(settings.authenticationPresent);
+    EXPECT_FALSE(settings.radiusPresent);
+}
+
+TEST_F(SystemPluginTest, ApplyAndRemovalRestoresBaselines)
+{
+    SystemPlugin plugin(paths, hostnameBackend);
+    auto tree = build({
+        {"/ietf-system:system/hostname", "lab1.example.com"},
+        {"/ietf-system:system/clock/timezone-name", "America/Los_Angeles"},
+        {"/ietf-system:system/dns-resolver/server[name='primary']/udp-and-tcp/address",
+            "192.0.2.53"},
+        {"/ietf-system:system/ntp/server[name='pool']/udp/address",
+            "0.freebsd.pool.ntp.org"},
+        {"/ietf-system:system/ntp/server[name='pool']/association-type", "pool"},
+        {"/ietf-system:system/ntp/server[name='pool']/iburst", "true"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    ASSERT_TRUE(plugin.apply(tree, std::nullopt).has_value());
+    EXPECT_EQ(currentHostname, "lab1.example.com");
+    EXPECT_EQ(read(paths.zoneinfoDb), "America/Los_Angeles\n");
+    EXPECT_EQ(read(paths.localtime), "TZif-fake-zone-data");
+    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.53\n");
+    EXPECT_EQ(read(paths.ntpConf),
+        "driftfile /var/db/ntpd.drift\npool 0.freebsd.pool.ntp.org iburst\n");
+
+    // Removing the whole /system tree restores every baseline.
+    ASSERT_TRUE(plugin.apply(std::nullopt, tree).has_value());
+    EXPECT_EQ(currentHostname, "baseline-host");
+    EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
+    EXPECT_EQ(read(paths.localtime), "TZif-utc-zone-data");
+    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
+    EXPECT_EQ(read(paths.ntpConf), "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+}
+
+TEST_F(SystemPluginTest, UnconfiguredDomainsAreLeftAlone)
+{
+    SystemPlugin plugin(paths, hostnameBackend);
+    auto tree = build({
+        {"/ietf-system:system/contact", "ops@example.com"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    ASSERT_TRUE(plugin.apply(tree, std::nullopt).has_value());
+    EXPECT_EQ(currentHostname, "baseline-host");
+    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
+    EXPECT_EQ(read(paths.ntpConf), "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+    EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
+}
+
+TEST_F(SystemPluginTest, ExplicitRejects)
+{
+    SystemPlugin plugin(paths, hostnameBackend);
+
+    auto tree = build({
+        {"/ietf-system:system/clock/timezone-utc-offset", "-480"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/ietf-system:system/ntp/enabled", "false"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/ietf-system:system/dns-resolver/server[name='a']/udp-and-tcp/address", "192.0.2.1"},
+        {"/ietf-system:system/dns-resolver/server[name='b']/udp-and-tcp/address", "192.0.2.2"},
+        {"/ietf-system:system/dns-resolver/server[name='c']/udp-and-tcp/address", "192.0.2.3"},
+        {"/ietf-system:system/dns-resolver/server[name='d']/udp-and-tcp/address", "192.0.2.4"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/ietf-system:system/dns-resolver/options/timeout", "60"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    tree = build({
+        {"/ietf-system:system/clock/timezone-name", "America/Nowhere"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+
+    // Nothing was touched by the rejected applies.
+    EXPECT_EQ(currentHostname, "baseline-host");
+    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
+    EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
+}
+
+TEST_F(SystemPluginTest, OperationalStateFromHost)
+{
+    SystemPlugin plugin(paths, hostnameBackend);
+    std::optional<libyang::DataNode> root;
+    ASSERT_TRUE(plugin.provideOperational(root, schema.context()).has_value());
+    ASSERT_TRUE(root.has_value());
+
+    auto system = yang::subtree(root, "/ietf-system:system");
+    ASSERT_TRUE(system.has_value());
+    EXPECT_EQ(yang::value(*system, "hostname", "ietf-system"), "baseline-host");
+    auto clock = yang::child(*system, "clock", "ietf-system");
+    ASSERT_TRUE(clock.has_value());
+    EXPECT_EQ(yang::value(*clock, "timezone-name", "ietf-system"), "UTC");
+
+    auto dns = yang::child(*system, "dns-resolver", "ietf-system");
+    ASSERT_TRUE(dns.has_value());
+    auto dnsServers = yang::children(*dns, "server", "ietf-system");
+    ASSERT_EQ(dnsServers.size(), 1u);
+    auto transport = yang::child(dnsServers.front(), "udp-and-tcp", "ietf-system");
+    ASSERT_TRUE(transport.has_value());
+    EXPECT_EQ(yang::value(*transport, "address", "ietf-system"), "192.0.2.1");
+
+    auto ntp = yang::child(*system, "ntp", "ietf-system");
+    ASSERT_TRUE(ntp.has_value());
+    auto ntpServers = yang::children(*ntp, "server", "ietf-system");
+    ASSERT_EQ(ntpServers.size(), 1u);
+    EXPECT_EQ(yang::value(ntpServers.front(), "name", "ietf-system"), "server:192.0.2.10");
+    EXPECT_EQ(yang::value(ntpServers.front(), "association-type", "ietf-system"), "server");
+
+    auto state = yang::subtree(root, "/ietf-system:system-state");
+    ASSERT_TRUE(state.has_value());
+    auto platform = yang::child(*state, "platform", "ietf-system");
+    ASSERT_TRUE(platform.has_value());
+    EXPECT_TRUE(yang::value(*platform, "os-name", "ietf-system").has_value());
+    EXPECT_TRUE(yang::value(*platform, "machine", "ietf-system").has_value());
+    auto stateClock = yang::child(*state, "clock", "ietf-system");
+    ASSERT_TRUE(stateClock.has_value());
+    EXPECT_TRUE(yang::value(*stateClock, "current-datetime", "ietf-system").has_value());
+}

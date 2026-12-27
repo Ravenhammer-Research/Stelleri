@@ -229,6 +229,75 @@ class StelleriClient:
             for n in neighbors
         ]
 
+    def wireless_states(self) -> list[dict]:
+        """Wireless association/scan state as structured data."""
+        session = self._session()
+        try:
+            states = session.wireless_states()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "interface": state.interface,
+                "available": bool(state.available),
+                "wpa_supplicant_available": bool(
+                    state.wpa_supplicant_available),
+                "client_state": state.client_state,
+                "wpa_state": state.wpa_state,
+                "ssid": state.ssid,
+                "bssid": state.bssid,
+                "frequency": int(state.frequency),
+                "channel": int(state.channel),
+                "operating_frequency": state.operating_frequency,
+                "signal_db": state.signal_db,
+                "noise_db": state.noise_db,
+                "tx_rate_mbps": state.tx_rate_mbps,
+                "key_management": state.key_management,
+                "pairwise_cipher": state.pairwise_cipher,
+                "group_cipher": state.group_cipher,
+                "parent_device": state.parent_device,
+                "scan_results": [
+                    {
+                        "bssid": scan.bssid,
+                        "ssid": scan.ssid,
+                        "frequency": int(scan.frequency),
+                        "channel": int(scan.channel),
+                        "operating_frequency": scan.operating_frequency,
+                        "signal_db": scan.signal_db,
+                        "noise_db": scan.noise_db,
+                        "security": scan.security,
+                        "key_management": list(scan.key_management),
+                        "privacy": bool(scan.privacy),
+                    }
+                    for scan in state.scan_results
+                ],
+            }
+            for state in states
+        ]
+
+    def wireless_networks(self) -> list[dict]:
+        """Desired wireless networks (never any secret) as structured data."""
+        session = self._session()
+        try:
+            networks = session.wireless_networks()
+        except (RuntimeError, AttributeError) as error:
+            raise ClientError(str(error)) from error
+        return [
+            {
+                "interface": network.interface,
+                "ssid": network.ssid,
+                "security": network.security,
+                "enabled": bool(network.enabled),
+                "priority": int(network.priority),
+                "hidden": bool(network.hidden),
+                "bssid": network.bssid,
+                "frequencies": [int(f) for f in network.frequencies],
+                "eap_method": network.eap_method,
+                "identity": network.identity,
+            }
+            for network in networks
+        ]
+
     def neighbors(self) -> list[dict]:
         """Neighbor entries as structured data."""
         session = self._session()
@@ -294,6 +363,20 @@ class StelleriClient:
                     "out_errors": interface.out_errors,
                     "in_drops": interface.in_drops,
                     "out_drops": interface.out_drops,
+                    "description": getattr(interface, "description", ""),
+                    "admin_status": getattr(interface, "admin_status", ""),
+                    "enabled": getattr(interface, "enabled", True),
+                    "clone_type": getattr(interface, "clone_type", ""),
+                    "parent_interface": getattr(interface, "parent_interface", ""),
+                    "vlan_id": getattr(interface, "vlan_id", None),
+                    "member_interfaces": list(getattr(interface, "member_interfaces", [])),
+                    "lagg_protocol": getattr(interface, "lagg_protocol", ""),
+                    "tunnel_source": getattr(interface, "tunnel_source", ""),
+                    "tunnel_destination": getattr(interface, "tunnel_destination", ""),
+                    "media_options": list(getattr(interface, "media_options", [])),
+                    "capabilities": list(getattr(interface, "capabilities", [])),
+                    "entries": [(path, value) for path, value
+                                in getattr(interface, "entries", [])],
                 }
                 for interface in session.interfaces()
             ]
@@ -358,7 +441,7 @@ class StelleriClient:
                              network_instance=None, managed=None,
                              type=None, clone_type=None, parent_interface=None, vlan_id=None,
                              remove: bool = False, remove_fields=None,
-                             remove_media_options=None, remove_capabilities=None) -> None:
+                             remove_media_options=None, remove_capabilities=None, **extra) -> None:
         """Apply and commit one interface change on the instance."""
         session = self._session()
         try:
@@ -367,78 +450,102 @@ class StelleriClient:
                 list(media_options or []), list(capabilities or []),
                 network_instance, managed, type, clone_type, parent_interface, vlan_id, remove,
                 list(remove_fields or []), list(remove_media_options or []),
-                list(remove_capabilities or []))
+                list(remove_capabilities or []), **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_lldp_edit(self, enabled=None, system_name=None, system_description=None,
                         hello_timer=None, ttl=None, interface_name=None,
-                        interface_enabled=None, remove: bool = False) -> None:
+                        interface_enabled=None, remove: bool = False, **extra) -> None:
         """Apply and commit one LLDP configuration change on the instance."""
         session = self._session()
         try:
             session.apply_lldp_edit(enabled, system_name, system_description,
                                     hello_timer, ttl, interface_name,
-                                    interface_enabled, remove)
+                                    interface_enabled, remove, **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
+            raise ClientError(str(error)) from error
+
+    def apply_wireless_edit(self, **kwargs) -> None:
+        """Apply and commit one wireless network change on the instance.
+
+        Keyword arguments mirror the stelleri-wireless leaves
+        (interface, ssid, security, passphrase, eap_method, identity,
+        password, ...); remove=True deletes the network, or the whole
+        wireless container when ssid is omitted.
+        """
+        session = self._session()
+        try:
+            session.apply_wireless_edit(**kwargs)
+        except RuntimeError as error:
+            if kwargs.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_address_edit(self, interface: str, family: str, ip: str,
-                           prefix_length: int, remove: bool = False) -> None:
+                           prefix_length: int, remove: bool = False, **extra) -> None:
         """Apply and commit one interface address change on the instance."""
         session = self._session()
         try:
-            session.apply_address_edit(interface, family, ip, prefix_length, remove)
+            session.apply_address_edit(interface, family, ip, prefix_length, remove, **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_static_route_edit(self, protocol_name: str, family: str,
                                 destination_prefix: str, gateway=None,
                                 outgoing_interface=None, special_next_hop=None,
-                                remove: bool = False, network_instance=None) -> None:
+                                remove: bool = False, network_instance=None, **extra) -> None:
         """Apply and commit one static route change on the instance."""
         session = self._session()
         try:
             session.apply_static_route_edit(
                 protocol_name, family, destination_prefix, gateway,
-                outgoing_interface, special_next_hop, remove, network_instance)
+                outgoing_interface, special_next_hop, remove, network_instance, **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_network_instance_edit(self, name: str, fib=None, firewall_set=None,
                                     enabled=None, root_type: str = "fib-root",
-                                    remove: bool = False, remove_fields=None) -> None:
+                                    remove: bool = False, remove_fields=None, **extra) -> None:
         """Apply and commit one network-instance change on the instance."""
         session = self._session()
         try:
             session.apply_network_instance_edit(
                 name, fib, firewall_set, enabled, root_type, remove,
-                list(remove_fields or []))
+                list(remove_fields or []), **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_acl_edit(self, name: str, acl_type=None, ipfw_set=None,
-                       aces=None, remove: bool = False) -> None:
+                       aces=None, remove: bool = False, **extra) -> None:
         """Apply and commit one ACL change on the instance.
 
         `aces` is a list of (name, family, protocol, source_network,
@@ -447,25 +554,27 @@ class StelleriClient:
         session = self._session()
         try:
             session.apply_acl_edit(
-                name, acl_type, ipfw_set, list(aces or []), remove)
+                name, acl_type, ipfw_set, list(aces or []), remove, **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
     def apply_neighbor_edit(self, interface: str, family: str, ip: str,
-                            link_layer_address=None, remove: bool = False) -> None:
+                            link_layer_address=None, remove: bool = False, **extra) -> None:
         """Apply and commit one neighbor entry change on the instance."""
         session = self._session()
         try:
-            session.apply_neighbor_edit(interface, family, ip, link_layer_address, remove)
+            session.apply_neighbor_edit(interface, family, ip, link_layer_address, remove, **extra)
         except RuntimeError as error:
-            try:
-                session.discard()
-            except RuntimeError:
-                pass
+            if extra.get("commit", True):
+                try:
+                    session.discard()
+                except RuntimeError:
+                    pass
             raise ClientError(str(error)) from error
 
 
@@ -551,3 +660,122 @@ class StelleriClient:
                 for change in notification.changes
             ],
         }
+
+    # -- generic structured edits + NETCONF operations -------------------
+    def _call(self, method, *args, **kwargs):
+        session = self._session()
+        try:
+            return getattr(session, method)(*args, **kwargs)
+        except (RuntimeError, AttributeError, TypeError) as error:
+            raise ClientError(str(error)) from error
+
+    def _entries(self, method, *args, **kwargs) -> list[tuple[str, str]]:
+        return [(entry.path, entry.value)
+                for entry in self._call(method, *args, **kwargs)]
+
+    def get(self, with_defaults=None) -> list[tuple[str, str]]:
+        return self._entries("get", with_defaults)
+
+    def get_config(self, datastore: str, with_defaults=None) -> list[tuple[str, str]]:
+        return self._entries("get_config", datastore, with_defaults)
+
+    def get_data(self, datastore: str, xpath_filter=None, with_defaults=None,
+                 config_filter=None, origin_filter=(), negated_origin_filter=(),
+                 max_depth=None, with_origin: bool = False) -> list[tuple[str, str]]:
+        return self._entries("get_data", datastore, xpath_filter, with_defaults,
+                             config_filter, list(origin_filter),
+                             list(negated_origin_filter), max_depth, with_origin)
+
+    def datastore_config(self, datastore: str) -> list[tuple[str, str]]:
+        return self._entries("datastore_config", datastore)
+
+    def apply_leaf_edits(self, edits, commit: bool = True) -> None:
+        """Generic edits: [(yang-path, value-or-None[, operation])]."""
+        try:
+            self._call("apply_leaf_edits", list(edits), commit)
+        except ClientError:
+            if commit:
+                try:
+                    self.discard()
+                except ClientError:
+                    pass
+            raise
+
+    def edit_config(self, edits) -> None:
+        self._call("edit_config", list(edits))
+
+    def edit_data(self, datastore: str, edits) -> None:
+        self._call("edit_data", datastore, list(edits))
+
+    def apply_system_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_system_edit", kwargs)
+
+    def apply_nacm_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_nacm_edit", kwargs)
+
+    def apply_ipfw_edit(self, **kwargs) -> None:
+        self._apply_typed("apply_ipfw_edit", kwargs)
+
+    def _apply_typed(self, method, kwargs) -> None:
+        try:
+            self._call(method, **kwargs)
+        except ClientError:
+            if kwargs.get("commit", True):
+                try:
+                    self.discard()
+                except ClientError:
+                    pass
+            raise
+
+    def apply_acl_attachment_edit(self, interface: str, direction: str,
+                                  acl_name: str, remove: bool = False,
+                                  commit: bool = True) -> None:
+        self._call("apply_acl_attachment_edit", interface, direction, acl_name,
+                   remove, commit)
+
+    def copy_config(self, source: str, target: str) -> None:
+        self._call("copy_config", source, target)
+
+    def delete_config(self, target: str = "startup") -> None:
+        self._call("delete_config", target)
+
+    def lock(self, target: str) -> None:
+        self._call("lock", target)
+
+    def unlock(self, target: str) -> None:
+        self._call("unlock", target)
+
+    def commit(self, confirmed: bool = False, confirm_timeout=None,
+               persist=None, persist_id=None) -> None:
+        self._call("commit", confirmed, confirm_timeout, persist, persist_id)
+
+    def cancel_commit(self, persist_id=None) -> None:
+        self._call("cancel_commit", persist_id)
+
+    def validate(self, source: str = "candidate") -> None:
+        self._call("validate", source)
+
+    def kill_session(self, session_id: int) -> None:
+        self._call("kill_session", session_id)
+
+    def close_session(self) -> None:
+        try:
+            self._call("close_session")
+        finally:
+            self._session_cache = None
+
+    def get_schema(self, identifier: str, version=None, format=None) -> str:
+        return self._call("get_schema", identifier, version, format)
+
+    def set_current_datetime(self, datetime: str) -> None:
+        self._call("set_current_datetime", datetime)
+
+    def system_restart(self) -> None:
+        self._call("system_restart")
+
+    def system_shutdown(self) -> None:
+        self._call("system_shutdown")
+
+    def kill_subscription(self, subscription_id: int) -> None:
+        self._call("kill_subscription", subscription_id)
+

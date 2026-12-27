@@ -181,3 +181,58 @@ class TransportSelectionTest(unittest.TestCase):
         args = client._bindings.NetconfSession.connect_sctp_dtls.call_args[0]
         self.assertEqual(args[:5], ("2001:db8::1", 6513, "cert.pem", "key.pem", "ca.pem"))
         self.assertEqual(args[6], "paige")
+
+
+class FullWrapperTest(unittest.TestCase):
+    def test_generic_and_ops_wrappers(self):
+        session = FakeSession()
+        calls = []
+
+        def record(name):
+            def method(*args, **kwargs):
+                calls.append((name, args, kwargs))
+                if name in ("get", "get_config", "get_data",
+                            "datastore_config"):
+                    return [FakeEntry("/ietf-system:system/hostname", "lab1")]
+                if name == "get_schema":
+                    return "module ietf-system {}"
+                return None
+            return method
+
+        for name in ("get", "get_config", "get_data", "datastore_config",
+                     "apply_leaf_edits", "edit_config", "edit_data",
+                     "apply_system_edit", "apply_nacm_edit",
+                     "apply_ipfw_edit", "apply_acl_attachment_edit",
+                     "copy_config", "delete_config", "lock", "unlock",
+                     "commit", "cancel_commit", "validate", "kill_session",
+                     "close_session", "get_schema", "set_current_datetime",
+                     "system_restart", "system_shutdown",
+                     "kill_subscription"):
+            setattr(session, name, record(name))
+        client = client_with_session(session)
+        self.assertEqual(client.get_config("candidate"),
+                         [("/ietf-system:system/hostname", "lab1")])
+        self.assertEqual(client.get_data("operational",
+                                         xpath_filter="/ietf-system:system"),
+                         [("/ietf-system:system/hostname", "lab1")])
+        client.apply_leaf_edits([("/ietf-system:system/hostname", "lab1")],
+                                commit=False)
+        client.apply_system_edit(hostname="lab1")
+        client.apply_nacm_edit(enable_nacm=True)
+        client.apply_ipfw_edit(pipes=[{"pipe": 1, "bandwidth": 1000}])
+        client.lock("candidate")
+        client.commit(confirmed=True, confirm_timeout=60, persist="boot1")
+        client.cancel_commit("boot1")
+        client.validate("candidate")
+        client.kill_session(9)
+        self.assertIn("ietf-system", client.get_schema("ietf-system"))
+        client.kill_subscription(7)
+        client.close_session()
+        self.assertIsNone(client._session_cache)
+        names = [name for name, _, _ in calls]
+        for expected in ("apply_leaf_edits", "apply_system_edit",
+                         "apply_nacm_edit", "apply_ipfw_edit", "lock",
+                         "commit", "cancel_commit", "validate",
+                         "kill_session", "kill_subscription",
+                         "close_session"):
+            self.assertIn(expected, names)

@@ -18,6 +18,8 @@ add_executable(stelleri-tests
     kernel/InterfaceTest.cpp
     kernel/IpfwTest.cpp
     kernel/RouteTest.cpp
+    kernel/SystemTest.cpp
+    kernel/WirelessTest.cpp
     netconf/ConfigChangeTest.cpp
     netconf/FilterTest.cpp
     netconf/NetconfE2ETest.cpp
@@ -29,6 +31,8 @@ add_executable(stelleri-tests
     plugins/LldpPluginTest.cpp
     plugins/NetworkInstanceTest.cpp
     plugins/RoutingPluginTest.cpp
+    plugins/SystemPluginTest.cpp
+    plugins/WirelessPluginTest.cpp
 )
 target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest_main)
 target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})

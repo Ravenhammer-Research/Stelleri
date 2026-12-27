@@ -637,3 +637,290 @@ class ShowTest(unittest.TestCase):
             "oper_status": "up", "network_instance": ""}]
         tables = self.tables_for("show ip", client)
         self.assertEqual(tables[0][2][0][1], "192.0.2.1/24")
+
+
+class FullClient(FakeClient):
+    """FakeClient plus the generic/ops/typed surface."""
+
+    def __getattr__(self, name):
+        if name.startswith(("apply_", "get", "show")) or name in (
+                "lock", "unlock", "validate", "copy_config", "delete_config",
+                "kill_session", "close_session", "cancel_commit", "commit",
+                "edit_data", "set_current_datetime", "system_restart",
+                "system_shutdown", "establish_subscription",
+                "modify_subscription", "delete_subscription",
+                "kill_subscription", "resync_subscription",
+                "poll_notification", "running_config", "datastore_config",
+                "get_config", "get_data", "get_schema", "wireless_states"):
+            def record(*args, **kwargs):
+                self.calls.append((name, {"args": args, **kwargs}))
+                if name == "establish_subscription":
+                    return {"id": 7}
+                if name in ("running_config", "datastore_config",
+                            "get_config", "get_data", "get"):
+                    return [("/ietf-system:system/hostname", "lab1"),
+                            ("/ietf-netconf-acm:nacm/enable-nacm", "true"),
+                            ("/stelleri-ipfw:ipfw/nat44/instance[instance='1']"
+                             "/interface", "em0"),
+                            ("/ietf-netconf-server:netconf-server/listen"
+                             "/idle-timeout", "60")]
+                if name == "get_schema":
+                    return "module ietf-system {}"
+                if name == "poll_notification":
+                    return None
+                if name == "wireless_states":
+                    return [{"interface": "wlan0", "ssid": "Home",
+                             "channel": 36, "signal_db": -42,
+                             "operating_frequency": "FREQ_5GHZ",
+                             "client_state": "AUTHENTICATED",
+                             "key_management": "WPA-PSK"}]
+                return None
+            return record
+        raise AttributeError(name)
+
+
+def full_shell():
+    client = FullClient()
+    return config_shell(client), client
+
+
+class CompletenessTest(unittest.TestCase):
+    def test_system_nacm_ipfw_set_and_commit(self):
+        shell, client = full_shell()
+        shell.execute("set system host-name lab1")
+        shell.execute("set system ntp server 192.0.2.10 prefer true")
+        shell.execute("set system name-server 192.0.2.53")
+        shell.execute("set nacm enable-nacm true")
+        shell.execute("set nacm group ops user paige")
+        shell.execute("set nacm rule-list ops group ops")
+        shell.execute("set nacm rule-list ops rule no-write path "
+                      "/ietf-interfaces:interfaces")
+        shell.execute("set nacm rule-list ops rule no-write action deny")
+        shell.execute("set firewall nat44 instance 1 interface em0")
+        shell.execute("set firewall dummynet pipe 1 bandwidth 1000000")
+        shell.execute("set firewall dummynet queue 2 pipe 1")
+        shell.execute("set firewall dummynet queue 2 weight 10")
+        shell.execute("commit")
+        methods = [method for method, _ in client.calls]
+        self.assertEqual(methods, ["apply_system_edit", "apply_nacm_edit",
+                                   "apply_ipfw_edit"])
+        system = client.calls[0][1]
+        self.assertEqual(system["hostname"], "lab1")
+        self.assertEqual(system["ntp_servers"][0]["prefer"], True)
+        nacm = client.calls[1][1]
+        self.assertEqual(nacm["groups"][0]["user_names"], ["paige"])
+        self.assertEqual(
+            nacm["rule_lists"][0]["rules"][0]["action"], "deny")
+        ipfw = client.calls[2][1]
+        self.assertEqual(ipfw["nat44"][0]["interface"], "em0")
+        self.assertEqual(ipfw["pipes"][0]["bandwidth"], 1000000)
+        self.assertEqual(ipfw["queues"][0]["pipe"], 1)
+
+    def test_hierarchical_system_forms(self):
+        shell, client = full_shell()
+        shell.dialect = "cisco"
+        shell.execute("hostname lab2")
+        shell.execute("ntp server 192.0.2.10 prefer")
+        shell.execute("ip name-server 192.0.2.53")
+        shell.execute("commit")
+        system = client.calls[0][1]
+        self.assertEqual(system["hostname"], "lab2")
+        self.assertEqual(system["dns_servers"][0]["address"], "192.0.2.53")
+
+    def test_yang_generic_and_netconf_server(self):
+        shell, client = full_shell()
+        shell.execute("set yang /ietf-keystore:keystore/asymmetric-keys"
+                      "/asymmetric-key[name='k1']/name k1")
+        shell.execute("set netconf-server idle-timeout 60")
+        shell.execute("set netconf-server endpoint sctp1 sctp local-bind "
+                      "0.0.0.0 port 6513")
+        shell.execute("set netconf-server endpoint sctp1 sctp pam-service login")
+        shell.execute("set netconf-server endpoint unix1 unix socket-path "
+                      "/var/run/stelleri/netconf.sock")
+        shell.execute("delete yang /ietf-system:system/contact")
+        shell.execute("commit")
+        edits = client.calls[0][1]["args"][0]
+        paths = [path for path, _, _ in edits]
+        self.assertTrue(any("ietf-keystore" in path for path in paths))
+        self.assertTrue(any("local-bind[local-address='0.0.0.0']/local-port"
+                            in path for path in paths))
+        self.assertTrue(any("pam-service" in path for path in paths))
+        self.assertTrue(any("libnetconf2-netconf-server:unix/socket-path"
+                            in path for path in paths))
+        self.assertEqual(edits[-1][2], "delete")
+
+    def test_interface_and_acl_extensions(self):
+        shell, client = full_shell()
+        shell.execute("set interfaces interface bridge0 member-interfaces em0")
+        shell.execute("set interfaces interface lagg0 lagg-protocol lacp")
+        shell.execute("set interfaces interface gif0 tunnel-source 192.0.2.1")
+        shell.execute("set interfaces interface gif0 tunnel-destination 192.0.2.2")
+        shell.execute("set interfaces interface em0 ipv6-forwarding true")
+        shell.execute("set firewall acl edge ace ace1 logging true")
+        shell.execute("set firewall acl edge ace ace1 destination-port eq:443")
+        shell.execute("set firewall acl edge attachment ingress em0")
+        shell.execute("commit")
+        methods = [method for method, _ in client.calls]
+        self.assertIn("apply_acl_attachment_edit", methods)
+        acl = next(k for m, k in client.calls if m == "apply_acl_edit")
+        self.assertEqual(acl["ace_details"][0]["destination_port"], "eq:443")
+        self.assertEqual(acl["ace_details"][0]["logging"], True)
+
+    def test_netconf_operations(self):
+        shell, client = full_shell()
+        shell.mode = "enable"
+        for line in ("lock candidate", "unlock candidate",
+                     "validate candidate", "copy-config running startup",
+                     "delete-config startup", "kill-session 9",
+                     "show datastore candidate", "show system",
+                     "show nacm", "show ipfw", "show netconf-server",
+                     "show schema ietf-system", "show notifications",
+                     "subscription establish stream",
+                     "subscription establish datastore operational periodic 1000",
+                     "subscription delete 7", "subscription resync 7",
+                     "subscription kill 7", "close-session"):
+            shell.execute(line)
+        methods = [method for method, _ in client.calls]
+        for expected in ("lock", "unlock", "validate", "copy_config",
+                         "delete_config", "kill_session", "get_config",
+                         "running_config", "get_schema", "poll_notification",
+                         "establish_subscription", "delete_subscription",
+                         "resync_subscription", "kill_subscription",
+                         "close_session"):
+            self.assertIn(expected, methods)
+
+    def test_confirmed_commit_and_check(self):
+        shell, client = full_shell()
+        shell.execute("set system host-name lab1")
+        shell.execute("commit check")
+        # Edit-only apply + validate + discard; candidate kept.
+        self.assertEqual(client.calls[0][1]["commit"], False)
+        self.assertIn("validate", [m for m, _ in client.calls])
+        self.assertEqual(len(shell.session.operations), 1)
+        client.calls.clear()
+        shell.execute("commit confirmed 120 persist boot1")
+        self.assertEqual(client.calls[0][1]["commit"], False)
+        commit = next(k for m, k in client.calls if m == "commit")
+        self.assertEqual(commit["args"], ())
+        self.assertTrue(commit["confirmed"])
+        self.assertEqual(commit["confirm_timeout"], 120)
+        self.assertEqual(commit["persist"], "boot1")
+        self.assertEqual(shell.session.operations, [])
+        shell.execute("commit")  # confirms the pending commit
+        self.assertTrue(shell.confirmed_pending is False)
+
+    def test_unknown_input_is_error(self):
+        shell, _client = full_shell()
+        errors = []
+        with mock.patch("shrike.shell.output.print_error", errors.append):
+            shell.execute("set system frobnicate yes")
+            shell.execute("set yang not-a-path value")
+            shell.execute("echo hi")
+        self.assertEqual(len(errors), 3)
+        self.assertEqual(shell.session.operations, [])
+
+
+def typed_interface(name, type_name, **extra):
+    interface = {"name": name, "type": type_name, "oper_status": "up",
+                 "phys_address": "aa:bb:cc:dd:ee:ff", "if_index": 1,
+                 "speed": 1000000000, "media": "1000baseT",
+                 "media_active": "1000baseT", "media_supported": [],
+                 "capabilities_enabled": [], "capabilities_supported": [],
+                 "network_instance": "", "managed": True,
+                 "addresses": ["192.0.2.1/24"], "in_octets": 10,
+                 "out_octets": 20, "in_packets": 1, "out_packets": 2,
+                 "in_multicast": 0, "out_multicast": 0, "in_errors": 0,
+                 "out_errors": 0, "in_drops": 0, "out_drops": 0,
+                 "clone_type": "", "parent_interface": "", "vlan_id": None,
+                 "member_interfaces": [], "lagg_protocol": "",
+                 "tunnel_source": "", "tunnel_destination": "",
+                 "entries": []}
+    interface.update(extra)
+    return interface
+
+
+class InterfaceTypeTableTest(unittest.TestCase):
+    def tables_for(self, line, interfaces, client=None):
+        client = client or FullClient()
+        client.interfaces = lambda: interfaces
+        shell = Shell(client=client)
+        shell.mode = "enable"
+        tables = []
+        errors = []
+        with mock.patch("shrike.shell.output.print_table",
+                        lambda title, cols, rows: tables.append(
+                            (title, cols, rows))), \
+                mock.patch("shrike.shell.output.print_line"), \
+                mock.patch("shrike.shell.output.print_error", errors.append):
+            shell.execute(line)
+        return tables, errors
+
+    def test_type_tables(self):
+        interfaces = [
+            typed_interface("em0", "iana-if-type:ethernetCsmacd"),
+            typed_interface("lo0", "iana-if-type:softwareLoopback"),
+            typed_interface("vlan10", "iana-if-type:l2vlan",
+                            clone_type="vlan", parent_interface="em0",
+                            vlan_id=10),
+            typed_interface("bridge0", "iana-if-type:bridge",
+                            member_interfaces=["em0", "em1"]),
+            typed_interface("lagg0", "iana-if-type:ieee8023adLag",
+                            lagg_protocol="lacp",
+                            member_interfaces=["em0", "em1"]),
+            typed_interface("gif0", "iana-if-type:tunnel", clone_type="gif",
+                            tunnel_source="192.0.2.1",
+                            tunnel_destination="198.51.100.1"),
+            typed_interface("wlan0", "iana-if-type:ieee80211"),
+        ]
+        for kind, title, needle in (
+                ("ethernet", "Ethernet interfaces", "1000Mb/s"),
+                ("loopback", "Loopback interfaces", "lo0"),
+                ("vlan", "Vlan interfaces", "10"),
+                ("bridge", "Bridge interfaces", "em0, em1"),
+                ("lagg", "Lagg interfaces", "lacp"),
+                ("tunnel", "Tunnel interfaces", "198.51.100.1"),
+                ("wireless", "Wireless interfaces", "Home")):
+            tables, errors = self.tables_for(
+                f"show interfaces {kind}", interfaces)
+            self.assertEqual(errors, [], kind)
+            self.assertEqual(tables[0][0], title, kind)
+            self.assertIn(needle, str(tables[0][2]), kind)
+        # Wireless columns carry SSID/channel/signal/mode/security.
+        tables, _ = self.tables_for("show interfaces wireless", interfaces)
+        self.assertEqual(tables[0][1][:7],
+                         ["name", "oper", "ssid", "channel", "signal",
+                          "mode", "security"])
+        self.assertIn("-42 dBm", str(tables[0][2]))
+        self.assertIn("WPA-PSK", str(tables[0][2]))
+
+    def test_general_and_single_forms_still_work(self):
+        interfaces = [typed_interface("em0", "iana-if-type:ethernetCsmacd")]
+        tables, errors = self.tables_for("show interfaces", interfaces)
+        self.assertEqual(tables[0][0], "Interfaces")
+        lines = []
+        client = FullClient()
+        client.interfaces = lambda: interfaces
+        shell = Shell(client=client)
+        shell.mode = "enable"
+        with mock.patch("shrike.shell.output.print_line", lines.append):
+            shell.execute("show interfaces em0")
+        self.assertTrue(any("em0" in line for line in lines))
+
+    def test_unknown_type_is_error(self):
+        interfaces = [typed_interface("em0", "iana-if-type:ethernetCsmacd")]
+        _tables, errors = self.tables_for("show interfaces frobnicate",
+                                          interfaces)
+        self.assertTrue(errors)
+        self.assertIn("ethernet/wireless/loopback/vlan/bridge/lagg/tunnel",
+                      errors[0])
+
+    def test_type_completion_and_help(self):
+        shell = Shell(client=FullClient())
+        shell.mode = "enable"
+        candidates = commands.completion_candidates(
+            ["show", "interfaces", ""], shell.commands, shell.mode,
+            shell.value_sources)
+        texts = [text for text, _ in candidates]
+        for kind in ("ethernet", "wireless", "loopback", "vlan", "bridge",
+                     "lagg", "tunnel"):
+            self.assertIn(kind, texts)

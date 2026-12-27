@@ -25,6 +25,14 @@ Guidance for anyone (human or agent) working on stelleri.
   as libyang data trees, in C++ via the `-cpp` bindings and in shrike via
   structured client-library results. Do not use XML strings at all; if a case
   appears to require XML, stop and refuse that work and report it.
+- Before inventing or augmenting any YANG, research all existing IETF and
+  IANA YANG models for coverage: the YangModels/yang `standard/ietf` (RFC)
+  and `standard/iana` listings and the RFC index. If a standard module
+  covers the data, use it; augment it only for the FreeBSD-specific
+  remainder no standard module models. A new local module or leaf needs a
+  stated reason, recorded where the module is introduced (commit message
+  and `yang/README.md`), naming what was checked and why it does not cover
+  the data. Do not bundle a standard module that nothing populates.
 
 ## Layout
 
@@ -33,8 +41,8 @@ Guidance for anyone (human or agent) working on stelleri.
   is in `src/client/`)
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
   (and the lldpd control socket)
-- `src/plugins/` - YANG-to-kernel providers (interfaces, routing, firewall,
-  LLDP)
+- `src/plugins/` - YANG-to-kernel providers (system, interfaces, routing,
+  firewall, LLDP)
 - `src/client/` - NETCONF client session and LLDP discovery used by shrike
   and the Python bindings
 - `addons/shrike/` - the shrike CLI shell (Python; vendored prompt_toolkit,

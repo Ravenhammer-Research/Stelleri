@@ -25,7 +25,8 @@ implemented, and plain (unencrypted) SCTP does not exist.
 | Routing plugin (`ietf-routing` static routes) via `PF_ROUTE` | working |
 | Firewall plugin (`ietf-access-control-list`) via ipfw | working |
 | LLDP plugin (`openconfig-lldp`) via the vendored lldpd daemon | working |
-| Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, yang-library |
+| System plugin (`ietf-system`: hostname, timezone, DNS resolver, NTP servers) via sethostname(3) and atomic file replacement | working subset (see below) |
+| Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, `ietf-system` platform/clock/hostname/timezone/DNS/NTP state, yang-library |
 | NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
 | shrike CLI (modes, completion, Junos `set`/`delete`, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
 | Schema-mount | `vrf-root` works in plugins; `vsi-root`/`vv-root` registered in core, not implemented end-to-end; `stelleri-network-instance:fib-root` is the unmounted FIB case |
@@ -45,7 +46,7 @@ src/core/        schema context, datastore, NACM, schema mount, yang-library
 src/netconf/     NETCONF server built on libnetconf2; sessions and subscriptions
 src/kernel/      no-exec kernel layer (ioctl, routing socket, ipfw socket,
                  neighbor socket, lldpd control socket)
-src/plugins/     interfaces, routing, firewall and LLDP providers
+src/plugins/     system, interfaces, routing, firewall and LLDP providers
 src/client/      client-side NETCONF session and LLDP discovery
 src/daemon/      stellerid entry point
 tests/           GoogleTest unit tests and opt-in privileged tests
@@ -69,6 +70,7 @@ The plugin mapping:
 | `ietf-access-control-list` + `stelleri-ipfw:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
 | `ietf-interfaces` neighbors (`ietf-ip` neighbor entries) | ARP/NDP via the routing socket |
 | `openconfig-lldp` | vendored lldpd daemon via its control socket |
+| `ietf-system` hostname / timezone / DNS / NTP | `sethostname(3)`; tzsetup files (`/etc/localtime`, `/var/db/zoneinfo`); atomic `resolv.conf`/`ntp.conf` rewrites |
 
 ## Building
 
@@ -344,8 +346,9 @@ may veto the transaction. Callbacks run outside the datastore lock.
 Bundled under `yang/`: `ietf-interfaces`, `ietf-ip`, `ietf-routing`,
 `ietf-ipv4-unicast-routing`, `ietf-ipv6-unicast-routing`,
 `ietf-network-instance`, `ietf-access-control-list`, `ietf-packet-fields`,
-NETCONF/NMDA/datastore/yang-library modules, `iana-if-type`,
-`iana-routing-types`, the OpenConfig LLDP model and its imports under
+`ietf-system` (RFC 7317), NETCONF/NMDA/datastore/yang-library modules,
+`iana-if-type`, `iana-routing-types`, `iana-crypt-hash` (imported by
+`ietf-system`), the OpenConfig LLDP model and its imports under
 `openconfig/`, the modules required by libyang and libnetconf2,
 the RFC 8639/8641 subscription modules
 (`ietf-subscribed-notifications`, `ietf-yang-push`), and the local
@@ -359,6 +362,38 @@ identities), `stelleri-interfaces` (clone/media/capabilities),
 no single `stelleri` module and no local notifications module. The daemon never reads
 modules from the host: it disables libyang's default search paths and searches
 only the bundled directories.
+
+## System
+
+`ietf-system` (RFC 7317) is implemented by `SystemPlugin` for hostname
+(`sethostname(3)`), `clock/timezone-name` (the tzsetup(8) files:
+`/etc/localtime` copied from `/usr/share/zoneinfo`, name recorded in
+`/var/db/zoneinfo`), `dns-resolver` (atomic `resolv.conf` rewrite,
+comments and unmodelled options preserved) and `ntp` server/peer/pool
+lines (atomic `ntp.conf` rewrite, every other line preserved; a running
+ntpd picks that up on its next restart, which is the service manager's
+call). Operational data reports the actual hostname, installed timezone,
+the resolver/NTP contents of those files, and `system-state`
+platform (uname) and clock (`current-datetime`, `boot-datetime` from
+`kern.boottime`). Removing a configured domain restores the baseline
+captured before stelleri first managed it. `contact`/`location` have no
+FreeBSD mechanism and are stored configuration only.
+
+Not implemented, plainly: the `authentication`, `local-users`, `radius`
+and `radius-authentication` features are not advertised, so those leaves
+do not exist in the schema — stellerid does not manage the password
+database or `authorized_keys` (PAM, the DTLS client certificate and NACM
+remain the authentication story). `ntp-udp-port`/`dns-udp-tcp-port` are
+not advertised (neither file has a per-server port).
+`clock/timezone-utc-offset` and `ntp/enabled=false` are rejected at
+commit: FreeBSD timezones are TZif zone files, and stelleri does not
+manage the ntpd service. A symlinked `resolv.conf`/`ntp.conf`, or one
+containing directives the model cannot represent without losing meaning,
+is refused rather than rewritten. The `set-current-datetime` RPC sets
+the clock (`clock_settime(2)`, refused with `ntp-active` while NTP is
+configured, per RFC 7317); `system-restart`/`system-shutdown` are
+refused because stellerid is not PID 1 and must not bypass shutdown
+sequencing.
 
 ## LLDP
 

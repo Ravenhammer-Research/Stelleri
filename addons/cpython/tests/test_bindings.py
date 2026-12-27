@@ -32,7 +32,16 @@ class BindingsTest(unittest.TestCase):
                        "apply_network_instance_edit", "apply_acl_edit",
                        "establish_subscription", "modify_subscription",
                        "delete_subscription", "resync_subscription",
-                       "subscriptions", "poll_notification", "discard"):
+                       "subscriptions", "poll_notification", "discard",
+                       "get", "get_config", "get_data", "datastore_config",
+                       "apply_leaf_edits", "edit_config", "edit_data",
+                       "apply_system_edit", "apply_nacm_edit", "apply_ipfw_edit",
+                       "apply_acl_attachment_edit", "copy_config",
+                       "delete_config", "lock", "unlock", "commit",
+                       "cancel_commit", "validate", "kill_session",
+                       "close_session", "get_schema", "set_current_datetime",
+                       "system_restart", "system_shutdown",
+                       "kill_subscription"):
             self.assertTrue(hasattr(stelleri.NetconfSession, method), method)
         # Deleted with the XML-string policy and plain SCTP.
         self.assertFalse(hasattr(stelleri.NetconfSession, "running_config_xml"))

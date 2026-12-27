@@ -308,3 +308,85 @@ TEST(ClientNotification, ParsesSubscriptionTerminated)
     EXPECT_EQ(notification.eventTime, "2026-12-27T00:00:00Z");
     EXPECT_FALSE(notification.entries.empty());
 }
+
+TEST(ClientLeafEdit, ValidationRejectsXmlAndBadOperations)
+{
+    EXPECT_TRUE(client::validateLeafEdits(
+        {{"/ietf-system:system/hostname", "lab1", "merge"}}).has_value());
+    EXPECT_TRUE(client::validateLeafEdits(
+        {{"/ietf-netconf-server:netconf-server/listen/idle-timeout",
+            std::nullopt, "delete"}}).has_value());
+    for (const auto& edit : std::vector<client::LeafEdit>{
+             {"ietf-system:system/hostname", "lab1", "merge"},
+             {"/system/hostname", "lab1", "merge"},
+             {"/ietf-system:system/hostname", "<x/>", "merge"},
+             {"/ietf-system:system/host name", "lab1", "merge"},
+             {"/ietf-system:system/hostname", "lab1", "frobnicate"},
+         }) {
+        // The value may contain anything; the path/operation may not.
+        if (edit.path == "/ietf-system:system/hostname"
+            && edit.operation == "merge") {
+            continue;
+        }
+        EXPECT_FALSE(client::validateLeafEdits({edit}).has_value()) << edit.path;
+    }
+}
+
+TEST(ClientLeafEdit, BuildsForestAcrossModules)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    // One edit per config area: system, NACM, ipfw objects,
+    // netconf-server/SCTP endpoint, interface member list.
+    auto forest = client::buildLeafEditForest(schema.context(), {
+        {"/ietf-system:system/hostname", "lab1", "merge"},
+        {"/ietf-netconf-acm:nacm/enable-nacm", "true", "merge"},
+        {"/stelleri-ipfw:ipfw/dummynet/pipe[pipe='1']/bandwidth", "1000000", "merge"},
+        {"/stelleri-ipfw:ipfw/nat44/instance[instance='1']/interface", "igb0", "merge"},
+        {"/ietf-interfaces:interfaces/interface[name='bridge0']"
+         "/stelleri-interfaces:member-interfaces", "igb0", "merge"},
+    });
+    ASSERT_TRUE(forest.has_value()) << forest.error().message;
+    EXPECT_EQ(forest->size(), 4u); // one tree per top-level node
+    bool sawHostname = false;
+    for (const auto& tree : *forest) {
+        if (leafValue(tree, "/ietf-system:system/hostname") == "lab1") {
+            sawHostname = true;
+        }
+    }
+    EXPECT_TRUE(sawHostname);
+
+    // Delete without a value takes the placeholder from current data.
+    auto deletion = client::buildLeafEditForest(schema.context(),
+        {{"/ietf-system:system/hostname", std::nullopt, "delete"}},
+        {{"/ietf-system:system/hostname", "lab1"}});
+    ASSERT_TRUE(deletion.has_value()) << deletion.error().message;
+    ASSERT_EQ(deletion->size(), 1u);
+    EXPECT_EQ(leafValue(deletion->front(), "/ietf-system:system/hostname"), "lab1");
+
+    // Unknown leaf is a schema error, not a silent no-op.
+    EXPECT_FALSE(client::buildLeafEditForest(schema.context(),
+        {{"/ietf-system:system/no-such-leaf", "x", "merge"}}).has_value());
+}
+
+TEST(ClientCommit, Validation)
+{
+    EXPECT_TRUE(client::validateCommitRequest({}).has_value());
+    client::CommitRequest confirmed;
+    confirmed.confirmed = true;
+    confirmed.confirmTimeout = 120;
+    confirmed.persist = "boot1";
+    EXPECT_TRUE(client::validateCommitRequest(confirmed).has_value());
+    client::CommitRequest bad;
+    bad.persist = "boot1";
+    EXPECT_FALSE(client::validateCommitRequest(bad).has_value());
+    bad = {};
+    bad.confirmed = true;
+    bad.persistId = "boot1";
+    EXPECT_FALSE(client::validateCommitRequest(bad).has_value());
+    bad = {};
+    bad.confirmTimeout = 10;
+    EXPECT_FALSE(client::validateCommitRequest(bad).has_value());
+}

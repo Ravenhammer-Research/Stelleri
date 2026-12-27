@@ -14,6 +14,15 @@ Candidate operation paths (value None deletes):
   interfaces interface <name>                         (delete the entry)
   protocols lldp enabled|system-name|system-description|hello-timer|ttl
   protocols lldp interface <name> enabled
+  interfaces interface <name> wireless country|roaming|power-save|
+      background-scan
+  interfaces interface <name> wireless network <ssid> security|
+      passphrase|enabled|priority|hidden|bssid|eap-method|identity|
+      anonymous-identity|password|phase2|ca-certificate|
+      client-certificate|private-key|private-key-passphrase|
+      domain-suffix-match|management-frame-protection
+  interfaces interface <name> wireless network <ssid>  (delete network)
+  interfaces interface <name> wireless                 (delete wireless)
   routing static <protocol> <family> <prefix>
       (value: "gateway <ip>" | "interface <name>" | "special <kind>",
        optionally followed by "network-instance <name>")
@@ -24,6 +33,16 @@ Candidate operation paths (value None deletes):
       nat-instance|pipe|queue
   acl <name> ace <ace>                                (delete the ACE)
   acl <name>                                          (delete the ACL)
+  system <leaf> / system ntp-server|dns-server <name> <leaf> /
+      system dns-search <domain>
+  nacm <leaf> / nacm group <name> user <user> /
+      nacm rule-list <name> [group <group>] /
+      nacm rule-list <name> rule <rule> <leaf>
+  ipfw nat44|pipe|queue <number> <leaf>
+  acl-attachment <interface> ingress|egress <acl>
+  yang <absolute-yang-path>   (any configurable leaf of any module,
+      e.g. ietf-netconf-server/SCTP endpoints, keystore/truststore;
+      value None deletes)
 
 Every operation is validated when recorded (booleans, numerics,
 addresses, prefixes); unknown hierarchical lines are errors, never
@@ -64,7 +83,8 @@ class ConfigSession:
         lines = []
         for operation in self.operations:
             prefix = "" if operation.value is not None else "no "
-            value = "" if operation.value is None else f" {operation.value}"
+            value = "" if operation.value is None else \
+                f" {display_value(operation)}"
             lines.append(f"{prefix}{' '.join(operation.path)}{value}")
         return "\n".join(lines)
 
@@ -79,9 +99,36 @@ INTERFACE_TYPES = {
     "tunnel": "tunnel",
 }
 
-CLONE_TYPES = {"vlan", "bridge", "lagg", "epair", "tap", "tun", "gif"}
+CLONE_TYPES = {"vlan", "bridge", "lagg", "epair", "tap", "tun", "gif", "gre",
+               "vxlan", "wlan"}
+INTERFACE_TABLE_TYPES = ("ethernet", "wireless", "loopback", "vlan", "bridge",
+                         "lagg", "tunnel")
+DATASTORES = ("running", "candidate", "startup", "operational")
 ROOT_TYPES = {"fib-root", "vrf-root", "vsi-root", "vv-root"}
 SPECIAL_NEXT_HOPS = {"blackhole", "unreachable", "prohibit"}
+WIRELESS_SECURITY = {"OPEN", "WPA2_PERSONAL", "WPA3_SAE",
+                     "WPA3_2_SAE_TRANSITION", "WPA2_ENTERPRISE",
+                     "WPA3_ENTERPRISE", "ENHANCED_OPEN"}
+WIRELESS_EAP_METHODS = {"PEAP", "TTLS", "TLS", "PWD"}
+WIRELESS_NETWORK_LEAVES = {
+    "security", "passphrase", "enabled", "priority", "hidden", "bssid",
+    "eap-method", "identity", "anonymous-identity", "password", "phase2",
+    "ca-certificate", "client-certificate", "private-key",
+    "private-key-passphrase", "domain-suffix-match",
+    "management-frame-protection",
+}
+WIRELESS_INTERFACE_LEAVES = {"country", "roaming", "power-save",
+                            "background-scan"}
+SECRET_LEAVES = {"passphrase", "password", "private-key-passphrase"}
+
+
+def display_value(operation: ConfigOperation) -> str:
+    """Candidate value for display; secrets are never echoed."""
+    if operation.value is None:
+        return ""
+    if operation.path and operation.path[-1] in SECRET_LEAVES:
+        return "********"
+    return operation.value
 
 
 def friendly_type(type_name: str) -> str:
@@ -124,7 +171,32 @@ def validate_operation(operation: ConfigOperation) -> str | None:
         return None if value else f"{' '.join(path)} requires a value"
 
     if value is not None:
-        if leaf in ("enabled", "managed"):
+        if leaf in ("enabled", "managed", "link-up-down-trap-enable",
+                      "ipv4-enabled", "ipv4-forwarding", "ipv6-enabled",
+                      "ipv6-forwarding", "autoconf-create-global-addresses",
+                      "logging"):
+            if value not in ("true", "false"):
+                return f"{leaf} must be true or false, not '{value}'"
+        elif leaf in ("ipv6-mtu", "dup-addr-detect-transmits", "dscp", "ecn",
+                      "length", "ttl", "flow-label", "ihl", "offset",
+                      "identification", "icmp-type", "icmp-code"):
+            if not value.isdigit():
+                return f"{leaf} must be a number, not '{value}'"
+        elif leaf == "lagg-protocol":
+            if value not in ("failover", "fec", "lacp", "loadbalance",
+                             "roundrobin", "broadcast", "none"):
+                return f"lagg-protocol is not a known protocol: '{value}'"
+        elif leaf in ("tunnel-source", "tunnel-destination"):
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                return f"{leaf} must be an IP address, not '{value}'"
+        elif leaf in ("source-port", "destination-port"):
+            if not ((":" in value and value.rpartition(":")[2].isdigit())
+                    or ("-" in value and all(
+                        part.isdigit() for part in value.split("-", 1)))):
+                return f"{leaf} must be lower-upper or operator:port, not '{value}'"
+        elif leaf in ("enabled", "managed"):
             if value not in ("true", "false"):
                 return f"{leaf} must be true or false, not '{value}'"
         elif leaf == "mtu":
@@ -168,6 +240,58 @@ def validate_operation(operation: ConfigOperation) -> str | None:
         elif leaf in ("media", "network-instance", "parent-interface", "type"):
             if not value.strip() or " " in value.strip():
                 return f"{leaf} requires a single value"
+    if path and path[0] == "yang":
+        if len(path) != 2 or not path[1].startswith("/") or ":" not in path[1] \
+                or any(c in path[1] for c in "<> \t"):
+            return f"yang path must be an absolute module-qualified data path, not '{path[-1]}'"
+        return None
+    if path and path[0] in ("system", "nacm", "ipfw"):
+        if value is not None and leaf in (
+                "enabled", "iburst", "prefer", "enable-nacm", "enable-external-groups",
+                "noerror") and value not in ("true", "false"):
+            return f"{leaf} must be true or false, not '{value}'"
+        if value is not None and leaf in (
+                "read-default", "write-default", "exec-default", "action") \
+                and value not in ("permit", "deny"):
+            return f"{leaf} must be permit or deny, not '{value}'"
+        if value is not None and leaf in (
+                "timeout", "attempts", "bandwidth", "delay", "burst", "queue-slots",
+                "queue-bytes", "weight", "buckets", "pipe") and not value.isdigit():
+            return f"{leaf} must be a number, not '{value}'"
+        if value is not None and leaf == "address":
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                return f"address must be an IP address, not '{value}'"
+        return None
+    if path and path[0] == "acl-attachment":
+        if len(path) != 4 or path[2] not in ("ingress", "egress"):
+            return "acl-attachment needs <interface> ingress|egress <acl>"
+        return None
+    if value is not None and "wireless" in path:
+        if leaf == "security" and value not in WIRELESS_SECURITY:
+            return (f"security must be one of "
+                    f"{'/'.join(sorted(WIRELESS_SECURITY))}, not '{value}'")
+        if leaf == "eap-method" and value not in WIRELESS_EAP_METHODS:
+            return (f"eap-method must be one of "
+                    f"{'/'.join(sorted(WIRELESS_EAP_METHODS))}, not '{value}'")
+        if leaf in ("enabled", "hidden", "power-save", "background-scan") \
+                and value not in ("true", "false"):
+            return f"{leaf} must be true or false, not '{value}'"
+        if leaf == "priority" and not (
+                value.lstrip("-").isdigit() and -2147483648 <= int(value) <= 2147483647):
+            return f"priority must be an integer, not '{value}'"
+        if leaf == "roaming" and value not in ("auto", "manual", "device"):
+            return f"roaming must be auto, manual or device, not '{value}'"
+        if leaf == "country" and not (
+                len(value) == 2 and value.isalpha() and value.isupper()):
+            return f"country must be a 2-letter uppercase code, not '{value}'"
+        if leaf == "management-frame-protection" and value not in (
+                "disabled", "optional", "required"):
+            return (f"management-frame-protection must be disabled, "
+                    f"optional or required, not '{value}'")
+        if leaf == "passphrase" and not 8 <= len(value) <= 63:
+            return "passphrase must be 8..63 characters"
     # Structural forms whose leaf is a name/address, not a setting.
     if len(path) == 6 and path[:2] == ("interfaces", "interface") and path[3] == "address":
         family, ip = path[4], path[5]
@@ -233,6 +357,7 @@ class Shell:
         self.context: dict[str, str] = {}
         self.session = ConfigSession()
         self.running = True
+        self.confirmed_pending = False
         dialect = os.environ.get("SHRIKE_DIALECT", "all")
         self.dialect = dialect if dialect in command_module.DIALECTS else "all"
         self.commands = build_commands()
@@ -253,7 +378,8 @@ class Shell:
             output.print_line(f"candidate- {' '.join(operation.path)}")
         else:
             output.print_line(
-                f"candidate+ {' '.join(operation.path)} = {operation.value}")
+                f"candidate+ {' '.join(operation.path)} = "
+                f"{display_value(operation)}")
         return True
 
     def record_interface(self, setting: str, value: str | None) -> None:
@@ -262,6 +388,11 @@ class Shell:
 
     def record_lldp(self, tail: tuple[str, ...], value: str | None) -> None:
         self.record(ConfigOperation(("protocols", "lldp", *tail), value))
+
+    def record_wireless(self, interface: str, tail: tuple[str, ...],
+                        value: str | None) -> None:
+        self.record(ConfigOperation(
+            ("interfaces", "interface", interface, "wireless", *tail), value))
 
     # -- execution -------------------------------------------------------
     def execute(self, line: str) -> None:
@@ -339,9 +470,32 @@ class Shell:
         if rest == ["shutdown"] and "interface" in self.context:
             self.record_interface("enabled", "true")
             return True
+        if rest and rest[0] in ("hostname", "contact", "location"):
+            self.record(ConfigOperation(("system", rest[0]), None))
+            return True
+        if len(rest) == 3 and rest[:2] == ["ntp", "server"]:
+            self.record(ConfigOperation(("system", "ntp-server", rest[2]), None))
+            return True
+        if len(rest) == 3 and rest[:2] in (["ip", "name-server"],
+                                           ["ipv6", "name-server"]):
+            self.record(ConfigOperation(("system", "dns-server", rest[2]), None))
+            return True
+        if "interface" in self.context and len(rest) == 3 and rest[0] in (
+                "ip", "ipv6") and rest[1] in ("access-group", "traffic-filter"):
+            direction = "ingress" if rest[2] == "in" else "egress"
+            # ACL name is not in the no-form; delete via set/delete form.
+            output.print_error(
+                "use 'delete firewall acl <name> attachment ingress|egress "
+                "<interface>' to detach an ACL")
+            return True
         if "interface" in self.context and len(rest) == 1 and rest[0] in (
                 "description", "enabled", "mtu", "media", "managed",
-                "network-instance", "clone-type", "parent-interface", "vlan-id"):
+                "network-instance", "clone-type", "parent-interface", "vlan-id",
+                "link-up-down-trap-enable", "lagg-protocol", "tunnel-source",
+                "tunnel-destination", "ipv4-enabled", "ipv4-forwarding",
+                "ipv6-enabled", "ipv6-forwarding", "ipv6-mtu",
+                "ipv4-network-instance", "ipv6-network-instance",
+                "dup-addr-detect-transmits", "autoconf-create-global-addresses"):
             self.record_interface(rest[0], None)
             return True
         if "interface" in self.context and len(rest) == 2 and rest[0] in (
@@ -421,8 +575,26 @@ class Shell:
                 return True
             if len(tokens) == 2 and tokens[0] in (
                     "enabled", "mtu", "media", "managed", "network-instance",
-                    "clone-type", "parent-interface", "vlan-id"):
+                    "clone-type", "parent-interface", "vlan-id", "type",
+                    "link-up-down-trap-enable", "lagg-protocol", "tunnel-source",
+                    "tunnel-destination", "ipv4-enabled", "ipv4-forwarding",
+                    "ipv6-enabled", "ipv6-forwarding", "ipv6-mtu",
+                    "ipv4-network-instance", "ipv6-network-instance",
+                    "dup-addr-detect-transmits",
+                    "autoconf-create-global-addresses"):
                 self.record_interface(tokens[0], tokens[1])
+                return True
+            if len(tokens) == 2 and tokens[0] in ("member", "member-interface",
+                                                  "member-interfaces"):
+                self.record(ConfigOperation(
+                    ("interfaces", "interface", name, "member-interfaces", tokens[1]),
+                    tokens[1]))
+                return True
+            if len(tokens) == 4 and tokens[0] in ("ip", "ipv6") and tokens[1] in (
+                    "access-group", "traffic-filter") and tokens[3] in ("in", "out"):
+                direction = "ingress" if tokens[3] == "in" else "egress"
+                self.record(ConfigOperation(
+                    ("acl-attachment", name, direction, tokens[2]), tokens[2]))
                 return True
             if len(tokens) == 2 and tokens[0] in ("capability", "capabilities"):
                 self.record(ConfigOperation(
@@ -436,6 +608,19 @@ class Shell:
                 return True
             if len(tokens) == 3 and tokens[1] == "address" and tokens[0] in ("ip", "ipv6"):
                 return self._record_address(name, tokens[2], tokens[2])
+            if tokens[0] == "wireless":
+                # wireless network <ssid> <leaf> <value...>
+                # wireless <interface-leaf> <value>
+                if len(tokens) >= 5 and tokens[1] == "network" \
+                        and tokens[3] in WIRELESS_NETWORK_LEAVES:
+                    self.record_wireless(name, ("network", tokens[2], tokens[3]),
+                                         " ".join(tokens[4:]))
+                    return True
+                if len(tokens) == 3 and tokens[1] in WIRELESS_INTERFACE_LEAVES:
+                    self.record_wireless(name, (tokens[1],), tokens[2])
+                    return True
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             if len(tokens) == 3 and tokens[0] in ("neighbor", "arp"):
                 family = "ipv6" if ":" in tokens[1] else "ipv4"
                 self.record(ConfigOperation(
@@ -473,11 +658,141 @@ class Shell:
                         output.print_error(f"unknown command: {' '.join(tokens)}")
                         return True
                 return True
+            if tokens[0] in ("hostname", "contact", "location") and len(tokens) >= 2:
+                self.record(ConfigOperation(
+                    ("system", tokens[0]), " ".join(tokens[1:])))
+                return True
+            if len(tokens) >= 3 and tokens[:2] == ["clock", "timezone-name"]:
+                self.record(ConfigOperation(
+                    ("system", "timezone-name"), " ".join(tokens[2:])))
+                return True
+            if len(tokens) >= 3 and tokens[:2] == ["ntp", "server"]:
+                name = tokens[2]
+                self.record(ConfigOperation(
+                    ("system", "ntp-server", name, "address"), name))
+                for flag in tokens[3:]:
+                    if flag in ("prefer", "iburst"):
+                        self.record(ConfigOperation(
+                            ("system", "ntp-server", name, flag), "true"))
+                    else:
+                        output.print_error(f"unknown command: {' '.join(tokens)}")
+                        return True
+                return True
+            if len(tokens) == 3 and tokens[:2] in (["ip", "name-server"],
+                                                   ["ipv6", "name-server"]):
+                self.record(ConfigOperation(
+                    ("system", "dns-server", tokens[2], "address"), tokens[2]))
+                return True
+            if len(tokens) == 3 and tokens[:2] in (["ip", "domain-list"],
+                                                   ["ip", "domain-search"]):
+                self.record(ConfigOperation(
+                    ("system", "dns-search", tokens[2]), tokens[2]))
+                return True
+            if tokens[0] == "nacm":
+                return self.translate_set(tokens, False)
+            if tokens[0] in ("ipfw", "firewall") and len(tokens) >= 3 and tokens[1] in (
+                    "nat44", "dummynet"):
+                return self.translate_set(tokens, False)
+            if tokens[0] == "yang" and len(tokens) >= 3:
+                self.record(ConfigOperation(("yang", tokens[1]),
+                                            " ".join(tokens[2:])))
+                return True
             if len(tokens) == 4 and tokens[0] == "network-instance" and tokens[2] in (
-                    "fib", "firewall-set", "enabled", "root-type"):
+                    "fib", "firewall-set", "enabled", "root-type", "description"):
                 self.record(ConfigOperation(
                     ("network-instance", tokens[1], tokens[2]), tokens[3]))
                 return True
+        return False
+
+    def _translate_netconf_server(self, tail: list[str], delete: bool) -> bool:
+        """Junos set/delete for ietf-netconf-server + stelleri-sctp-server
+        + libnetconf2 unix endpoint, recorded as generic yang edits.
+        Forms:
+          set netconf-server idle-timeout <seconds>
+          set netconf-server endpoint <name> sctp local-bind <addr> [port <n>]
+          set netconf-server endpoint <name> sctp additional-local-address <addr>
+          set netconf-server endpoint <name> sctp outbound-streams|inbound-streams <n>
+          set netconf-server endpoint <name> sctp pam-service <name>
+          set netconf-server endpoint <name> sctp server-identity <ref>
+          set netconf-server endpoint <name> sctp client-authentication <ref>
+          set netconf-server endpoint <name> unix socket-path|hidden-path <path>
+          set netconf-server endpoint <name> unix mode|owner|group <value>
+          set netconf-server endpoint <name> unix user-mapping <system-user> <netconf-user>
+          delete netconf-server endpoint <name>
+        Certificate/key material itself goes through the keystore /
+        truststore yang paths (set yang /ietf-keystore:... <value>).
+        """
+        base = "/ietf-netconf-server:netconf-server/listen"
+
+        def rec_yang(path: str, value: str = "") -> bool:
+            self.record(ConfigOperation(("yang", path), None if delete else value))
+            return True
+
+        if len(tail) in (1, 2) and tail[0] == "idle-timeout":
+            return rec_yang(f"{base}/idle-timeout", tail[1] if len(tail) == 2 else "")
+        if len(tail) >= 2 and tail[0] == "endpoint":
+            name = tail[1]
+            endpoint = f"{base}/endpoints/endpoint[name='{name}']"
+            if len(tail) == 2:
+                return rec_yang(endpoint) if delete else False
+            rest = tail[2:]
+            if rest and rest[0] == "sctp":
+                sctp = f"{endpoint}/stelleri-sctp-server:sctp"
+                params = f"{sctp}/sctp-server-parameters"
+                if len(rest) in (3, 5) and rest[1] == "local-bind":
+                    bind = f"{params}/local-bind[local-address='{rest[2]}']"
+                    if not rec_yang(f"{bind}/local-address", rest[2]):
+                        return False
+                    if len(rest) == 5 and rest[3] == "port":
+                        return rec_yang(f"{bind}/local-port", rest[4])
+                    return len(rest) == 3
+                if len(rest) == 3 and rest[1] == "additional-local-address":
+                    # Needs the primary bind address in the key; the
+                    # generic yang form covers multihoming binds.
+                    output.print_error(
+                        "additional-local-address needs its local-bind key; use "
+                        "set yang <path> <address> for that leaf")
+                    return True
+                if len(rest) in (2, 3) and rest[1] in (
+                        "outbound-streams", "inbound-streams"):
+                    return rec_yang(f"{params}/{rest[1]}",
+                                    rest[2] if len(rest) == 3 else "")
+                if len(rest) in (2, 3) and rest[1] == "pam-service":
+                    return rec_yang(f"{sctp}/pam-service",
+                                    rest[2] if len(rest) == 3 else "")
+                if len(rest) == 3 and rest[1] in ("server-identity",
+                                                  "client-authentication"):
+                    leaf = ("server-identity/certificate/central-keystore-reference"
+                            "/asymmetric-key" if rest[1] == "server-identity"
+                            else "client-authentication/ca-certs"
+                            "/central-truststore-reference")
+                    return rec_yang(
+                        f"{sctp}/tls-server-parameters/{leaf}", rest[2])
+                if len(rest) >= 4 and rest[1] == "cert-to-name":
+                    # cert-to-name <id> fingerprint|map-type|name <value>
+                    entry = (f"{sctp}/netconf-server-parameters"
+                             f"/client-identity-mappings"
+                             f"/ietf-x509-cert-to-name:cert-to-name[id='{rest[2]}']")
+                    if len(rest) in (4, 5) and rest[3] in (
+                            "fingerprint", "map-type", "name"):
+                        return rec_yang(f"{entry}/{rest[3]}",
+                                        rest[4] if len(rest) == 5 else "")
+                return False
+            if rest and rest[0] == "unix":
+                unix = f"{endpoint}/libnetconf2-netconf-server:unix"
+                if len(rest) in (2, 3) and rest[1] in ("socket-path", "hidden-path"):
+                    return rec_yang(f"{unix}/{rest[1]}",
+                                    rest[2] if len(rest) == 3 else "")
+                if len(rest) in (2, 3) and rest[1] in ("mode", "owner", "group"):
+                    return rec_yang(f"{unix}/socket-permissions/{rest[1]}",
+                                    rest[2] if len(rest) == 3 else "")
+                if len(rest) == 4 and rest[1] == "user-mapping":
+                    mapping = (f"{unix}/client-authentication"
+                               f"/user-mapping[system-user='{rest[2]}']")
+                    if not rec_yang(f"{mapping}/system-user", rest[2]):
+                        return False
+                    return rec_yang(f"{mapping}/netconf-user", rest[3])
+                return False
         return False
 
     def translate_set(self, rest: list[str], delete: bool) -> bool:
@@ -489,6 +804,113 @@ class Shell:
             self.record(ConfigOperation(path, None if delete else value))
             return True
 
+        if rest and rest[0] == "yang" and len(rest) >= 2:
+            # set yang /module:path <value...> / delete yang /module:path
+            if delete:
+                return rec(("yang", rest[1])) if len(rest) == 2 else False
+            if len(rest) >= 3:
+                return rec(("yang", rest[1]), " ".join(rest[2:]))
+            return rec(("yang", rest[1]), "")  # create container/empty leaf
+
+        if rest and rest[0] == "system":
+            tail = rest[1:]
+            base = ("system",)
+            scalars = {"host-name": "hostname", "hostname": "hostname",
+                       "contact": "contact", "location": "location",
+                       "time-zone": "timezone-name", "timezone-name": "timezone-name",
+                       "timezone-utc-offset": "timezone-utc-offset"}
+            if tail and tail[0] in scalars and (len(tail) >= 2 or delete):
+                return rec(base + (scalars[tail[0]],), " ".join(tail[1:]))
+            if tail[:1] == ["ntp"] and len(tail) >= 2:
+                if tail[1] == "enabled" and len(tail) in (2, 3):
+                    return rec(base + ("ntp-enabled",), tail[2] if len(tail) == 3 else "")
+                if tail[1] == "server" and len(tail) >= 3:
+                    name = tail[2]
+                    if len(tail) == 3:
+                        return rec(base + ("ntp-server", name)) if delete else \
+                            rec(base + ("ntp-server", name, "address"), name)
+                    if len(tail) in (4, 5) and tail[3] in (
+                            "address", "association-type", "iburst", "prefer"):
+                        return rec(base + ("ntp-server", name, tail[3]),
+                                   tail[4] if len(tail) == 5 else "")
+                return False
+            if tail and tail[0] in ("name-server", "dns-server") and len(tail) >= 2:
+                name = tail[1]
+                if len(tail) == 2:
+                    return rec(base + ("dns-server", name)) if delete else \
+                        rec(base + ("dns-server", name, "address"), name)
+                if len(tail) in (3, 4) and tail[2] == "address":
+                    return rec(base + ("dns-server", name, "address"),
+                               tail[3] if len(tail) == 4 else "")
+                return False
+            if tail and tail[0] in ("domain-search", "dns-search") and len(tail) == 2:
+                return rec(base + ("dns-search", tail[1]), tail[1])
+            if tail[:1] == ["dns"] and len(tail) in (2, 3) and tail[1] in (
+                    "timeout", "attempts"):
+                return rec(base + (f"dns-{tail[1]}",), tail[2] if len(tail) == 3 else "")
+            return False
+
+        if rest and rest[0] == "nacm":
+            tail = rest[1:]
+            base = ("nacm",)
+            if tail and tail[0] in ("enable-nacm", "read-default", "write-default",
+                                    "exec-default", "enable-external-groups") \
+                    and len(tail) in (1, 2):
+                return rec(base + (tail[0],), tail[1] if len(tail) == 2 else "")
+            if len(tail) >= 2 and tail[0] == "group":
+                if len(tail) == 2:
+                    return rec(base + ("group", tail[1])) if delete else False
+                if len(tail) == 4 and tail[2] == "user":
+                    return rec(base + ("group", tail[1], "user", tail[3]), tail[3])
+                return False
+            if len(tail) >= 2 and tail[0] == "rule-list":
+                name = tail[1]
+                if len(tail) == 2:
+                    return rec(base + ("rule-list", name)) if delete else False
+                if len(tail) == 4 and tail[2] == "group":
+                    return rec(base + ("rule-list", name, "group", tail[3]), tail[3])
+                if len(tail) >= 4 and tail[2] == "rule":
+                    rule = tail[3]
+                    if len(tail) == 4:
+                        return rec(base + ("rule-list", name, "rule", rule)) \
+                            if delete else False
+                    if len(tail) >= 5 and tail[4] in (
+                            "module-name", "rpc-name", "notification-name", "path",
+                            "access-operations", "action", "comment"):
+                        return rec(base + ("rule-list", name, "rule", rule, tail[4]),
+                                   " ".join(tail[5:]))
+                return False
+            return False
+
+        if rest[:2] in (["firewall", "nat44"], ["firewall", "dummynet"],
+                        ["ipfw", "nat44"], ["ipfw", "dummynet"]):
+            kind = rest[1]
+            tail = rest[2:]
+            if kind == "nat44" and len(tail) >= 2 and tail[0] == "instance":
+                number = tail[1]
+                if len(tail) == 2:
+                    return rec(("ipfw", "nat44", number)) if delete else False
+                if len(tail) in (3, 4) and tail[2] in ("address", "interface"):
+                    return rec(("ipfw", "nat44", number, tail[2]),
+                               tail[3] if len(tail) == 4 else "")
+                return False
+            if kind == "dummynet" and len(tail) >= 2 and tail[0] in ("pipe", "queue"):
+                number = tail[1]
+                leaves = ("bandwidth", "delay", "burst", "queue-slots", "queue-bytes",
+                          "packet-loss-rate", "noerror") if tail[0] == "pipe" else \
+                    ("pipe", "weight", "queue-slots", "queue-bytes", "buckets")
+                if len(tail) == 2:
+                    return rec(("ipfw", tail[0], number)) if delete else False
+                if len(tail) in (3, 4) and tail[2] in leaves:
+                    return rec(("ipfw", tail[0], number, tail[2]),
+                               tail[3] if len(tail) == 4 else "")
+                return False
+            return False
+
+        if rest and rest[0] == "netconf-server":
+            return self._translate_netconf_server(rest[1:], delete)
+
+
         if rest[:2] == ["protocols", "lldp"]:
             tail = rest[2:]
             base = ("protocols", "lldp")
@@ -499,9 +921,28 @@ class Shell:
                 return rec(base + (tail[0],), " ".join(tail[1:]))
             if tail and tail[0] in ("hello-timer", "ttl") and len(tail) in (1, 2):
                 return rec(base + (tail[0],), tail[1] if len(tail) == 2 else "")
+            if tail and tail[0] in ("chassis-id", "chassis-id-type",
+                                    "management-interface") and (len(tail) >= 2 or delete):
+                return rec(base + (tail[0],), " ".join(tail[1:]))
+            if len(tail) == 2 and tail[0] == "suppress-tlv-advertisement":
+                return rec(base + ("suppress-tlv-advertisement", tail[1]), tail[1])
+            if len(tail) >= 3 and tail[0] == "custom-tlv":
+                # custom-tlv <name> type|oui|oui-subtype|value <value>
+                if len(tail) == 3:
+                    return rec(base + ("custom-tlv", tail[1])) if delete else False
+                if len(tail) >= 4 and tail[2] in ("type", "oui", "oui-subtype", "value"):
+                    return rec(base + ("custom-tlv", tail[1], tail[2]),
+                               " ".join(tail[3:]))
+                return False
             if len(tail) in (3, 4) and tail[0] == "interface" and tail[2] == "enabled":
                 return rec(base + ("interface", tail[1], "enabled"),
                            tail[3] if len(tail) == 4 else "")
+            if len(tail) >= 4 and tail[0] == "interface" and tail[2] in (
+                    "port-description", "custom-tlv-names"):
+                if tail[2] == "custom-tlv-names" and len(tail) == 4:
+                    return rec(base + ("interface", tail[1], "custom-tlv-names", tail[3]),
+                               tail[3])
+                return rec(base + ("interface", tail[1], tail[2]), " ".join(tail[3:]))
             return False
 
         if rest[:2] == ["interfaces", "interface"] and len(rest) >= 3:
@@ -510,13 +951,45 @@ class Shell:
             if len(rest) == 3:
                 return rec(base) if delete else False
             setting, values = rest[3], rest[4:]
+            if setting == "wireless":
+                # set interfaces interface <name> wireless network
+                #     <ssid> <leaf> <value...>
+                # set interfaces interface <name> wireless <leaf> <value>
+                # delete ... wireless [network <ssid>]
+                if not values:
+                    return rec(base + ("wireless",)) if delete else False
+                if values[0] == "network":
+                    if len(values) == 2:
+                        return rec(base + ("wireless", "network", values[1])) \
+                            if delete else False
+                    if len(values) >= 4 and values[2] in WIRELESS_NETWORK_LEAVES:
+                        return rec(base + ("wireless", "network", values[1],
+                                           values[2]),
+                                   " ".join(values[3:]))
+                    if delete and len(values) == 3 \
+                            and values[2] in WIRELESS_NETWORK_LEAVES:
+                        return rec(base + ("wireless", "network", values[1],
+                                           values[2]))
+                    return False
+                if values[0] in WIRELESS_INTERFACE_LEAVES and (
+                        len(values) == 2 or (delete and len(values) == 1)):
+                    return rec(base + ("wireless", values[0]),
+                               values[1] if len(values) == 2 else "")
+                return False
             if setting == "description" and (values or delete):
                 return rec(base + ("description",), " ".join(values))
             if setting in ("enabled", "mtu", "media", "managed", "network-instance",
-                           "clone-type", "parent-interface", "vlan-id") \
+                           "clone-type", "parent-interface", "vlan-id", "type",
+                           "link-up-down-trap-enable", "lagg-protocol",
+                           "tunnel-source", "tunnel-destination", "ipv4-enabled",
+                           "ipv4-forwarding", "ipv6-enabled", "ipv6-forwarding",
+                           "ipv6-mtu", "ipv4-network-instance",
+                           "ipv6-network-instance", "dup-addr-detect-transmits",
+                           "autoconf-create-global-addresses") \
                     and (len(values) == 1 or (delete and not values)):
                 return rec(base + (setting,), values[0] if values else "")
-            if setting in ("capabilities", "media-options") and len(values) == 1:
+            if setting in ("capabilities", "media-options", "member-interfaces") \
+                    and len(values) == 1:
                 return rec(base + (setting, values[0]), values[0])
             if setting == "address" and len(values) == 1:
                 return self._record_address(name, values[0],
@@ -546,11 +1019,13 @@ class Shell:
             base = ("network-instance", name)
             if len(rest) == 3:
                 return rec(base) if delete else rec(base + ("root-type",), "fib-root")
+            if len(rest) >= 5 and rest[3] == "description":
+                return rec(base + ("description",), " ".join(rest[4:]))
             if len(rest) == 5 and rest[3] in (
                     "fib", "firewall-set", "enabled", "root-type"):
                 return rec(base + (rest[3],), rest[4])
             if delete and len(rest) == 4 and rest[3] in (
-                    "fib", "firewall-set", "enabled"):
+                    "fib", "firewall-set", "enabled", "description"):
                 return rec(base + (rest[3],))
             return False
 
@@ -563,13 +1038,24 @@ class Shell:
                 return rec(base + (rest[3],), rest[4])
             if delete and len(rest) == 4 and rest[3] in ("type", "ipfw-set"):
                 return rec(base + (rest[3],))
+            if len(rest) == 6 and rest[3] == "attachment" and rest[4] in (
+                    "ingress", "egress"):
+                return rec(("acl-attachment", rest[5], rest[4], name), name)
             if len(rest) >= 5 and rest[3] == "ace":
                 ace_base = base + ("ace", rest[4])
                 if len(rest) == 5:
                     return rec(ace_base) if delete else False
                 if len(rest) == 7 and rest[5] in (
                         "family", "protocol", "source", "destination", "forwarding",
-                        "nat-instance", "pipe", "queue"):
+                        "nat-instance", "pipe", "queue", "logging",
+                        "ingress-interface", "egress-interface", "dscp", "ecn",
+                        "length", "ttl", "flow-label", "ihl", "ipv4-flags",
+                        "offset", "identification", "l4", "source-port",
+                        "destination-port", "icmp-type", "icmp-code",
+                        "icmp-rest-of-header", "tcp-sequence-number",
+                        "tcp-acknowledgement-number", "tcp-data-offset",
+                        "tcp-reserved", "tcp-flags", "tcp-window-size",
+                        "tcp-urgent-pointer", "tcp-options", "udp-length"):
                     return rec(ace_base + (rest[5],), rest[6])
             return False
 
@@ -732,7 +1218,10 @@ class Shell:
         if name:
             selected = [i for i in interfaces if i["name"] == name]
             if not selected:
-                output.print_error(f"interface '{name}' not found")
+                output.print_error(
+                    f"interface '{name}' not found (and '{name}' is not an "
+                    f"interface type; supported types: "
+                    f"{'/'.join(INTERFACE_TABLE_TYPES)})")
                 return
             for interface in selected:
                 self.print_interface(interface)
@@ -868,6 +1357,71 @@ class Shell:
             ])
         output.print_table("ACLs", ["name", "type", "ipfw-set", "aces"], rows)
 
+    def do_show_wireless(self, params: dict[str, str]) -> None:
+        states = self.client.wireless_states()
+        if not states:
+            output.print_line(
+                "(no wireless interfaces in the operational data)")
+            return
+        rows = []
+        for state in states:
+            rows.append([
+                state["interface"],
+                state["parent_device"] or "-",
+                state["client_state"] or state["wpa_state"] or "-",
+                state["ssid"] or "-",
+                state["bssid"] or "-",
+                str(state["channel"]) if state["channel"] else "-",
+                f"{state['frequency']} MHz" if state["frequency"] else "-",
+                "-" if state["signal_db"] is None
+                else f"{state['signal_db']} dBm",
+                state["key_management"] or "-",
+                "yes" if state["wpa_supplicant_available"] else "no",
+            ])
+        output.print_table("Wireless interfaces",
+            ["interface", "parent", "state", "ssid", "bssid", "channel",
+             "frequency", "signal", "key-mgmt", "wpa_supplicant"], rows)
+        networks = []
+        try:
+            networks = self.client.wireless_networks()
+        except ClientError:
+            pass
+        if networks:
+            rows = [[n["interface"], n["ssid"], n["security"],
+                     "true" if n["enabled"] else "false",
+                     str(n["priority"]),
+                     n["eap_method"] or "-",
+                     n["identity"] or "-"] for n in networks]
+            output.print_table("Configured wireless networks",
+                ["interface", "ssid", "security", "enabled", "priority",
+                 "eap", "identity"], rows)
+
+    def do_show_wireless_scan(self, params: dict[str, str]) -> None:
+        states = self.client.wireless_states()
+        rows = []
+        for state in states:
+            for scan in state.get("scan_results") or []:
+                rows.append([
+                    state["interface"],
+                    scan["ssid"] or "(hidden)",
+                    scan["bssid"],
+                    str(scan["channel"]) if scan["channel"] else "-",
+                    f"{scan['frequency']} MHz" if scan["frequency"] else "-",
+                    "-" if scan["signal_db"] is None
+                    else f"{scan['signal_db']} dBm",
+                    scan["security"] or "-",
+                    ",".join(scan["key_management"]) or "-",
+                ])
+        if not rows:
+            output.print_line(
+                "(no scan results in the operational data; results are "
+                "the kernel/wpa_supplicant scan cache, refreshed when "
+                "wpa_supplicant scans or wireless config is applied)")
+            return
+        output.print_table("Wireless scan results",
+            ["interface", "ssid", "bssid", "channel", "frequency",
+             "signal", "security", "akm"], rows)
+
     def do_show_lldp_neighbors(self, params: dict[str, str]) -> None:
         neighbors = self.client.lldp_neighbors()
         if not neighbors:
@@ -929,6 +1483,308 @@ class Shell:
                      n["port_id"] or "-"] for n in neighbors]
             output.print_table("LLDP neighbors", ["interface", "system", "port"], rows)
 
+    # -- datastore / NETCONF operation handlers ---------------------------
+    def _print_entries(self, entries, empty="(no data)") -> None:
+        if not entries:
+            output.print_line(empty)
+            return
+        for path, value in entries:
+            output.print_line(f"{path} = {value}")
+
+    def do_show_datastore(self, params: dict[str, str]) -> None:
+        datastore = params["datastore"]
+        if datastore not in DATASTORES:
+            output.print_error(
+                f"datastore must be one of {'/'.join(DATASTORES)}, not '{datastore}'")
+            return
+        xpath = params.get("xpath")
+        if xpath:
+            entries = self.client.get_data(datastore, xpath_filter=xpath)
+        elif datastore == "operational":
+            entries = self.client.get_data(datastore)
+        else:
+            entries = self.client.get_config(datastore)
+        self._print_entries(entries, f"(empty {datastore} datastore)")
+
+    def do_show_get(self, params: dict[str, str]) -> None:
+        self._print_entries(self.client.get(), "(empty operational view)")
+
+    def do_show_area(self, params: dict[str, str]) -> None:
+        """show system|nacm|ipfw|netconf-server: running leaves of
+        that subtree, straight from the standard operational/config
+        trees (path = value)."""
+        prefixes = {
+            "system": "/ietf-system:system",
+            "nacm": "/ietf-netconf-acm:nacm",
+            "ipfw": "/stelleri-ipfw:ipfw",
+            "netconf-server": "/ietf-netconf-server:netconf-server",
+            "keystore": "/ietf-keystore:keystore",
+            "truststore": "/ietf-truststore:truststore",
+        }
+        prefix = prefixes[params["area"]]
+        entries = [(path, value) for path, value in self.client.running_config()
+                   if path.startswith(prefix)]
+        self._print_entries(entries, f"(no {params['area']} configuration)")
+
+    def do_show_schema(self, params: dict[str, str]) -> None:
+        output.print_line(self.client.get_schema(params["module"]))
+
+    def do_lock(self, params: dict[str, str]) -> None:
+        self.client.lock(params["datastore"])
+        output.print_line(f"locked {params['datastore']}")
+
+    def do_unlock(self, params: dict[str, str]) -> None:
+        self.client.unlock(params["datastore"])
+        output.print_line(f"unlocked {params['datastore']}")
+
+    def do_validate(self, params: dict[str, str]) -> None:
+        self.client.validate(params.get("datastore", "candidate"))
+        output.print_line(f"{params.get('datastore', 'candidate')} validates")
+
+    def do_copy_config(self, params: dict[str, str]) -> None:
+        self.client.copy_config(params["source"], params["target"])
+        output.print_line(f"copied {params['source']} to {params['target']}")
+
+    def do_delete_config(self, params: dict[str, str]) -> None:
+        self.client.delete_config(params.get("datastore", "startup"))
+        output.print_line(f"deleted {params.get('datastore', 'startup')} configuration")
+
+    def do_kill_session(self, params: dict[str, str]) -> None:
+        if not params["session"].isdigit():
+            output.print_error(f"session-id must be a number, not '{params['session']}'")
+            return
+        self.client.kill_session(int(params["session"]))
+        output.print_line(f"killed session {params['session']}")
+
+    def do_close_session(self, params: dict[str, str]) -> None:
+        self.client.close_session()
+        output.print_line("session closed (next command reconnects)")
+
+    def do_cancel_commit(self, params: dict[str, str]) -> None:
+        self.client.cancel_commit(params.get("persist_id"))
+        self.confirmed_pending = False
+        output.print_line("confirmed commit cancelled")
+
+    def do_set_datetime(self, params: dict[str, str]) -> None:
+        self.client.set_current_datetime(params["datetime"])
+        output.print_line(f"system time set to {params['datetime']}")
+
+    def do_system_power(self, params: dict[str, str]) -> None:
+        if params["action"] == "restart":
+            self.client.system_restart()
+        else:
+            self.client.system_shutdown()
+        output.print_line(f"system {params['action']} requested")
+
+    def do_subscription(self, params: dict[str, str]) -> None:
+        action = params["action"]
+        if action == "establish-stream":
+            established = self.client.establish_subscription(
+                stream=params.get("target", "NETCONF"),
+                stream_xpath_filter=params.get("xpath"))
+            output.print_line(f"subscription {established['id']} established")
+        elif action in ("establish-periodic", "establish-on-change"):
+            kwargs = {"datastore": params.get("target", "operational"),
+                      "trigger": "periodic" if action.endswith("periodic")
+                      else "on-change"}
+            if params.get("xpath"):
+                kwargs["datastore_xpath_filter"] = params["xpath"]
+            if params.get("period"):
+                kwargs["period_centiseconds"] = int(params["period"])
+            established = self.client.establish_subscription(**kwargs)
+            output.print_line(f"subscription {established['id']} established")
+        elif action in ("delete", "kill", "resync"):
+            if not params["id"].isdigit():
+                output.print_error(f"subscription id must be a number, not '{params['id']}'")
+                return
+            method = {"delete": self.client.delete_subscription,
+                      "kill": self.client.kill_subscription,
+                      "resync": self.client.resync_subscription}[action]
+            method(int(params["id"]))
+            output.print_line(f"subscription {params['id']} {action} done")
+        elif action == "modify-periodic":
+            self.client.modify_subscription(
+                int(params["id"]), datastore=params.get("target", "operational"),
+                trigger="periodic",
+                period_centiseconds=int(params["period"]) if params.get("period") else None)
+            output.print_line(f"subscription {params['id']} modified")
+        else:
+            output.print_error(f"unknown subscription action: {action}")
+
+    def do_show_notifications(self, params: dict[str, str]) -> None:
+        timeout = int(params["timeout"]) if params.get("timeout", "").isdigit() else 0
+        notification = self.client.poll_notification(timeout)
+        if notification is None:
+            output.print_line("(no notification)")
+            return
+        output.print_line(
+            f"{notification['module']}:{notification['name']} "
+            f"{notification['event_time']}".rstrip())
+        if notification.get("subscription_id") is not None:
+            output.print_line(f"  subscription-id: {notification['subscription_id']}")
+        for path, value in notification.get("entries", []):
+            output.print_line(f"  {path} = {value}")
+        for change in notification.get("changes", []):
+            output.print_line(
+                f"  {change['operation']} {change['target']} (edit {change['edit_id']})")
+            for path, value in change.get("entries", []):
+                output.print_line(f"    {path} = {value}")
+
+    def do_edit_data(self, params: dict[str, str]) -> None:
+        """Immediate NMDA edit-data: yang edit-data <datastore> <path> <value>."""
+        datastore = params["datastore"]
+        if datastore not in ("candidate", "operational"):
+            output.print_error(
+                f"edit-data datastore must be candidate or operational, not '{datastore}'")
+            return
+        self.client.edit_data(datastore, [(params["path"], params["value"])])
+        output.print_line(f"edit-data {datastore} {params['path']} done")
+
+    # -- type-specific interface tables ------------------------------------
+    @staticmethod
+    def interface_kind(interface: dict) -> str:
+        """Classify an interface for the type tables from its
+        ietf-interfaces type identity, clone-type and operational
+        leaves (wireless leaves may arrive under any module)."""
+        type_name = interface.get("type", "").rsplit(":", 1)[-1]
+        clone = interface.get("clone_type", "")
+        leaf_names = {path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+                      for path, _ in interface.get("entries", [])}
+        if clone == "wlan" or "80211" in type_name or "wireless" in type_name.lower() \
+                or "wlan" in type_name.lower() \
+                or leaf_names & {"ssid", "bssid", "channel", "signal-strength",
+                                 "radio-mode", "security-mode"}:
+            return "wireless"
+        if type_name == "softwareLoopback" or interface["name"].startswith("lo"):
+            return "loopback"
+        if type_name == "l2vlan" or clone == "vlan":
+            return "vlan"
+        if type_name == "bridge" or clone == "bridge":
+            return "bridge"
+        if type_name == "ieee8023adLag" or clone == "lagg":
+            return "lagg"
+        if type_name == "tunnel" or clone in ("gif", "gre", "vxlan", "tun"):
+            return "tunnel"
+        if type_name in ("ethernetCsmacd", "propVirtual", "epair", "tap") \
+                or clone in ("epair", "tap"):
+            return "ethernet"
+        return friendly_type(type_name)
+
+    @staticmethod
+    def _leaf(interface: dict, *names: str) -> str:
+        for path, value in interface.get("entries", []):
+            leaf = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+            if leaf in names and value:
+                return value
+        return "-"
+
+    def do_show_interfaces_type(self, params: dict[str, str]) -> None:
+        kind = params["kind"]
+        if kind not in INTERFACE_TABLE_TYPES:
+            output.print_error(
+                f"unknown interface type '{kind}' (supported: "
+                f"{'/'.join(INTERFACE_TABLE_TYPES)}; "
+                "'show interfaces' lists all, 'show interfaces <name>' one)")
+            return
+        all_interfaces = self.client.interfaces()
+        wireless_states = {}
+        if kind == "wireless":
+            try:
+                wireless_states = {state["interface"]: state
+                                   for state in self.client.wireless_states()}
+            except (ClientError, AttributeError):
+                wireless_states = {}
+        interfaces = [interface for interface in all_interfaces
+                      if self.interface_kind(interface) == kind
+                      or interface["name"] in wireless_states]
+        if not interfaces and not wireless_states:
+            output.print_line(f"(no {kind} interfaces in the operational data)")
+            return
+
+        def rate(interface):
+            return f"{interface['speed'] / 1_000_000:.0f}Mb/s" \
+                if interface.get("speed") else "-"
+
+        def addresses(interface):
+            return "\n".join(interface.get("addresses", [])) or "N/A"
+
+        leaf = self._leaf
+        if kind == "ethernet":
+            columns = ["name", "oper", "speed", "duplex/media", "mac", "mtu",
+                       "addresses", "in/out octets"]
+            rows = [[i["name"], i["oper_status"] or "-", rate(i),
+                     i.get("media_active") or i.get("media") or "-",
+                     format_mac(i["phys_address"]),
+                     leaf(i, "mtu"), addresses(i),
+                     f"{i['in_octets']}/{i['out_octets']}"] for i in interfaces]
+        elif kind == "wireless":
+            columns = ["name", "oper", "ssid", "channel", "signal", "mode",
+                       "security", "mac", "addresses"]
+            rows = []
+            for i in interfaces:
+                state = wireless_states.get(i["name"], {})
+                rows.append([
+                    i["name"], i["oper_status"] or "-",
+                    state.get("ssid") or leaf(i, "ssid"),
+                    str(state["channel"]) if state.get("channel")
+                    else leaf(i, "channel", "frequency"),
+                    f"{state['signal_db']} dBm"
+                    if state.get("signal_db") is not None
+                    else leaf(i, "signal-db", "signal-strength", "signal", "rssi"),
+                    state.get("operating_frequency")
+                    or state.get("client_state")
+                    or leaf(i, "operating-frequency", "radio-mode", "mode"),
+                    state.get("key_management")
+                    or leaf(i, "key-management", "security-mode", "security"),
+                    format_mac(i["phys_address"]), addresses(i)])
+            # Wireless state for an interface the general table did
+            # not report still gets a row.
+            known = {i["name"] for i in interfaces}
+            for name, state in wireless_states.items():
+                if name not in known:
+                    rows.append([
+                        name, "-", state.get("ssid") or "-",
+                        str(state["channel"]) if state.get("channel") else "-",
+                        f"{state['signal_db']} dBm"
+                        if state.get("signal_db") is not None else "-",
+                        state.get("operating_frequency")
+                        or state.get("client_state") or "-",
+                        state.get("key_management") or "-", "-", "N/A"])
+        elif kind == "loopback":
+            columns = ["name", "oper", "addresses", "in/out octets", "in/out pkts"]
+            rows = [[i["name"], i["oper_status"] or "-", addresses(i),
+                     f"{i['in_octets']}/{i['out_octets']}",
+                     f"{i['in_packets']}/{i['out_packets']}"] for i in interfaces]
+        elif kind == "vlan":
+            columns = ["name", "oper", "parent", "tag", "mac", "addresses"]
+            rows = [[i["name"], i["oper_status"] or "-",
+                     i.get("parent_interface") or leaf(i, "parent-interface"),
+                     str(i["vlan_id"]) if i.get("vlan_id") is not None
+                     else leaf(i, "vlan-id"),
+                     format_mac(i["phys_address"]), addresses(i)]
+                    for i in interfaces]
+        elif kind == "bridge":
+            columns = ["name", "oper", "members", "mac", "addresses"]
+            rows = [[i["name"], i["oper_status"] or "-",
+                     ", ".join(i.get("member_interfaces", [])) or "-",
+                     format_mac(i["phys_address"]), addresses(i)]
+                    for i in interfaces]
+        elif kind == "lagg":
+            columns = ["name", "oper", "protocol", "members", "speed", "mac"]
+            rows = [[i["name"], i["oper_status"] or "-",
+                     i.get("lagg_protocol") or leaf(i, "lagg-protocol"),
+                     ", ".join(i.get("member_interfaces", [])) or "-",
+                     rate(i), format_mac(i["phys_address"])] for i in interfaces]
+        else:  # tunnel
+            columns = ["name", "oper", "clone-type", "source", "destination",
+                       "addresses"]
+            rows = [[i["name"], i["oper_status"] or "-",
+                     i.get("clone_type") or "-", 
+                     i.get("tunnel_source") or leaf(i, "tunnel-source"),
+                     i.get("tunnel_destination") or leaf(i, "tunnel-destination"),
+                     addresses(i)] for i in interfaces]
+        output.print_table(f"{kind.capitalize()} interfaces", columns, rows)
+
     # -- commit / rollback --------------------------------------------------
     def _plan_commit(self, operations: list[ConfigOperation]):
         """Group operations into client calls. Raises ValueError before
@@ -944,6 +1800,12 @@ class Shell:
         lldp_interfaces: dict[str, dict] = {}
         acl_edits: dict[str, dict] = {}
         ni_edits: dict[str, dict] = {}
+        system_edit: dict = {"_ops": []}
+        nacm_edit: dict = {"_ops": []}
+        ipfw_edit: dict = {"_ops": [], "nat44": {}, "pipes": {}, "queues": {}}
+        yang_edits: list = []
+        yang_ops: list = []
+        wireless_edits: dict[tuple[str, str], dict] = {}
 
         def group(label, ops, fn):
             groups.append((label, ops, fn))
@@ -952,14 +1814,33 @@ class Shell:
             path, value = operation.path, operation.value
             remove = value is None
             if path[:2] == ("protocols", "lldp"):
-                if len(path) == 3:
+                if len(path) == 4 and path[2] == "suppress-tlv-advertisement":
+                    key = "remove_suppress_tlv_advertisement" if remove else \
+                        "suppress_tlv_advertisement"
+                    lldp_global.setdefault(key, []).append(path[3])
+                    lldp_global.setdefault("_ops", []).append(operation)
+                elif len(path) in (4, 5) and path[2] == "custom-tlv":
+                    tlvs = lldp_global.setdefault("_custom_tlvs", {})
+                    tlv = tlvs.setdefault(path[3], {"name": path[3]})
+                    if len(path) == 4:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        tlv["remove"] = True
+                    else:
+                        tlv[path[4].replace("-", "_")] = \
+                            int(value) if path[4] in ("type", "oui-subtype") else value
+                    lldp_global.setdefault("_ops", []).append(operation)
+                elif len(path) == 3:
                     key = {"enabled": "enabled", "system-name": "system_name",
                            "system-description": "system_description",
-                           "hello-timer": "hello_timer", "ttl": "ttl"}.get(path[2])
+                           "hello-timer": "hello_timer", "ttl": "ttl",
+                           "chassis-id": "chassis_id",
+                           "chassis-id-type": "chassis_id_type",
+                           "management-interface": "management_interface"}.get(path[2])
                     if key is None:
                         raise ValueError(f"cannot commit {' '.join(path)}")
                     if remove:
-                        lldp_global[key] = "" if key.startswith("system") else 0
+                        lldp_global[key] = "" if key.startswith(("system", "chassis", "management")) else 0
                         lldp_global.setdefault("_remove", []).append(key)
                     else:
                         lldp_global[key] = value == "true" if key == "enabled" else \
@@ -970,6 +1851,19 @@ class Shell:
                     entry["interface_enabled"] = value == "true"
                     entry["remove"] = remove
                     entry["_ops"].append(operation)
+                elif len(path) == 5 and path[2] == "interface" and \
+                        path[4] == "port-description":
+                    entry = lldp_interfaces.setdefault(path[3], {"_ops": []})
+                    entry["interface_port_description"] = value or ""
+                    entry["remove"] = remove
+                    entry["_ops"].append(operation)
+                elif len(path) == 6 and path[2] == "interface" and \
+                        path[4] == "custom-tlv-names":
+                    entry = lldp_interfaces.setdefault(path[3], {"_ops": []})
+                    key = "remove_interface_custom_tlv_names" if remove else \
+                        "interface_custom_tlv_names"
+                    entry.setdefault(key, []).append(path[5])
+                    entry["_ops"].append(operation)
                 else:
                     raise ValueError(f"cannot commit {' '.join(path)}")
             elif path[:2] == ("interfaces", "interface") and len(path) >= 3:
@@ -979,6 +1873,49 @@ class Shell:
                         raise ValueError(f"cannot commit {' '.join(path)}")
                     group(f"delete interface {name}", [operation],
                           lambda n=name: self.client.apply_interface_edit(n, remove=True))
+                elif len(path) >= 4 and path[3] == "wireless":
+                    if len(path) == 4:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        group(f"delete wireless on {name}", [operation],
+                              lambda n=name: self.client.apply_wireless_edit(
+                                  interface=n, remove=True))
+                    elif len(path) == 5 and path[4] in WIRELESS_INTERFACE_LEAVES:
+                        entry = wireless_edits.setdefault((name, ""), {"_ops": []})
+                        key = {"country": "country", "roaming": "roaming",
+                               "power-save": "power_save",
+                               "background-scan": "background_scan"}[path[4]]
+                        if remove:
+                            raise ValueError(
+                                f"cannot delete wireless {path[4]}; set a "
+                                f"new value or delete the wireless container")
+                        entry[key] = value == "true" if key in (
+                            "power_save", "background_scan") else value
+                        entry["_ops"].append(operation)
+                    elif len(path) == 6 and path[4] == "network":
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        group(f"delete wireless network {path[5]} on {name}",
+                              [operation],
+                              lambda n=name, ssid=path[5]:
+                                  self.client.apply_wireless_edit(
+                                      interface=n, ssid=ssid, remove=True))
+                    elif len(path) == 7 and path[4] == "network" \
+                            and path[6] in WIRELESS_NETWORK_LEAVES:
+                        if remove:
+                            raise ValueError(
+                                f"cannot delete wireless network leaf "
+                                f"{path[6]}; set a new value or delete "
+                                f"the network")
+                        entry = wireless_edits.setdefault(
+                            (name, path[5]), {"_ops": []})
+                        key = path[6].replace("-", "_")
+                        entry[key] = value == "true" if key in (
+                            "enabled", "hidden") else \
+                            int(value) if key == "priority" else value
+                        entry["_ops"].append(operation)
+                    else:
+                        raise ValueError(f"cannot commit {' '.join(path)}")
                 elif len(path) == 6 and path[3] == "address":
                     group(f"address {path[5]} on {name}", [operation],
                           lambda o=operation: self.client.apply_address_edit(
@@ -991,9 +1928,12 @@ class Shell:
                               o.path[2], o.path[4], o.path[5],
                               link_layer_address=o.value,
                               remove=o.value is None))
-                elif len(path) == 5 and path[3] in ("capabilities", "media-options"):
+                elif len(path) == 5 and path[3] in (
+                        "capabilities", "media-options", "member-interfaces"):
                     entry = interface_edits.setdefault(name, {"_ops": []})
-                    key = "capabilities" if path[3] == "capabilities" else "media_options"
+                    key = {"capabilities": "capabilities",
+                           "media-options": "media_options",
+                           "member-interfaces": "member_interfaces"}[path[3]]
                     remove_key = "remove_" + key
                     if remove:
                         entry.setdefault(remove_key, []).append(path[4])
@@ -1007,15 +1947,35 @@ class Shell:
                            "network-instance": "network_instance",
                            "clone-type": "clone_type",
                            "parent-interface": "parent_interface",
-                           "vlan-id": "vlan_id"}.get(path[3])
+                           "vlan-id": "vlan_id", "type": "type",
+                           "link-up-down-trap-enable": "link_up_down_trap_enable",
+                           "lagg-protocol": "lagg_protocol",
+                           "tunnel-source": "tunnel_source",
+                           "tunnel-destination": "tunnel_destination",
+                           "ipv4-enabled": "ipv4_enabled",
+                           "ipv4-forwarding": "ipv4_forwarding",
+                           "ipv6-enabled": "ipv6_enabled",
+                           "ipv6-forwarding": "ipv6_forwarding",
+                           "ipv6-mtu": "ipv6_mtu",
+                           "ipv4-network-instance": "ipv4_network_instance",
+                           "ipv6-network-instance": "ipv6_network_instance",
+                           "dup-addr-detect-transmits": "dup_addr_detect_transmits",
+                           "autoconf-create-global-addresses":
+                               "autoconf_create_global_addresses"}.get(path[3])
                     if key is None:
                         raise ValueError(f"cannot commit {' '.join(path)}")
                     if remove:
                         entry.pop(key, None)
                         entry.setdefault("remove_fields", []).append(path[3])
                     else:
-                        entry[key] = value == "true" if key in ("enabled", "managed") else \
-                            int(value) if key in ("mtu", "vlan_id") else value
+                        entry[key] = value == "true" if key in (
+                            "enabled", "managed", "link_up_down_trap_enable",
+                            "ipv4_enabled", "ipv4_forwarding", "ipv6_enabled",
+                            "ipv6_forwarding",
+                            "autoconf_create_global_addresses") else \
+                            int(value) if key in (
+                                "mtu", "vlan_id", "ipv6_mtu",
+                                "dup_addr_detect_transmits") else value
                         if path[3] in entry.get("remove_fields", []):
                             entry["remove_fields"].remove(path[3])
                     entry["_ops"].append(operation)
@@ -1049,7 +2009,8 @@ class Shell:
                 else:
                     entry = ni_edits.setdefault(name, {"_ops": []})
                     key = {"fib": "fib", "firewall-set": "firewall_set",
-                           "enabled": "enabled", "root-type": "root_type"}.get(path[2])
+                           "enabled": "enabled", "root-type": "root_type",
+                           "description": "description"}.get(path[2])
                     if key is None:
                         raise ValueError(f"cannot commit {' '.join(path)}")
                     if remove:
@@ -1094,12 +2055,144 @@ class Shell:
                                "nat-instance": "nat_instance", "pipe": "pipe",
                                "queue": "queue"}.get(path[4])
                         if key is None:
-                            raise ValueError(f"cannot commit {' '.join(path)}")
-                        ace[key] = int(value) if key in (
-                            "protocol", "nat_instance", "pipe", "queue") else value
+                            # Extended match/action leaves ride in
+                            # ace_details (see bindings).
+                            detail_key = path[4].replace("-", "_")
+                            ace.setdefault("_details", {})[detail_key] = \
+                                value == "true" if detail_key == "logging" else \
+                                int(value) if detail_key in (
+                                    "dscp", "ecn", "length", "ttl", "flow_label",
+                                    "ihl", "offset", "identification", "icmp_type",
+                                    "icmp_code", "icmp_rest_of_header",
+                                    "tcp_sequence_number",
+                                    "tcp_acknowledgement_number", "tcp_data_offset",
+                                    "tcp_reserved", "tcp_window_size",
+                                    "tcp_urgent_pointer", "udp_length") else value
+                        else:
+                            ace[key] = int(value) if key in (
+                                "protocol", "nat_instance", "pipe", "queue") else value
                     entry["_ops"].append(operation)
                 else:
                     raise ValueError(f"cannot commit {' '.join(path)}")
+            elif path[0] == "yang" and len(path) == 2:
+                yang_edits.append((path[1], value, "delete" if remove else "merge"))
+                yang_ops.append(operation)
+            elif path[0] == "acl-attachment" and len(path) == 4:
+                group(f"acl attachment {path[3]} {path[2]} {path[1]}", [operation],
+                      lambda o=operation: self.client.apply_acl_attachment_edit(
+                          o.path[1], o.path[2], o.path[3], remove=o.value is None))
+            elif path[0] == "system":
+                system_edit["_ops"].append(operation)
+                if len(path) == 2:
+                    key = {"hostname": "hostname", "contact": "contact",
+                           "location": "location", "timezone-name": "timezone_name",
+                           "timezone-utc-offset": "timezone_utc_offset",
+                           "ntp-enabled": "ntp_enabled",
+                           "dns-timeout": "dns_timeout",
+                           "dns-attempts": "dns_attempts"}.get(path[1])
+                    if key is None:
+                        raise ValueError(f"cannot commit {' '.join(path)}")
+                    if remove:
+                        system_edit.setdefault("remove_fields", []).append(path[1])
+                        system_edit.pop(key, None)
+                    else:
+                        system_edit[key] = value == "true" if key == "ntp_enabled" else \
+                            int(value) if key in ("timezone_utc_offset", "dns_timeout",
+                                                  "dns_attempts") else value
+                elif len(path) == 3 and path[1] == "dns-search":
+                    key = "remove_dns_search" if remove else "dns_search"
+                    system_edit.setdefault(key, []).append(path[2])
+                elif len(path) in (3, 4) and path[1] in ("ntp-server", "dns-server"):
+                    servers = system_edit.setdefault(
+                        "ntp_servers" if path[1] == "ntp-server" else "dns_servers", {})
+                    server = servers.setdefault(path[2], {"name": path[2]})
+                    if len(path) == 3:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        server["remove"] = True
+                    elif remove:
+                        raise ValueError(
+                            f"cannot delete {path[3]}; delete the server or set a value")
+                    else:
+                        server[path[3].replace("-", "_")] = \
+                            value == "true" if path[3] in ("iburst", "prefer") else value
+                else:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+            elif path[0] == "nacm":
+                nacm_edit["_ops"].append(operation)
+                if len(path) == 2:
+                    key = {"enable-nacm": "enable_nacm", "read-default": "read_default",
+                           "write-default": "write_default",
+                           "exec-default": "exec_default",
+                           "enable-external-groups": "enable_external_groups"}.get(path[1])
+                    if key is None:
+                        raise ValueError(f"cannot commit {' '.join(path)}")
+                    if remove:
+                        nacm_edit.setdefault("remove_fields", []).append(path[1])
+                        nacm_edit.pop(key, None)
+                    else:
+                        nacm_edit[key] = value == "true" if key in (
+                            "enable_nacm", "enable_external_groups") else value
+                elif len(path) in (3, 5) and path[1] == "group":
+                    groups = nacm_edit.setdefault("groups", {})
+                    entry = groups.setdefault(path[2], {"name": path[2]})
+                    if len(path) == 3:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        entry["remove"] = True
+                    else:
+                        key = "remove_user_names" if remove else "user_names"
+                        entry.setdefault(key, []).append(path[4])
+                elif len(path) >= 3 and path[1] == "rule-list":
+                    lists = nacm_edit.setdefault("rule_lists", {})
+                    entry = lists.setdefault(path[2], {"name": path[2]})
+                    if len(path) == 3:
+                        if not remove:
+                            raise ValueError(f"cannot commit {' '.join(path)}")
+                        entry["remove"] = True
+                    elif len(path) == 5 and path[3] == "group":
+                        key = "remove_groups" if remove else "groups"
+                        entry.setdefault(key, []).append(path[4])
+                    elif len(path) in (5, 6) and path[3] == "rule":
+                        rules = entry.setdefault("rules", {})
+                        rule = rules.setdefault(path[4], {"name": path[4]})
+                        if len(path) == 5:
+                            if not remove:
+                                raise ValueError(f"cannot commit {' '.join(path)}")
+                            rule["remove"] = True
+                        elif remove:
+                            raise ValueError(
+                                f"cannot delete rule {path[5]}; delete the rule "
+                                "or set a value")
+                        else:
+                            rule[path[5].replace("-", "_")] = value
+                    else:
+                        raise ValueError(f"cannot commit {' '.join(path)}")
+                else:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+            elif path[0] == "ipfw" and len(path) in (3, 4):
+                ipfw_edit["_ops"].append(operation)
+                kind, number = path[1], path[2]
+                if not number.isdigit():
+                    raise ValueError(f"ipfw {kind} number must be numeric: {number}")
+                bucket = {"nat44": "nat44", "pipe": "pipes", "queue": "queues"}.get(kind)
+                if bucket is None:
+                    raise ValueError(f"cannot commit {' '.join(path)}")
+                key_name = "instance" if kind == "nat44" else kind
+                entry = ipfw_edit[bucket].setdefault(
+                    number, {key_name: int(number)})
+                if len(path) == 3:
+                    if not remove:
+                        raise ValueError(f"cannot commit {' '.join(path)}")
+                    entry["remove"] = True
+                elif remove:
+                    entry.setdefault("remove_fields", []).append(path[3])
+                else:
+                    entry[path[3].replace("-", "_")] = \
+                        value == "true" if path[3] == "noerror" else \
+                        int(value) if path[3] in (
+                            "bandwidth", "delay", "burst", "queue-slots",
+                            "queue-bytes", "weight", "buckets", "pipe") else value
             else:
                 raise ValueError(f"cannot commit {' '.join(path)}")
 
@@ -1110,7 +2203,36 @@ class Shell:
             ops = entry.pop("_ops")
             group(f"interface {name}", ops,
                   lambda n=name, e=dict(entry): self.client.apply_interface_edit(n, **e))
+        for (name, ssid), entry in wireless_edits.items():
+            ops = entry.pop("_ops")
+            if ssid and "security" not in entry:
+                # Editing one leaf of an existing network: the client
+                # edit sets ssid+security together, so carry the
+                # configured security over (read before applying).
+                existing = []
+                if hasattr(self.client, "wireless_networks"):
+                    try:
+                        existing = self.client.wireless_networks()
+                    except ClientError:
+                        existing = []
+                match = [n for n in existing
+                         if n.get("interface") == name
+                         and n.get("ssid") == ssid]
+                if not match:
+                    raise ValueError(
+                        f"wireless network {ssid} on {name} is not "
+                        f"configured; set its security first")
+                entry["security"] = match[0]["security"]
+            kwargs = {"interface": name, **entry}
+            if ssid:
+                kwargs["ssid"] = ssid
+            group(f"wireless {name}" + (f" network {ssid}" if ssid else ""),
+                  ops,
+                  lambda k=dict(kwargs): self.client.apply_wireless_edit(**k))
         if lldp_global:
+            if "_custom_tlvs" in lldp_global:
+                lldp_global["custom_tlvs"] = list(
+                    lldp_global.pop("_custom_tlvs").values())
             ops = lldp_global.pop("_ops")
             removed = lldp_global.pop("_remove", [])
             if removed and len(removed) == len(lldp_global):
@@ -1149,9 +2271,40 @@ class Shell:
                  ace.get("pipe"), ace.get("queue"))
                 for ace_name, ace in aces.items()
             ]
+            details = [{"name": ace_name, **ace["_details"]}
+                       for ace_name, ace in aces.items() if ace.get("_details")]
+            if details:
+                entry["ace_details"] = details
             group(f"acl {name}", ops,
                   lambda n=name, e=dict(entry), a=ace_tuples:
                   self.client.apply_acl_edit(n, aces=a, **e))
+        if system_edit["_ops"]:
+            ops = system_edit.pop("_ops")
+            for key in ("ntp_servers", "dns_servers"):
+                if key in system_edit:
+                    system_edit[key] = list(system_edit[key].values())
+            group("system", ops,
+                  lambda e=dict(system_edit): self.client.apply_system_edit(**e))
+        if nacm_edit["_ops"]:
+            ops = nacm_edit.pop("_ops")
+            if "groups" in nacm_edit:
+                nacm_edit["groups"] = list(nacm_edit["groups"].values())
+            if "rule_lists" in nacm_edit:
+                for entry in nacm_edit["rule_lists"].values():
+                    if "rules" in entry:
+                        entry["rules"] = list(entry["rules"].values())
+                nacm_edit["rule_lists"] = list(nacm_edit["rule_lists"].values())
+            group("nacm", ops,
+                  lambda e=dict(nacm_edit): self.client.apply_nacm_edit(**e))
+        if ipfw_edit["_ops"]:
+            ops = ipfw_edit.pop("_ops")
+            for key in ("nat44", "pipes", "queues"):
+                ipfw_edit[key] = list(ipfw_edit[key].values())
+            group("ipfw", ops,
+                  lambda e=dict(ipfw_edit): self.client.apply_ipfw_edit(**e))
+        if yang_edits:
+            group("yang", yang_ops,
+                  lambda e=list(yang_edits): self.client.apply_leaf_edits(e))
         # Apply groups in the order their first operation was recorded.
         order = {id(operation): index for index, operation in enumerate(operations)}
         groups.sort(key=lambda group: min(
@@ -1159,9 +2312,87 @@ class Shell:
             default=len(operations)))
         return groups
 
+    def _apply_groups_edit_only(self, groups) -> str | None:
+        """Apply planned groups to the server candidate without
+        committing (confirmed-commit / commit check). Returns the
+        failing group label, or None. The caller discards the
+        candidate on failure."""
+        real_client = self.client
+
+        class EditOnly:
+            def __getattr__(self, name):
+                target = getattr(real_client, name)
+                if name.startswith("apply_"):
+                    return lambda *args, **kwargs: target(
+                        *args, **{**kwargs, "commit": False})
+                return target
+
+        self.client = EditOnly()
+        try:
+            for label, _ops, apply_group in groups:
+                try:
+                    apply_group()
+                except ClientError as error:
+                    output.print_error(f"commit failed at {label}: {error}")
+                    return label
+            return None
+        finally:
+            self.client = real_client
+
     def do_commit(self, params: dict[str, str]) -> None:
+        if params.get("persist_id"):
+            # Confirm a pending confirmed commit (Junos: commit
+            # persist-id <id>); no candidate operations involved.
+            self.client.commit(persist_id=params["persist_id"])
+            output.print_line("confirmed commit complete")
+            return
         if not self.session.operations:
+            if self.confirmed_pending and not params.get("check") \
+                    and not params.get("confirmed"):
+                self.client.commit()
+                self.confirmed_pending = False
+                output.print_line("confirmed commit complete")
+                return
             output.print_line("nothing to commit")
+            return
+        if params.get("check") or params.get("confirmed"):
+            try:
+                groups = self._plan_commit(list(self.session.operations))
+            except ValueError as error:
+                output.print_error(f"commit rejected: {error}")
+                output.print_error("nothing was applied; candidate kept")
+                return
+            failed = self._apply_groups_edit_only(groups)
+            if failed is not None:
+                try:
+                    self.client.discard()
+                except ClientError:
+                    pass
+                output.print_error("candidate kept")
+                return
+            if params.get("check"):
+                try:
+                    self.client.validate("candidate")
+                    output.print_line("commit check ok (candidate validates; "
+                                      "nothing committed)")
+                finally:
+                    try:
+                        self.client.discard()
+                    except ClientError:
+                        pass
+                return
+            timeout = params.get("timeout")
+            self.client.commit(
+                confirmed=True,
+                confirm_timeout=int(timeout) if timeout else None,
+                persist=params.get("persist"))
+            self.session.clear()
+            self.confirmed_pending = True
+            output.print_line(
+                "confirmed commit started"
+                + (f" (timeout {timeout}s" if timeout else " (default timeout")
+                + (f", persist {params['persist']}" if params.get("persist") else "")
+                + "); 'commit' confirms, 'cancel-commit' rolls back")
             return
         try:
             groups = self._plan_commit(list(self.session.operations))
@@ -1268,8 +2499,16 @@ def build_value_sources(shell: Shell) -> dict[str, object]:
             return []
         return [name for name in names if name.startswith(prefix)]
 
+    def datastores(prefix: str) -> list[str]:
+        return [value for value in DATASTORES if value.startswith(prefix)]
+
+    def kinds(prefix: str) -> list[str]:
+        return [value for value in INTERFACE_TABLE_TYPES if value.startswith(prefix)]
+
     return {"interface": interfaces, "state": states,
-            "dialect": dialects, "instance": instances}
+            "dialect": dialects, "instance": instances,
+            "datastore": datastores, "source": datastores,
+            "target": datastores, "kind": kinds}
 
 
 def build_commands() -> list[command_module.Command]:
@@ -1378,6 +2617,61 @@ def build_commands() -> list[command_module.Command]:
                 ("interface", p["interface"], "enabled"), p["state"]),
             config, "enable or disable LLDP on one interface",
             "protocols lldp interface swp0 enabled false"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("security"), P("security")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "security"),
+                p["security"]), config,
+            "set a wireless network security mode",
+            "wireless interface wlan0 network Home security WPA2_PERSONAL"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("passphrase"), P("text")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "passphrase"),
+                p["text"]), config,
+            "set a wireless network passphrase",
+            "wireless interface wlan0 network Home passphrase secret123"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("enabled"), P("state")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "enabled"),
+                p["state"]), config,
+            "enable or disable a wireless network",
+            "wireless interface wlan0 network Home enabled true"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("priority"), P("number")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "priority"),
+                p["number"]), config,
+            "set a wireless network priority (higher wins)",
+            "wireless interface wlan0 network Home priority 10"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("eap-method"), P("method")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "eap-method"),
+                p["method"]), config,
+            "set the EAP method of an enterprise network",
+            "wireless interface wlan0 network Corp eap-method PEAP"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("identity"), P("text")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "identity"),
+                p["text"]), config,
+            "set the EAP identity of an enterprise network",
+            "wireless interface wlan0 network Corp identity user@example.com"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("network"),
+             P("ssid"), L("password"), P("text")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("network", p["ssid"], "password"),
+                p["text"]), config,
+            "set the EAP password of an enterprise network",
+            "wireless interface wlan0 network Corp password secret"),
+        cmd((L("wireless"), L("interface"), P("interface"), L("country"),
+             P("code")),
+            lambda s, p: s.record_wireless(
+                p["interface"], ("country",), p["code"]), config,
+            "set the wireless regulatory country code",
+            "wireless interface wlan0 country US"),
         # config-if hierarchical forms.
         cmd((L("description"), P("text")),
             lambda s, p: s.record_interface("description", p["text"]), config_if,
@@ -1443,6 +2737,16 @@ def build_commands() -> list[command_module.Command]:
         (("network-instances", "network-instance", None, "enabled"), "state"),
         (("firewall", "acl", None, "ipfw-set"), "set"),
         (("firewall", "acl", None, "type"), "type"),
+        (("system", "host-name"), "text"),
+        (("system", "contact"), "text"),
+        (("system", "location"), "text"),
+        (("system", "time-zone"), "text"),
+        (("nacm", "enable-nacm"), "state"),
+        (("nacm", "read-default"), "action"),
+        (("nacm", "write-default"), "action"),
+        (("nacm", "exec-default"), "action"),
+        (("netconf-server", "idle-timeout"), "seconds"),
+        (("yang",), "path"),
     ]
     for words, param_name in set_forms:
         tree_words = tuple(
@@ -1600,6 +2904,178 @@ def build_commands() -> list[command_module.Command]:
         cmd((L("show"), L("lldp"), L("neighbors")),
             lambda s, p: s.do_show_lldp_neighbors(p), everything,
             "show LLDP neighbors"),
+        cmd((L("show"), L("wireless")), lambda s, p: s.do_show_wireless(p),
+            everything, "show wireless association state and networks"),
+        cmd((L("show"), L("wireless"), L("scan")),
+            lambda s, p: s.do_show_wireless_scan(p), everything,
+            "show wireless scan results (cached)"),
+    ]
+    # Type-specific interface tables sit in the same family as the
+    # general and single-interface forms; the literals precede the
+    # <interface> parameter form so `show interfaces ethernet` is
+    # the table, not an interface named "ethernet".
+    for kind in INTERFACE_TABLE_TYPES:
+        commands.insert(
+            next(index for index, command in enumerate(commands)
+                 if len(command.words) == 3
+                 and command.words[0].literal == "show"
+                 and command.words[1].literal == "interfaces"),
+            cmd((L("show"), L("interfaces"), L(kind)),
+                lambda s, p, k=kind: s.do_show_interfaces_type({"kind": k}),
+                everything, f"show {kind} interfaces (type table)"))
+    commands += [
+        cmd((L("show"), L("datastore"), P("datastore")),
+            lambda s, p: s.do_show_datastore(p), everything,
+            "show a datastore (running/candidate/startup/operational)",
+            "show datastore candidate"),
+        cmd((L("show"), L("datastore"), P("datastore"), P("xpath")),
+            lambda s, p: s.do_show_datastore(p), everything,
+            "show a datastore subtree by XPath (get-data filter)"),
+        cmd((L("show"), L("configuration"), P("datastore")),
+            lambda s, p: s.do_show_datastore(p), everything,
+            "show a datastore (Junos style)", dialects=junos),
+        cmd((L("show"), L("running-config"), P("datastore")),
+            lambda s, p: s.do_show_datastore(p), everything,
+            "show a datastore (IOS style)", dialects=cisco_frr),
+        cmd((L("show"), L("get")), lambda s, p: s.do_show_get(p), everything,
+            "show the merged operational view (<get>)"),
+        cmd((L("show"), L("system")),
+            lambda s, p: s.do_show_area({"area": "system"}), everything,
+            "show ietf-system configuration"),
+        cmd((L("show"), L("nacm")),
+            lambda s, p: s.do_show_area({"area": "nacm"}), everything,
+            "show NACM configuration"),
+        cmd((L("show"), L("ipfw")),
+            lambda s, p: s.do_show_area({"area": "ipfw"}), everything,
+            "show ipfw NAT44/dummynet configuration"),
+        cmd((L("show"), L("firewall"), L("nat44")),
+            lambda s, p: s.do_show_area({"area": "ipfw"}), everything,
+            "show NAT44/dummynet configuration (Junos style)", dialects=junos),
+        cmd((L("show"), L("ip"), L("nat")),
+            lambda s, p: s.do_show_area({"area": "ipfw"}), everything,
+            "show NAT44/dummynet configuration (IOS style)", dialects=cisco_frr),
+        cmd((L("show"), L("netconf-server")),
+            lambda s, p: s.do_show_area({"area": "netconf-server"}), everything,
+            "show NETCONF server endpoints (incl. DTLS/SCTP, unix)"),
+        cmd((L("show"), L("keystore")),
+            lambda s, p: s.do_show_area({"area": "keystore"}), everything,
+            "show keystore configuration"),
+        cmd((L("show"), L("truststore")),
+            lambda s, p: s.do_show_area({"area": "truststore"}), everything,
+            "show truststore configuration"),
+        cmd((L("show"), L("schema"), P("module")),
+            lambda s, p: s.do_show_schema(p), everything,
+            "show a YANG module schema (get-schema)", "show schema ietf-system"),
+        cmd((L("show"), L("notifications")),
+            lambda s, p: s.do_show_notifications(p), everything,
+            "poll one notification (yang-push / subscription state)"),
+        cmd((L("show"), L("notifications"), P("timeout")),
+            lambda s, p: s.do_show_notifications(p), everything,
+            "wait up to <timeout> ms for one notification"),
+        cmd((L("lock"), P("datastore")), lambda s, p: s.do_lock(p), enable,
+            "lock a datastore", "lock candidate"),
+        cmd((L("unlock"), P("datastore")), lambda s, p: s.do_unlock(p), enable,
+            "unlock a datastore"),
+        cmd((L("validate"), P("datastore")), lambda s, p: s.do_validate(p), enable,
+            "validate a datastore", "validate candidate"),
+        cmd((L("copy-config"), P("source"), P("target")),
+            lambda s, p: s.do_copy_config(p), enable,
+            "copy one datastore to another", "copy-config running startup"),
+        cmd((L("delete-config"),),
+            lambda s, p: s.do_delete_config(p), enable,
+            "delete the startup configuration"),
+        cmd((L("delete-config"), P("datastore")),
+            lambda s, p: s.do_delete_config(p), enable,
+            "delete a datastore configuration (startup)"),
+        cmd((L("kill-session"), P("session")), lambda s, p: s.do_kill_session(p),
+            enable, "kill another NETCONF session"),
+        cmd((L("close-session"),), lambda s, p: s.do_close_session(p), everything,
+            "close the NETCONF session"),
+        cmd((L("cancel-commit"),), lambda s, p: s.do_cancel_commit(p), config,
+            "cancel a pending confirmed commit"),
+        cmd((L("cancel-commit"), P("persist_id")),
+            lambda s, p: s.do_cancel_commit(p), config,
+            "cancel a pending confirmed commit by persist-id"),
+        cmd((L("commit"), L("check")),
+            lambda s, p: s.do_commit({"check": "check"}), config,
+            "validate the candidate without committing (Junos commit check)",
+            dialects=junos),
+        cmd((L("commit"), L("confirmed"), P("timeout")),
+            lambda s, p: s.do_commit({"confirmed": "confirmed",
+                                      "timeout": p["timeout"]}), config,
+            "confirmed commit with a timeout in seconds",
+            "commit confirmed 120"),
+        cmd((L("commit"), L("confirmed"), P("timeout"), L("persist"), P("persist")),
+            lambda s, p: s.do_commit({"confirmed": "confirmed",
+                                      "timeout": p["timeout"],
+                                      "persist": p["persist"]}), config,
+            "confirmed commit that survives disconnect (persist-id)"),
+        cmd((L("commit"), L("persist-id"), P("persist_id")),
+            lambda s, p: s.do_commit(p), config,
+            "confirm a pending confirmed commit by persist-id"),
+        cmd((L("set-current-datetime"), P("datetime")),
+            lambda s, p: s.do_set_datetime(p), enable,
+            "set the system clock (ietf-system; refused while NTP runs)"),
+        cmd((L("system"), L("restart")),
+            lambda s, p: s.do_system_power({"action": "restart"}), enable,
+            "restart the system (server refuses: PID 1 owns shutdown)"),
+        cmd((L("system"), L("shutdown")),
+            lambda s, p: s.do_system_power({"action": "shutdown"}), enable,
+            "shut down the system (server refuses: PID 1 owns shutdown)"),
+        cmd((L("subscription"), L("establish"), L("stream")),
+            lambda s, p: s.do_subscription(
+                {"action": "establish-stream", "target": "NETCONF"}), everything,
+            "establish a NETCONF stream subscription"),
+        cmd((L("subscription"), L("establish"), L("stream"), P("xpath")),
+            lambda s, p: s.do_subscription(
+                {"action": "establish-stream", "target": "NETCONF",
+                 "xpath": p["xpath"]}), everything,
+            "establish a stream subscription with an XPath filter"),
+        cmd((L("subscription"), L("establish"), L("datastore"), P("target"),
+             L("periodic"), P("period")),
+            lambda s, p: s.do_subscription(
+                {"action": "establish-periodic", "target": p["target"],
+                 "period": p["period"]}), everything,
+            "establish a periodic yang-push subscription (centiseconds)",
+            "subscription establish datastore operational periodic 1000"),
+        cmd((L("subscription"), L("establish"), L("datastore"), P("target"),
+             L("on-change")),
+            lambda s, p: s.do_subscription(
+                {"action": "establish-on-change", "target": p["target"]}),
+            everything, "establish an on-change yang-push subscription"),
+        cmd((L("subscription"), L("modify"), P("id"), L("periodic"), P("period")),
+            lambda s, p: s.do_subscription(
+                {"action": "modify-periodic", "id": p["id"],
+                 "period": p["period"]}), everything,
+            "modify a subscription to periodic yang-push"),
+        cmd((L("subscription"), L("delete"), P("id")),
+            lambda s, p: s.do_subscription({"action": "delete", "id": p["id"]}),
+            everything, "delete a subscription"),
+        cmd((L("subscription"), L("kill"), P("id")),
+            lambda s, p: s.do_subscription({"action": "kill", "id": p["id"]}),
+            everything, "kill another session's subscription"),
+        cmd((L("subscription"), L("resync"), P("id")),
+            lambda s, p: s.do_subscription({"action": "resync", "id": p["id"]}),
+            everything, "resync an on-change subscription"),
+        cmd((L("yang"), L("edit-data"), P("datastore"), P("path"), P("value")),
+            lambda s, p: s.do_edit_data(p), enable,
+            "immediate NMDA edit-data of one leaf"),
+        # Hierarchical system forms (Cisco/FRR) in the command tree
+        # for completion/help; execution also goes through
+        # _configure_hierarchical for multi-word values.
+        cmd((L("hostname"), P("name")),
+            lambda s, p: s.record(ConfigOperation(("system", "hostname"), p["name"])),
+            config, "set the hostname", "hostname lab1", cisco_frr),
+        cmd((L("ntp"), L("server"), P("address")),
+            lambda s, p: s.record(ConfigOperation(
+                ("system", "ntp-server", p["address"], "address"), p["address"])),
+            config, "add an NTP server", dialects=cisco_frr),
+        cmd((L("ip"), L("name-server"), P("address")),
+            lambda s, p: s.record(ConfigOperation(
+                ("system", "dns-server", p["address"], "address"), p["address"])),
+            config, "add a DNS server", dialects=cisco_frr),
+    ]
+    commands += [
         cmd((L("commit"),), lambda s, p: s.do_commit(p), config,
             "apply the candidate configuration"),
         cmd((L("rollback"),), lambda s, p: s.do_rollback(p), config,
