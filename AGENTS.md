@@ -78,7 +78,7 @@ Guidance for anyone (human or agent) working on stelleri.
   the local modules are split by domain: `stelleri-if-type`,
   `stelleri-interfaces`, `stelleri-routing`, `stelleri-network-instance`,
   `stelleri-ipfw`, `stelleri-sctp-server`, `stelleri-wireless`,
-  `stelleri-netgraph` and `stelleri-vnet` (no single `stelleri`
+  `stelleri-netgraph`, `stelleri-vnet` and `stelleri-system` (no single `stelleri`
   module, no local notifications module)
 - `tests/` - GoogleTest unit tests; privileged integration tests are opt-in
 

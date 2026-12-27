@@ -32,7 +32,7 @@ implemented, and plain (unencrypted) SCTP does not exist.
 | VNET plugin (`stelleri-vnet`: bindings to existing vnet jails, interface loans, epair pairs; no jail lifecycle) via jail(2) parameters and interface moves | implemented 2026-12-27, tests not run |
 | Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, `ietf-system` platform/clock/hostname/timezone/DNS/NTP state, yang-library |
 | NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
-| shrike CLI (modes, completion, Junos `set`/`delete`, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
+| shrike CLI (modes, completion, one unified grammar with `set`/`delete` path forms, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
 | Schema-mount | `vrf-root` works in plugins; `vsi-root`/`vv-root` registered in core, not implemented end-to-end; `stelleri-network-instance:fib-root` is the unmounted FIB case |
 
 See `TODO.md` for the full list.
@@ -203,7 +203,7 @@ Find peer instances on the local network, and advertise this one:
 # shrike settings advertise lab1
 ```
 
-### Modes and dialects
+### Modes
 
 shrike has exec (`>`), enable (`#`) and configuration
 (`(config)#`, `(config-if)#`, `(config-router)#`) modes. `enable`
@@ -211,16 +211,17 @@ enters privileged mode, `configure terminal` (or `configure`) enters
 configuration mode, `exit` leaves a mode, `end` returns to privileged
 mode.
 
-Command dialects — Cisco IOS, Junos and FRR spellings of the same
-operations — are all accepted by default. Restrict to one with
-`--dialect cisco|junos|frr|all`, the `SHRIKE_DIALECT` environment
-variable, or in the shell:
+There is one grammar, not per-vendor dialects: shrike borrows the
+best spellings from Cisco IOS, Junos, VyOS and vtysh and invents its
+own where none of them fit. The hierarchical mode forms
+(`interface em0`, `shutdown`, `ip route ...`), the `set`/`delete`
+path forms (`set interfaces interface em0 mtu 9000`) and the `show`
+aliases (`show routes`, `show ip route`, `show route`,
+`show running-config`, `show configuration`) all parse in the same
+session and record the same candidate operations; nothing is hidden
+behind a dialect selection.
 
-```
-# shrike settings dialect junos
-```
-
-`help` shows the commands available in the current mode and dialect.
+`help` shows the commands available in the current mode.
 Completion and history work in the interactive shell; `~/.shrikerc`
 is executed at startup.
 
@@ -291,7 +292,7 @@ Confirmed commit, with automatic rollback unless confirmed:
 # cancel-commit
 ```
 
-Junos-style `set`/`delete` forms record the same operations:
+The `set`/`delete` path forms record the same operations:
 
 ```
 (config)# set interfaces interface em0 description uplink
