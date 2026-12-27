@@ -43,7 +43,7 @@
 - [x] Auto-provision yang-library for new mount instances once a shared context exists (`vrf-root` only, ephemeral)
   - [ ] Auto-provision for `vsi-root`/`vv-root` instances and persist the provisioned yang-library (currently mutated only in the callback copy, never written back)
 - [x] Dependency-ordered operational consolidation and loading
-  - [ ] `dependencyOrder()` ignores `include`s and silently keeps order on cycles
+  - [x] `dependencyOrder()` ignores `include`s and silently keeps order on cycles
 - [ ] Full modinfo consolidation with data handles and permissions — **not done as claimed**: no permissions field/mechanism exists; per-module data handle never populated; `Dep`/`InvDep`/`Data` states never set; `collectDeps()` is single-level only; `dsDiff` and `notifyDiff` are identical; `collectDiff()` marks all modules changed; mounted-schema XPaths silently skipped in `collectXpath()`; `diffAt()` fails open on exception. Either implement properly or remove dead machinery (`secondaryDatastore`, `parentOnly`, unused `addAllModulesWithData()`/`collectEdit()`, dead `printConfig()`/`SchemaContext::yangDir()`)
 
 ## NETCONF

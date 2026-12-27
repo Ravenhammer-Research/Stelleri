@@ -45,7 +45,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
     return libyang::wrapRawNode(data);
 }
 
-std::vector<std::string> dependencyOrder(libyang::Context& context,
+Result<std::vector<std::string>> dependencyOrder(libyang::Context& context,
     const std::vector<std::string>& modules)
 {
     const ly_ctx* ctx = retrieveContext(context);
@@ -53,13 +53,15 @@ std::vector<std::string> dependencyOrder(libyang::Context& context,
     std::set<std::string> done;
     std::set<std::string> visiting;
     std::vector<std::string> ordered;
+    std::optional<std::string> cycle;
 
     std::function<void(const std::string&)> visit = [&](const std::string& name) {
-        if (done.contains(name) || !available.contains(name)) {
+        if (cycle || done.contains(name) || !available.contains(name)) {
             return;
         }
         if (!visiting.insert(name).second) {
-            return; // dependency cycle; keep the current order
+            cycle = "dependency cycle involving module '" + name + "'";
+            return;
         }
         const lys_module* module = ly_ctx_get_module_latest(ctx, name.c_str());
         if (module && module->parsed) {
@@ -70,6 +72,12 @@ std::vector<std::string> dependencyOrder(libyang::Context& context,
                     visit(module->parsed->imports[i].name);
                 }
             }
+            LYA_FOR(module->parsed->includes, i)
+            {
+                if (module->parsed->includes[i].name) {
+                    visit(module->parsed->includes[i].name);
+                }
+            }
         }
         visiting.erase(name);
         done.insert(name);
@@ -78,6 +86,9 @@ std::vector<std::string> dependencyOrder(libyang::Context& context,
 
     for (const auto& module : modules) {
         visit(module);
+        if (cycle) {
+            return fail(*cycle);
+        }
     }
     return ordered;
 }

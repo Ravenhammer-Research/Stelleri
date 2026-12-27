@@ -275,8 +275,15 @@ std::optional<libyang::DataNode> Datastore::consolidateOperational() const
         modules.push_back(module);
     }
 
+    auto ordered = dependencyOrder(m_schema.context(), modules);
+    if (!ordered) {
+        // Fall back to deterministic name order; callers expect a best-effort view.
+        ordered = modules;
+        std::sort(ordered->begin(), ordered->end());
+    }
+
     std::optional<libyang::DataNode> result;
-    for (const auto& module : dependencyOrder(m_schema.context(), modules)) {
+    for (const auto& module : *ordered) {
         const auto it = m_operationalModules.find(module);
         if (it == m_operationalModules.end()) {
             continue;

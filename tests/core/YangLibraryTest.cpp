@@ -14,10 +14,11 @@ TEST(YangLibrary, DependencyOrder)
     SchemaContext schema(STELLERI_YANG_DIR);
     const auto order = dependencyOrder(schema.context(),
         {"ietf-ipv4-unicast-routing", "ietf-routing", "ietf-interfaces", "ietf-ip"});
-    ASSERT_EQ(order.size(), 4u);
+    ASSERT_TRUE(order.has_value());
+    ASSERT_EQ(order->size(), 4u);
 
     auto indexOf = [&order](const std::string& name) {
-        return std::find(order.begin(), order.end(), name) - order.begin();
+        return std::find(order->begin(), order->end(), name) - order->begin();
     };
     EXPECT_LT(indexOf("ietf-interfaces"), indexOf("ietf-routing"));
     EXPECT_LT(indexOf("ietf-interfaces"), indexOf("ietf-ip"));
