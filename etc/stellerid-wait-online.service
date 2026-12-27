@@ -1,0 +1,13 @@
+# Sparverius oneshot: waits until stellerid is serving NETCONF.
+[Unit]
+Description=Wait for stellerid to come up
+After=stellerid.service
+Requires=stellerid.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stellerid --wait-online
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

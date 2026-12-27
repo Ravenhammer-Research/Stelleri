@@ -1,8 +1,9 @@
 # Sparverius service unit for the Stelleri network configuration daemon.
 #
 # Stelleri keeps its YANG datastore under /var/lib/stelleri and serves NETCONF
-# over SSH on port 830, so it runs as root. Sparverius captures stdout/stderr
-# into /var/log/sparverius/stellerid.service.log.
+# over a local UNIX socket (and optional DTLS-over-SCTP listeners), so it runs
+# as root. Sparverius captures stdout/stderr into
+# /var/log/sparverius/stellerid.service.log.
 [Unit]
 Description=Stelleri network configuration daemon
 
