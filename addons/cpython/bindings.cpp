@@ -129,19 +129,6 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("path"), py::arg("yang_dir") = std::string{},
             "Connect to a Stelleri instance over its UNIX socket.")
         .def_static(
-            "connect_sctp",
-            [](const std::string& host, uint16_t port, const std::string& yangDir,
-                const std::string& username) {
-                auto session = stelleri::client::NetconfSession::connectSctp(host, port, yangDir, username);
-                if (!session) {
-                    throw std::runtime_error(session.error().message);
-                }
-                return std::make_unique<stelleri::client::NetconfSession>(std::move(*session));
-            },
-            py::arg("host"), py::arg("port") = 830, py::arg("yang_dir") = std::string{},
-            py::arg("username") = std::string{},
-            "Connect to a Stelleri instance over plain SCTP.")
-        .def_static(
             "connect_sctp_dtls",
             [](const std::string& host, uint16_t port, const std::string& certPath,
                 const std::string& keyPath, const std::string& caPath, const std::string& yangDir,

@@ -229,35 +229,6 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
     }
 }
 
-Result<NetconfSession> NetconfSession::connectSctp(const std::string& host, std::uint16_t port,
-    const std::string& yangDir, const std::string& username)
-{
-    try {
-        const std::string user = username.empty() ? currentUsername() : username;
-        if (user.empty()) {
-            return fail("cannot determine the user name");
-        }
-        auto contextResult = makeClientContext(yangDir);
-        if (!contextResult) {
-            return std::unexpected(contextResult.error());
-        }
-        auto context = std::move(*contextResult);
-
-        // Suppress libyang logging while connecting (see connectUnix).
-        const uint32_t previousLogOptions = ly_log_options(0);
-        nc_session* raw = nc_connect_sctp(host.c_str(), port, user.c_str(),
-            context ? retrieveContext(*context) : nullptr);
-        ly_log_options(previousLogOptions);
-        if (!raw) {
-            return fail("cannot connect over SCTP to '" + host + "'");
-        }
-        auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context));
-    } catch (const std::exception& exception) {
-        return std::unexpected(wrap("cannot connect over SCTP to '" + host + "'", exception));
-    }
-}
-
 Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, std::uint16_t port,
     const std::string& certPath, const std::string& keyPath, const std::string& caPath,
     const std::string& yangDir, const std::string& username, const std::string& password)

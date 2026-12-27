@@ -74,11 +74,10 @@ class StelleriClient:
         if self._bindings is None:
             raise ClientError("the stelleri python bindings are not installed")
         try:
-            # Transports, in order: DTLS/SCTP (STELLERI_SCTP_DTLS=host:port
-            # plus STELLERI_DTLS_CERT/KEY/CA), plain SCTP (STELLERI_SCTP),
+            # Transports, in order: DTLS/SCTP (STELLERI_SCTP_DTLS or
+            # STELLERI_SCTP = host:port plus STELLERI_DTLS_CERT/KEY/CA),
             # else the instance UNIX socket.
-            dtls = os.environ.get("STELLERI_SCTP_DTLS")
-            sctp = os.environ.get("STELLERI_SCTP")
+            dtls = os.environ.get("STELLERI_SCTP_DTLS") or os.environ.get("STELLERI_SCTP")
             if dtls:
                 host, port = self._parse_host_port(dtls)
                 self._session_cache = self._bindings.NetconfSession.connect_sctp_dtls(
@@ -89,11 +88,6 @@ class StelleriClient:
                     self.yang_dir,
                     os.environ.get("STELLERI_USERNAME", ""),
                     os.environ.get("STELLERI_PASSWORD", ""),
-                )
-            elif sctp:
-                host, port = self._parse_host_port(sctp)
-                self._session_cache = self._bindings.NetconfSession.connect_sctp(
-                    host, port, self.yang_dir, os.environ.get("STELLERI_USERNAME", "")
                 )
             else:
                 self._session_cache = self._bindings.NetconfSession.connect_unix(
