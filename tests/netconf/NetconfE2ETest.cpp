@@ -92,6 +92,11 @@ void commitNacmRule(libyang::Context& ctx,
     }
     const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
     const std::string rule = list + "/rule[name='" + ruleName + "']";
+    // /ietf-netconf-acm:nacm is nacm:default-deny-all: once NACM
+    // is configured, editing it needs an explicit permit rule in
+    // the same first commit, or later commitNacmRule calls (and
+    // any /nacm edit) are denied.
+    const std::string permit = list + "/rule[name='permit-nacm']";
     auto root = ctx.newPath("/ietf-netconf-acm:nacm/read-default", "permit");
     const std::vector<std::pair<std::string, std::string>> leaves{
         {"/ietf-netconf-acm:nacm/write-default", "permit"},
@@ -100,6 +105,10 @@ void commitNacmRule(libyang::Context& ctx,
         {rule + "/module-name", moduleName},
         {rule + "/access-operations", accessOperations},
         {rule + "/action", "deny"},
+        {permit + "/module-name", "ietf-netconf-acm"},
+        {permit + "/path", "/ietf-netconf-acm:nacm"},
+        {permit + "/access-operations", "create update delete read"},
+        {permit + "/action", "permit"},
     };
     for (const auto& [leafPath, value] : leaves) {
         root.newPath(leafPath, value, libyang::CreationOptions::Update);

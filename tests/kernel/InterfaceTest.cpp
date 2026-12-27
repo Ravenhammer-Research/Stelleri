@@ -142,7 +142,8 @@ TEST(InterfaceCapabilities, FullTableAndNoMasking)
     // Unknown bits are reported, never dropped.
     const auto unknown = capabilityNames(static_cast<int>(1u << 31));
     EXPECT_FALSE(unknown.empty());
-    // IFCAP2 names are recognized and rejected explicitly.
+    // IFCAP2 names are recognized; the low-32 applier rejects them
+    // explicitly (they go through splitCapabilityChanges + NV).
     EXPECT_TRUE(isCap2Name("rxtls4"));
     EXPECT_FALSE(applyCapabilityChanges(0, ~0, {"rxtls4"}).has_value());
     // CANTCHANGE bits cannot be flipped.
@@ -284,7 +285,85 @@ TEST(InterfaceCapabilities, TxtlsRtlmtSpelling)
         std::optional<int>(IFCAP_TXTLS_RTLMT));
     EXPECT_EQ(parseCapabilityName("txtls_rtlmt"),
         std::optional<int>(IFCAP_TXTLS_RTLMT));
-    // Geneve hardware caps stay IFCAP2-rejected, explicitly.
+    // Geneve hardware caps are IFCAP2, not low-32 bits.
     EXPECT_TRUE(isCap2Name("genevehwcsum"));
     EXPECT_FALSE(applyCapabilityChanges(0, ~0, {"genevehwtso"}).has_value());
+}
+
+TEST(InterfaceCapabilities, Cap2SplitAndNames)
+{
+    // Canonical <-> kernel nvlist names (net/if_strings.h).
+    EXPECT_EQ(cap2CanonicalName("RXTLS4"), std::optional<std::string>("rxtls4"));
+    EXPECT_EQ(cap2CanonicalName("IPSEC"),
+        std::optional<std::string>("ipsec_offload"));
+    EXPECT_EQ(cap2CanonicalName("geneve_hwcsum"),
+        std::optional<std::string>("genevehwcsum"));
+    EXPECT_EQ(cap2KernelName("ipsec_offload"),
+        std::optional<std::string>("IPSEC"));
+    EXPECT_EQ(cap2KernelName("genevehwtso"),
+        std::optional<std::string>("GENEVE_HWTSO"));
+    EXPECT_FALSE(cap2CanonicalName("rxcsum").has_value());
+    EXPECT_FALSE(cap2CanonicalName("rxtls").has_value()); // expands, below
+    EXPECT_TRUE(isCap2Name("rxtls"));
+    EXPECT_FALSE(isCap2Name("rxcsum"));
+
+    auto split = splitCapabilityChanges(
+        {"rxcsum", "-tso4", "rxtls", "-ipsec_offload", "genevehwcsum"});
+    ASSERT_TRUE(split.has_value()) << split.error().message;
+    EXPECT_EQ(split->first, (std::vector<std::string>{"rxcsum", "-tso4"}));
+    EXPECT_EQ(split->second,
+        (std::vector<std::pair<std::string, bool>>{
+            {"rxtls4", true}, {"rxtls6", true},
+            {"ipsec_offload", false}, {"genevehwcsum", true}}));
+
+    auto cleared = splitCapabilityChanges({"-rxtls"});
+    ASSERT_TRUE(cleared.has_value());
+    EXPECT_TRUE(cleared->first.empty());
+    EXPECT_EQ(cleared->second,
+        (std::vector<std::pair<std::string, bool>>{
+            {"rxtls4", false}, {"rxtls6", false}}));
+}
+
+TEST(InterfaceWg, Base64Keys)
+{
+    // 32 zero bytes, as wg(8) prints an empty key.
+    const std::array<std::uint8_t, 32> zero{};
+    EXPECT_EQ(base64Encode(zero.data(), zero.size()),
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    auto decoded = base64Decode(
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    ASSERT_TRUE(decoded.has_value()) << decoded.error().message;
+    EXPECT_EQ(decoded->size(), 32u);
+    EXPECT_TRUE(std::all_of(decoded->begin(), decoded->end(),
+        [](std::uint8_t byte) { return byte == 0; }));
+
+    std::array<std::uint8_t, 32> key{};
+    for (std::size_t i = 0; i < key.size(); ++i) {
+        key[i] = static_cast<std::uint8_t>(i * 7 + 1);
+    }
+    auto roundTrip = base64Decode(base64Encode(key.data(), key.size()));
+    ASSERT_TRUE(roundTrip.has_value());
+    ASSERT_EQ(roundTrip->size(), key.size());
+    EXPECT_TRUE(std::equal(roundTrip->begin(), roundTrip->end(), key.begin()));
+
+    EXPECT_FALSE(base64Decode("not base64!").has_value());
+    EXPECT_FALSE(base64Decode("AAA").has_value()); // bad length
+    EXPECT_FALSE(base64Decode("A=AA").has_value()); // bad padding
+    EXPECT_FALSE(base64Decode("").has_value());
+}
+
+TEST(InterfaceMedia, PerTypeOptionsAndAliases)
+{
+    // Shared/ethernet options keep working.
+    EXPECT_TRUE(parseMediaOption("full-duplex").has_value());
+    // Unknown names stay unknown across every table.
+    EXPECT_FALSE(parseMediaOption("nonsense-option").has_value());
+    EXPECT_FALSE(parseMediaSubtype("nonsense-media").has_value());
+#ifdef IFM_SUBTYPE_IEEE80211_MODE_DESCRIPTIONS
+    // 802.11 modes are media options in ifconfig notation.
+    EXPECT_TRUE(parseMediaOption("hostap").has_value());
+    EXPECT_TRUE(parseMediaOption("monitor").has_value());
+#endif
+    // Alias tables are consulted by parseMediaSubtype(); the exact
+    // spellings are header-defined, so no spelling is asserted here.
 }

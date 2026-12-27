@@ -3,6 +3,7 @@
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
 #include "daemon/Options.hpp"
+#include "netconf/Keystore.hpp"
 #include "netconf/Server.hpp"
 
 #include <gtest/gtest.h>
@@ -147,6 +148,75 @@ protected:
     SctpDtlsPamTest() : SctpE2ETest(true) {}
 };
 
+/// Build a configuration forest from path/value leaves (empty value
+/// creates the container). No XML strings.
+std::optional<libyang::DataNode> buildForest(SchemaContext& schema,
+    const std::vector<std::pair<std::string, std::string>>& leaves)
+{
+    std::optional<libyang::DataNode> root;
+    for (const auto& [path, value] : leaves) {
+        if (!root) {
+            root = value.empty() ? schema.context().newPath(path)
+                                 : schema.context().newPath(path, value);
+        } else if (value.empty()) {
+            root->newPath(path);
+        } else {
+            root->newPath(path, value, libyang::CreationOptions::Update);
+        }
+    }
+    if (root) {
+        root = root->firstSibling();
+    }
+    return root;
+}
+
+std::string sctpEndpoint(const std::string& name)
+{
+    return "/ietf-netconf-server:netconf-server/listen/endpoints"
+           "/endpoint[name='"
+        + name + "']/stelleri-sctp-server:sctp";
+}
+
+/// Inline server identity + pinned EE client certificate leaves for
+/// one endpoint; certData varies the resolved material digest.
+std::vector<std::pair<std::string, std::string>> inlineTlsLeaves(
+    const std::string& sctp, const std::string& certData)
+{
+    const std::string identity
+        = sctp + "/tls-server-parameters/server-identity/certificate"
+                 "/inline-definition";
+    return {
+        {identity + "/public-key-format",
+            "ietf-crypto-types:subject-public-key-info-format"},
+        {identity + "/public-key", "MAMCAQA="},
+        {identity + "/private-key-format",
+            "ietf-crypto-types:rsa-private-key-format"},
+        {identity + "/cleartext-private-key", "MAMCAQA="},
+        {identity + "/cert-data", certData},
+        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
+                "/inline-definition/certificate[name='pinned']/name",
+            "pinned"},
+        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
+                "/inline-definition/certificate[name='pinned']/cert-data",
+            "MAUwAwIBAQ=="},
+    };
+}
+
+std::vector<std::pair<std::string, std::string>> bindLeaves(
+    const std::string& name, const std::string& address)
+{
+    const std::string sctp = sctpEndpoint(name);
+    return {
+        {"/ietf-netconf-server:netconf-server/listen/endpoints"
+         "/endpoint[name='"
+                + name + "']/name",
+            name},
+        {sctp + "/sctp-server-parameters/local-bind[local-address='"
+                + address + "']/local-address",
+            address},
+    };
+}
+
 } // namespace
 
 TEST_F(SctpDtlsTest, ConnectsOverDtls)
@@ -162,6 +232,129 @@ TEST_F(SctpDtlsTest, ConnectsOverDtls)
     ASSERT_TRUE(client.has_value()) << (client ? "" : client.error().message);
     auto interfaces = client->interfaces();
     ASSERT_TRUE(interfaces.has_value());
+}
+
+TEST(DtlsEndpointValidation, NoEndpointIsValid)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    EXPECT_TRUE(netconf::validateDtlsEndpoints(std::nullopt, false, {})
+                    .has_value());
+}
+
+TEST(DtlsEndpointValidation, MissingLocalBindRejected)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string sctp = sctpEndpoint("dtls1");
+    auto leaves = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    leaves.insert(leaves.begin(),
+        {"/ietf-netconf-server:netconf-server/listen/endpoints"
+         "/endpoint[name='dtls1']/name",
+            "dtls1"});
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    ASSERT_FALSE(valid.has_value());
+    EXPECT_NE(valid.error().message.find("dtls1"), std::string::npos);
+    EXPECT_NE(valid.error().message.find("local-bind"), std::string::npos);
+}
+
+TEST(DtlsEndpointValidation, NoTlsParametersNeedsBootstrapMatch)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto config = buildForest(schema, bindLeaves("dtls1", "127.0.0.1"));
+    ASSERT_TRUE(config.has_value());
+
+    // No bootstrap endpoint: the endpoint would silently not serve.
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    ASSERT_FALSE(valid.has_value());
+    EXPECT_NE(valid.error().message.find("tls-server-parameters"),
+        std::string::npos);
+
+    // Same-named bootstrap endpoint: migration state, accepted.
+    const netconf::DtlsBootstrapEndpoint bootstrap{"dtls1",
+        "cert.pem", "key.pem", "ca.pem", std::nullopt};
+    EXPECT_TRUE(netconf::validateDtlsEndpoints(config, true, {bootstrap})
+                    .has_value());
+    // A sole bootstrap endpoint matches under any name.
+    const netconf::DtlsBootstrapEndpoint sole{"other",
+        "cert.pem", "key.pem", "ca.pem", std::nullopt};
+    EXPECT_TRUE(netconf::validateDtlsEndpoints(config, true, {sole})
+                    .has_value());
+    // Two bootstrap endpoints, neither named dtls1: no match.
+    const netconf::DtlsBootstrapEndpoint second{"second",
+        "cert.pem", "key.pem", "ca.pem", std::nullopt};
+    EXPECT_FALSE(netconf::validateDtlsEndpoints(config, true,
+                     {sole, second})
+                     .has_value());
+}
+
+TEST(DtlsEndpointValidation, EmptyTlsParametersRejected)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string sctp = sctpEndpoint("dtls1");
+    auto leaves = bindLeaves("dtls1", "127.0.0.1");
+    leaves.emplace_back(sctp + "/tls-server-parameters", "");
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    ASSERT_FALSE(valid.has_value());
+    EXPECT_NE(valid.error().message.find("server-identity"),
+        std::string::npos);
+
+    // Without a material directory the error names the flag instead.
+    auto noDir = netconf::validateDtlsEndpoints(config, false, {});
+    ASSERT_FALSE(noDir.has_value());
+    EXPECT_NE(noDir.error().message.find("--dtls-material-dir"),
+        std::string::npos);
+}
+
+TEST(DtlsEndpointValidation, InlineTlsParametersAccepted)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string sctp = sctpEndpoint("dtls1");
+    auto leaves = bindLeaves("dtls1", "127.0.0.1");
+    auto tls = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    leaves.insert(leaves.end(), tls.begin(), tls.end());
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    EXPECT_TRUE(valid.has_value())
+        << (valid ? "" : valid.error().message);
+}
+
+TEST(DtlsEndpointValidation, DuplicateBindRejected)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto leaves = bindLeaves("dtls1", "127.0.0.1");
+    auto second = bindLeaves("dtls2", "127.0.0.1");
+    leaves.insert(leaves.end(), second.begin(), second.end());
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+    const netconf::DtlsBootstrapEndpoint bootstrap{"dtls1",
+        "cert.pem", "key.pem", "ca.pem", std::nullopt};
+    auto valid = netconf::validateDtlsEndpoints(config, true, {bootstrap});
+    ASSERT_FALSE(valid.has_value());
+    EXPECT_NE(valid.error().message.find("already bound"),
+        std::string::npos);
+}
+
+TEST(DtlsEndpointValidation, DifferingMaterialRejected)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto leaves = bindLeaves("dtls1", "127.0.0.1");
+    auto tls1 = inlineTlsLeaves(sctpEndpoint("dtls1"), "MAUwAwIBAQ==");
+    leaves.insert(leaves.end(), tls1.begin(), tls1.end());
+    auto second = bindLeaves("dtls2", "127.0.0.2");
+    leaves.insert(leaves.end(), second.begin(), second.end());
+    auto tls2 = inlineTlsLeaves(sctpEndpoint("dtls2"), "MAUwAwIBAg==");
+    leaves.insert(leaves.end(), tls2.begin(), tls2.end());
+    auto config = buildForest(schema, leaves);
+    ASSERT_TRUE(config.has_value());
+    auto valid = netconf::validateDtlsEndpoints(config, true, {});
+    ASSERT_FALSE(valid.has_value());
+    EXPECT_NE(valid.error().message.find("dtls2"), std::string::npos);
+    EXPECT_NE(valid.error().message.find("share"), std::string::npos);
 }
 
 TEST_F(SctpDtlsPamTest, WrongPasswordIsRejected)

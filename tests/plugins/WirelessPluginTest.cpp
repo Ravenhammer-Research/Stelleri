@@ -155,12 +155,13 @@ TEST_F(WirelessPluginTest, RootsCoverInterfaces)
 {
     WirelessPlugin plugin;
     EXPECT_EQ(plugin.name(), "wireless");
-    ASSERT_EQ(plugin.roots().size(), 4U);
+    ASSERT_EQ(plugin.roots().size(), 5U);
     EXPECT_EQ(plugin.roots()[0], "/ietf-interfaces:interfaces");
     EXPECT_EQ(plugin.roots()[1],
         "/ietf-network-instance:network-instances");
     EXPECT_EQ(plugin.roots()[2], "/stelleri-wireless:wireless");
     EXPECT_EQ(plugin.roots()[3], "/ietf-keystore:keystore");
+    EXPECT_EQ(plugin.roots()[4], "/ietf-truststore:truststore");
 }
 
 TEST_F(WirelessPluginTest, VapModeParentAndRoamTranslation)
@@ -314,4 +315,77 @@ TEST_F(WirelessPluginTest, VapParentLeafrefAndWdsMode)
     const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan1");
     EXPECT_EQ(config.mode, "wds");
     EXPECT_EQ(config.parentDevice.value_or(""), "ath0");
+}
+
+TEST_F(WirelessPluginTest, SsidOctetsAndHostapTranslation)
+{
+    const std::string wireless
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
+          "/stelleri-wireless:wireless";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {wireless + "/mode", "hostap"},
+        {wireless + "/hostap/channel", "36"},
+        {wireless + "/hostap/max-num-sta", "16"},
+        {base("placeholder") + "/ssid", "placeholder"},
+        // 0xff 0xfe 'A' base64: a non-UTF-8 SSID.
+        {base("placeholder") + "/ssid-octets", "//5B"},
+        {base("placeholder") + "/security", "OPEN"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    EXPECT_EQ(config.mode, "hostap");
+    ASSERT_TRUE(config.hostap.has_value());
+    EXPECT_EQ(config.hostap->channel.value_or(0), 36U);
+    EXPECT_EQ(config.hostap->maxNumSta.value_or(0), 16U);
+    ASSERT_EQ(config.networks.size(), 1U);
+    EXPECT_EQ(config.networks[0].ssidOctets.value_or(""),
+        std::string("\xff\xfe" "A", 3));
+}
+
+TEST_F(WirelessPluginTest, KeystoreAsymmetricRefResolved)
+{
+    const std::string key
+        = "/ietf-keystore:keystore/asymmetric-keys"
+          "/asymmetric-key[name='host-key']";
+    const std::string symmetric
+        = "/ietf-keystore:keystore/symmetric-keys"
+          "/symmetric-key[name='key-pass']";
+    auto tree = build({
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
+            "iana-if-type:ieee80211"},
+        {base("Corp") + "/ssid", "Corp"},
+        {base("Corp") + "/security", "WPA2_ENTERPRISE"},
+        {base("Corp") + "/eap/method", "TLS"},
+        {base("Corp") + "/eap/identity", "host.example.com"},
+        {base("Corp") + "/eap/asymmetric-key", "host-key"},
+        {base("Corp") + "/eap/certificate", "host-cert"},
+        {base("Corp") + "/eap/private-key-passphrase-keystore-ref",
+            "key-pass"},
+        {key + "/name", "host-key"},
+        {key + "/private-key-format",
+            "ietf-crypto-types:one-asymmetric-key-format"},
+        // DER SEQUENCE { INTEGER 1 } base64.
+        {key + "/cleartext-private-key", "MAMCAQE="},
+        {key + "/certificates/certificate[name='host-cert']/name",
+            "host-cert"},
+        {key + "/certificates/certificate[name='host-cert']/cert-data",
+            "MAYwBAICAQE="},
+        {symmetric + "/name", "key-pass"},
+        {symmetric + "/key-format",
+            "ietf-crypto-types:octet-string-key-format"},
+        {symmetric + "/cleartext-symmetric-key", "a2V5LXBhc3M="},
+    });
+    ASSERT_TRUE(tree.has_value());
+    const auto& network
+        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    EXPECT_EQ(network.asymmetricKeyRef.value_or(""), "host-key");
+    EXPECT_EQ(network.privateKeyPem.value_or(""),
+        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n"
+        "-----END PRIVATE KEY-----\n");
+    EXPECT_EQ(network.clientCertificatePem.value_or(""),
+        "-----BEGIN CERTIFICATE-----\nMAYwBAICAQE=\n"
+        "-----END CERTIFICATE-----\n");
+    EXPECT_EQ(network.privateKeyPassphrase.value_or(""), "key-pass");
 }

@@ -86,6 +86,48 @@ protected:
         return root->findPath("/ietf-interfaces:interfaces");
     }
 
+    /// Central keystore with one cleartext private key. The
+    /// cleartext-private-key leaf carries nacm:default-deny-all and
+    /// the keystore/asymmetric-keys containers nacm:default-deny-write
+    /// (ietf-keystore / ietf-crypto-types).
+    std::optional<libyang::DataNode> keystoreTree()
+    {
+        const std::string asym = "/ietf-keystore:keystore/asymmetric-keys"
+                                 "/asymmetric-key[name='dtls-key']";
+        return build({
+            {asym + "/name", "dtls-key"},
+            {asym + "/public-key-format",
+                "ietf-crypto-types:subject-public-key-info-format"},
+            {asym + "/public-key", "MAMCAQA="},
+            {asym + "/private-key-format",
+                "ietf-crypto-types:one-asymmetric-key-format"},
+            {asym + "/cleartext-private-key", "MAMCAQA="},
+        });
+    }
+
+    /// Central truststore with one certificate; cert-data carries
+    /// nacm:default-deny-all (ietf-crypto-types).
+    std::optional<libyang::DataNode> truststoreTree()
+    {
+        const std::string bag = "/ietf-truststore:truststore/certificate-bags"
+                                "/certificate-bag[name='clients']";
+        return build({
+            {bag + "/name", "clients"},
+            {bag + "/certificate[name='ca']/name", "ca"},
+            {bag + "/certificate[name='ca']/cert-data", "MAUwAwIBAQ=="},
+        });
+    }
+
+    static std::string printed(const std::optional<libyang::DataNode>& data)
+    {
+        if (!data) {
+            return {};
+        }
+        return data->printStr(libyang::DataFormat::JSON,
+                   libyang::PrintFlags::Siblings)
+            .value_or("");
+    }
+
     SchemaContext schema;
 };
 
@@ -324,6 +366,125 @@ TEST_F(NacmTest, WheelDefaultRequiresExternalGroups)
 
     NacmSubject root{"root", {"wheel"}};
     EXPECT_FALSE(*Nacm::checkExec(nacm, root, "ietf-netconf", "edit-config"));
+}
+
+TEST_F(NacmTest, DefaultDenyAllSecretLeafNotReadableByPermittedReader)
+{
+    // NACM configured with the most permissive defaults: read and
+    // write both default to permit, and no rule mentions the
+    // keystore. The secret leaf must still not be readable, for a
+    // plain reader or for wheel: nacm:default-deny-all overrides
+    // read-default and the built-in wheel rule-list.
+    auto nacm = nacmTree({{"read-default", "permit"}, {"write-default", "permit"}});
+    ASSERT_TRUE(nacm.has_value());
+    ASSERT_TRUE(Nacm::isConfigured(*nacm));
+
+    auto keystore = keystoreTree();
+    ASSERT_TRUE(keystore.has_value());
+    for (const NacmSubject& subject :
+        {NacmSubject{"alice", {}}, NacmSubject{"root", {"wheel"}}}) {
+        auto filtered = Nacm::filterReadable(keystore, *nacm, subject);
+        const auto json = printed(filtered);
+        EXPECT_EQ(json.find("cleartext-private-key"), std::string::npos)
+            << "secret leaf leaked to " << subject.user << ": " << json;
+        // default-deny-write on the containers does not block read:
+        // the key's name stays visible.
+        EXPECT_NE(json.find("dtls-key"), std::string::npos) << json;
+        // Writing the keystore needs an explicit permit rule too,
+        // write-default permit and wheel notwithstanding.
+        EXPECT_FALSE(Nacm::checkWritable(*keystore, *nacm, subject).has_value())
+            << "keystore write permitted for " << subject.user;
+    }
+
+    auto truststore = truststoreTree();
+    ASSERT_TRUE(truststore.has_value());
+    auto filtered = Nacm::filterReadable(truststore, *nacm, NacmSubject{"alice", {}});
+    const auto json = printed(filtered);
+    EXPECT_EQ(json.find("cert-data"), std::string::npos) << json;
+    EXPECT_NE(json.find("clients"), std::string::npos) << json;
+    EXPECT_FALSE(
+        Nacm::checkWritable(*truststore, *nacm, NacmSubject{"alice", {}}).has_value());
+}
+
+TEST_F(NacmTest, DefaultDenyExplicitPermitRuleAllowsSecret)
+{
+    auto nacm = ruleList("r1", "*", "allow-keystore",
+        {{"module-name", "ietf-keystore"},
+            {"path", "/ietf-keystore:keystore"},
+            {"access-operations", "read update"},
+            {"action", "permit"}},
+        {{"read-default", "permit"}, {"write-default", "permit"}});
+    ASSERT_TRUE(nacm.has_value());
+
+    auto keystore = keystoreTree();
+    ASSERT_TRUE(keystore.has_value());
+    auto filtered = Nacm::filterReadable(keystore, *nacm, NacmSubject{"alice", {}});
+    EXPECT_NE(printed(filtered).find("cleartext-private-key"), std::string::npos);
+    auto allowed = Nacm::checkWritable(*keystore, *nacm, NacmSubject{"alice", {}});
+    EXPECT_TRUE(allowed.has_value()) << allowed.error().message;
+}
+
+TEST_F(NacmTest, DefaultDenyPermitForOtherOperationDoesNotAllow)
+{
+    // A permit rule for exec only is not a read or write permit: the
+    // annotation still denies both.
+    auto nacm = ruleList("r1", "*", "exec-keystore",
+        {{"module-name", "ietf-keystore"},
+            {"path", "/ietf-keystore:keystore"},
+            {"access-operations", "exec"},
+            {"action", "permit"}},
+        {{"read-default", "permit"}, {"write-default", "permit"}});
+    ASSERT_TRUE(nacm.has_value());
+
+    auto keystore = keystoreTree();
+    ASSERT_TRUE(keystore.has_value());
+    auto filtered = Nacm::filterReadable(keystore, *nacm, NacmSubject{"alice", {}});
+    EXPECT_EQ(printed(filtered).find("cleartext-private-key"), std::string::npos);
+    EXPECT_FALSE(
+        Nacm::checkWritable(*keystore, *nacm, NacmSubject{"alice", {}}).has_value());
+}
+
+TEST_F(NacmTest, DefaultDenyIgnoredWhenNacmDisabledOrUnconfigured)
+{
+    auto keystore = keystoreTree();
+    ASSERT_TRUE(keystore.has_value());
+
+    // enable-nacm false: RFC 8341 says the extensions are ignored.
+    auto disabled = nacmTree({{"enable-nacm", "false"}});
+    ASSERT_TRUE(disabled.has_value());
+    auto filtered = Nacm::filterReadable(keystore, *disabled, NacmSubject{"alice", {}});
+    EXPECT_NE(printed(filtered).find("cleartext-private-key"), std::string::npos);
+    EXPECT_TRUE(
+        Nacm::checkWritable(*keystore, *disabled, NacmSubject{"alice", {}}).has_value());
+
+    // No NACM configuration at all (defaults only): house policy is
+    // no enforcement, so key material can be provisioned before NACM
+    // is configured. The transport is the only gate until then.
+    std::optional<libyang::DataNode> defaults
+        = schema.context().newPath("/ietf-netconf-acm:nacm").firstSibling();
+    libyang::validateAll(defaults, libyang::ValidationOptions::NoState);
+    ASSERT_TRUE(defaults.has_value());
+    ASSERT_FALSE(Nacm::isConfigured(*defaults));
+    auto unfiltered = Nacm::filterReadable(keystore, *defaults, NacmSubject{"alice", {}});
+    EXPECT_NE(printed(unfiltered).find("cleartext-private-key"), std::string::npos);
+    EXPECT_TRUE(
+        Nacm::checkWritable(*keystore, *defaults, NacmSubject{"alice", {}}).has_value());
+}
+
+TEST_F(NacmTest, NacmTreeItselfIsDefaultDenyAll)
+{
+    // /ietf-netconf-acm:nacm carries nacm:default-deny-all: once NACM
+    // is configured, reading or writing the policy itself needs an
+    // explicit permit rule (include one in the first NACM commit).
+    auto nacm = nacmTree({{"read-default", "permit"}, {"write-default", "permit"}});
+    ASSERT_TRUE(nacm.has_value());
+    ASSERT_TRUE(Nacm::isConfigured(*nacm));
+
+    std::optional<libyang::DataNode> forest = nacm;
+    auto filtered = Nacm::filterReadable(forest, *nacm, NacmSubject{"root", {"wheel"}});
+    EXPECT_EQ(printed(filtered).find("read-default"), std::string::npos);
+    EXPECT_FALSE(
+        Nacm::checkWritable(*forest, *nacm, NacmSubject{"root", {"wheel"}}).has_value());
 }
 
 } // namespace

@@ -24,8 +24,6 @@ protected:
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir / "zoneinfo" / "America");
         std::filesystem::create_directories(dir / "db");
-        paths.resolvConf = dir / "resolv.conf";
-        paths.ntpConf = dir / "ntp.conf";
         paths.localtime = dir / "localtime";
         paths.zoneinfoDb = dir / "db" / "zoneinfo";
         paths.zoneinfoDir = dir / "zoneinfo";
@@ -33,8 +31,33 @@ protected:
         write(paths.zoneinfoDir / "UTC", "TZif-utc-zone-data");
         write(paths.localtime, "TZif-utc-zone-data");
         write(paths.zoneinfoDb, "UTC\n");
-        write(paths.resolvConf, "# baseline\nnameserver 192.0.2.1\n");
-        write(paths.ntpConf, "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+        daemonBackend.applyDnsForwarders = [this](const std::vector<std::string>& servers) {
+            dnsForwarders = servers;
+            return Result<>{};
+        };
+        daemonBackend.readDnsForwarders = [this] {
+            return Result<std::vector<std::string>>(dnsForwarders);
+        };
+        daemonBackend.applyNtpSources = [this](const std::vector<kernel::NtpServer>& servers) {
+            ntpSources = servers;
+            return Result<>{};
+        };
+        daemonBackend.readNtpSources = [this] {
+            std::vector<kernel::ChronySource> sources;
+            for (const auto& server : ntpSources) {
+                sources.push_back(kernel::ChronySource{server.address, server.address,
+                    server.associationType == "peer" ? "peer" : "server", server.prefer});
+            }
+            return Result<std::vector<kernel::ChronySource>>(sources);
+        };
+        daemonBackend.setGpsDevice = [this](const std::string& device, bool add) {
+            gpsDevices.emplace_back(device, add);
+            return Result<>{};
+        };
+        daemonBackend.readGpsFix = [] {
+            return Result<kernel::GpsFix>(kernel::GpsFix{3, "/dev/cuaU0",
+                "2026-12-27T20:00:00Z", 47.6062, -122.3321, 56.5, 0.0, 0.0});
+        };
 
         hostnameBackend.get = [this] { return Result<std::string>(currentHostname); };
         hostnameBackend.set = [this](const std::string& name) {
@@ -81,6 +104,10 @@ protected:
     kernel::SystemPaths paths;
     std::string currentHostname{"baseline-host"};
     SystemPlugin::HostnameBackend hostnameBackend;
+    SystemPlugin::DaemonBackend daemonBackend;
+    std::vector<std::string> dnsForwarders{"192.0.2.1"};
+    std::vector<kernel::NtpServer> ntpSources{{"192.0.2.10", "server", false, false}};
+    std::vector<std::pair<std::string, bool>> gpsDevices;
 };
 
 } // namespace
@@ -123,9 +150,9 @@ TEST_F(SystemPluginTest, DesiredSettingsExtraction)
     EXPECT_FALSE(settings.radiusPresent);
 }
 
-TEST_F(SystemPluginTest, ApplyAndRemovalRestoresBaselines)
+TEST_F(SystemPluginTest, ApplyAndRemovalReconcilesDaemons)
 {
-    SystemPlugin plugin(paths, hostnameBackend);
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
     auto tree = build({
         {"/ietf-system:system/hostname", "lab1.example.com"},
         {"/ietf-system:system/clock/timezone-name", "America/Los_Angeles"},
@@ -141,36 +168,40 @@ TEST_F(SystemPluginTest, ApplyAndRemovalRestoresBaselines)
     EXPECT_EQ(currentHostname, "lab1.example.com");
     EXPECT_EQ(read(paths.zoneinfoDb), "America/Los_Angeles\n");
     EXPECT_EQ(read(paths.localtime), "TZif-fake-zone-data");
-    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.53\n");
-    EXPECT_EQ(read(paths.ntpConf),
-        "driftfile /var/db/ntpd.drift\npool 0.freebsd.pool.ntp.org iburst\n");
+    EXPECT_EQ(dnsForwarders, (std::vector<std::string>{"192.0.2.53"}));
+    ASSERT_EQ(ntpSources.size(), 1u);
+    EXPECT_EQ(ntpSources.front().address, "0.freebsd.pool.ntp.org");
+    EXPECT_EQ(ntpSources.front().associationType, "pool");
+    EXPECT_TRUE(ntpSources.front().iburst);
 
-    // Removing the whole /system tree restores every baseline.
+    // Removing the whole /system tree restores hostname/timezone
+    // baselines and reconciles the daemons back to empty (they
+    // are started with no sources/forwarders of their own).
     ASSERT_TRUE(plugin.apply(std::nullopt, tree).has_value());
     EXPECT_EQ(currentHostname, "baseline-host");
     EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
     EXPECT_EQ(read(paths.localtime), "TZif-utc-zone-data");
-    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
-    EXPECT_EQ(read(paths.ntpConf), "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+    EXPECT_TRUE(dnsForwarders.empty());
+    EXPECT_TRUE(ntpSources.empty());
 }
 
 TEST_F(SystemPluginTest, UnconfiguredDomainsAreLeftAlone)
 {
-    SystemPlugin plugin(paths, hostnameBackend);
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
     auto tree = build({
         {"/ietf-system:system/contact", "ops@example.com"},
     });
     ASSERT_TRUE(tree.has_value());
     ASSERT_TRUE(plugin.apply(tree, std::nullopt).has_value());
     EXPECT_EQ(currentHostname, "baseline-host");
-    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
-    EXPECT_EQ(read(paths.ntpConf), "driftfile /var/db/ntpd.drift\nserver 192.0.2.10\n");
+    EXPECT_EQ(dnsForwarders, (std::vector<std::string>{"192.0.2.1"}));
+    ASSERT_EQ(ntpSources.size(), 1u);
     EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
 }
 
 TEST_F(SystemPluginTest, ExplicitRejects)
 {
-    SystemPlugin plugin(paths, hostnameBackend);
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
 
     auto tree = build({
         {"/ietf-system:system/clock/timezone-utc-offset", "-480"},
@@ -178,23 +209,19 @@ TEST_F(SystemPluginTest, ExplicitRejects)
     ASSERT_TRUE(tree.has_value());
     EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
 
+    // Stub-resolver options have no unbound equivalent and
+    // stelleri does not manage resolv.conf: rejected plainly.
     tree = build({
-        {"/ietf-system:system/ntp/enabled", "false"},
-    });
-    ASSERT_TRUE(tree.has_value());
-    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
-
-    tree = build({
+        {"/ietf-system:system/dns-resolver/search", "example.com"},
         {"/ietf-system:system/dns-resolver/server[name='a']/udp-and-tcp/address", "192.0.2.1"},
-        {"/ietf-system:system/dns-resolver/server[name='b']/udp-and-tcp/address", "192.0.2.2"},
-        {"/ietf-system:system/dns-resolver/server[name='c']/udp-and-tcp/address", "192.0.2.3"},
-        {"/ietf-system:system/dns-resolver/server[name='d']/udp-and-tcp/address", "192.0.2.4"},
     });
     ASSERT_TRUE(tree.has_value());
-    EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
+    auto rejected = plugin.apply(tree, std::nullopt);
+    ASSERT_FALSE(rejected.has_value());
+    EXPECT_NE(rejected.error().message.find("resolv.conf"), std::string::npos);
 
     tree = build({
-        {"/ietf-system:system/dns-resolver/options/timeout", "60"},
+        {"/ietf-system:system/dns-resolver/options/timeout", "3"},
     });
     ASSERT_TRUE(tree.has_value());
     EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
@@ -207,13 +234,25 @@ TEST_F(SystemPluginTest, ExplicitRejects)
 
     // Nothing was touched by the rejected applies.
     EXPECT_EQ(currentHostname, "baseline-host");
-    EXPECT_EQ(read(paths.resolvConf), "# baseline\nnameserver 192.0.2.1\n");
+    EXPECT_EQ(dnsForwarders, (std::vector<std::string>{"192.0.2.1"}));
     EXPECT_EQ(read(paths.zoneinfoDb), "UTC\n");
+}
+
+TEST_F(SystemPluginTest, NtpDisabledReconcilesToNoSources)
+{
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
+    auto tree = build({
+        {"/ietf-system:system/ntp/enabled", "false"},
+        {"/ietf-system:system/ntp/server[name='a']/udp/address", "192.0.2.10"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    ASSERT_TRUE(plugin.apply(tree, std::nullopt).has_value());
+    EXPECT_TRUE(ntpSources.empty());
 }
 
 TEST_F(SystemPluginTest, OperationalStateFromHost)
 {
-    SystemPlugin plugin(paths, hostnameBackend);
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
     std::optional<libyang::DataNode> root;
     ASSERT_TRUE(plugin.provideOperational(root, schema.context()).has_value());
     ASSERT_TRUE(root.has_value());
@@ -253,7 +292,7 @@ TEST_F(SystemPluginTest, OperationalStateFromHost)
 
 TEST_F(SystemPluginTest, RestartShutdownRefusedWithoutSparveriusSocket)
 {
-    SystemPlugin plugin(paths, hostnameBackend);
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
     EXPECT_FALSE(plugin.sparveriusSocketPath().has_value());
     auto restart = plugin.requestRestart("paige", 1);
     ASSERT_FALSE(restart.has_value());

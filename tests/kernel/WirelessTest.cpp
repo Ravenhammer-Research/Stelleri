@@ -462,3 +462,137 @@ TEST(WirelessTest, RadioConfigValidation)
                     WirelessRadioConfig{})
                     .has_value());
 }
+
+TEST(WirelessTest, NonUtf8SsidHexEncoding)
+{
+    WirelessNetwork network;
+    network.ssid = "placeholder";
+    network.ssidOctets = std::string("\xff\xfe" "A", 3);
+    network.security = "OPEN";
+    EXPECT_EQ(effectiveSsid(network), std::string("\xff\xfe" "A", 3));
+    // Unquoted hex: the form wpa_supplicant/hostapd accept for
+    // arbitrary SSID octets.
+    EXPECT_EQ(fieldMap(network).at("ssid"), "fffe41");
+
+    WirelessConfig config;
+    config.mode = "hostap";
+    config.networks.push_back(network);
+    auto text = hostapdConfig("wlan0", config);
+    ASSERT_TRUE(text.has_value()) << text.error().message;
+    EXPECT_NE(text->find("ssid2=fffe41\n"), std::string::npos);
+
+    // Oversize octets are rejected, not truncated.
+    network.ssidOctets = std::string(33, 'x');
+    EXPECT_FALSE(wpaNetworkFields(network).has_value());
+}
+
+TEST(WirelessTest, PemEncodeAndUnresolvedAsymmetricRef)
+{
+    EXPECT_EQ(pemEncode("PRIVATE KEY", std::string("\x30\x03\x02\x01\x01", 5)),
+        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n"
+        "-----END PRIVATE KEY-----\n");
+
+    WirelessNetwork network;
+    network.ssid = "Corp";
+    network.security = "WPA2_ENTERPRISE";
+    network.eapMethod = "TLS";
+    network.identity = "host.example.com";
+    network.asymmetricKeyRef = "host-key";
+    network.certificateRef = "host-cert";
+    auto fields = wpaNetworkFields(network);
+    ASSERT_FALSE(fields.has_value());
+    EXPECT_NE(fields.error().message.find("host-key"),
+        std::string::npos);
+
+    // Resolved PEM without materialized paths is also an error:
+    // PEM never goes over the control socket inline.
+    network.privateKeyPem = "pem";
+    network.clientCertificatePem = "pem";
+    EXPECT_FALSE(wpaNetworkFields(network).has_value());
+    network.privateKey = "/var/run/stelleri/wlan0-net0-private-key.pem";
+    network.clientCertificate
+        = "/var/run/stelleri/wlan0-net0-client-cert.pem";
+    const auto resolved = fieldMap(network);
+    EXPECT_EQ(resolved.at("private_key"),
+        "\"/var/run/stelleri/wlan0-net0-private-key.pem\"");
+}
+
+TEST(WirelessTest, HostapdConfigGeneration)
+{
+    WirelessConfig config;
+    config.mode = "hostap";
+    config.country = "US";
+    WirelessNetwork network;
+    network.ssid = "Home AP";
+    network.security = "WPA3_2_SAE_TRANSITION";
+    network.passphrase = "correct horse";
+    network.hidden = true;
+    config.networks.push_back(network);
+    config.hostap = WirelessHostapConfig{};
+    config.hostap->channel = 36;
+    config.hostap->maxNumSta = 16;
+    auto text = hostapdConfig("wlan0", config);
+    ASSERT_TRUE(text.has_value()) << text.error().message;
+    EXPECT_NE(text->find("interface=wlan0\n"), std::string::npos);
+    EXPECT_NE(text->find("driver=bsd\n"), std::string::npos);
+    EXPECT_NE(text->find("ctrl_interface=/var/run/hostapd\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("ssid2=\"Home AP\"\n"), std::string::npos);
+    EXPECT_NE(text->find("hw_mode=a\n"), std::string::npos);
+    EXPECT_NE(text->find("channel=36\n"), std::string::npos);
+    EXPECT_NE(text->find("country_code=US\n"), std::string::npos);
+    EXPECT_NE(text->find("ieee80211n=1\n"), std::string::npos);
+    EXPECT_NE(text->find("ieee80211ac=1\n"), std::string::npos);
+    EXPECT_NE(text->find("ignore_broadcast_ssid=1\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("max_num_sta=16\n"), std::string::npos);
+    EXPECT_NE(text->find("wpa_key_mgmt=WPA-PSK SAE\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("wpa_passphrase=correct horse\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("sae_password=correct horse\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("ieee80211w=2\n"), std::string::npos);
+
+    // Enterprise authenticator needs RADIUS server + secret.
+    config.networks[0].security = "WPA2_ENTERPRISE";
+    config.networks[0].passphrase.reset();
+    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
+    config.hostap->radiusAuthServer = "192.0.2.1";
+    config.hostap->radiusAuthSecret = "radius-secret";
+    text = hostapdConfig("wlan0", config);
+    ASSERT_TRUE(text.has_value()) << text.error().message;
+    EXPECT_NE(text->find("wpa_key_mgmt=WPA-EAP\n"), std::string::npos);
+    EXPECT_NE(text->find("ieee8021x=1\n"), std::string::npos);
+    EXPECT_NE(text->find("auth_server_addr=192.0.2.1\n"),
+        std::string::npos);
+    EXPECT_NE(text->find("auth_server_port=1812\n"),
+        std::string::npos);
+
+    // Exactly one BSS; station mode and multi-network rejected.
+    config.networks.push_back(config.networks[0]);
+    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
+    config.networks.pop_back();
+    config.mode = "station";
+    EXPECT_FALSE(hostapdConfig("wlan0", config).has_value());
+
+    // Open AP carries no wpa lines.
+    config.mode = "hostap";
+    config.networks[0].security = "OPEN";
+    config.hostap->radiusAuthServer.reset();
+    config.hostap->radiusAuthSecret.reset();
+    text = hostapdConfig("wlan0", config);
+    ASSERT_TRUE(text.has_value()) << text.error().message;
+    EXPECT_EQ(text->find("wpa="), std::string::npos);
+}
+
+TEST(WirelessTest, ScanResultSsidOctets)
+{
+    auto results = parseWpaScanResults(
+        "bssid / frequency / signal level / flags / ssid\n"
+        "aa:bb:cc:dd:ee:ff\t5180\t-52\t[ESS]\tHome\n");
+    ASSERT_TRUE(results.has_value());
+    ASSERT_EQ(results->size(), 1U);
+    EXPECT_EQ(results->at(0).ssidOctets.value_or(""), "Home");
+    EXPECT_EQ(results->at(0).ssid.value_or(""), "Home");
+}

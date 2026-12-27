@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -29,6 +30,14 @@ struct FakeGraph {
     std::vector<kernel::NetgraphVlanFilter> vlanFilters;
     std::uint32_t vlanEncap = 0;
     kernel::NetgraphEtherState ether;
+    kernel::NetgraphPppConfig pppConfig;
+    std::map<std::uint16_t, kernel::NetgraphPptpgreConfig> pptpSessions;
+    kernel::NetgraphL2tpConfig l2tpConfig;
+    std::map<std::uint16_t, kernel::NetgraphL2tpSessionConfig> l2tpSessions;
+    kernel::NetgraphCiscoConfig ciscoConfig { "0.0.0.0", "0.0.0.0" };
+    std::vector<kernel::NetgraphEtfFilter> etfFilters;
+    bool hubPersistent = false;
+    std::string eifaceAddress;
     std::vector<std::string> log;
 
     void addNode(const std::string& name, const std::string& type)
@@ -188,6 +197,121 @@ public:
     {
         m_graph.vlanEncap = flags;
         return {};
+    }
+
+    Result<kernel::NetgraphEifaceState> eifaceState(const std::string&) override
+    {
+        return kernel::NetgraphEifaceState { "ngeth0" };
+    }
+    Result<> eifaceSetAddress(const std::string&, const std::string& mac) override
+    {
+        m_graph.eifaceAddress = mac;
+        return {};
+    }
+    Result<kernel::NetgraphPppConfig> pppGetConfig(const std::string&) override
+    {
+        return m_graph.pppConfig;
+    }
+    Result<> pppSetConfig(const std::string&,
+        const kernel::NetgraphPppConfig& config) override
+    {
+        m_graph.log.push_back("ppp set-config");
+        m_graph.pppConfig = config;
+        return {};
+    }
+    Result<kernel::NetgraphPppLinkStats> pppGetLinkStats(const std::string&,
+        std::uint16_t link) override
+    {
+        kernel::NetgraphPppLinkStats stats;
+        stats.xmitFrames = link == 0xffff ? 99 : link + 1;
+        return stats;
+    }
+    Result<kernel::NetgraphPptpgreConfig> pptpgreGetConfig(const std::string&,
+        std::uint16_t cid) override
+    {
+        auto found = m_graph.pptpSessions.find(cid);
+        if (found == m_graph.pptpSessions.end())
+            return fail("no such session", 2);
+        return found->second;
+    }
+    Result<> pptpgreSetConfig(const std::string&,
+        const kernel::NetgraphPptpgreConfig& config) override
+    {
+        m_graph.pptpSessions[config.cid] = config;
+        return {};
+    }
+    Result<kernel::NetgraphPptpgreStats> pptpgreGetStats(
+        const std::string&) override
+    {
+        kernel::NetgraphPptpgreStats stats;
+        stats.xmitPackets = 7;
+        return stats;
+    }
+    Result<kernel::NetgraphL2tpConfig> l2tpGetConfig(const std::string&) override
+    {
+        return m_graph.l2tpConfig;
+    }
+    Result<> l2tpSetConfig(const std::string&,
+        const kernel::NetgraphL2tpConfig& config) override
+    {
+        m_graph.l2tpConfig = config;
+        return {};
+    }
+    Result<kernel::NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
+        const std::string&, std::uint16_t sessionId) override
+    {
+        auto found = m_graph.l2tpSessions.find(sessionId);
+        if (found == m_graph.l2tpSessions.end())
+            return fail("no such session", 2);
+        return found->second;
+    }
+    Result<> l2tpSetSessionConfig(const std::string&,
+        const kernel::NetgraphL2tpSessionConfig& config) override
+    {
+        m_graph.l2tpSessions[config.sessionId] = config;
+        return {};
+    }
+    Result<kernel::NetgraphL2tpStats> l2tpGetStats(const std::string&) override
+    {
+        kernel::NetgraphL2tpStats stats;
+        stats.recvPackets = 5;
+        return stats;
+    }
+    Result<kernel::NetgraphL2tpSessionStats> l2tpGetSessionStats(
+        const std::string&, std::uint16_t) override
+    {
+        kernel::NetgraphL2tpSessionStats stats;
+        stats.xmitPackets = 3;
+        return stats;
+    }
+    Result<kernel::NetgraphCiscoConfig> ciscoGetConfig(const std::string&) override
+    {
+        return m_graph.ciscoConfig;
+    }
+    Result<> ciscoSetConfig(const std::string&,
+        const kernel::NetgraphCiscoConfig& config) override
+    {
+        m_graph.ciscoConfig = config;
+        return {};
+    }
+    Result<kernel::NetgraphCiscoStats> ciscoGetStats(const std::string&) override
+    {
+        return kernel::NetgraphCiscoStats { 2, 10 };
+    }
+    Result<> etfSetFilter(const std::string&,
+        const kernel::NetgraphEtfFilter& filter) override
+    {
+        m_graph.etfFilters.push_back(filter);
+        return {};
+    }
+    Result<> hubSetPersistent(const std::string&) override
+    {
+        m_graph.hubPersistent = true;
+        return {};
+    }
+    Result<kernel::NetgraphAtmState> atmState(const std::string&) override
+    {
+        return kernel::NetgraphAtmState { "atm0", 1000, 8, 16, 4, 64 };
     }
 
 private:
@@ -461,4 +585,132 @@ TEST_F(NetgraphPluginTest, OperationalUnavailableIsStateNotFailure)
         std::optional<std::string>("false"));
     EXPECT_TRUE(yang::value(*container, "error", "stelleri-netgraph")
                     .has_value());
+}
+
+TEST_F(NetgraphPluginTest, PppMultilinkConfigAppliedOnce)
+{
+    NetgraphPlugin plugin(backend());
+    auto candidate = build({
+        { nodePath("ppp0", "type"), "ppp" },
+        { nodePath("ppp0", "ppp/multilink"), "true" },
+        { nodePath("ppp0", "ppp/mrru"), "1524" },
+        { nodePath("ppp0", "ppp/enable-ip"), "true" },
+        { nodePath("ppp0", "ppp/link[index='0']/enabled"), "true" },
+        { nodePath("ppp0", "ppp/link[index='0']/mru"), "1492" },
+    });
+    ASSERT_TRUE(candidate.has_value());
+    auto result = plugin.apply(candidate, std::nullopt);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_TRUE(graph.nodes.contains("ppp0"));
+    EXPECT_TRUE(graph.pppConfig.bundle.enableMultilink);
+    EXPECT_EQ(graph.pppConfig.bundle.mrru, 1524);
+    EXPECT_TRUE(graph.pppConfig.links[0].enableLink);
+    // Second identical commit must not re-send set-config (it would
+    // reset the node); get-config merge sees no difference.
+    const auto before = graph.log.size();
+    result = plugin.apply(candidate, candidate);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(std::count(graph.log.begin() + static_cast<long>(before),
+                  graph.log.end(), "ppp set-config"),
+        0);
+}
+
+TEST_F(NetgraphPluginTest, PptpL2tpCiscoEtfHubEifaceApplied)
+{
+    NetgraphPlugin plugin(backend());
+    auto candidate = build({
+        { nodePath("gre0", "type"), "pptpgre" },
+        { nodePath("gre0", "pptpgre/session[cid='7']/enabled"), "true" },
+        { nodePath("gre0", "pptpgre/session[cid='7']/peer-cid"), "9" },
+        { nodePath("l2tp0", "type"), "l2tp" },
+        { nodePath("l2tp0", "l2tp/tunnel-id"), "42" },
+        { nodePath("l2tp0", "l2tp/peer-window"), "4" },
+        { nodePath("l2tp0", "l2tp/session[session-id='3']/peer-id"), "8" },
+        { nodePath("cisco0", "type"), "cisco" },
+        { nodePath("cisco0", "cisco/address"), "192.0.2.1" },
+        { nodePath("cisco0", "cisco/netmask"), "255.255.255.0" },
+        { nodePath("etf0", "type"), "etf" },
+        { nodePath("etf0", "etf/filter[ethertype='34947']/hook"), "pppoe" },
+        { nodePath("hub0", "type"), "hub" },
+        { nodePath("hub0", "hub/persistent"), "true" },
+        { nodePath("ei0", "type"), "eiface" },
+        { nodePath("ei0", "eiface/ethernet-address"), "00:11:22:33:44:55" },
+        { nodePath("echo0", "type"), "echo" },
+        { nodePath("fr0", "type"), "frame_relay" },
+    });
+    ASSERT_TRUE(candidate.has_value());
+    auto result = plugin.apply(candidate, std::nullopt);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(graph.pptpSessions[7].peerCid, 9);
+    EXPECT_TRUE(graph.pptpSessions[7].enabled);
+    EXPECT_EQ(graph.l2tpConfig.tunnelId, 42);
+    EXPECT_EQ(graph.l2tpSessions[3].peerId, 8);
+    EXPECT_EQ(graph.ciscoConfig.address, "192.0.2.1");
+    ASSERT_EQ(graph.etfFilters.size(), 1u);
+    EXPECT_EQ(graph.etfFilters[0].ethertype, 34947);
+    EXPECT_TRUE(graph.hubPersistent);
+    EXPECT_EQ(graph.eifaceAddress, "00:11:22:33:44:55");
+    EXPECT_TRUE(graph.nodes.contains("echo0"));
+    EXPECT_TRUE(graph.nodes.contains("fr0"));
+}
+
+TEST_F(NetgraphPluginTest, EtfFilterRemovalRecreatesManagedNode)
+{
+    graph.addNode("etf0", "etf");
+    graph.etfFilters = { { "pppoe", 34947 } };
+    NetgraphPlugin plugin(backend());
+    auto running = build({
+        { nodePath("etf0", "type"), "etf" },
+        { nodePath("etf0", "etf/filter[ethertype='34947']/hook"), "pppoe" },
+    });
+    auto candidate = build({ { nodePath("etf0", "type"), "etf" } });
+    ASSERT_TRUE(running.has_value() && candidate.has_value());
+    auto result = plugin.apply(candidate, running);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    // Shutdown + recreate is the only kernel way to clear a filter.
+    EXPECT_TRUE(std::find(graph.log.begin(), graph.log.end(),
+                    "shutdown etf0")
+        != graph.log.end());
+    EXPECT_TRUE(graph.nodes.contains("etf0"));
+}
+
+TEST_F(NetgraphPluginTest, AtmManagedMissingFails)
+{
+    NetgraphPlugin plugin(backend());
+    auto candidate = build({ { nodePath("atm0", "type"), "atm" } });
+    ASSERT_TRUE(candidate.has_value());
+    auto result = plugin.apply(candidate, std::nullopt);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message.find("cannot be created on demand"),
+        std::string::npos);
+}
+
+TEST_F(NetgraphPluginTest, OperationalTypedStateForNewTypes)
+{
+    graph.addNode("ppp0", "ppp");
+    graph.addNode("atm0", "atm");
+    NetgraphPlugin plugin(backend());
+    auto root = build({
+        { nodePath("ppp0", "type"), "ppp" },
+        { nodePath("ppp0", "ppp/link[index='0']/enabled"), "true" },
+        { nodePath("atm0", "type"), "atm" },
+        { nodePath("atm0", "managed"), "false" },
+    });
+    ASSERT_TRUE(root.has_value());
+    auto result = plugin.provideOperational(root, schema.context());
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    auto ppp = yang::subtree(root,
+        "/stelleri-netgraph:netgraph/node[name='ppp0']/ppp");
+    ASSERT_TRUE(ppp.has_value());
+    auto bundle = yang::child(*ppp, "bundle-statistics", "stelleri-netgraph");
+    ASSERT_TRUE(bundle.has_value());
+    EXPECT_EQ(yang::value(*bundle, "xmit-frames", "stelleri-netgraph"),
+        std::optional<std::string>("99"));
+    auto atm = yang::subtree(root,
+        "/stelleri-netgraph:netgraph/node[name='atm0']/atm");
+    ASSERT_TRUE(atm.has_value());
+    EXPECT_EQ(yang::value(*atm, "interface-name", "stelleri-netgraph"),
+        std::optional<std::string>("atm0"));
+    EXPECT_EQ(yang::value(*atm, "max-vccs", "stelleri-netgraph"),
+        std::optional<std::string>("64"));
 }

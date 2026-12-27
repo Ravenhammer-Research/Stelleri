@@ -70,8 +70,27 @@ TEST(NetgraphNames, CreationHooksAndCreatable)
     EXPECT_FALSE(netgraphCreationHook("socket").has_value());
     EXPECT_FALSE(netgraphCreationHook("ksocket").has_value());
     EXPECT_FALSE(netgraphCreationHook("no-such-type").has_value());
+    EXPECT_EQ(netgraphCreationHook("eiface"),
+        std::optional<std::string>("ether"));
+    EXPECT_EQ(netgraphCreationHook("ppp"),
+        std::optional<std::string>("bypass"));
+    EXPECT_EQ(netgraphCreationHook("pptpgre"),
+        std::optional<std::string>("lower"));
+    EXPECT_EQ(netgraphCreationHook("l2tp"),
+        std::optional<std::string>("lower"));
+    EXPECT_EQ(netgraphCreationHook("cisco"),
+        std::optional<std::string>("downstream"));
+    EXPECT_EQ(netgraphCreationHook("etf"),
+        std::optional<std::string>("downstream"));
+    EXPECT_EQ(netgraphCreationHook("frame_relay"),
+        std::optional<std::string>("downstream"));
+    EXPECT_EQ(netgraphCreationHook("hub"), std::optional<std::string>("hook"));
+    EXPECT_EQ(netgraphCreationHook("hole"),
+        std::optional<std::string>("hook"));
+    EXPECT_FALSE(netgraphCreationHook("atm").has_value());
     EXPECT_FALSE(netgraphCreatable("ether"));
     EXPECT_FALSE(netgraphCreatable("socket"));
+    EXPECT_FALSE(netgraphCreatable("atm"));
     EXPECT_TRUE(netgraphCreatable("bridge"));
     EXPECT_TRUE(netgraphCreatable("ksocket"));
 }
@@ -214,4 +233,47 @@ TEST(NetgraphSockaddr, Ipv4AndIpv6RoundTrip)
 
     EXPECT_FALSE(encodeNetgraphSockaddr({ "example.com", 53 }).has_value());
     EXPECT_FALSE(decodeNetgraphSockaddr({}).has_value());
+}
+
+TEST(NetgraphTyped, PppConfigRoundTrip)
+{
+    NetgraphPppConfig config;
+    config.bundle.mrru = 1524;
+    config.bundle.enableMultilink = true;
+    config.bundle.recvShortSeq = true;
+    config.bundle.enableRoundRobin = true;
+    config.bundle.enableIp = true;
+    config.bundle.enableIpv6 = true;
+    config.bundle.compression = NetgraphPppCompression::Simple;
+    config.bundle.decompression = NetgraphPppCompression::Full;
+    config.links[0].enableLink = true;
+    config.links[0].mru = 1492;
+    config.links[0].latencyMs = 10;
+    config.links[0].bandwidth = 12500;
+    config.links[15].enableLink = true;
+    auto bytes = encodeNetgraphPppConfig(config);
+    auto parsed = parseNetgraphPppConfig(bytes);
+    ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+    EXPECT_EQ(*parsed, config);
+    EXPECT_FALSE(parseNetgraphPppConfig({}).has_value());
+}
+
+TEST(NetgraphTyped, EtfFilterAndCiscoConfig)
+{
+    auto filter = encodeNetgraphEtfFilter({ "match0", 0x8863 });
+    // struct ng_etffilter { char matchhook[32]; uint16_t ethertype; }
+    ASSERT_GE(filter.size(), 34u);
+    EXPECT_EQ(fixedAt(filter, 0), "match0");
+    std::uint16_t ethertype = 0;
+    std::memcpy(&ethertype, filter.data() + 32, sizeof(ethertype));
+    EXPECT_EQ(ethertype, 0x8863);
+
+    auto cisco = encodeNetgraphCiscoConfig({ "192.0.2.1", "255.255.255.0" });
+    ASSERT_TRUE(cisco.has_value()) << cisco.error().message;
+    auto parsed = parseNetgraphCiscoConfig(*cisco);
+    ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+    EXPECT_EQ(parsed->address, "192.0.2.1");
+    EXPECT_EQ(parsed->netmask, "255.255.255.0");
+    EXPECT_FALSE(encodeNetgraphCiscoConfig({ "example.com", "255.0.0.0" })
+                     .has_value());
 }

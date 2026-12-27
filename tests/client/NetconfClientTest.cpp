@@ -955,3 +955,41 @@ TEST(ClientKeystoreTruststoreEth, ValidationRejects)
         EXPECT_TRUE(rejects(batch));
     }
 }
+
+TEST(ClientLeafEdit, BuildsSctpServerIdentityCertificateLeaves)
+{
+    // The DTLS endpoint identity tree exists only with the
+    // ietf-tls-server features (server-ident-x509-cert,
+    // client-auth-supported, client-auth-x509-cert) and
+    // ietf-netconf-server central-netconf-server-supported, which
+    // the client context now preloads (makeClientContext) exactly
+    // as SchemaContext advertises them. server-identity needs
+    // both central-keystore-reference leaves: asymmetric-key and
+    // certificate must-reference each other in ietf-keystore.
+    SchemaContext schema(STELLERI_YANG_DIR);
+    if (!loadClientModules(schema)) {
+        GTEST_SKIP() << "client YANG modules not in the yang directory";
+    }
+    const std::string endpoint =
+        "/ietf-netconf-server:netconf-server/listen/endpoints"
+        "/endpoint[name='sctp1']/stelleri-sctp-server:sctp";
+    const std::string identity = endpoint
+        + "/tls-server-parameters/server-identity/certificate"
+          "/central-keystore-reference";
+    auto forest = client::buildLeafEditForest(schema.context(), {
+        {endpoint + "/sctp-server-parameters/local-bind"
+                    "[local-address='0.0.0.0']/local-address",
+            "0.0.0.0", "merge"},
+        {identity + "/asymmetric-key", "host", "merge"},
+        {identity + "/certificate", "ee", "merge"},
+        {endpoint + "/tls-server-parameters/client-authentication"
+                    "/ca-certs/central-truststore-reference",
+            "ca", "merge"},
+    });
+    ASSERT_TRUE(forest.has_value()) << forest.error().message;
+    ASSERT_EQ(forest->size(), 1u);
+    EXPECT_EQ(leafValue(forest->front(), identity + "/asymmetric-key"),
+        "host");
+    EXPECT_EQ(leafValue(forest->front(), identity + "/certificate"),
+        "ee");
+}

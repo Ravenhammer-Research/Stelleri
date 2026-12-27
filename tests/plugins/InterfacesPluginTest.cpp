@@ -278,3 +278,126 @@ TEST(InterfacesApply, RejectsGeneveContainerOnWrongDriver)
     ASSERT_TRUE(tree.has_value());
     EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
 }
+
+TEST(InterfacesConfig, ParsesWgCarpPfsyncOvpnMaclabelRename)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    const std::string zeroKey =
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    auto parsed = build(schema, {
+        {"/ietf-interfaces:interfaces/interface[name='wg0']/type",
+            "stelleri-if-type:wg"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:clone-type", "wg"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/private-key", zeroKey},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/listen-port", "51820"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/fwmark", "3"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
+         "/endpoint-address", "192.0.2.1"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
+         "/endpoint-port", "51820"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']"
+         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
+         "/allowed-ips", "10.0.0.0/24"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']/type",
+            "iana-if-type:ethernetCsmacd"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:carp[vhid='1']/peer", "192.0.2.2"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:carp[vhid='1']/peer6", "2001:db8::2"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:carp[vhid='1']/version", "vrrpv3"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:carp[vhid='1']/vrrp-priority", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:carp[vhid='1']/vrrp-interval", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']"
+         "/stelleri-interfaces:maclabel", "mls/2"},
+        {"/ietf-interfaces:interfaces/interface[name='pfsync0']/type",
+            "stelleri-if-type:pfsync"},
+        {"/ietf-interfaces:interfaces/interface[name='pfsync0']"
+         "/stelleri-interfaces:pfsync/sync-peer", "ff12::f0"},
+        {"/ietf-interfaces:interfaces/interface[name='pfsync0']"
+         "/stelleri-interfaces:pfsync/version", "1400"},
+        {"/ietf-interfaces:interfaces/interface[name='ovpn0']/type",
+            "stelleri-if-type:ovpn"},
+        {"/ietf-interfaces:interfaces/interface[name='ovpn0']"
+         "/stelleri-interfaces:ovpn/ifmode", "pointopoint"},
+        {"/ietf-interfaces:interfaces/interface[name='vpn0']/type",
+            "stelleri-if-type:wg"},
+        {"/ietf-interfaces:interfaces/interface[name='vpn0']"
+         "/stelleri-interfaces:clone-type", "wg"},
+        {"/ietf-interfaces:interfaces/interface[name='vpn0']"
+         "/stelleri-interfaces:rename-from", "wg9"},
+    });
+    ASSERT_TRUE(parsed.has_value());
+    auto wgIface = parsed->findPath(
+        "/ietf-interfaces:interfaces/interface[name='wg0']");
+    ASSERT_TRUE(wgIface.has_value());
+    auto wg = localyang::child(*wgIface, "wg");
+    ASSERT_TRUE(wg.has_value());
+    EXPECT_EQ(localyang::u32(*wg, "listen-port"), 51820u);
+    EXPECT_EQ(localyang::children(*wg, "peer").size(), 1u);
+    auto em = parsed->findPath(
+        "/ietf-interfaces:interfaces/interface[name='em0']");
+    ASSERT_TRUE(em.has_value());
+    EXPECT_EQ(localyang::value(*em, "maclabel"), "mls/2");
+    auto carp = localyang::children(*em, "carp");
+    ASSERT_EQ(carp.size(), 1u);
+    EXPECT_EQ(localyang::value(carp[0], "version"), "vrrpv3");
+    EXPECT_EQ(localyang::u32(carp[0], "vrrp-priority"), 100u);
+    auto pfsyncIface = parsed->findPath(
+        "/ietf-interfaces:interfaces/interface[name='pfsync0']");
+    ASSERT_TRUE(pfsyncIface.has_value());
+    auto pfsync = localyang::child(*pfsyncIface, "pfsync");
+    ASSERT_TRUE(pfsync.has_value());
+    EXPECT_EQ(localyang::value(*pfsync, "sync-peer"), "ff12::f0");
+    EXPECT_EQ(localyang::u32(*pfsync, "version"), 1400u);
+    auto vpn = parsed->findPath(
+        "/ietf-interfaces:interfaces/interface[name='vpn0']");
+    ASSERT_TRUE(vpn.has_value());
+    EXPECT_EQ(localyang::value(*vpn, "rename-from"), "wg9");
+}
+
+TEST(InterfacesApply, RejectsWgOvpnPppAndBadCarp)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    InterfacesPlugin plugin;
+    auto apply = [&](const std::vector<std::pair<std::string, std::string>>& leaves) {
+        auto tree = build(schema, leaves);
+        EXPECT_TRUE(tree.has_value());
+        return plugin.apply(tree, std::nullopt);
+    };
+    const std::string lo = "/ietf-interfaces:interfaces/interface[name='lo0']";
+    // wg/ovpn containers on the wrong driver.
+    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
+        {lo + "/stelleri-interfaces:wg/listen-port", "51820"}}).has_value());
+    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
+        {lo + "/stelleri-interfaces:ovpn/ifmode", "broadcast"}}).has_value());
+    // ppp/sppp/pppoe are netgraph, not clone types.
+    for (const char* clone : {"ppp", "sppp", "pppoe"}) {
+        const std::string base =
+            "/ietf-interfaces:interfaces/interface[name='ppp0']";
+        EXPECT_FALSE(apply({{base + "/type", "iana-if-type:ppp"},
+            {base + "/stelleri-interfaces:clone-type", clone}}).has_value())
+            << clone;
+    }
+    // rename-from naming itself.
+    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
+        {lo + "/stelleri-interfaces:rename-from", "lo0"}}).has_value());
+    // VRRP leaves without version vrrpv3.
+    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
+        {lo + "/stelleri-interfaces:carp[vhid='1']/vrrp-priority", "100"}})
+        .has_value());
+    // wg peer endpoint without port (fails before kernel writes:
+    // lo0 is not a wg interface, so requireDriver rejects first).
+    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
+        {lo + "/stelleri-interfaces:wg/peer[public-key="
+              "'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']"
+              "/endpoint-address", "192.0.2.1"}}).has_value());
+}
