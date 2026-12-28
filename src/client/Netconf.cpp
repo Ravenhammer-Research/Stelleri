@@ -4667,12 +4667,30 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
         const NC_MSG_TYPE type
             = nc_recv_reply(rawSession_, rpcObject, messageId, 10000, &envelope, &output);
         if (type == NC_MSG_REPLY) {
+            std::optional<libyang::DataNode> envelopeNode;
             std::optional<libyang::DataNode> result;
+            if (envelope) {
+                envelopeNode = libyang::wrapRawNode(envelope);
+            }
             if (output) {
                 result = libyang::wrapRawNode(output);
             }
-            if (envelope) {
-                lyd_free_all(envelope);
+            // An rpc-error is delivered as NC_MSG_REPLY; surface it as a failure.
+            std::string detail;
+            auto extractErrors = [&](const std::optional<libyang::DataNode>& node) {
+                if (!node) {
+                    return;
+                }
+                for (const auto& entry : flattenEntries(*node)) {
+                    if (entry.path.find("rpc-error") != std::string::npos) {
+                        detail += (detail.empty() ? "" : "; ") + entry.path + "=" + entry.value;
+                    }
+                }
+            };
+            extractErrors(envelopeNode);
+            extractErrors(result);
+            if (!detail.empty()) {
+                return fail("the RPC failed: " + detail);
             }
             return result;
         }

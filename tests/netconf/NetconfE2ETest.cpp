@@ -995,7 +995,7 @@ TEST_F(NetconfE2ETest, NacmDeniesReadAndDescendantDelete)
 
     commitNacmRule(schema.context(), *session, "deny-em0-read",
         "ietf-interfaces",
-        "/if:interfaces/if:interface[if:name='em0']", std::nullopt, "read");
+        "/ietf-interfaces:interfaces/interface[name='em0']", std::nullopt, "read");
     auto running = session->getData(libnetconf::NmdaDatastore::Running);
     EXPECT_EQ(print(running).find("em0"), std::string::npos)
         << "NACM-denied data leaked on read";
@@ -1003,7 +1003,7 @@ TEST_F(NetconfE2ETest, NacmDeniesReadAndDescendantDelete)
     // A denied descendant blocks deleting its parent.
     commitNacmRule(schema.context(), *session, "deny-description-delete",
         "ietf-interfaces",
-        "/if:interfaces/if:interface[if:name='em0']/if:description",
+        "/ietf-interfaces:interfaces/interface[name='em0']/description",
         std::nullopt, "delete");
     auto client = stelleri::client::NetconfSession::connectUnix(
         socketPath.string(), STELLERI_YANG_DIR);
@@ -1166,7 +1166,7 @@ TEST_F(NetconfE2ETest, DeleteConfigNacmExplicitPermit)
         {list + "/rule[name='allow-delete-config']/rpc-name", "delete-config"},
         {list + "/rule[name='allow-delete-config']/access-operations", "exec"},
         {list + "/rule[name='allow-delete-config']/action", "permit"},
-        {list + "/rule[name='allow-interface-delete']/module-name", "ietf-interfaces"},
+        {list + "/rule[name='allow-interface-delete']/module-name", "*"},
         {list + "/rule[name='allow-interface-delete']/access-operations", "delete"},
         {list + "/rule[name='allow-interface-delete']/action", "permit"},
     }));

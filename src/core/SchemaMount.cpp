@@ -173,7 +173,13 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, 
     LY_ERR rc = LY_SUCCESS;
     lyd_node* result = nullptr;
 
+    bool useOperational = false;
     if (g_operational && *g_operational) {
+        lyd_node* sm = nullptr;
+        useOperational = lyd_find_path(getRawNode(**g_operational),
+            "/ietf-yang-schema-mount:schema-mounts", 0, &sm) == LY_SUCCESS;
+    }
+    if (useOperational) {
         // Serve the consolidated operational datastore (sysrepo's
         // sr_ly_ext_data_clb). The plugin may free the data, so hand it a copy.
         rc = lyd_dup_siblings(getRawNode(**g_operational), nullptr, LYD_DUP_RECURSIVE, &result);

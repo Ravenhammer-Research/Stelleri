@@ -243,12 +243,15 @@ Result<> NetconfServer::start()
     }
     // The session context doubles as the server configuration context: SSH
     // authentication checks ietf-ssh-server features in the session context.
-    // nc_server_init_ctx() is deliberately not called: it would enable every
-    // ietf-netconf feature and advertise capabilities we do not implement.
+    // Its modules (ietf-netconf-server and the keystore/truststore/ssh/tcp
+    // stack) were loaded by SchemaContext before the stelleri modules:
+    // nc_server_config_load_modules() replaces per-module features with
+    // libnetconf2's fixed lists, so it must not run again here — reloading
+    // ietf-keystore without "symmetric-keys" would disable the subtrees
+    // stelleri-wireless and ietf-tls-server leafref into. nc_server_init_ctx()
+    // is deliberately not called: it would enable every ietf-netconf feature
+    // and advertise capabilities we do not implement.
     ly_ctx* serverCtx = retrieveContext(m_schema.context());
-    if (nc_server_config_load_modules(&serverCtx) != 0) {
-        return fail("cannot load NETCONF server configuration modules");
-    }
     if (auto netconfServer = m_schema.context().getModuleLatest("libnetconf2-netconf-server")) {
         netconfServer->setImplemented({"unix-socket-path"});
     }
@@ -1598,11 +1601,21 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
                             continue;
                         }
                     }
+                    // Rebuild a top-level tree for the changed node. The
+                    // change may be a detached deep fragment (no data parent,
+                    // but deep schema path), which cannot be merged directly.
+                    libyang::DataNode dup = node->schema().parent()
+                        ? m_schema.context().newPath(change.target)
+                        : node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+                    auto top = dup;
+                    while (auto p = top.parent()) {
+                        top = std::move(*p);
+                    }
                     if (!edit) {
-                        edit = node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+                        edit = std::move(top);
                     } else {
-                        edit->mergeWithSiblings(
-                            node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive));
+                        edit = edit->firstSibling();
+                        edit->mergeWithSiblings(std::move(top));
                     }
                 }
                 if (edit) {
@@ -1620,6 +1633,12 @@ nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session)
                 return errorReply(ctx, valid.error().message,
                     NC_ERR_INVALID_VALUE);
             }
+            // getConfig returns shared views of the stored trees, and
+            // commit() validates the candidate tree in place, which
+            // requires it to be uniquely owned. Release the views so
+            // they do not alias the tree being validated.
+            candidate = std::nullopt;
+            running = std::nullopt;
             CommitOptions options;
             options.confirmed = yang::child(rpc, "confirmed").has_value();
             options.confirmTimeout = yang::u32(rpc, "confirm-timeout").value_or(600);

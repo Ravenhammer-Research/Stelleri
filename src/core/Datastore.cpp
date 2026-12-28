@@ -972,9 +972,15 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
     }
 
     if (validate && target) {
-        // Configuration edits validate without state; operational edits
-        // validate the whole operational tree, state included.
-        libyang::validateAll(target, validationOptions);
+        if (configOnly) {
+            // Configuration edits validate without state.
+            libyang::validateAll(target, validationOptions);
+        }
+        // Operational edits are not whole-tree-validated: the operational
+        // datastore is sparse (pieces arrive from plugins/pushes), so
+        // validation would require unrelated mandatory state such as
+        // yang-library content-id or NACM counters. loadOperational()
+        // likewise parses operational data without validation.
     }
     return {};
 }

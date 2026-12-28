@@ -7,6 +7,7 @@ endif()
 find_package(GTest REQUIRED)
 
 add_executable(stelleri-tests
+    main.cpp
     client/LldpTest.cpp
     client/NetgraphTest.cpp
     client/NetconfClientTest.cpp
@@ -46,7 +47,7 @@ add_executable(stelleri-tests
     plugins/VnetPluginTest.cpp
     plugins/WirelessPluginTest.cpp
 )
-target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest_main)
+target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest)
 target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
 target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
@@ -57,6 +58,7 @@ include(GoogleTest)
 gtest_discover_tests(stelleri-tests)
 
 add_executable(stelleri-privileged-tests
+    main.cpp
     privileged/FirewallPluginTest.cpp
     privileged/InterfacesPluginTest.cpp
     privileged/KernelTest.cpp
@@ -64,7 +66,8 @@ add_executable(stelleri-privileged-tests
     privileged/RoutingPluginTest.cpp
     privileged/VnetPluginTest.cpp
 )
-target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest_main)
+target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest)
+target_include_directories(stelleri-privileged-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
 target_compile_definitions(stelleri-privileged-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
 )
