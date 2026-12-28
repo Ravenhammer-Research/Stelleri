@@ -33,7 +33,11 @@ add_library(stelleri-core STATIC
     core/YangLibrary.cpp
     core/SchemaMount.cpp
 )
-target_include_directories(stelleri-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# SchemaContext.cpp loads libnetconf2's server-configuration module set.
+target_include_directories(stelleri-core
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES}
+)
 target_link_libraries(stelleri-core PUBLIC yang-cpp netconf2-cpp yang netconf2)
 target_compile_options(stelleri-core PRIVATE -Wall -Wextra -Wpedantic)
 

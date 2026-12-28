@@ -139,15 +139,22 @@ TEST_F(DatastoreTest, SchemaLoadsBundledModules)
     const std::vector<std::string> expected{
         "ietf-yang-types", "ietf-inet-types", "ietf-datastores", "ietf-yang-library",
         "ietf-netconf", "ietf-netconf-acm", "ietf-netconf-monitoring", "ietf-netconf-nmda",
-        "ietf-netconf-notifications", "ietf-netconf-with-defaults", "ietf-interfaces",
+        "ietf-netconf-notifications", "ietf-netconf-with-defaults",
+        // Keystore/truststore stack before its dependents.
+        "ietf-crypto-types", "ietf-keystore", "ietf-truststore", "ietf-tls-common",
+        "ietf-tls-server", "ietf-netconf-server",
+        "ietf-interfaces",
         "ietf-ip", "ietf-routing", "ietf-routing-types", "ietf-ipv4-unicast-routing",
         "ietf-ipv6-unicast-routing", "ietf-network-instance", "ietf-yang-schema-mount",
-        "ietf-access-control-list", "ietf-system", "iana-if-type", "iana-routing-types",
-        "openconfig-lldp",
-        "stelleri-if-type", "stelleri-interfaces", "stelleri-routing",
-        "stelleri-network-instance", "stelleri-ipfw", "ietf-subscribed-notifications",
+        "ietf-access-control-list", "ietf-system", "ietf-hardware", "iana-hardware",
+        "iana-if-type", "iana-routing-types",
+        "openconfig-lldp", "openconfig-wifi-types",
+        "stelleri-wireless", "stelleri-if-type", "stelleri-interfaces",
+        "stelleri-routing", "stelleri-network-instance", "stelleri-ipfw",
+        "stelleri-zfs", "stelleri-jail", "stelleri-vm", "stelleri-vnet",
+        "ietf-subscribed-notifications",
         "ietf-yang-push", "ietf-system-capabilities", "ietf-notification-capabilities",
-        "stelleri-sctp-server",
+        "stelleri-sctp-server", "stelleri-netgraph", "stelleri-system",
     };
     EXPECT_EQ(schema.loadedModules(), expected);
 }

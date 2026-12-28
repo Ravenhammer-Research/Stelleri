@@ -2,10 +2,13 @@
 
 #include "core/SchemaMount.hpp"
 
+#include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 #include <libyang-cpp/Module.hpp>
+#include <libnetconf2/server_config.h>
 
 #include <array>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -31,8 +34,9 @@ constexpr std::array kModules{
     // whose inline-or-keystore/truststore choices only exist when
     // these modules and features are registered here. Loading
     // ietf-netconf-server also pulls its tcp/ssh imports in as
-    // import-only modules; no ssh/tls listen feature is enabled
-    // (SSH and plain TLS endpoints are never served).
+    // import-only modules; only tls-listen stays enabled among the
+    // listen features (the gated listen container has to exist for
+    // the unix-socket endpoint; see featuresFor).
     "ietf-crypto-types",
     "ietf-keystore",
     "ietf-truststore",
@@ -130,10 +134,14 @@ std::vector<std::string> featuresFor(std::string_view module)
     }
     if (module == "ietf-netconf-server") {
         // The central container exists so the stelleri-sctp-server
-        // augment has somewhere to land. ssh-listen/tls-listen and
-        // both call-home features stay off: those transports are
-        // never served.
-        return {"central-netconf-server-supported"};
+        // augment has somewhere to land. tls-listen must stay on: the
+        // listen container is gated by "ssh-listen or tls-listen", and
+        // the libnetconf2 unix-socket endpoint (the one transport
+        // always served) is augmented under listen/endpoints. ssh-listen
+        // and both call-home features stay off: those transports are
+        // never served, and endpoint config for them must fail
+        // validation, not be silently ignored.
+        return {"central-netconf-server-supported", "tls-listen"};
     }
     if (module == "ietf-interfaces") {
         return {"if-mib"};
@@ -196,6 +204,23 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     m_context.setSearchDir(yangDir / "openconfig");
     m_context.setSearchDir(yangDir);
     installSchemaMountCallback(m_context);
+
+    // libnetconf2's server-configuration module set loads first, before
+    // any stelleri module: nc_server_config_load_modules() replaces each
+    // covered module's enabled features with libnetconf2's own fixed
+    // lists (ietf-keystore without "symmetric-keys", ietf-crypto-types
+    // without "cleartext-symmetric-keys", ietf-netconf-server with every
+    // listen feature, ...). Running it after the kModules loop would
+    // disable the keystore/truststore subtrees that stelleri-wireless
+    // and ietf-tls-server leafref into and fail the whole reload. The
+    // loop below then reloads every module it covers with featuresFor(),
+    // so stelleri's curated features win in the end; modules libnetconf2
+    // loads beyond kModules (ssh/tcp/iana/x509-cert-to-name/
+    // libnetconf2-netconf-server) keep its own features.
+    ly_ctx* rawContext = retrieveContext(m_context);
+    if (nc_server_config_load_modules(&rawContext) != 0) {
+        throw std::runtime_error("cannot load NETCONF server configuration modules");
+    }
 
     m_loaded.reserve(kModules.size());
     for (const auto* name : kModules) {
