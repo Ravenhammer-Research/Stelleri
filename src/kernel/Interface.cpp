@@ -3610,9 +3610,12 @@ Result<GeneveConfig> Interface::geneveConfig() const
         return std::unexpected(errnoError("netlink socket"));
     }
     NetlinkMessage message;
-    message.init(RTM_GETLINK, NLM_F_DUMP, 1);
-    // ifconfig geneve_status_nl sends no ACK request flag; the dump
-    // reply itself is the answer. Clear NLM_F_ACK set by init().
+    // No NLM_F_DUMP: the kernel's rtnl fast path for an explicit
+    // IFLA_IFNAME answers with a single RTM_NEWLINK (or NLMSG_ERROR)
+    // and no NLMSG_DONE terminator, so the receive loop below must
+    // finish on the link message itself. Clear NLM_F_ACK set by
+    // init(); errors still arrive as NLMSG_ERROR.
+    message.init(RTM_GETLINK, 0, 1);
     message.header->nlmsg_flags &= ~NLM_F_ACK;
     message.addString(IFLA_IFNAME, m_name);
     sockaddr_nl kernel{};
@@ -3797,6 +3800,13 @@ Result<GeneveConfig> Interface::geneveConfig() const
                     }
                 }
             }
+            // The named-link fast-path reply is exactly this one
+            // message with no NLMSG_DONE; it is the whole answer.
+            if (!found) {
+                return fail("geneve " + m_name
+                    + ": no geneve linkinfo in netlink reply");
+            }
+            return config;
         }
     }
 }
@@ -4019,7 +4029,12 @@ Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
     const std::string& name)
 {
     NetlinkMessage message;
-    message.initGenl(familyId, CARP_NL_CMD_GET, NLM_F_DUMP, 2);
+    // CARP_NL_CMD_GET is a single-shot command (the kernel's dump
+    // iterator only serves CARP_NL_CMD_GETALL): the reply is exactly
+    // one message, terminated by no NLMSG_DONE. NLM_F_DUMP would be
+    // rejected/misread, and the visitor below must stop on that one
+    // message instead of waiting for a terminator that never comes.
+    message.initGenl(familyId, CARP_NL_CMD_GET, 0, 2);
     message.addString(CARP_NL_IFNAME, name);
     if (auto res = genlSend(fd, message, "carp get " + name); !res) {
         return std::unexpected(res.error());
@@ -4093,12 +4108,14 @@ Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
             if (haveVhid) {
                 vhids.push_back(vhid);
             }
-            return true;
+            // Single-shot command: one reply message, no NLMSG_DONE.
+            return false;
         });
     if (!res) {
         // No vhids on the interface (or no such interface) is an
         // empty list for state reporting, like SIOCGVH's ENXIO.
-        if (res.error().code == ENOENT || res.error().code == ENXIO) {
+        if (res.error().code == ENOENT || res.error().code == ENXIO
+            || res.error().code == ENODEV) {
             return std::vector<CarpVhid>{};
         }
         return std::unexpected(res.error());
