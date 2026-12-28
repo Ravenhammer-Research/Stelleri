@@ -166,11 +166,17 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   listeners still bypass the YANG endpoint choice and register in the
   server bind registry (`nc_server_add_sctp_listener`); the proper
   endpoint transport is the `stelleri-sctp-server` module, to be wired
-  through when upstreaming. Build coupling, explicitly: the delta is
-  compiled under libnetconf2's `ENABLE_SSH_TLS` guard, so the build keeps
-  it ON (OpenSSL backend forced via `CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`)
-  and needs libssh/libcurl/OpenSSL/PAM at runtime, even though no SSH/TLS
-  endpoint is ever configured. See `docs/libnetconf2-sctp-delta.md`.
+  through when upstreaming. No libssh: stelleri never uses libssh — no
+  SSH endpoint exists, no SSH session path ever runs, and nothing in
+  `src/` or the addons calls libssh; do not add code that uses it.
+  Build coupling, explicitly: the delta is compiled under libnetconf2's
+  `ENABLE_SSH_TLS` guard, so the build keeps it ON (OpenSSL backend
+  forced via `CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`), and that guard
+  requires and links libssh/libcurl (OpenSSL and PAM are genuinely used
+  by DTLS). libssh/libcurl staying linked is that guard's side effect,
+  not a stelleri dependency: do not modify the libnetconf2 subtree to
+  drop them — decoupling the delta from the guard is upstreaming work.
+  See `docs/libnetconf2-sctp-delta.md`.
 - `Datastore::loadStartup()` loads startup and reconciles it into the kernel at
   boot (including plugin-owned baseline such as loopback via
   `InterfacesPlugin::ensureLoopback()`). `stellerid --wait-online` only checks
