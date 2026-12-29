@@ -567,11 +567,13 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                 if (!rib) {
                     continue;
                 }
-                // Walk back to the rib list entry.
-                auto ribNode = *rib;
-                while (ribNode.parent() && ribNode.schema().name() != "rib") {
-                    ribNode = *ribNode.parent();
-                }
+                // newPath() returns the first created (topmost) node, so
+                // resolve the actual rib entry by path.
+                auto ribNodeOpt = rib->findPath(
+                    parent ? "ietf-routing:routing/ribs/rib[name='" + ribName + "']"
+                           : ribPath);
+                auto ribNode = ribNodeOpt ? *ribNodeOpt
+                                          : (rib->parent() ? *rib->parent() : *rib);
                 localyang::add(ribNode, "fib", std::to_string(fib), true);
                 if (const auto& info = algorithmInfo(fib, family)) {
                     localyang::add(ribNode, "current-lookup-algorithm",
@@ -622,17 +624,29 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                         if (!destNode) {
                             continue;
                         }
-                        auto entry = *destNode;
-                        while (entry.parent()
-                            && entry.schema().name() != "route") {
-                            entry = *entry.parent();
+                        // newPath() returns the topmost created node; locate
+                        // the route entry we just added (keyless list, so
+                        // pick the last route child).
+                        auto routesNode = ribNode.findPath("ietf-routing:routes");
+                        if (!routesNode) {
+                            continue;
                         }
+                        std::optional<libyang::DataNode> lastRoute;
+                        for (auto child : routesNode->immediateChildren()) {
+                            if (child.schema().name() == "route") {
+                                lastRoute = child;
+                            }
+                        }
+                        if (!lastRoute) {
+                            continue;
+                        }
+                        auto entry = *lastRoute;
                         const bool isStatic = (route.flags & RTF_STATIC) != 0;
                         entry.newPath("ietf-routing:source-protocol",
                             isStatic ? "ietf-routing:static"
                                      : "ietf-routing:direct",
                             libyang::CreationOptions::Update);
-                        entry.newPath("ietf-routing:active", "true",
+                        entry.newPath("ietf-routing:active", std::nullopt,
                             libyang::CreationOptions::Update);
                         localyang::add(entry, "flags",
                             std::to_string(static_cast<std::uint32_t>(route.flags)),

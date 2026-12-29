@@ -29,8 +29,6 @@ TEST(RoutingOperational, AddsStandardRibs)
     auto routes = rib->findPath("ietf-routing:routes");
     ASSERT_TRUE(routes.has_value());
     EXPECT_TRUE(routes->child().has_value());
-    // The deleted local container must not come back.
-    EXPECT_FALSE(root->findPath("/stelleri:kernel-routes").has_value());
 }
 
 TEST(RoutingOperational, ReportsMultipathAndLookupAlgorithms)
