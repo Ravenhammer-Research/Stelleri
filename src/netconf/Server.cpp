@@ -1453,7 +1453,9 @@ namespace {
 /// boundary (the payload arrives as an opaque anyxml value), not
 /// hand-assembled XML; all checks and edits then operate on data
 /// nodes.
-std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx, const libyang::DataNode& node)
+std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx,
+    const libyang::DataNode& node,
+    bool allowState = false)
 {
     char* text = nullptr;
     if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) != LY_SUCCESS || !text) {
@@ -1465,9 +1467,12 @@ std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx, const liby
         return std::nullopt;
     }
     try {
-        return ctx.parseData(xml, libyang::DataFormat::XML,
-            libyang::ParseOptions::ParseOnly | libyang::ParseOptions::NoState,
-            libyang::ValidationOptions::NoState);
+        auto parseOpts = libyang::ParseOptions::ParseOnly;
+        auto validOpts = libyang::ValidationOptions::NoState;
+        if (!allowState) {
+            parseOpts = parseOpts | libyang::ParseOptions::NoState;
+        }
+        return ctx.parseData(xml, libyang::DataFormat::XML, parseOpts, validOpts);
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -2364,7 +2369,7 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
     if (!content) {
         return errorReply(ctx, "edit-data is missing its content");
     }
-    auto edit = anydataForest(m_schema.context(), *content);
+    auto edit = anydataForest(m_schema.context(), *content, true);
     if (!edit) {
         return errorReply(ctx, "cannot parse the edit-data payload");
     }

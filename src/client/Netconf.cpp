@@ -259,7 +259,7 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             // Exactly the features SchemaContext advertises, plus the
             // server-configuration modules libnetconf2 loads, so edit
             // trees for every configurable leaf can be built here.
-            {"ietf-netconf", {"candidate", "startup", "validate", "xpath", "confirmed-commit"}},
+            {"ietf-netconf", {"candidate", "startup", "validate", "xpath", "confirmed-commit", "writable-running"}},
             {"ietf-netconf-nmda", {"origin", "with-defaults"}},
             {"ietf-netconf-with-defaults", {}},
             {"ietf-netconf-acm", {}},

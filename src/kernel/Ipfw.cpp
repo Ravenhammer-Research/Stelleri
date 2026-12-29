@@ -484,6 +484,7 @@ Result<std::vector<IpfwRuleState>> IpfwSocket::listRules()
 Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
 {
     DecodedRule decoded;
+    bool sawAction = false;
     std::size_t offset = 0;
     while (offset < words.size()) {
         ipfw_insn insn{};
@@ -563,29 +564,39 @@ Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
             break;
         case O_ACCEPT:
             decoded.action = IpfwAction::Accept;
+            sawAction = true;
             break;
         case O_DENY:
             decoded.action = IpfwAction::Deny;
+            sawAction = true;
             break;
         case O_REJECT:
             decoded.action = IpfwAction::Reject;
+            sawAction = true;
             break;
         case O_COUNT:
             decoded.action = IpfwAction::Count;
+            sawAction = true;
             break;
         case O_NAT:
             decoded.natInstance = insn.arg1;
+            sawAction = true;
             break;
         case O_PIPE:
             decoded.pipe = insn.arg1;
+            sawAction = true;
             break;
         case O_QUEUE:
             decoded.queue = insn.arg1;
+            sawAction = true;
             break;
         default:
             break;
         }
         offset += length;
+    }
+    if (!sawAction) {
+        return fail("ipfw rule has no action");
     }
     return decoded;
 }

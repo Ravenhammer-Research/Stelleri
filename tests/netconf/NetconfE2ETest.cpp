@@ -693,8 +693,12 @@ TEST_F(NetconfE2ETest, EditDataOperational)
     auto session = connect();
     ASSERT_TRUE(session);
 
+    // NACM counters are mandatory config-false leaves: provide the full
+    // schema-complete subtree so operational validation succeeds.
     auto nacm = schema.context().newPath(
         "/ietf-netconf-acm:nacm/denied-operations", "9");
+    nacm.newPath("/ietf-netconf-acm:nacm/denied-data-writes", "0");
+    nacm.newPath("/ietf-netconf-acm:nacm/denied-notifications", "0");
     session->editData(libnetconf::NmdaDatastore::Operational, serialize(nacm.firstSibling()));
 
     auto operational = session->getData(libnetconf::NmdaDatastore::Operational);
@@ -997,7 +1001,10 @@ TEST_F(NetconfE2ETest, NacmDeniesReadAndDescendantDelete)
         "ietf-interfaces",
         "/ietf-interfaces:interfaces/interface[name='em0']", std::nullopt, "read");
     auto running = session->getData(libnetconf::NmdaDatastore::Running);
-    EXPECT_EQ(print(running).find("em0"), std::string::npos)
+    const auto printed = print(running);
+    // The NACM rule path itself mentions em0; assert the interface
+    // instance data is absent, not merely the string.
+    EXPECT_EQ(printed.find("<name>em0</name>"), std::string::npos)
         << "NACM-denied data leaked on read";
 
     // A denied descendant blocks deleting its parent.
