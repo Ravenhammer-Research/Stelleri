@@ -157,13 +157,20 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
         std::optional<libyang::DataNode> node;
         for (auto& tree : trees) {
             if (topLevelOf(tree.path()) == top) {
+                // A valueless node (selection filter leaf, presence
+                // container, list entry) is created without validating an
+                // empty value against the leaf type: Opaque falls back to
+                // an opaque node when the last node's value is invalid.
                 node = value ? tree.newPath(path, *value, libyang::CreationOptions::Update)
-                             : tree.newPath(path);
+                             : tree.newPath(path, std::nullopt,
+                                   libyang::CreationOptions::Opaque);
                 break;
             }
         }
         if (!node) {
-            auto created = value ? ctx.newPath(path, *value) : ctx.newPath(path);
+            auto created = value ? ctx.newPath(path, *value)
+                                 : ctx.newPath(path, std::nullopt,
+                                       libyang::CreationOptions::Opaque);
             trees.push_back(treeRoot(created));
             node = created;
         }
@@ -4507,9 +4514,14 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
     }
     if (!idOnly) {
         if (request.stream) {
-            leaves.emplace_back(base + "/stream", *request.stream);
-            if (request.replayStartTime) {
-                leaves.emplace_back(base + "/replay-start-time", *request.replayStartTime);
+            // modify-subscription has no stream leaf (its input is id plus
+            // subscription-policy-modifiable, which carries only the filter
+            // choice); stream/replay are establish-only.
+            if (!modify) {
+                leaves.emplace_back(base + "/stream", *request.stream);
+                if (request.replayStartTime) {
+                    leaves.emplace_back(base + "/replay-start-time", *request.replayStartTime);
+                }
             }
             if (request.streamFilterName) {
                 leaves.emplace_back(base + "/stream-filter-name", *request.streamFilterName);

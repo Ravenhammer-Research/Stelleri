@@ -301,12 +301,23 @@ Result<std::optional<libyang::DataNode>> applySubtreeFilter(
         return std::optional<libyang::DataNode>{};
     }
 
-    auto filterNodes = children(filter);
+    std::vector<libyang::DataNode> filterNodes;
     std::optional<libyang::DataNode> parsedFilter;
-    if (filterNodes.empty()) {
-        parsedFilter = opaqueFilterTree(filter, ctx);
-        if (parsedFilter) {
-            filterNodes = siblings(*parsedFilter);
+    // Wrapper filters (the RPC <filter> element, subscription anydata)
+    // are term/anydata leaves carrying top-level filter nodes as children
+    // or opaque content; a direct filter tree's own forest holds them.
+    const bool wrapper = filter.isOpaque() || filter.isTerm()
+        || filter.schema().nodeType() == libyang::NodeType::AnyData
+        || filter.schema().nodeType() == libyang::NodeType::AnyXML;
+    if (!wrapper) {
+        filterNodes = siblings(filter);
+    } else {
+        filterNodes = children(filter);
+        if (filterNodes.empty()) {
+            parsedFilter = opaqueFilterTree(filter, ctx);
+            if (parsedFilter) {
+                filterNodes = siblings(*parsedFilter);
+            }
         }
     }
     if (filterNodes.empty()) {

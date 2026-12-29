@@ -529,20 +529,13 @@ TEST(ClientSubscription, SubtreeFilterValidationAndRpc)
     ASSERT_TRUE(filter.has_value());
     // The anydata carries the filter forest as data nodes: the
     // content-match hostname leaf and the interface selection chain.
-    bool sawHostname = false;
-    bool sawInterface = false;
-    for (auto node : filter->childrenDfs()) {
-        if (node.isTerm() && node.schema().name() == "hostname"
-            && node.asTerm().valueStr() == "lab1") {
-            sawHostname = true;
-        }
-        if (node.isTerm() && node.schema().name() == "name"
-            && node.asTerm().valueStr() == "igb0") {
-            sawInterface = true;
-        }
-    }
-    EXPECT_TRUE(sawHostname);
-    EXPECT_TRUE(sawInterface);
+    // (libyang-cpp child iteration does not descend into anydata, so
+    // verify through the serialized form.)
+    const auto printed = filter->printStr(libyang::DataFormat::XML,
+        libyang::PrintFlags::WithDefaultsExplicit).value_or("");
+    EXPECT_NE(printed.find("lab1"), std::string::npos) << printed;
+    EXPECT_NE(printed.find("igb0"), std::string::npos) << printed;
+    EXPECT_NE(printed.find("enabled"), std::string::npos) << printed;
 
     client::SubscriptionRequest push;
     push.datastore = "operational";
