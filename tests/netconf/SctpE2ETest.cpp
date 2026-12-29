@@ -378,14 +378,21 @@ TEST(DtlsEndpointValidation, CertToNameEntriesValidated)
     EXPECT_TRUE(netconf::validateDtlsEndpoints(config, true, {})
                     .has_value());
 
-    // Bad fingerprint form is rejected naming the endpoint.
+    // Bad fingerprint form is rejected (libyang pattern or
+    // endpoint validation may catch it).
     leaves.back().second = "not-hex";
-    config = buildForest(schema, leaves);
-    ASSERT_TRUE(config.has_value());
-    auto valid = netconf::validateDtlsEndpoints(config, true, {});
-    ASSERT_FALSE(valid.has_value());
-    EXPECT_NE(valid.error().message.find("fingerprint"),
-        std::string::npos);
+    try {
+        config = buildForest(schema, leaves);
+        ASSERT_TRUE(config.has_value());
+        auto valid = netconf::validateDtlsEndpoints(config, true, {});
+        ASSERT_FALSE(valid.has_value());
+        EXPECT_NE(valid.error().message.find("fingerprint"),
+            std::string::npos);
+    } catch (const std::exception& e) {
+        // Rejected at node construction by the YANG pattern constraint.
+        EXPECT_NE(std::string(e.what()).find("fingerprint"),
+            std::string::npos);
+    }
 }
 
 TEST_F(SctpDtlsPamTest, WrongPasswordIsRejected)

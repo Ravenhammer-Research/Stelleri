@@ -141,8 +141,13 @@ std::optional<libyang::DataNode> pushUpdate(libyang::Context& ctx,
         || !setAnydata(ctx, *notification, "ietf-yang-push", "datastore-contents", contents)) {
         return std::nullopt;
     }
-    if (incomplete && !setLeaf(*notification, "incomplete-update", "true")) {
-        return std::nullopt;
+    if (incomplete) {
+        try {
+            notification->newPath("incomplete-update", std::nullopt,
+                libyang::CreationOptions::Update);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
     }
     return notification;
 }
@@ -179,8 +184,13 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
         std::fprintf(stderr, "DBG pcu err: %s\n", e.what());
         return std::nullopt;
     }
-    if (incomplete && !setLeaf(*notification, "incomplete-update", "true")) {
-        return std::nullopt;
+    if (incomplete) {
+        try {
+            notification->newPath("incomplete-update", std::nullopt,
+                libyang::CreationOptions::Update);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
     }
     return notification;
 }
