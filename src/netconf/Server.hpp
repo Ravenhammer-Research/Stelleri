@@ -193,6 +193,7 @@ public:
     /// record it for replay. Silently dropped when there are no
     /// subscribers (still recorded).
     void sendNotification(const libyang::DataNode& notification);
+    void flushPendingNotifications();
     /// Hint that operational data changed (e.g. a routing-socket
     /// event): on-change yang-push subscriptions are re-evaluated on
     /// the next runOnce instead of waiting for their dampening
@@ -308,6 +309,10 @@ private:
     std::map<std::uint32_t, Subscription> m_subscriptions;
     std::uint32_t m_nextSubscriptionId = 1;
     netconf::NotificationLog m_notificationLog;
+    /// Notifications generated during RPC handling, delivered by
+    /// flushPendingNotifications() after the poll round (i.e. after the
+    /// RPC reply) so they cannot race the reply on the wire.
+    std::vector<std::pair<libyang::DataNode, std::time_t>> m_pendingNotifications;
 
     static NetconfServer* s_instance;
 };

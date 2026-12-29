@@ -264,6 +264,7 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             {"ietf-netconf-with-defaults", {}},
             {"ietf-netconf-acm", {}},
             {"ietf-netconf-monitoring", {}},
+            {"ietf-netconf-notifications", {}},
             {"ietf-interfaces", {"if-mib"}},
             {"ietf-ip", {}},
             {"ietf-routing", {"multiple-ribs"}},
@@ -360,7 +361,23 @@ std::string currentUsername()
 
 std::string anyLeaf(const libyang::DataNode& parent, std::string_view name)
 {
-    return yang::value(parent, name).value_or("");
+    // Envelope leaves (eventTime) live on opaque nodes; match by name
+    // without requiring schema (yang::value throws on opaque children).
+    for (auto child : parent.immediateChildren()) {
+        const std::string childName = child.isOpaque()
+            ? child.asOpaque().name().name
+            : child.schema().name();
+        if (childName != name) {
+            continue;
+        }
+        if (child.isTerm()) {
+            return child.asTerm().valueStr();
+        }
+        if (child.isOpaque()) {
+            return child.asOpaque().value();
+        }
+    }
+    return {};
 }
 
 std::vector<ConfigEntry> flattenEntries(const libyang::DataNode& node)
@@ -4624,6 +4641,16 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
 Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime)
 {
     Notification notification;
+    if (data.isOpaque()) {
+        // Unknown notification (its module is not in the client context):
+        // keep the wire name and flattened entries, skip typed lookups.
+        const auto opaque = data.asOpaque().name();
+        notification.module = opaque.moduleOrNamespace.value_or("");
+        notification.name = opaque.name;
+        notification.eventTime = eventTime;
+        notification.entries = flattenEntries(data);
+        return notification;
+    }
     notification.module = data.schema().module().name();
     notification.name = data.schema().name();
     notification.eventTime = eventTime;
@@ -4714,8 +4741,12 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
                 auto envelopeNode = libyang::wrapRawNode(envelope);
                 eventTime = anyLeaf(envelopeNode, "eventTime");
             }
-            pendingNotifications_.push_back(
-                parseNotification(libyang::wrapRawNode(output), eventTime));
+            try {
+                pendingNotifications_.push_back(
+                    parseNotification(libyang::wrapRawNode(output), eventTime));
+            } catch (const std::exception&) {
+                // Unparseable notification: skip it rather than fail the RPC.
+            }
             continue;
         }
         std::string detail;
@@ -4897,7 +4928,8 @@ Result<std::optional<Notification>> NetconfSession::pollNotification(int timeout
     }
     lyd_node* notification = nullptr;
     lyd_node* envelope = nullptr;
-    const NC_MSG_TYPE type = nc_recv_notif(rawSession_, timeoutMs, &notification, &envelope);
+    // nc_recv_notif() takes the envelope pointer before the content pointer.
+    const NC_MSG_TYPE type = nc_recv_notif(rawSession_, timeoutMs, &envelope, &notification);
     if (type == NC_MSG_WOULDBLOCK) {
         return std::optional<Notification>{};
     }
@@ -4915,7 +4947,11 @@ Result<std::optional<Notification>> NetconfSession::pollNotification(int timeout
         auto envelopeNode = libyang::wrapRawNode(envelope);
         eventTime = anyLeaf(envelopeNode, "eventTime");
     }
-    return parseNotification(libyang::wrapRawNode(notification), eventTime);
+    try {
+        return parseNotification(libyang::wrapRawNode(notification), eventTime);
+    } catch (const std::exception& exception) {
+        return fail(std::string("cannot parse the notification: ") + exception.what());
+    }
 }
 
 } // namespace stelleri::client

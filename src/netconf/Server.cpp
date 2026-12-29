@@ -229,6 +229,14 @@ NetconfServer::NetconfServer(SchemaContext& schema, Datastore& datastore, Netcon
     , m_datastore(datastore)
     , m_options(std::move(options))
 {
+    // Running changes emit netconf-config-change: the datastore invokes
+    // this from successful transactions (commit, copy-config to running).
+    m_datastore.setCommitNotification([this](const ModInfo& info, SessionId session) {
+        if (auto notification = netconf::configChangeNotification(m_schema.context(),
+                info, usernameForSession(session), session, "running")) {
+            sendNotification(*notification);
+        }
+    });
 }
 
 NetconfServer::~NetconfServer()
@@ -830,6 +838,7 @@ Result<> NetconfServer::runOnce(int timeoutMs)
 
     checkIdleTimeout();
     serviceSubscriptions();
+    flushPendingNotifications();
 
     // nc_ps_poll returns immediately when there is nothing to wait for.
     if (polled & (NC_PSPOLL_NOSESSIONS | NC_PSPOLL_TIMEOUT)) {
@@ -909,22 +918,34 @@ void NetconfServer::sendNotification(const libyang::DataNode& notification)
 {
     const auto now = std::time(nullptr);
     m_notificationLog.record(now, notification);
+    // Queue for delivery after the current RPC round: a notification sent
+    // ahead of the reply it belongs to (e.g. netconf-config-change during
+    // commit) breaks clients whose receive loop expects the reply next.
+    // runOnce() flushes the queue after polling.
+    m_pendingNotifications.emplace_back(notification, now);
+}
 
-    if (m_subscriptions.empty()) {
+void NetconfServer::flushPendingNotifications()
+{
+    auto pending = std::move(m_pendingNotifications);
+    m_pendingNotifications.clear();
+    if (pending.empty() || m_subscriptions.empty()) {
         return;
     }
     const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-    for (auto& [id, subscription] : m_subscriptions) {
-        [[maybe_unused]] const auto subscriptionId = id;
-        if (subscription.target != Subscription::Target::Stream) {
-            continue;
+    for (auto& [notification, now] : pending) {
+        for (auto& [id, subscription] : m_subscriptions) {
+            [[maybe_unused]] const auto subscriptionId = id;
+            if (subscription.target != Subscription::Target::Stream) {
+                continue;
+            }
+            if (!maySendStream(subscription, notification, now, nacm)) {
+                ++subscription.excludedEventRecords;
+                continue;
+            }
+            deliverToSession(subscription.sessionId, notification, now);
+            ++subscription.sentEventRecords;
         }
-        if (!maySendStream(subscription, notification, now, nacm)) {
-            ++subscription.excludedEventRecords;
-            continue;
-        }
-        deliverToSession(subscription.sessionId, notification, now);
-        ++subscription.sentEventRecords;
     }
 }
 
