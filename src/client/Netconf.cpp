@@ -4733,19 +4733,16 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
             }
             return result;
         }
-        if (type == NC_MSG_NOTIF && output) {
-            // A notification arrived while waiting for the reply; queue
-            // it for pollNotification() instead of dropping it.
-            std::string eventTime;
+        if (type == NC_MSG_NOTIF || type == NC_MSG_REPLY_ERR_MSGID) {
+            // libnetconf2 discards notifications met while waiting for a
+            // reply (both out-params are empty); wait for the reply itself.
+            // The server defers notifications until after the reply, so
+            // this is only a safety net. Free anything handed back.
             if (envelope) {
-                auto envelopeNode = libyang::wrapRawNode(envelope);
-                eventTime = anyLeaf(envelopeNode, "eventTime");
+                lyd_free_all(envelope);
             }
-            try {
-                pendingNotifications_.push_back(
-                    parseNotification(libyang::wrapRawNode(output), eventTime));
-            } catch (const std::exception&) {
-                // Unparseable notification: skip it rather than fail the RPC.
+            if (output) {
+                lyd_free_all(output);
             }
             continue;
         }

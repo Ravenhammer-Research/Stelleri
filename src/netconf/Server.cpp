@@ -922,28 +922,38 @@ void NetconfServer::sendNotification(const libyang::DataNode& notification)
     // ahead of the reply it belongs to (e.g. netconf-config-change during
     // commit) breaks clients whose receive loop expects the reply next.
     // runOnce() flushes the queue after polling.
-    m_pendingNotifications.emplace_back(notification, now);
+    m_pendingDeliveries.push_back({std::nullopt, notification, now});
+}
+
+void NetconfServer::deliverLater(std::uint32_t sessionId, const libyang::DataNode& notification,
+    std::time_t timestamp)
+{
+    m_pendingDeliveries.push_back({sessionId, notification, timestamp});
 }
 
 void NetconfServer::flushPendingNotifications()
 {
-    auto pending = std::move(m_pendingNotifications);
-    m_pendingNotifications.clear();
-    if (pending.empty() || m_subscriptions.empty()) {
+    auto pending = std::move(m_pendingDeliveries);
+    m_pendingDeliveries.clear();
+    if (pending.empty()) {
         return;
     }
     const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
-    for (auto& [notification, now] : pending) {
+    for (auto& delivery : pending) {
+        if (delivery.sessionId) {
+            deliverToSession(*delivery.sessionId, delivery.notification, delivery.timestamp);
+            continue;
+        }
         for (auto& [id, subscription] : m_subscriptions) {
             [[maybe_unused]] const auto subscriptionId = id;
             if (subscription.target != Subscription::Target::Stream) {
                 continue;
             }
-            if (!maySendStream(subscription, notification, now, nacm)) {
+            if (!maySendStream(subscription, delivery.notification, delivery.timestamp, nacm)) {
                 ++subscription.excludedEventRecords;
                 continue;
             }
-            deliverToSession(subscription.sessionId, notification, now);
+            deliverToSession(subscription.sessionId, delivery.notification, delivery.timestamp);
             ++subscription.sentEventRecords;
         }
     }
@@ -961,11 +971,11 @@ void NetconfServer::replaySubscription(Subscription& subscription)
             ++subscription.excludedEventRecords;
             continue;
         }
-        deliverToSession(subscription.sessionId, entry.tree, entry.timestamp);
+        deliverLater(subscription.sessionId, entry.tree, entry.timestamp);
         ++subscription.sentEventRecords;
     }
     if (auto completed = netconf::replayCompleted(m_schema.context(), subscription.id)) {
-        deliverToSession(subscription.sessionId, *completed, std::time(nullptr));
+        deliverLater(subscription.sessionId, *completed, std::time(nullptr));
     }
 }
 
@@ -981,7 +991,7 @@ void NetconfServer::terminateSubscription(std::uint32_t id, const std::string& r
         [sessionId](const auto& entry) { return entry.second.sessionId == sessionId; });
     if (notifyOwner) {
         if (auto notification = netconf::subscriptionTerminated(m_schema.context(), id, reason)) {
-            deliverToSession(sessionId, *notification, std::time(nullptr));
+            deliverLater(sessionId, *notification, std::time(nullptr));
         }
     }
     if (!sessionStillSubscribed) {
@@ -2119,7 +2129,7 @@ nc_server_reply* NetconfServer::handleModifySubscription(const libyang::DataNode
                 netconf::formatDateTime(*subscription.stopTime),
                 libyang::CreationOptions::Update);
         }
-        deliverToSession(subscription.sessionId, notification, std::time(nullptr));
+        deliverLater(subscription.sessionId, notification, std::time(nullptr));
     } catch (const std::exception&) {
     }
     return nc_server_reply_ok();

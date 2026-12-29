@@ -194,6 +194,8 @@ public:
     /// subscribers (still recorded).
     void sendNotification(const libyang::DataNode& notification);
     void flushPendingNotifications();
+    void deliverLater(std::uint32_t sessionId, const libyang::DataNode& notification,
+        std::time_t timestamp);
     /// Hint that operational data changed (e.g. a routing-socket
     /// event): on-change yang-push subscriptions are re-evaluated on
     /// the next runOnce instead of waiting for their dampening
@@ -311,8 +313,14 @@ private:
     netconf::NotificationLog m_notificationLog;
     /// Notifications generated during RPC handling, delivered by
     /// flushPendingNotifications() after the poll round (i.e. after the
-    /// RPC reply) so they cannot race the reply on the wire.
-    std::vector<std::pair<libyang::DataNode, std::time_t>> m_pendingNotifications;
+    /// RPC reply) so they cannot race the reply on the wire: libnetconf2
+    /// clients discard notifications met while waiting for a reply.
+    struct PendingDelivery {
+        std::optional<std::uint32_t> sessionId; // set: targeted delivery
+        libyang::DataNode notification;
+        std::time_t timestamp{};
+    };
+    std::vector<PendingDelivery> m_pendingDeliveries;
 
     static NetconfServer* s_instance;
 };
