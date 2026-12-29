@@ -116,12 +116,20 @@ TEST(InterfacesApply, RejectsUnsupportedConfig)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     InterfacesPlugin plugin;
-    auto apply = [&](const std::vector<std::pair<std::string, std::string>>& leaves) {
-        auto tree = build(schema, leaves);
-        EXPECT_TRUE(tree.has_value());
+    auto apply = [&](const std::vector<std::pair<std::string, std::string>>& leaves) -> Result<> {
+        std::optional<libyang::DataNode> tree;
+        try {
+            tree = build(schema, leaves);
+        } catch (const std::exception& e) {
+            return fail(std::string(e.what()));
+        }
+        if (!tree) {
+            return fail("failed to build config tree");
+        }
         return plugin.apply(tree, std::nullopt);
     };
     const std::string base = "/ietf-interfaces:interfaces/interface[name='lo0']";
+    // Invalid/unsupported value: rejected at schema build or by apply().
     EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
         {base + "/link-up-down-trap-enable", "true"}}).has_value());
     EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
