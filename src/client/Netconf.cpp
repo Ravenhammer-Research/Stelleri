@@ -4662,14 +4662,17 @@ Notification parseNotification(const libyang::DataNode& data, const std::string&
     notification.reason = anyLeaf(data, "reason");
     notification.incompleteUpdate = yang::child(data, "incomplete-update").has_value();
     if (auto changes = yang::child(data, "datastore-changes", "ietf-yang-push")) {
-        // datastore-changes uses the ietf-yang-patch grouping: an edit
-        // list with edit-id/operation/target and a value anydata.
-        for (auto edit : yang::children(*changes, "edit", "ietf-yang-patch")) {
+        // datastore-changes uses the ietf-yang-patch grouping:
+        // datastore-changes/yang-patch/edit[...]. Grouping nodes take
+        // the namespace of the using module (ietf-yang-push).
+        auto patch = yang::child(*changes, "yang-patch", "ietf-yang-push");
+        const auto& container = patch ? *patch : *changes;
+        for (auto edit : yang::children(container, "edit", "ietf-yang-push")) {
             NotificationChange change;
-            change.editId = leaf(edit, "edit-id", "ietf-yang-patch");
-            change.operation = leaf(edit, "operation", "ietf-yang-patch");
-            change.target = leaf(edit, "target", "ietf-yang-patch");
-            if (auto value = yang::child(edit, "value", "ietf-yang-patch")) {
+            change.editId = leaf(edit, "edit-id", "ietf-yang-push");
+            change.operation = leaf(edit, "operation", "ietf-yang-push");
+            change.target = leaf(edit, "target", "ietf-yang-push");
+            if (auto value = yang::child(edit, "value", "ietf-yang-push")) {
                 change.entries = flattenEntries(*value);
             }
             notification.changes.push_back(std::move(change));
