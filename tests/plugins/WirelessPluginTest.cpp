@@ -126,7 +126,8 @@ TEST_F(WirelessPluginTest, InterfaceLeavesTranslation)
             "false"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& config = configs.at("wlan0");
     EXPECT_EQ(config.roaming, "manual");
     EXPECT_EQ(config.powerSave.value_or(false), true);
     EXPECT_EQ(config.backgroundScan.value_or(true), false);
@@ -181,7 +182,8 @@ TEST_F(WirelessPluginTest, VapModeParentAndRoamTranslation)
         {base("meshnet") + "/frequency", "5180"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& config = configs.at("wlan0");
     EXPECT_EQ(config.mode, "mesh");
     EXPECT_EQ(config.parentDevice.value_or(""), "iwn0");
     EXPECT_EQ(config.scanIntervalSeconds.value_or(0), 15U);
@@ -210,8 +212,8 @@ TEST_F(WirelessPluginTest, KeystorePassphraseRefResolved)
         {key + "/cleartext-symmetric-key", "Y29ycmVjdCBob3JzZQ=="},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& network
-        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& network = configs.at("wlan0").networks[0];
     EXPECT_EQ(network.passphraseKeystoreRef.value_or(""), "home-psk");
     EXPECT_EQ(network.passphrase.value_or(""), "correct horse");
 }
@@ -236,8 +238,8 @@ TEST_F(WirelessPluginTest, KeystorePasswordRefResolved)
         {key + "/cleartext-symmetric-key", "aHVudGVyMg=="},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& network
-        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& network = configs.at("wlan0").networks[0];
     EXPECT_EQ(network.passwordKeystoreRef.value_or(""), "eap-pw");
     EXPECT_EQ(network.password.value_or(""), "hunter2");
 }
@@ -258,8 +260,8 @@ TEST_F(WirelessPluginTest, KeystoreRefUnresolvedStaysUnresolved)
         {base("Home") + "/passphrase-keystore-ref", "missing-psk"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& network
-        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& network = configs.at("wlan0").networks[0];
     EXPECT_EQ(network.passphraseKeystoreRef.value_or(""), "missing-psk");
     EXPECT_FALSE(network.passphrase.has_value());
 }
@@ -311,7 +313,8 @@ TEST_F(WirelessPluginTest, VapParentLeafrefAndWdsMode)
         {wireless + "/parent-device", "ath0"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan1");
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& config = configs.at("wlan1");
     EXPECT_EQ(config.mode, "wds");
     EXPECT_EQ(config.parentDevice.value_or(""), "ath0");
 }
@@ -333,7 +336,8 @@ TEST_F(WirelessPluginTest, SsidOctetsAndHostapTranslation)
         {base("placeholder") + "/security", "OPEN"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& config = configs.at("wlan0");
     EXPECT_EQ(config.mode, "hostap");
     ASSERT_TRUE(config.hostap.has_value());
     EXPECT_EQ(config.hostap->channel.value_or(0), 36U);
@@ -377,8 +381,8 @@ TEST_F(WirelessPluginTest, KeystoreAsymmetricRefResolved)
         {symmetric + "/cleartext-symmetric-key", "a2V5LXBhc3M="},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& network
-        = WirelessPlugin::desiredConfigs(tree).at("wlan0").networks[0];
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& network = configs.at("wlan0").networks[0];
     EXPECT_EQ(network.asymmetricKeyRef.value_or(""), "host-key");
     EXPECT_EQ(network.privateKeyPem.value_or(""),
         "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n"
@@ -571,7 +575,8 @@ TEST_F(WirelessPluginTest, HostapFtFilsDppEapServerTranslation)
         {base("Corp") + "/fils", "true"},
     });
     ASSERT_TRUE(tree.has_value());
-    const auto& config = WirelessPlugin::desiredConfigs(tree).at("wlan0");
+    const auto configs = WirelessPlugin::desiredConfigs(tree);
+    const auto& config = configs.at("wlan0");
     ASSERT_TRUE(config.hostap.has_value());
     const auto& hostap = *config.hostap;
     auto htCapab = hostap.htCapab;
