@@ -83,7 +83,8 @@ protected:
         if (!root) {
             return std::nullopt;
         }
-        return root->findPath("/ietf-interfaces:interfaces");
+        auto node = root->findPath("/ietf-interfaces:interfaces");
+        return node ? std::optional(node->duplicate(libyang::DuplicationOptions::Recursive)) : std::nullopt;
     }
 
     /// Central keystore with one cleartext private key. The
@@ -94,7 +95,7 @@ protected:
     {
         const std::string asym = "/ietf-keystore:keystore/asymmetric-keys"
                                  "/asymmetric-key[name='dtls-key']";
-        return build({
+        auto root = build({
             {asym + "/name", "dtls-key"},
             {asym + "/public-key-format",
                 "ietf-crypto-types:subject-public-key-info-format"},
@@ -103,6 +104,11 @@ protected:
                 "ietf-crypto-types:one-asymmetric-key-format"},
             {asym + "/cleartext-private-key", "MAMCAQA="},
         });
+        if (!root) {
+            return std::nullopt;
+        }
+        auto node = root->findPath("/ietf-keystore:keystore");
+        return node ? std::optional(node->duplicate(libyang::DuplicationOptions::Recursive)) : std::nullopt;
     }
 
     /// Central truststore with one certificate; cert-data carries
@@ -111,11 +117,16 @@ protected:
     {
         const std::string bag = "/ietf-truststore:truststore/certificate-bags"
                                 "/certificate-bag[name='clients']";
-        return build({
+        auto root = build({
             {bag + "/name", "clients"},
             {bag + "/certificate[name='ca']/name", "ca"},
             {bag + "/certificate[name='ca']/cert-data", "MAUwAwIBAQ=="},
         });
+        if (!root) {
+            return std::nullopt;
+        }
+        auto node = root->findPath("/ietf-truststore:truststore");
+        return node ? std::optional(node->duplicate(libyang::DuplicationOptions::Recursive)) : std::nullopt;
     }
 
     static std::string printed(const std::optional<libyang::DataNode>& data)

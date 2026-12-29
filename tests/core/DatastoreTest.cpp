@@ -99,6 +99,12 @@ libyang::DataNode nacmDeniedOperationsEdit(SchemaContext& schema, const std::str
 {
     auto root = schema.context().newPath(
         "/ietf-netconf-acm:nacm/denied-operations", value);
+    // The NACM counters are mandatory config-false leaves; provide the
+    // full set so sparse operational validation (Present) accepts the edit.
+    root.newPath("/ietf-netconf-acm:nacm/denied-data-writes", "0",
+        libyang::CreationOptions::Update);
+    root.newPath("/ietf-netconf-acm:nacm/denied-notifications", "0",
+        libyang::CreationOptions::Update);
     return root.firstSibling();
 }
 
