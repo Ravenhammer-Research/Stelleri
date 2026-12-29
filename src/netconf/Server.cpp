@@ -1053,7 +1053,7 @@ void NetconfServer::sendPushUpdate(Subscription& subscription)
     subscription.snapshotBaselined = true;
     subscription.lastSent = std::chrono::steady_clock::now();
     if (auto notification = netconf::pushUpdate(m_schema.context(), subscription.id, snapshot, incomplete)) {
-        deliverToSession(subscription.sessionId, *notification, std::time(nullptr));
+        deliverLater(subscription.sessionId, *notification, std::time(nullptr));
         ++subscription.sentEventRecords;
     }
 }
@@ -1064,16 +1064,20 @@ void NetconfServer::sendPushChange(Subscription& subscription)
     auto snapshot = pushSnapshot(subscription, incomplete);
     auto changes = netconf::datastoreChanges(subscription.lastSnapshot, snapshot,
         subscription.excludedChange);
-    subscription.lastSnapshot = snapshot
-        ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-        : std::nullopt;
-    subscription.snapshotBaselined = true;
     if (changes.empty()) {
+        subscription.lastSnapshot = snapshot
+            ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+        subscription.snapshotBaselined = true;
         return;
     }
-    subscription.lastSent = std::chrono::steady_clock::now();
     if (auto notification = netconf::pushChangeUpdate(m_schema.context(), subscription.id, changes, incomplete)) {
-        deliverToSession(subscription.sessionId, *notification, std::time(nullptr));
+        deliverLater(subscription.sessionId, *notification, std::time(nullptr));
+        subscription.lastSnapshot = snapshot
+            ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+            : std::nullopt;
+        subscription.snapshotBaselined = true;
+        subscription.lastSent = std::chrono::steady_clock::now();
         ++subscription.sentEventRecords;
     }
 }
@@ -1333,7 +1337,7 @@ std::optional<libyang::DataNode> NetconfServer::serverOperationalState()
         stream->newPath("description",
             "NETCONF notifications (ietf-netconf-notifications base events)",
             libyang::CreationOptions::Update);
-        stream->newPath("replay-support", "true", libyang::CreationOptions::Update);
+        stream->newPath("replay-support", std::nullopt, libyang::CreationOptions::Update);
         stream->newPath("replay-log-creation-time",
             netconf::formatDateTime(m_notificationLog.creationTime()),
             libyang::CreationOptions::Update);
@@ -1408,19 +1412,31 @@ std::optional<libyang::DataNode> NetconfServer::serverOperationalState()
         // RFC 9196 capabilities: what this publisher actually does.
         auto capabilities = ctx.newPath("/ietf-system-capabilities:system-capabilities");
         for (const auto* datastore : {"running", "candidate", "startup", "operational"}) {
-            const auto base = std::string("datastore-capabilities[datastore='ietf-datastores:")
-                + datastore + "']/ietf-notification-capabilities:";
-            capabilities.newPath(base + "periodic-notifications-supported", "true",
-                libyang::CreationOptions::Update);
-            capabilities.newPath(base + "minimum-update-period", "1",
-                libyang::CreationOptions::Update);
-            capabilities.newPath(base + "on-change-supported", "true",
-                libyang::CreationOptions::Update);
-            capabilities.newPath(base + "minimum-dampening-period", "0",
-                libyang::CreationOptions::Update);
-            for (const auto* change : {"create", "delete", "replace"}) {
-                capabilities.newPath(base + "supported-excluded-change-type", change,
+            const auto entry = std::string("datastore-capabilities[datastore='ietf-datastores:")
+                + datastore + "']";
+            try {
+                capabilities.newPath(entry);
+            } catch (const std::exception&) {
+            }
+            try {
+                const auto base = entry
+                    + "/ietf-notification-capabilities:subscription-capabilities/";
+                capabilities.newPath(base + "periodic-notifications-supported",
+                    "config-changes state-changes",
                     libyang::CreationOptions::Update);
+                capabilities.newPath(base + "minimum-update-period", "1",
+                    libyang::CreationOptions::Update);
+                capabilities.newPath(base + "on-change-supported",
+                    "config-changes state-changes",
+                    libyang::CreationOptions::Update);
+                capabilities.newPath(base + "minimum-dampening-period", "0",
+                    libyang::CreationOptions::Update);
+                for (const auto* change : {"create", "delete", "replace"}) {
+                    capabilities.newPath(base + "supported-excluded-change-type", change,
+                        libyang::CreationOptions::Update);
+                }
+            } catch (const std::exception&) {
+                // Best-effort: keep the base datastore-capabilities entry.
             }
         }
         root.mergeWithSiblings(capabilities.firstSibling());

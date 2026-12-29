@@ -157,8 +157,8 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
         return std::nullopt;
     }
     try {
-        notification->newPath("datastore-changes/ietf-yang-patch:yang-patch");
-        auto patchNode = notification->findPath("datastore-changes/ietf-yang-patch:yang-patch");
+        notification->newPath("datastore-changes/yang-patch");
+        auto patchNode = notification->findPath("datastore-changes/yang-patch");
         if (!patchNode || !setLeaf(*patchNode, "patch-id", std::to_string(subscriptionId))) {
             return std::nullopt;
         }
@@ -167,12 +167,16 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
             const auto editId = "edit-" + std::to_string(++index);
             patchNode->newPath("edit[edit-id='" + editId + "']/operation", change.operation);
             auto edit = patchNode->findPath("edit[edit-id='" + editId + "']");
+            // "value" comes from the ietf-yang-patch grouping used by
+            // ietf-yang-push, so its schema node is in the ietf-yang-push
+            // module namespace.
             if (!edit || !setLeaf(*edit, "target", change.target)
-                || (change.value && !setAnydata(ctx, *edit, "ietf-yang-patch", "value", change.value))) {
+                || (change.value && !setAnydata(ctx, *edit, "ietf-yang-push", "value", change.value))) {
                 return std::nullopt;
             }
         }
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "DBG pcu err: %s\n", e.what());
         return std::nullopt;
     }
     if (incomplete && !setLeaf(*notification, "incomplete-update", "true")) {

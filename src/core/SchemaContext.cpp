@@ -237,7 +237,8 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     }
     // Subscription/SCTP modules likewise: their notifications, RPCs
     // and operational trees must exist before any data trees do.
-    for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-push",
+    for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-patch",
+             "ietf-yang-push",
              "ietf-system-capabilities", "ietf-notification-capabilities",
              "ietf-system", "ietf-hardware", "iana-hardware",
              // Keystore/truststore/tls/netconf-server before the
