@@ -515,7 +515,7 @@ wpaNetworkFields(const WirelessNetwork& network,
     }
     fields.emplace_back("ieee80211w",
         std::to_string(managementFrameProtectionValue(network)));
-    if (interfaceMode == "ibss") {
+    if (interfaceMode == "ibss" || interfaceMode == "adhoc") {
         fields.emplace_back("mode", "1"); // IBSS (adhoc)
         if (!network.frequencies.empty()) {
             fields.emplace_back("frequency",
