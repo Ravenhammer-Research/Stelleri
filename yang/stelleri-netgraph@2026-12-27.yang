@@ -912,7 +912,6 @@ module stelleri-netgraph {
           leaf duplicate-fragments { type uint64; }
           leaf dropped-fragments { type uint64; }
         }
-      }
 
         container session {
           description
@@ -1304,6 +1303,7 @@ module stelleri-netgraph {
           leaf duplicate-fragments { type uint64; }
           leaf dropped-fragments { type uint64; }
         }
+      }
       container pptpgre {
         when "../type = 'pptpgre'";
         description

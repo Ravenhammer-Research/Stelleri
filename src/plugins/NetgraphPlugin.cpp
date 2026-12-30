@@ -802,7 +802,6 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
     // mounted entries merge into one desired graph; a name or hook
     // endpoint configured twice (e.g. in two mounts) is an error,
     // never a silent fight over one kernel node.
-    std::set<std::pair<std::string, std::string>> endpoints;
     const auto secrets = keystoreSecrets(root);
     for (auto container : netgraphContainers(root)) {
     for (auto entry : yang::children(container, "node", kModule)) {
@@ -1126,15 +1125,10 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
             yang::value(entry, "hook", kModule).value_or(""),
             yang::value(entry, "peer-node", kModule).value_or(""),
             yang::value(entry, "peer-hook", kModule).value_or("") };
-        for (const auto& endpoint : { std::pair { connection.node,
-                                          connection.hook },
-                 std::pair { connection.peerNode, connection.peerHook } }) {
-            if (!endpoints.insert(endpoint).second)
-                return fail("netgraph hook " + endpoint.first + ":"
-                    + endpoint.second
-                    + " is configured in more than one connection "
-                      "(top-level and/or schema-mounted)");
-        }
+        // Endpoint reuse and reverse duplicates are checked in
+        // validate(), after all connections (top-level and mounted)
+        // have been collected, so a reverse duplicate is reported as
+        // such rather than as generic hook reuse.
         graph.connections.push_back(std::move(connection));
     }
     }
