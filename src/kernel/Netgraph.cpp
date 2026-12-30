@@ -1526,8 +1526,11 @@ Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
         }
         const auto* sa = reinterpret_cast<const struct sockaddr*>(
             payload.data() + offset);
+        // sdl_len covers only the fixed header plus the name/address
+        // bytes actually present, so it is often smaller than
+        // sizeof(struct sockaddr_dl) (whose sdl_data has slack space).
         if (sa->sa_family == AF_LINK
-            && saLen >= sizeof(struct sockaddr_dl)) {
+            && saLen >= offsetof(struct sockaddr_dl, sdl_data)) {
             const auto* sdl = reinterpret_cast<const struct sockaddr_dl*>(sa);
             if (sdl->sdl_alen == 6
                 && static_cast<std::size_t>(sdl->sdl_nlen) + 6
@@ -1705,7 +1708,7 @@ std::string percentEncode(const std::string& value)
     for (const unsigned char c : value) {
         const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
             || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
-            || c == '/' || c == ':';
+            || c == ':';
         if (plain) {
             result += static_cast<char>(c);
         } else {
@@ -1790,9 +1793,13 @@ Result<PppDaemonReply> parsePppDaemonReply(const std::string& text)
                 const std::string rest = line.substr(4);
                 const std::size_t space = rest.find(' ');
                 reply.errorCode = rest.substr(0, space);
-                reply.errorMessage = space == std::string::npos
-                    ? std::string {}
-                    : rest.substr(space + 1);
+                if (space != std::string::npos) {
+                    auto decoded = percentDecode(rest.substr(space + 1));
+                    if (!decoded) {
+                        return std::unexpected(decoded.error());
+                    }
+                    reply.errorMessage = *decoded;
+                }
                 continue;
             }
             return fail("ppp daemon reply: expected OK or ERR, got '"
