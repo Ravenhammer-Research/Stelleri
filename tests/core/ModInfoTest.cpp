@@ -177,7 +177,8 @@ TEST_F(ModInfoTest, ConsolidateMarksOnlyChangedModulesAndPopulatesHandles)
     auto before = build({
         {"/ietf-interfaces:interfaces/interface[name='em0']/type",
             "iana-if-type:ethernetCsmacd"},
-        {"/ietf-routing:routing/router-id", "192.0.2.1"},
+        {"/ietf-routing:routing/ribs/rib[name='ipv4']/address-family",
+            "ietf-ipv4-unicast-routing:ipv4-unicast"},
     });
     ASSERT_TRUE(before.has_value());
     auto after = build({
@@ -187,7 +188,8 @@ TEST_F(ModInfoTest, ConsolidateMarksOnlyChangedModulesAndPopulatesHandles)
         {"/ietf-interfaces:interfaces/interface[name='em0']/ietf-ip:ipv4"
          "/address[ip='192.0.2.1']/prefix-length",
             "24"},
-        {"/ietf-routing:routing/router-id", "192.0.2.1"},
+        {"/ietf-routing:routing/ribs/rib[name='ipv4']/address-family",
+            "ietf-ipv4-unicast-routing:ipv4-unicast"},
     });
     ASSERT_TRUE(after.has_value());
 

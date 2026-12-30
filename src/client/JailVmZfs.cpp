@@ -90,7 +90,30 @@ std::optional<std::string> strippedPath(const std::string& path)
     std::string result;
     std::size_t start = 0;
     while (start < path.size()) {
-        const auto slash = path.find('/', start);
+        // Find the segment boundary outside bracketed predicates
+        // (key values may contain '/', e.g. destination='/dev').
+        std::size_t slash = std::string::npos;
+        char quote = '\0';
+        bool inBracket = false;
+        for (std::size_t i = start; i < path.size(); ++i) {
+            const char c = path[i];
+            if (quote) {
+                if (c == quote) {
+                    quote = '\0';
+                }
+            } else if (c == '\'' || c == '"') {
+                if (inBracket) {
+                    quote = c;
+                }
+            } else if (c == '[') {
+                inBracket = true;
+            } else if (c == ']') {
+                inBracket = false;
+            } else if (c == '/' && !inBracket) {
+                slash = i;
+                break;
+            }
+        }
         const std::string segment = path.substr(start,
             slash == std::string::npos ? std::string::npos : slash - start);
         if (segment.empty() || segment == "." || segment == "..") {

@@ -154,7 +154,7 @@ TEST_F(DatastoreTest, SchemaLoadsBundledModules)
         "ietf-ipv6-unicast-routing", "ietf-network-instance", "ietf-yang-schema-mount",
         "ietf-access-control-list", "ietf-system", "ietf-hardware", "iana-hardware",
         "iana-if-type", "iana-routing-types",
-        "openconfig-lldp", "openconfig-wifi-types",
+        "openconfig-lldp-types", "openconfig-lldp", "openconfig-wifi-types",
         "stelleri-wireless", "stelleri-if-type", "stelleri-interfaces",
         "stelleri-routing", "stelleri-network-instance", "stelleri-ipfw",
         "stelleri-zfs", "stelleri-jail", "stelleri-vm", "stelleri-vnet",
