@@ -57,6 +57,11 @@ constexpr std::array kModules{
     "iana-hardware",
     "iana-if-type",
     "iana-routing-types",
+    // openconfig-lldp's suppress-tlv-advertisement leaf-list holds
+    // identityrefs into openconfig-lldp-types, so that module must be
+    // implemented (not just imported) for its identities to resolve in
+    // JSON/path identityref values.
+    "openconfig-lldp-types",
     "openconfig-lldp",
     "openconfig-wifi-types",
     "stelleri-wireless",
@@ -242,6 +247,7 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
              "ietf-yang-push",
              "ietf-system-capabilities", "ietf-notification-capabilities",
              "ietf-system", "ietf-hardware", "iana-hardware",
+             "openconfig-lldp-types",
              // Keystore/truststore/tls/netconf-server before the
              // modules that leafref/augment into them, so the
              // central containers and the sctp-dtls transport case
