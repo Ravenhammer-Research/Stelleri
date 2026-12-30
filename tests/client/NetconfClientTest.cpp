@@ -49,6 +49,40 @@ libyang::DataNode buildTree(libyang::Context& context,
 {
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
+        // routes/route is a keyless list: an absolute newPath() for
+        // each leaf would create a separate route entry. Group
+        // consecutive leaves of one route onto the same entry.
+        constexpr std::string_view kRouteMarker = "/routes/route/";
+        const auto marker = path.find(kRouteMarker);
+        if (root && marker != std::string::npos) {
+            const std::string routeParent = path.substr(0, marker);
+            const std::string suffix = path.substr(marker + kRouteMarker.size());
+            auto routesNode = root->findPath(routeParent + "/routes");
+            if (routesNode) {
+                std::optional<libyang::DataNode> lastRoute;
+                std::optional<libyang::DataNode> routeWithDest;
+                for (auto child : routesNode->immediateChildren()) {
+                    if (child.schema().name() == "route") {
+                        lastRoute = child;
+                        if (child.findPath(suffix.substr(0, suffix.find('/')))) {
+                            routeWithDest = child;
+                        }
+                    }
+                }
+                // A destination-prefix leaf starts a new route entry;
+                // other leaves belong to the entry that has none yet,
+                // or to the most recent entry.
+                std::optional<libyang::DataNode> route;
+                if (suffix.find("destination-prefix") != std::string::npos
+                    || !lastRoute) {
+                    route = routesNode->newPath("route");
+                } else {
+                    route = routeWithDest ? routeWithDest : lastRoute;
+                }
+                route->newPath(suffix, value, libyang::CreationOptions::Update);
+                continue;
+            }
+        }
         if (!root) {
             root = context.newPath(path, value);
             while (auto parent = root->parent()) {

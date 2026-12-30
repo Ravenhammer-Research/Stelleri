@@ -105,26 +105,29 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
     try {
         const std::string top = topLevelOf(path);
         std::optional<libyang::DataNode> node;
+        libyang::DataNode* existingTree = nullptr;
         for (auto& tree : trees) {
             if (topLevelOf(tree.path()) == top) {
+                existingTree = &tree;
                 node = tree.newPath(path, value, libyang::CreationOptions::Update);
                 break;
             }
         }
-        if (!node) {
+        if (!existingTree) {
             auto created = ctx.newPath(path, value);
             trees.push_back(treeRoot(created));
             node = created;
         }
-        if (!node) {
-            return fail("cannot build the edit for " + path);
-        }
+        // With Update, newPath() returns nullopt when the node already
+        // exists with the same value (no change); that is not a missing
+        // tree, so do not create a duplicate top-level tree.
         if (remove) {
             // Context/DataNode::newPath returns the first created parent
             // (the tree root) for a fresh tree, so resolve the actual
             // target by path. Deleting a list key leaf must delete the
             // whole list entry, so climb to the entry node when marked.
-            auto root = treeRoot(*node);
+            auto root = existingTree ? treeRoot(*existingTree)
+                                     : treeRoot(*node);
             auto target = root.findPath(path);
             if (!target) {
                 return fail("cannot build the edit for " + path);
@@ -155,8 +158,10 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
     try {
         const std::string top = topLevelOf(path);
         std::optional<libyang::DataNode> node;
+        libyang::DataNode* existingTree = nullptr;
         for (auto& tree : trees) {
             if (topLevelOf(tree.path()) == top) {
+                existingTree = &tree;
                 // A valueless node (selection filter leaf, presence
                 // container, list entry) is created without validating an
                 // empty value against the leaf type: Opaque falls back to
@@ -167,20 +172,17 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
                 break;
             }
         }
-        if (!node) {
+        if (!existingTree) {
             auto created = value ? ctx.newPath(path, *value)
                                  : ctx.newPath(path, std::nullopt,
                                        libyang::CreationOptions::Opaque);
             trees.push_back(treeRoot(created));
             node = created;
         }
-        if (!node) {
-            return fail("cannot build the edit for " + path);
-        }
         if (operation == "merge") {
             return {};
         }
-        auto root = treeRoot(*node);
+        auto root = existingTree ? treeRoot(*existingTree) : treeRoot(*node);
         auto target = root.findPath(path);
         if (!target) {
             return fail("cannot build the edit for " + path);
