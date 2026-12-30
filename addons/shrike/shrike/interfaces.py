@@ -198,6 +198,15 @@ class InterfacesMixin:
             ops.insert(0, ConfigOperation(
                 ("wireless", "radio", params["parent-device"]),
                 params["parent-device"]))
+        # Validate the whole line before recording any operation so bad
+        # parameters (e.g. an invalid wireless mode) leave nothing in
+        # the candidate.
+        from .validate import validate_operation
+        for op in ops:
+            error = validate_operation(op)
+            if error:
+                output.print_error(error)
+                return True
         for op in ops:
             self.record(op)
         return True

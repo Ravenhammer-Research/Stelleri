@@ -39,6 +39,12 @@ class FakeClient:
              "assigned": []},
         ]
 
+    def jails(self):
+        return [
+            {"name": "web", "enabled": True, "jid": 7, "vnet": True,
+             "path": "/jails/web", "supervisor": "sparverius", "error": ""},
+        ]
+
     def epair_pairs(self):
         return [
             {"name": "epair0", "a_interface": "epair0a",
@@ -220,7 +226,6 @@ class VnetShowTest(unittest.TestCase):
                 mock.patch("shrike.shell.output.print_line"):
             shell.execute("show jails")
             shell.execute("show vnet jail web")
-        self.assertEqual(tables[0][0], "Vnet jails")
         web_rows = [row for title, _, rows in tables
                     if title == "Vnet jails" for row in rows]
         self.assertIn("web", [row[0] for row in web_rows])

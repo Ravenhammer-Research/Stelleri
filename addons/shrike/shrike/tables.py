@@ -519,8 +519,10 @@ KEY_BINDINGS = [
 def interface_driver(name: str) -> str:
     """Driver prefix of an interface name (epair0a -> epair)."""
     driver = name.rstrip("0123456789")
-    if driver.endswith(("a", "b")) and driver[:-1].endswith("epair"):
-        driver = driver[:-1]
+    # epair clones are named epair<N>a / epair<N>b; strip the end
+    # letter before stripping the unit number.
+    if driver.endswith(("a", "b")) and driver[:-1].rstrip("0123456789") == "epair":
+        driver = driver[:-1].rstrip("0123456789")
     return driver
 
 

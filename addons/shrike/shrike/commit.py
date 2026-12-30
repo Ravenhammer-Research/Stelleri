@@ -540,7 +540,8 @@ class CommitMixin:
                         else:
                             entry[key] = value == "true" if key in (
                                 "managed", "manage_hooks") else value
-                    elif len(path) == 5:
+                    elif len(path) == 5 and (
+                            path[3], path[4]) in NETGRAPH_TYPED_LEAVES:
                         key, kind = NETGRAPH_TYPED_LEAVES[(path[3], path[4])]
                         if remove:
                             entry.pop(key, None)
@@ -620,7 +621,10 @@ class CommitMixin:
                         # YANG path for the client's leaf_edits.
                         tail = tuple(path[3:])
                         leaf_list_value = None
-                        if tail in NETGRAPH_LEAF_PATHS:
+                        if tail == ("ppp", "session"):
+                            relative = "ppp/session"
+                            kind = "presence"
+                        elif tail in NETGRAPH_LEAF_PATHS:
                             relative = "/".join(tail)
                             kind = NETGRAPH_LEAF_PATHS[tail]
                         elif len(tail) >= 2 and tail[:-1] in \

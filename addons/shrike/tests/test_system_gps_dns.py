@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from shrike.config import ConfigOperation
-from tests.test_commands import config_shell
+from test_commands import config_shell
 
 
 class SystemGpsDnsTest(unittest.TestCase):

@@ -80,6 +80,13 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
                 output.print_error(str(error))
             return
         if command_module.is_incomplete(tokens, self.commands, self.mode):
+            # Bare 'description' in config-if mode is a value error, not
+            # a help request and certainly not a delete (see
+            # test_bare_description_is_not_a_delete).
+            if self.mode == "config-if" and "interface" in self.context \
+                    and tokens == ["description"]:
+                self.configure_line(tokens)
+                return
             self.show_help(tokens)
             return
         if tokens[0] in ("!",):

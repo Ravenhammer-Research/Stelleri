@@ -484,11 +484,9 @@ def _validate_netgraph(path: tuple[str, ...], value: str | None) -> str | None:
         if leaf == "interface" and (not value.strip() or " " in value.strip()):
             return "interface requires a single interface name"
         return None
-    if len(path) == 5:
+    if len(path) == 5 and (path[3], path[4]) in NETGRAPH_TYPED_LEAVES:
         container, leaf = path[3], path[4]
-        kind = NETGRAPH_TYPED_LEAVES.get((container, leaf), (None, None))[1]
-        if kind is None:
-            return f"unknown netgraph typed leaf '{container} {leaf}'"
+        kind = NETGRAPH_TYPED_LEAVES[(container, leaf)][1]
         if value is None:
             return None
         if kind == "bool" and value not in ("true", "false"):

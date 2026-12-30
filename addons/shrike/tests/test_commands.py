@@ -401,6 +401,22 @@ class FakeClient:
                  "stream_xpath_filter": "", "datastore_xpath_filter": "",
                  "stop_time": "", "encoding": "", "entries": []}]
 
+    def system_config(self):
+        return {"hostname": "lab1", "ntp_enabled": True,
+                "ntp_servers": [{"name": "192.0.2.10",
+                                 "address": "192.0.2.10",
+                                 "association_type": "server",
+                                 "iburst": True, "prefer": False}],
+                "dns_servers": [{"name": "192.0.2.53",
+                                 "address": "192.0.2.53"}],
+                "dns_search": [],
+                "dns_timeout": None, "dns_attempts": None,
+                "gps_devices": []}
+
+    def system_state(self):
+        return {"available": True, "gps_fix": {"fix_mode": 3,
+                "device": "/dev/cuaU0"}}
+
 
 def config_shell(client=None):
     shell = Shell(client=client or FakeClient())
@@ -932,9 +948,9 @@ class CompletenessTest(unittest.TestCase):
             self.assertIn(expected, methods)
         establish = [k for m, k in client.calls
                      if m == "establish_subscription"]
-        self.assertEqual(establish[-2]["stream_subtree_filter"],
+        self.assertEqual(establish[0]["stream_subtree_filter"],
                          [("/ietf-interfaces:interfaces", None)])
-        self.assertEqual(establish[-1]["datastore_subtree_filter"],
+        self.assertEqual(establish[1]["datastore_subtree_filter"],
                          [("/ietf-routing:routing", None)])
         modify = next(k for m, k in client.calls
                       if m == "modify_subscription")

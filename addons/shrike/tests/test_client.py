@@ -97,6 +97,7 @@ class FakeSession:
         config.dns_servers = [dns]
         config.dns_timeout = 5
         config.dns_attempts = 2
+        config.gps_devices = []
         config.entries = [("/ietf-system:system/hostname", "lab1")]
         return config
 
@@ -127,7 +128,14 @@ class FakeSession:
         return state
 
     def interfaces(self):
-        return [{"name": "em0", "addresses": ["192.0.2.1/24"]}]
+        interface = mock.Mock()
+        interface.name = "em0"
+        interface.addresses = ["192.0.2.1/24"]
+        for attr in ("media_supported", "capabilities_enabled",
+                     "capabilities_supported", "member_interfaces",
+                     "media_options", "capabilities", "entries"):
+            setattr(interface, attr, [])
+        return [interface]
 
     def apply_interface_edit(self, *args):
         self.calls.append(("interface", args))
