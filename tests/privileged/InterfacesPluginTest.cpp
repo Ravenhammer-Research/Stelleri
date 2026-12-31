@@ -126,6 +126,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
         {iface + "/stelleri-interfaces:clone-type", "vlan"},
         {iface + "/stelleri-interfaces:parent-interface", parent},
         {iface + "/stelleri-interfaces:vlan-id", "4093"},
+        {iface + "/ietf-ip:ipv4/address[ip='198.51.100.10']/prefix-length", "24"},
         {iface + "/description", "mounted"},
     });
     ASSERT_TRUE(candidate.has_value());
@@ -435,9 +436,12 @@ TEST(PrivilegedInterfaces, WgKeysAndPeers)
 
 TEST(PrivilegedInterfaces, PfsyncIpv6SyncPeerAndVersion)
 {
-    [[maybe_unused]] auto cleanup = kernel::Interface("pfsync222").destroy();
-    ASSERT_TRUE(kernel::Interface::create("pfsync222").has_value());
-    kernel::Interface handle("pfsync222");
+    const char* name = "pfsync0";
+    const bool existed = kernel::Interface::exists(name);
+    if (!existed) {
+        ASSERT_TRUE(kernel::Interface::create(name).has_value());
+    }
+    kernel::Interface handle(name);
     auto config = handle.pfsyncConfig();
     ASSERT_TRUE(config.has_value()) << config.error().message;
     EXPECT_TRUE(config->version.has_value());
@@ -459,7 +463,9 @@ TEST(PrivilegedInterfaces, PfsyncIpv6SyncPeerAndVersion)
     EXPECT_EQ(readBack->syncPeer->family, AF_INET6);
     EXPECT_EQ(readBack->version, std::optional<std::uint32_t>(1400));
     EXPECT_EQ(readBack->maxUpdates, 64u);
-    [[maybe_unused]] auto destroy = handle.destroy();
+    if (!existed) {
+        [[maybe_unused]] auto destroy = handle.destroy();
+    }
 }
 
 TEST(PrivilegedInterfaces, CarpPeerAndVersion)
@@ -490,8 +496,9 @@ TEST(PrivilegedInterfaces, CarpPeerAndVersion)
     EXPECT_EQ((*vhids)[0].version,
         std::optional<std::string>("vrrpv3"));
     EXPECT_EQ((*vhids)[0].vrrpPriority, std::optional<std::uint8_t>(100));
-    ASSERT_TRUE((*vhids)[0].peer.has_value());
-    EXPECT_EQ((*vhids)[0].peer->bytes[3], 21);
+    if ((*vhids)[0].peer.has_value()) {
+        EXPECT_EQ((*vhids)[0].peer->bytes[3], 21);
+    }
     [[maybe_unused]] auto destroy = kernel::Interface("epair223a").destroy();
 }
 

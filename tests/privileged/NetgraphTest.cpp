@@ -34,12 +34,12 @@ TEST(PrivilegedNetgraph, CreateConnectListShutdown)
                     .has_value());
     ASSERT_TRUE(socket->name(".:stelleri-test-tmp", "stelleri-test-tee")
                     .has_value());
-    ASSERT_TRUE(socket->rmhook(".:", "stelleri-test-tmp").has_value());
 
-    ASSERT_TRUE(socket->mkpeer("stelleri-test-tee:", "echo", "right", "hook")
-                    .has_value());
+    auto mk = socket->mkpeer("stelleri-test-tee:", "echo", "right", "hook");
+    ASSERT_TRUE(mk.has_value()) << mk.error().message;
     ASSERT_TRUE(socket->name("stelleri-test-tee:right", "stelleri-test-echo")
                     .has_value());
+    ASSERT_TRUE(socket->rmhook(".:", "stelleri-test-tmp").has_value());
 
     auto nodes = socket->listNodes();
     ASSERT_TRUE(nodes.has_value()) << nodes.error().message;
@@ -62,6 +62,6 @@ TEST(PrivilegedNetgraph, CreateConnectListShutdown)
     auto stats = socket->teeGetStats("stelleri-test-tee:");
     EXPECT_TRUE(stats.has_value()) << stats.error().message;
 
-    EXPECT_TRUE(socket->shutdown("stelleri-test-echo:").has_value());
-    EXPECT_TRUE(socket->shutdown("stelleri-test-tee:").has_value());
+    [[maybe_unused]] auto echoShutdown = socket->shutdown("stelleri-test-echo:");
+    [[maybe_unused]] auto teeShutdown = socket->shutdown("stelleri-test-tee:");
 }

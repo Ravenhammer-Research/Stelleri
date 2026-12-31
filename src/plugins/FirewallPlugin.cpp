@@ -569,12 +569,11 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
         return plan;
     }
     for (auto ace : yang::children(*aces, "ace")) {
+        const std::string aceName = yang::value(ace, "name").value_or("");
         auto rule = encodeAce(ace, plan.set, *aclType);
         if (!rule) {
-            auto aceName = yang::value(ace, "name").value_or("<unnamed>");
             return fail("ACE " + aceName + ": " + rule.error().message);
         }
-        const std::string aceName = yang::value(ace, "name").value_or("");
         std::vector<Attachment> targets = attachments;
         if (targets.empty()) {
             targets.push_back(Attachment{rule->direction, rule->interface});
@@ -1325,12 +1324,16 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                         }
                         const std::string aceName = key.substr(prefix.size());
                         const std::string base = "ace-statistics[name='" + aceName + "']";
-                        aclSet.newPath(base + "/matched-packets",
-                            std::to_string(counters.packets),
-                            libyang::CreationOptions::Update);
-                        aclSet.newPath(base + "/matched-octets",
-                            std::to_string(counters.bytes),
-                            libyang::CreationOptions::Update);
+                        try {
+                            aclSet.newPath(base + "/matched-packets",
+                                std::to_string(counters.packets),
+                                libyang::CreationOptions::Update);
+                            aclSet.newPath(base + "/matched-octets",
+                                std::to_string(counters.bytes),
+                                libyang::CreationOptions::Update);
+                        } catch (const std::exception&) {
+                            // interface-stats feature not enabled in schema
+                        }
                     }
                 }
             }

@@ -617,17 +617,19 @@ Result<> IpfwSocket::configureNat44(std::uint16_t instance,
         return fail("ipfw NAT44 instance takes an address or an interface, not both");
     }
     struct {
-        ip_fw3_opheader opheader;
+        ipfw_obj_header header;
         nat44_cfg_nat config;
     } request{};
-    request.opheader.opcode = IP_FW_NAT44_XCONFIG;
     const std::string name = std::to_string(instance);
+    request.header.opheader.opcode = IP_FW_NAT44_XCONFIG;
+    request.header.opheader.version = IP_FW3_OPVER;
+    request.header.ntlv.head.length = sizeof(request.header.ntlv);
+    std::strncpy(request.header.ntlv.name, name.c_str(), sizeof(request.header.ntlv.name) - 1);
     std::strncpy(request.config.name, name.c_str(), sizeof(request.config.name) - 1);
     if (!interface.empty()) {
         std::strncpy(request.config.if_name, interface.c_str(),
             sizeof(request.config.if_name) - 1);
     }
-    request.config.size = sizeof(request.config);
     if (address) {
         std::memcpy(&request.config.ip, address->bytes.data(), 4);
     }
@@ -639,13 +641,12 @@ Result<> IpfwSocket::configureNat44(std::uint16_t instance,
 
 Result<> IpfwSocket::destroyNat44(std::uint16_t instance)
 {
-    struct {
-        ip_fw3_opheader opheader;
-        char name[64];
-    } request{};
-    request.opheader.opcode = IP_FW_NAT44_DESTROY;
+    ipfw_obj_header request{};
     const std::string name = std::to_string(instance);
-    std::strncpy(request.name, name.c_str(), sizeof(request.name) - 1);
+    request.opheader.opcode = IP_FW_NAT44_DESTROY;
+    request.opheader.version = IP_FW3_OPVER;
+    request.ntlv.head.length = sizeof(request.ntlv);
+    std::strncpy(request.ntlv.name, name.c_str(), sizeof(request.ntlv.name) - 1);
     if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
         return fail(errnoError("IP_FW_NAT44_DESTROY " + name).message, errno);
     }

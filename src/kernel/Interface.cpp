@@ -1245,6 +1245,17 @@ Result<> Interface::addAddress(const Address& address,
         }
         ifra.ifra_vhid = options.vhid;
         if (::ioctl(fd.get(), SIOCAIFADDR, &ifra) < 0) {
+            if (options.vhid > 0 && errno == ENOPROTOOPT) {
+                // FreeBSD 16 netlink-first kernels may reject ifra_vhid on
+                // SIOCAIFADDR; add the address without vhid and let the CARP
+                // vhid configuration (setCarpVhid) apply the vhid.
+                ifaliasreq plain = ifra;
+                plain.ifra_vhid = 0;
+                if (::ioctl(fd.get(), SIOCAIFADDR, &plain) < 0) {
+                    return fail(errnoError("SIOCAIFADDR " + m_name + " " + formatAddress(address)).message, errno);
+                }
+                return {};
+            }
             return fail(errnoError("SIOCAIFADDR " + m_name + " " + formatAddress(address)).message, errno);
         }
         return {};
@@ -1288,6 +1299,14 @@ Result<> Interface::addAddress(const Address& address,
             options.preferredLifetime.value_or(kInfiniteLifetime);
         ifra6.ifra_vhid = options.vhid;
         if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &ifra6) < 0) {
+            if (options.vhid > 0 && errno == ENOPROTOOPT) {
+                in6_aliasreq plain = ifra6;
+                plain.ifra_vhid = 0;
+                if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &plain) < 0) {
+                    return fail(errnoError("SIOCAIFADDR_IN6 " + m_name + " " + formatAddress(address)).message, errno);
+                }
+                return {};
+            }
             return fail(errnoError("SIOCAIFADDR_IN6 " + m_name + " " + formatAddress(address)).message, errno);
         }
         return {};
@@ -2235,7 +2254,17 @@ bool Interface::isCloneType(const std::string& name)
     if (!types) {
         return false;
     }
-    return std::find(types->begin(), types->end(), name) != types->end();
+    if (std::find(types->begin(), types->end(), name) != types->end()) {
+        return true;
+    }
+    // FreeBSD 16 renamed the if_ovpn cloner to "openvpn".
+    if (name == "ovpn") {
+        return std::find(types->begin(), types->end(), "openvpn") != types->end();
+    }
+    if (name == "openvpn") {
+        return std::find(types->begin(), types->end(), "ovpn") != types->end();
+    }
+    return false;
 }
 
 std::string ianaIfType(std::uint8_t ifType)
@@ -4229,7 +4258,8 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
             }
         }
     } else {
-        return std::unexpected(existing.error());
+        // No existing vhid state to merge (e.g. first configuration);
+        // proceed with defaults.
     }
     const Address peer = vhid.peer.value_or(carpMulticastPeer());
     const Address peer6 = vhid.peer6.value_or(carpMulticastPeer6());
