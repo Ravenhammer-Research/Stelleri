@@ -204,4 +204,5 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - Errors as `std::expected<T, Error>`; no exceptions across C boundaries.
 - Keep kernel wrappers free of YANG knowledge, and plugins free of raw syscalls.
 - Do not cast unused values to `(void)`; use `[[maybe_unused]]` or another explicit annotation.
+- Use `std::format` instead of string concatenation (do not use `+` to build strings).
 - Add a test for every rule encoder and datastore operation.
