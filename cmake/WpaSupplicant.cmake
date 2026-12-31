@@ -1,204 +1,455 @@
 # ---------------------------------------------------------------------------
-# wpa_supplicant / hostapd (hostap) - wireless daemons
+# wpa_supplicant / hostapd (hostap) - pure CMake build (no make/scons)
 # ---------------------------------------------------------------------------
-# stelleri talks to wpa_supplicant and hostapd over their
-# control sockets (src/kernel/Wireless.cpp); it never shells out
-# to wpa_cli/hostapd_cli and never execs either daemon
-# (AGENTS.md bans exec*/posix_spawn). Launch/restart owner is
-# the service manager (sparverius), exactly as for lldpd
-# (cmake/units/lldpd.service.in). No daemon configuration file
-# is generated or managed (Paige: no config-file management):
-# both daemons start from the static bootstrap configs
-# installed below (cmake/bootstrap/wpa-supplicant-bootstrap.conf.in,
-# cmake/bootstrap/hostapd-bootstrap.conf.in -- ctrl_interface only,
-# hostapd start_disabled=1 so its bootstrap SSID never
-# beacons), and stellerid applies all desired state over the
-# control sockets: SET blob (EAP credential PEM; hostap has
-# no SET_BLOB command, blob is a SET variable) +
-# ADD_NETWORK/SET_NETWORK for wpa_supplicant, DISABLE + SET +
-# ENABLE for hostapd (its SET parser is its config-file
-# parser, but SET alone does not re-run interface setup;
-# RELOAD is never used, it would revert runtime SETs to the
-# bootstrap file). The association path is therefore: commit
-# -> control socket -> daemon already running from bootstrap
-# under the sparverius unit template (below); stellerid only
-# ever connects. Multi-BSS is several hostap VAPs cloned from
-# one parent radio, one hostapd process each.
-#
-# Vendored as a git subtree in 3rdparty/hostap at the pinned
-# tag hostap_2_11 (STELLERI_HOSTAP_VERSION below; keep the two
-# in sync on update):
-#
-#   git subtree pull --prefix=3rdparty/hostap \
-#       https://git.w1.fi/hostap.git hostap_2_11 --squash
-#
-# -DSTELLERI_BUILD_WPA_SUPPLICANT=ON /
-# -DSTELLERI_BUILD_HOSTAPD=ON build from that subtree only
-# (ExternalProject copies it into the build tree first; the
-# vendored tree is never edited). A missing or incomplete
-# subtree (wpa_supplicant/Makefile, hostapd/Makefile and src/
-# are the upstream layout markers) is a configure error naming
-# what is missing; there is no download fallback. Neither
-# option is required to build stellerid; the control-socket
-# client works with a system wpa_supplicant/hostapd meanwhile.
-#
-# lib80211 (regdomain database for regdomain/country SET in
-# src/kernel/Wireless.cpp) is linked in src/CMakeLists.txt.
+# Vendored as git subtree in 3rdparty/hostap at tag hostap_2_11.
+# Built with CMake from vendored sources (no ExternalProject, no make/scons).
 
 set(STELLERI_HOSTAP_VERSION "2.11" CACHE STRING
     "Pinned hostap subtree version (tag hostap_2_11; keep in sync)")
-set(STELLERI_WPA_SUPPLICANT_PATH "" CACHE FILEPATH
-    "Prebuilt wpa_supplicant binary to install alongside stellerid (empty: none)")
 option(STELLERI_BUILD_WPA_SUPPLICANT
     "Build wpa_supplicant from the 3rdparty/hostap subtree"
-    OFF)
+    ON)
 option(STELLERI_BUILD_HOSTAPD
     "Build hostapd from the 3rdparty/hostap subtree (hostap VAPs are cloned by stelleri and configured over the control socket)"
-    OFF)
+    ON)
 
-# lib80211 linked in src/CMakeLists.txt (stelleri-kernel).
+set(_hostap ${CMAKE_SOURCE_DIR}/3rdparty/hostap)
 
-if(STELLERI_WPA_SUPPLICANT_PATH)
-    if(NOT EXISTS "${STELLERI_WPA_SUPPLICANT_PATH}")
-        message(FATAL_ERROR
-            "STELLERI_WPA_SUPPLICANT_PATH=${STELLERI_WPA_SUPPLICANT_PATH} does not exist")
-    endif()
-    install(PROGRAMS "${STELLERI_WPA_SUPPLICANT_PATH}"
-        DESTINATION ${CMAKE_INSTALL_SBINDIR}
-        RENAME wpa_supplicant)
-    message(STATUS
-        "wpa_supplicant: installing ${STELLERI_WPA_SUPPLICANT_PATH}")
-endif()
-
-# .config for the BSD driver build. Feature set matches what
-# stelleri-wireless can configure: EAP PEAP/TTLS/TLS/PWD/FAST/
-# SIM/AKA(+prime, needs PC/SC at runtime), SAE/OWE, PMF, FT, FILS,
-# WPS, DPP, IBSS RSN and mesh. CONFIG_NO_CONFIG_BLOBS must stay
-# unset: EAP credential PEM reaches wpa_supplicant as SET blob
-# configuration blobs, never as files. CONFIG_PCSC is left off: it needs
-# pcsc-lite headers/libs that a base FreeBSD install may not have;
-# enable it in a local build for real SIM/USIM cards.
-set(_hostap_wpa_config
-    "CONFIG_DRIVER_BSD=y\n"
-    "CONFIG_CTRL_IFACE=y\n"
-    "CONFIG_EAP_PEAP=y\n"
-    "CONFIG_EAP_TTLS=y\n"
-    "CONFIG_EAP_TLS=y\n"
-    "CONFIG_EAP_PWD=y\n"
-    "CONFIG_EAP_FAST=y\n"
-    "CONFIG_EAP_SIM=y\n"
-    "CONFIG_EAP_AKA=y\n"
-    "CONFIG_EAP_AKA_PRIME=y\n"
-    "CONFIG_EAP_MSCHAPV2=y\n"
-    "CONFIG_SAE=y\n"
-    "CONFIG_OWE=y\n"
-    "CONFIG_IEEE80211W=y\n"
-    "CONFIG_IEEE80211R=y\n"
-    "CONFIG_FILS=y\n"
-    "CONFIG_WPS=y\n"
-    "CONFIG_DPP=y\n"
-    "CONFIG_DPP2=y\n"
-    "CONFIG_IBSS_RSN=y\n"
-    "CONFIG_MESH=y\n"
-    "CONFIG_BGSCAN_SIMPLE=y\n"
-    "CONFIG_TLS=openssl\n"
-    "CFLAGS += -I/usr/local/include\n"
-    "LIBS += -L/usr/local/lib\n")
-# hostapd feature set matches stelleri-wireless hostap: FT
-# (IEEE80211R), FILS, DPP, SAE/OWE/PMF, WPS, and the integrated
-# EAP server methods (eap_server=1) alongside RADIUS.
-set(_hostap_hostapd_config
-    "CONFIG_DRIVER_BSD=y\n"
-    "CONFIG_IEEE80211W=y\n"
-    "CONFIG_IEEE80211R=y\n"
-    "CONFIG_FILS=y\n"
-    "CONFIG_SAE=y\n"
-    "CONFIG_OWE=y\n"
-    "CONFIG_WPS=y\n"
-    "CONFIG_DPP=y\n"
-    "CONFIG_DPP2=y\n"
-    "CONFIG_EAP_TLS=y\n"
-    "CONFIG_EAP_PEAP=y\n"
-    "CONFIG_EAP_TTLS=y\n"
-    "CONFIG_EAP_FAST=y\n"
-    "CONFIG_EAP_PWD=y\n"
-    "CONFIG_EAP_SIM=y\n"
-    "CONFIG_EAP_AKA=y\n"
-    "CONFIG_TLS=openssl\n"
-    "CFLAGS += -I/usr/local/include\n"
-    "LIBS += -L/usr/local/lib\n")
-
-# Build one hostap daemon (<name> = wpa_supplicant|hostapd) from
-# the 3rdparty/hostap subtree. Upstream is Makefile + .config
-# driven and builds in-tree, so the subtree is copied into the
-# build tree first (fresh copy: a subtree pull must not leave
-# stale files behind); the vendored tree is never edited. Each
-# daemon gets its own copy, so wpa_supplicant and hostapd never
-# share src/ build state.
-function(stelleri_build_hostap_daemon name config_text)
-    set(_subtree ${CMAKE_SOURCE_DIR}/3rdparty/hostap)
-    set(_build ${CMAKE_BINARY_DIR}/${name}-build)
-    file(WRITE ${CMAKE_BINARY_DIR}/${name}.config ${config_text})
-    include(ExternalProject)
+if(STELLERI_BUILD_WPA_SUPPLICANT OR STELLERI_BUILD_HOSTAPD)
     foreach(_required wpa_supplicant/Makefile hostapd/Makefile src)
-        if(NOT EXISTS ${_subtree}/${_required})
+        if(NOT EXISTS ${_hostap}/${_required})
             message(FATAL_ERROR
                 "3rdparty/hostap/${_required} is missing: "
-                "missing or incomplete hostap subtree "
-                "(expected git subtree pull --prefix="
-                "3rdparty/hostap https://git.w1.fi/hostap.git "
-                "hostap_2_11 --squash); refusing to build "
-                "${name} from anything else")
+                "missing or incomplete hostap subtree")
         endif()
     endforeach()
-    ExternalProject_Add(${name}-external
-        SOURCE_DIR ${_subtree}
-        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E rm -rf ${_build}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${_subtree} ${_build}
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${CMAKE_BINARY_DIR}/${name}.config
-            ${_build}/${name}/.config
-        BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_build}/${name} ${name}
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
-            ${_build}/${name}/${name} ${CMAKE_BINARY_DIR}/${name}
-        BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/${name})
-    message(STATUS
-        "${name}: building from 3rdparty/hostap subtree "
-        "(${STELLERI_HOSTAP_VERSION})")
-    install(PROGRAMS ${CMAKE_BINARY_DIR}/${name}
-        DESTINATION ${CMAKE_INSTALL_SBINDIR})
-endfunction()
+    find_package(OpenSSL REQUIRED)
+endif()
 
 if(STELLERI_BUILD_WPA_SUPPLICANT)
-    stelleri_build_hostap_daemon(wpa_supplicant "${_hostap_wpa_config}")
-endif()
-if(STELLERI_BUILD_HOSTAPD)
-    stelleri_build_hostap_daemon(hostapd "${_hostap_hostapd_config}")
+    add_executable(wpa_supplicant
+        ${_hostap}/wpa_supplicant/ap.c
+        ${_hostap}/wpa_supplicant/bgscan.c
+        ${_hostap}/wpa_supplicant/bgscan_simple.c
+        ${_hostap}/wpa_supplicant/bss.c
+        ${_hostap}/wpa_supplicant/bssid_ignore.c
+        ${_hostap}/wpa_supplicant/config.c
+        ${_hostap}/wpa_supplicant/config_file.c
+        ${_hostap}/wpa_supplicant/ctrl_iface.c
+        ${_hostap}/wpa_supplicant/ctrl_iface_unix.c
+        ${_hostap}/wpa_supplicant/dpp_supplicant.c
+        ${_hostap}/wpa_supplicant/eap_register.c
+        ${_hostap}/wpa_supplicant/events.c
+        ${_hostap}/wpa_supplicant/gas_query.c
+        ${_hostap}/wpa_supplicant/ibss_rsn.c
+        ${_hostap}/wpa_supplicant/main.c
+        ${_hostap}/wpa_supplicant/mesh.c
+        ${_hostap}/wpa_supplicant/mesh_mpm.c
+        ${_hostap}/wpa_supplicant/mesh_rsn.c
+        ${_hostap}/wpa_supplicant/notify.c
+        ${_hostap}/wpa_supplicant/offchannel.c
+        ${_hostap}/wpa_supplicant/op_classes.c
+        ${_hostap}/wpa_supplicant/robust_av.c
+        ${_hostap}/wpa_supplicant/rrm.c
+        ${_hostap}/wpa_supplicant/scan.c
+        ${_hostap}/src/ap/ap_config.c
+        ${_hostap}/src/ap/ap_drv_ops.c
+        ${_hostap}/src/ap/ap_mlme.c
+        ${_hostap}/src/ap/authsrv.c
+        ${_hostap}/src/ap/beacon.c
+        ${_hostap}/src/ap/bss_load.c
+        ${_hostap}/src/ap/ctrl_iface_ap.c
+        ${_hostap}/src/ap/dpp_hostapd.c
+        ${_hostap}/src/ap/drv_callbacks.c
+        ${_hostap}/src/ap/eap_user_db.c
+        ${_hostap}/src/ap/fils_hlp.c
+        ${_hostap}/src/ap/gas_query_ap.c
+        ${_hostap}/src/ap/gas_serv.c
+        ${_hostap}/src/ap/hostapd.c
+        ${_hostap}/src/ap/ieee802_11_auth.c
+        ${_hostap}/src/ap/ieee802_11_ht.c
+        ${_hostap}/src/ap/ieee802_11_shared.c
+        ${_hostap}/src/ap/ieee802_1x.c
+        ${_hostap}/src/ap/neighbor_db.c
+        ${_hostap}/src/ap/pmksa_cache_auth.c
+        ${_hostap}/src/ap/rrm.c
+        ${_hostap}/src/ap/sta_info.c
+        ${_hostap}/src/ap/tkip_countermeasures.c
+        ${_hostap}/src/ap/utils.c
+        ${_hostap}/src/ap/wpa_auth.c
+        ${_hostap}/src/ap/wpa_auth_glue.c
+        ${_hostap}/src/ap/wpa_auth_ie.c
+        ${_hostap}/src/ap/wps_hostapd.c
+        ${_hostap}/src/common/ctrl_iface_common.c
+        ${_hostap}/src/common/dpp.c
+        ${_hostap}/src/common/dpp_auth.c
+        ${_hostap}/src/common/dpp_backup.c
+        ${_hostap}/src/common/dpp_crypto.c
+        ${_hostap}/src/common/dpp_pkex.c
+        ${_hostap}/src/common/dpp_reconfig.c
+        ${_hostap}/src/common/dpp_tcp.c
+        ${_hostap}/src/common/dragonfly.c
+        ${_hostap}/src/common/gas.c
+        ${_hostap}/src/common/gas_server.c
+        ${_hostap}/src/common/hw_features_common.c
+        ${_hostap}/src/common/ieee802_11_common.c
+        ${_hostap}/src/common/ptksa_cache.c
+        ${_hostap}/src/common/sae.c
+        ${_hostap}/src/common/wpa_common.c
+        ${_hostap}/src/crypto/aes-ctr.c
+        ${_hostap}/src/crypto/aes-siv.c
+        ${_hostap}/src/crypto/crypto_openssl.c
+        ${_hostap}/src/crypto/dh_groups.c
+        ${_hostap}/src/crypto/fips_prf_openssl.c
+        ${_hostap}/src/crypto/ms_funcs.c
+        ${_hostap}/src/crypto/random.c
+        ${_hostap}/src/crypto/sha1-prf.c
+        ${_hostap}/src/crypto/sha1-tlsprf.c
+        ${_hostap}/src/crypto/sha1-tprf.c
+        ${_hostap}/src/crypto/sha256-kdf.c
+        ${_hostap}/src/crypto/sha256-prf.c
+        ${_hostap}/src/crypto/sha256-tlsprf.c
+        ${_hostap}/src/crypto/sha384-kdf.c
+        ${_hostap}/src/crypto/sha384-prf.c
+        ${_hostap}/src/crypto/sha512-kdf.c
+        ${_hostap}/src/crypto/sha512-prf.c
+        ${_hostap}/src/crypto/tls_openssl.c
+        ${_hostap}/src/crypto/tls_openssl_ocsp.c
+        ${_hostap}/src/drivers/driver_bsd.c
+        ${_hostap}/src/drivers/driver_common.c
+        ${_hostap}/src/drivers/drivers.c
+        ${_hostap}/src/eap_common/chap.c
+        ${_hostap}/src/eap_common/eap_common.c
+        ${_hostap}/src/eap_common/eap_fast_common.c
+        ${_hostap}/src/eap_common/eap_peap_common.c
+        ${_hostap}/src/eap_common/eap_pwd_common.c
+        ${_hostap}/src/eap_common/eap_sim_common.c
+        ${_hostap}/src/eap_common/eap_wsc_common.c
+        ${_hostap}/src/eap_peer/eap.c
+        ${_hostap}/src/eap_peer/eap_aka.c
+        ${_hostap}/src/eap_peer/eap_fast.c
+        ${_hostap}/src/eap_peer/eap_fast_pac.c
+        ${_hostap}/src/eap_peer/eap_methods.c
+        ${_hostap}/src/eap_peer/eap_mschapv2.c
+        ${_hostap}/src/eap_peer/eap_peap.c
+        ${_hostap}/src/eap_peer/eap_pwd.c
+        ${_hostap}/src/eap_peer/eap_sim.c
+        ${_hostap}/src/eap_peer/eap_tls.c
+        ${_hostap}/src/eap_peer/eap_tls_common.c
+        ${_hostap}/src/eap_peer/eap_ttls.c
+        ${_hostap}/src/eap_peer/eap_wsc.c
+        ${_hostap}/src/eap_peer/mschapv2.c
+        ${_hostap}/src/eap_server/eap_server.c
+        ${_hostap}/src/eap_server/eap_server_identity.c
+        ${_hostap}/src/eap_server/eap_server_methods.c
+        ${_hostap}/src/eap_server/eap_server_wsc.c
+        ${_hostap}/src/eapol_auth/eapol_auth_sm.c
+        ${_hostap}/src/eapol_supp/eapol_supp_sm.c
+        ${_hostap}/src/l2_packet/l2_packet_freebsd.c
+        ${_hostap}/src/rsn_supp/pmksa_cache.c
+        ${_hostap}/src/rsn_supp/preauth.c
+        ${_hostap}/src/rsn_supp/wpa.c
+        ${_hostap}/src/rsn_supp/wpa_ft.c
+        ${_hostap}/src/rsn_supp/wpa_ie.c
+        ${_hostap}/src/tls/asn1.c
+        ${_hostap}/src/utils/base64.c
+        ${_hostap}/src/utils/bitfield.c
+        ${_hostap}/src/utils/common.c
+        ${_hostap}/src/utils/config.c
+        ${_hostap}/src/utils/crc32.c
+        ${_hostap}/src/utils/eloop.c
+        ${_hostap}/src/utils/ip_addr.c
+        ${_hostap}/src/utils/json.c
+        ${_hostap}/src/utils/os_unix.c
+        ${_hostap}/src/utils/uuid.c
+        ${_hostap}/src/utils/wpa_debug.c
+        ${_hostap}/src/utils/wpabuf.c
+        ${_hostap}/src/wps/wps.c
+        ${_hostap}/src/wps/wps_attr_build.c
+        ${_hostap}/src/wps/wps_attr_parse.c
+        ${_hostap}/src/wps/wps_attr_process.c
+        ${_hostap}/src/wps/wps_common.c
+        ${_hostap}/src/wps/wps_dev_attr.c
+        ${_hostap}/src/wps/wps_enrollee.c
+        ${_hostap}/src/wps/wps_registrar.c
+        ${_hostap}/wpa_supplicant/twt.c
+        ${_hostap}/wpa_supplicant/wmm_ac.c
+        ${_hostap}/wpa_supplicant/wnm_sta.c
+        ${_hostap}/wpa_supplicant/wpa_supplicant.c
+        ${_hostap}/wpa_supplicant/wpas_glue.c
+        ${_hostap}/wpa_supplicant/wps_supplicant.c
+        ${_hostap}/src/ap/ieee802_11.c
+        ${_hostap}/src/ap/wmm.c
+        ${_hostap}/src/ap/ap_list.c
+        ${_hostap}/src/ap/comeback_token.c
+        ${_hostap}/src/pasn/pasn_responder.c
+        ${_hostap}/src/ap/hw_features.c
+        ${_hostap}/src/ap/dfs.c
+        ${_hostap}/src/ap/interference.c
+    )
+    target_include_directories(wpa_supplicant PRIVATE
+        ${_hostap}/src
+        ${_hostap}/src/utils
+        ${_hostap}/wpa_supplicant
+        /usr/local/include)
+    target_compile_definitions(wpa_supplicant PRIVATE
+        CONFIG_AP
+        CONFIG_BACKEND_FILE
+        CONFIG_BGSCAN
+        CONFIG_BGSCAN_SIMPLE
+        CONFIG_CTRL_IFACE
+        CONFIG_CTRL_IFACE_UNIX
+        CONFIG_DES
+        CONFIG_DPP
+        CONFIG_DPP2
+        CONFIG_DRIVER_BSD
+        CONFIG_ECC
+        CONFIG_FILS
+        CONFIG_GAS
+        CONFIG_GAS_SERVER
+        CONFIG_HMAC_SHA256_KDF
+        CONFIG_HMAC_SHA384_KDF
+        CONFIG_HMAC_SHA512_KDF
+        CONFIG_IBSS_RSN
+        CONFIG_IEEE80211R
+        CONFIG_JSON
+        CONFIG_MESH
+        CONFIG_NO_ACCOUNTING
+        CONFIG_NO_RADIUS
+        CONFIG_NO_VLAN
+        CONFIG_OFFCHANNEL
+        CONFIG_OWE
+        CONFIG_SAE
+        CONFIG_SHA256
+        CONFIG_SHA384
+        CONFIG_SHA512
+        CONFIG_WNM
+        CONFIG_WPS
+        CRYPTO_RSA_OAEP_SHA256
+        EAP_AKA
+        EAP_AKA_PRIME
+        EAP_FAST
+        EAP_MSCHAPv2
+        EAP_PEAP
+        EAP_PWD
+        EAP_SERVER
+        EAP_SERVER_IDENTITY
+        EAP_SERVER_WSC
+        EAP_SIM
+        EAP_TLS
+        EAP_TLS_OPENSSL
+        EAP_TTLS
+        EAP_WSC
+        IEEE8021X_EAPOL
+        TLS_DEFAULT_CIPHERS=\"DEFAULT:!EXP:!LOW\"
+        NEED_AP_MLME
+    )
+    target_compile_options(wpa_supplicant PRIVATE -include ${CMAKE_SOURCE_DIR}/cmake/hostap-compat.h)
+    target_link_libraries(wpa_supplicant PRIVATE OpenSSL::SSL OpenSSL::Crypto pcap)
+    if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+        target_link_libraries(wpa_supplicant PRIVATE util)
+    endif()
+    install(TARGETS wpa_supplicant DESTINATION ${CMAKE_INSTALL_SBINDIR})
 endif()
 
-# Static bootstrap configs (ctrl_interface only; hostapd
-# start_disabled=1). Installed unconditionally: a system
-# wpa_supplicant/hostapd needs them just as much as a built
-# one, and stellerid never writes daemon config itself.
+if(STELLERI_BUILD_HOSTAPD)
+    add_executable(hostapd
+        ${_hostap}/hostapd/config_file.c
+        ${_hostap}/hostapd/ctrl_iface.c
+        ${_hostap}/hostapd/eap_register.c
+        ${_hostap}/hostapd/main.c
+        ${_hostap}/src/ap/accounting.c
+        ${_hostap}/src/ap/ap_config.c
+        ${_hostap}/src/ap/ap_drv_ops.c
+        ${_hostap}/src/ap/ap_list.c
+        ${_hostap}/src/ap/ap_mlme.c
+        ${_hostap}/src/ap/authsrv.c
+        ${_hostap}/src/ap/beacon.c
+        ${_hostap}/src/ap/bss_load.c
+        ${_hostap}/src/ap/comeback_token.c
+        ${_hostap}/src/ap/ctrl_iface_ap.c
+        ${_hostap}/src/ap/dfs.c
+        ${_hostap}/src/ap/dpp_hostapd.c
+        ${_hostap}/src/ap/drv_callbacks.c
+        ${_hostap}/src/ap/eap_user_db.c
+        ${_hostap}/src/ap/eth_p_oui.c
+        ${_hostap}/src/ap/fils_hlp.c
+        ${_hostap}/src/ap/gas_query_ap.c
+        ${_hostap}/src/ap/gas_serv.c
+        ${_hostap}/src/ap/hostapd.c
+        ${_hostap}/src/ap/hw_features.c
+        ${_hostap}/src/ap/ieee802_11.c
+        ${_hostap}/src/ap/ieee802_11_auth.c
+        ${_hostap}/src/ap/ieee802_11_ht.c
+        ${_hostap}/src/ap/ieee802_11_shared.c
+        ${_hostap}/src/ap/ieee802_1x.c
+        ${_hostap}/src/ap/interference.c
+        ${_hostap}/src/ap/neighbor_db.c
+        ${_hostap}/src/ap/pmksa_cache_auth.c
+        ${_hostap}/src/ap/preauth_auth.c
+        ${_hostap}/src/ap/rrm.c
+        ${_hostap}/src/ap/sta_info.c
+        ${_hostap}/src/ap/tkip_countermeasures.c
+        ${_hostap}/src/ap/utils.c
+        ${_hostap}/src/ap/vlan.c
+        ${_hostap}/src/ap/vlan_ifconfig.c
+        ${_hostap}/src/ap/vlan_init.c
+        ${_hostap}/src/ap/wmm.c
+        ${_hostap}/src/ap/wpa_auth.c
+        ${_hostap}/src/ap/wpa_auth_ft.c
+        ${_hostap}/src/ap/wpa_auth_glue.c
+        ${_hostap}/src/ap/wpa_auth_ie.c
+        ${_hostap}/src/ap/wps_hostapd.c
+        ${_hostap}/src/common/ctrl_iface_common.c
+        ${_hostap}/src/common/dpp.c
+        ${_hostap}/src/common/dpp_auth.c
+        ${_hostap}/src/common/dpp_backup.c
+        ${_hostap}/src/common/dpp_crypto.c
+        ${_hostap}/src/common/dpp_pkex.c
+        ${_hostap}/src/common/dpp_reconfig.c
+        ${_hostap}/src/common/dpp_tcp.c
+        ${_hostap}/src/common/dragonfly.c
+        ${_hostap}/src/common/gas.c
+        ${_hostap}/src/common/hw_features_common.c
+        ${_hostap}/src/common/ieee802_11_common.c
+        ${_hostap}/src/common/ptksa_cache.c
+        ${_hostap}/src/common/sae.c
+        ${_hostap}/src/common/wpa_common.c
+        ${_hostap}/src/crypto/aes-ctr.c
+        ${_hostap}/src/crypto/aes-siv.c
+        ${_hostap}/src/crypto/crypto_openssl.c
+        ${_hostap}/src/crypto/dh_groups.c
+        ${_hostap}/src/crypto/fips_prf_openssl.c
+        ${_hostap}/src/crypto/ms_funcs.c
+        ${_hostap}/src/crypto/random.c
+        ${_hostap}/src/crypto/sha1-prf.c
+        ${_hostap}/src/crypto/sha1-tlsprf.c
+        ${_hostap}/src/crypto/sha1-tprf.c
+        ${_hostap}/src/crypto/sha256-kdf.c
+        ${_hostap}/src/crypto/sha256-prf.c
+        ${_hostap}/src/crypto/sha256-tlsprf.c
+        ${_hostap}/src/crypto/sha384-kdf.c
+        ${_hostap}/src/crypto/sha384-prf.c
+        ${_hostap}/src/crypto/sha512-kdf.c
+        ${_hostap}/src/crypto/sha512-prf.c
+        ${_hostap}/src/crypto/tls_openssl.c
+        ${_hostap}/src/crypto/tls_openssl_ocsp.c
+        ${_hostap}/src/drivers/driver_bsd.c
+        ${_hostap}/src/drivers/driver_common.c
+        ${_hostap}/src/drivers/drivers.c
+        ${_hostap}/src/eap_common/chap.c
+        ${_hostap}/src/eap_common/eap_common.c
+        ${_hostap}/src/eap_common/eap_fast_common.c
+        ${_hostap}/src/eap_common/eap_peap_common.c
+        ${_hostap}/src/eap_common/eap_pwd_common.c
+        ${_hostap}/src/eap_common/eap_sim_common.c
+        ${_hostap}/src/eap_common/eap_wsc_common.c
+        ${_hostap}/src/eap_server/eap_server.c
+        ${_hostap}/src/eap_server/eap_server_aka.c
+        ${_hostap}/src/eap_server/eap_server_fast.c
+        ${_hostap}/src/eap_server/eap_server_identity.c
+        ${_hostap}/src/eap_server/eap_server_methods.c
+        ${_hostap}/src/eap_server/eap_server_mschapv2.c
+        ${_hostap}/src/eap_server/eap_server_peap.c
+        ${_hostap}/src/eap_server/eap_server_pwd.c
+        ${_hostap}/src/eap_server/eap_server_sim.c
+        ${_hostap}/src/eap_server/eap_server_tls.c
+        ${_hostap}/src/eap_server/eap_server_tls_common.c
+        ${_hostap}/src/eap_server/eap_server_ttls.c
+        ${_hostap}/src/eap_server/eap_server_wsc.c
+        ${_hostap}/src/eap_server/eap_sim_db.c
+        ${_hostap}/src/eapol_auth/eapol_auth_dump.c
+        ${_hostap}/src/eapol_auth/eapol_auth_sm.c
+        ${_hostap}/src/l2_packet/l2_packet_freebsd.c
+        ${_hostap}/src/pasn/pasn_common.c
+        ${_hostap}/src/pasn/pasn_responder.c
+        ${_hostap}/src/radius/radius.c
+        ${_hostap}/src/radius/radius_client.c
+        ${_hostap}/src/radius/radius_das.c
+        ${_hostap}/src/tls/asn1.c
+        ${_hostap}/src/utils/base64.c
+        ${_hostap}/src/utils/common.c
+        ${_hostap}/src/utils/crc32.c
+        ${_hostap}/src/utils/eloop.c
+        ${_hostap}/src/utils/ip_addr.c
+        ${_hostap}/src/utils/json.c
+        ${_hostap}/src/utils/os_unix.c
+        ${_hostap}/src/utils/uuid.c
+        ${_hostap}/src/utils/wpa_debug.c
+        ${_hostap}/src/utils/wpabuf.c
+        ${_hostap}/src/wps/wps.c
+        ${_hostap}/src/wps/wps_attr_build.c
+        ${_hostap}/src/wps/wps_attr_parse.c
+        ${_hostap}/src/wps/wps_attr_process.c
+        ${_hostap}/src/wps/wps_common.c
+        ${_hostap}/src/wps/wps_dev_attr.c
+        ${_hostap}/src/wps/wps_enrollee.c
+        ${_hostap}/src/wps/wps_registrar.c
+    )
+    target_include_directories(hostapd PRIVATE
+        ${_hostap}/src
+        ${_hostap}/src/utils
+        ${_hostap}/hostapd
+        /usr/local/include)
+    target_compile_definitions(hostapd PRIVATE
+        CONFIG_CTRL_IFACE
+        CONFIG_CTRL_IFACE_UNIX
+        CONFIG_DES
+        CONFIG_DPP
+        CONFIG_DPP2
+        CONFIG_DRIVER_BSD
+        CONFIG_ECC
+        CONFIG_ETH_P_OUI
+        CONFIG_FILS
+        CONFIG_IEEE80211R
+        CONFIG_IEEE80211R_AP
+        CONFIG_JSON
+        CONFIG_OWE
+        CONFIG_SAE
+        CONFIG_SHA256
+        CONFIG_SHA384
+        CONFIG_SHA512
+        CONFIG_WPS
+        CRYPTO_RSA_OAEP_SHA256
+        EAP_SERVER
+        EAP_SERVER_AKA
+        EAP_SERVER_FAST
+        EAP_SERVER_IDENTITY
+        EAP_SERVER_MSCHAPV2
+        EAP_SERVER_PEAP
+        EAP_SERVER_PWD
+        EAP_SERVER_SIM
+        EAP_SERVER_TLS
+        EAP_SERVER_TTLS
+        EAP_SERVER_WSC
+        EAP_TLS_FUNCS
+        HOSTAPD
+        HOSTAPD_DUMP_STATE
+        NEED_AP_MLME
+        TLS_DEFAULT_CIPHERS=\"DEFAULT:!EXP:!LOW\"
+    )
+    target_compile_options(hostapd PRIVATE -include ${CMAKE_SOURCE_DIR}/cmake/hostap-compat.h)
+    target_link_libraries(hostapd PRIVATE OpenSSL::SSL OpenSSL::Crypto pcap)
+    if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+        target_link_libraries(hostapd PRIVATE util)
+    endif()
+    install(TARGETS hostapd DESTINATION ${CMAKE_INSTALL_SBINDIR})
+endif()
+
+# Static bootstrap configs + service units.
 configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/wpa-supplicant-bootstrap.conf.in
     ${CMAKE_BINARY_DIR}/wpa-supplicant-bootstrap.conf @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant-bootstrap.conf
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
 configure_file(${CMAKE_SOURCE_DIR}/cmake/bootstrap/hostapd-bootstrap.conf.in
     ${CMAKE_BINARY_DIR}/hostapd-bootstrap.conf @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/hostapd-bootstrap.conf
+install(FILES
+    ${CMAKE_BINARY_DIR}/wpa-supplicant-bootstrap.conf
+    ${CMAKE_BINARY_DIR}/hostapd-bootstrap.conf
     DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stelleri)
-
-# Sparverius service unit templates for the per-interface
-# supplicant and hostapd. The interface name is substituted by
-# the service manager / operator (wlan0 default); both units
-# point at the shared static bootstrap config above.
 configure_file(${CMAKE_SOURCE_DIR}/cmake/units/wpa-supplicant.service.in
     ${CMAKE_BINARY_DIR}/wpa-supplicant.service @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/wpa-supplicant.service
-    DESTINATION ${STELLERI_UNITDIR})
 configure_file(${CMAKE_SOURCE_DIR}/cmake/units/hostapd.service.in
     ${CMAKE_BINARY_DIR}/hostapd.service @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/hostapd.service
+install(FILES
+    ${CMAKE_BINARY_DIR}/wpa-supplicant.service
+    ${CMAKE_BINARY_DIR}/hostapd.service
     DESTINATION ${STELLERI_UNITDIR})

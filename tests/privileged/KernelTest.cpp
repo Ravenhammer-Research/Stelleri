@@ -26,7 +26,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 Address loopback4()
@@ -44,9 +44,6 @@ Address loopback4()
 
 TEST(PrivilegedKernel, InterfaceAddressRoundTrip)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     Address address;
     address.family = AF_INET;
     address.prefixLength = 32;
@@ -65,9 +62,6 @@ TEST(PrivilegedKernel, InterfaceAddressRoundTrip)
 
 TEST(PrivilegedKernel, RouteRoundTrip)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     auto socket = RouteSocket::open(0);
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
 
@@ -87,9 +81,6 @@ TEST(PrivilegedKernel, RouteRoundTrip)
 
 TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     const std::string name = "epair200";
     [[maybe_unused]] auto unused_1 =Interface(name + "a").destroy();
@@ -139,9 +130,6 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
 
 TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     std::string parent;
     auto interfaces = Interface::list();
@@ -153,9 +141,7 @@ TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
             }
         }
     }
-    if (parent.empty()) {
-        GTEST_SKIP() << "no suitable parent interface";
-    }
+    ASSERT_FALSE(parent.empty()) << "no suitable parent interface";
 
     const std::string name = "vlan4094";
     [[maybe_unused]] auto unused_3 =Interface(name).destroy();
@@ -170,9 +156,6 @@ TEST(PrivilegedKernel, CloneInterfaceRoundTrip)
 
 TEST(PrivilegedKernel, RouteMonitorOpens)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     auto monitor = RouteMonitor::open(0);
     ASSERT_TRUE(monitor.has_value()) << monitor.error().message;
     auto events = monitor->drain();
@@ -181,9 +164,6 @@ TEST(PrivilegedKernel, RouteMonitorOpens)
 
 TEST(PrivilegedKernel, NeighborRoundTrip)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     std::string interface;
     if (auto interfaces = Interface::list()) {
@@ -194,9 +174,7 @@ TEST(PrivilegedKernel, NeighborRoundTrip)
             }
         }
     }
-    if (interface.empty()) {
-        GTEST_SKIP() << "no suitable interface";
-    }
+    ASSERT_FALSE(interface.empty()) << "no suitable interface";
 
     // Use a TEST-NET-1 alias so the neighbor address has a connected route.
     Address testAddress;
@@ -258,9 +236,6 @@ TEST(PrivilegedKernel, NeighborRoundTrip)
 
 TEST(PrivilegedKernel, IpfwSetRoundTrip)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     auto socket = IpfwSocket::open();
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
 
@@ -270,7 +245,7 @@ TEST(PrivilegedKernel, IpfwSetRoundTrip)
     rule.family = AF_INET;
     auto added = socket->addRule(rule);
     if (!added && added.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(added.has_value()) << added.error().message;
 

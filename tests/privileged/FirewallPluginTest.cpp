@@ -25,7 +25,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 std::optional<libyang::DataNode> build(SchemaContext& schema,
@@ -59,9 +59,6 @@ int countSetRules(kernel::IpfwSocket& socket, int set)
 
 TEST(PrivilegedFirewall, AppliesMountedAcl)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string acl =
         "/ietf-network-instance:network-instances/network-instance[name='red']"
@@ -78,7 +75,7 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
@@ -91,9 +88,6 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
 
 TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
@@ -113,7 +107,7 @@ TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
@@ -127,9 +121,6 @@ TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
 
 TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string acl = "/ietf-access-control-list:acls/acl[name='attached']";
     auto candidate = build(schema, {
@@ -146,7 +137,7 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
@@ -195,9 +186,6 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
 
 TEST(PrivilegedFirewall, NatAndDummynetActions)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string acl = "/ietf-access-control-list:acls/acl[name='shaped']";
     auto candidate = build(schema, {
@@ -219,7 +207,7 @@ TEST(PrivilegedFirewall, NatAndDummynetActions)
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 
@@ -248,9 +236,6 @@ TEST(PrivilegedFirewall, NatAndDummynetActions)
 
 TEST(PrivilegedFirewall, FirewallSetOnlyChangeMovesRules)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
@@ -271,7 +256,7 @@ TEST(PrivilegedFirewall, FirewallSetOnlyChangeMovesRules)
     FirewallPlugin plugin;
     auto applied = plugin.apply(before, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     applied = plugin.apply(after, before);
@@ -376,9 +361,6 @@ TEST(FirewallEth, RejectsPipeInEthAcl)
 
 TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string ethAcl = "/ietf-access-control-list:acls/acl[name='l2']";
     const std::string mixedAcl = "/ietf-access-control-list:acls/acl[name='mix']";
@@ -414,7 +396,7 @@ TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
-        GTEST_SKIP() << "ipfw kernel module is not loaded";
+        FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
 

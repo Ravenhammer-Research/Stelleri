@@ -118,17 +118,22 @@ protected:
         ASSERT_TRUE(yangLibrary.has_value()) << "cannot generate yang-library";
 
         std::filesystem::create_directories(operationalDir);
-        auto instances = schema.context().newPath(
-            "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-        auto vrf = instances.findPath(
-            "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-        ASSERT_TRUE(vrf.has_value());
-        vrf->insertChild(yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
+        // yang-library is mounted data; do not insert it as a parent-context
+        // child of vrf-root. Compose the seed from libyang-printed content.
+        const auto ylJson = yangLibrary->firstSibling()
+            .printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings | libyang::PrintFlags::Shrink)
+            .value_or("{}");
+        const std::string key = "\"ietf-yang-library:yang-library\":";
+        const auto pos = ylJson.find(key);
+        std::string inner = ylJson;
+        if (pos != std::string::npos) {
+            inner = ylJson.substr(pos);
+            if (!inner.empty() && inner.front() == '{') inner.erase(inner.begin());
+            if (!inner.empty() && inner.back() == '}') inner.pop_back();
+        }
         {
             std::ofstream out(operationalDir / "ietf-network-instance.json");
-            out << instances.firstSibling()
-                       .printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
-                       .value_or("");
+            out << "{\"ietf-network-instance:network-instances\":{\"network-instance\":[{\"name\":\"red\",\"vrf-root\":{" << inner << "}}]}}";
         }
         auto mounts = schema.context().newPath(
             "/ietf-yang-schema-mount:schema-mounts"

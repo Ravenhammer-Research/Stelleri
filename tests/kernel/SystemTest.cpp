@@ -3,8 +3,12 @@
 
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -17,6 +21,8 @@
 #include <thread>
 
 using namespace stelleri::kernel;
+
+extern char** environ;
 
 namespace {
 
@@ -78,14 +84,15 @@ TEST_F(SystemTest, ChronyRequestEncoding)
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(add->data() + 24),
                   pool.address.size()),
         pool.address);
-    // flags at data+380: ONLINE|IBURST, no PREFER.
-    EXPECT_EQ((*add)[403], 0x1 | 0x4);
+    // chrony 4.9 candm.h: REQ_NTP_Source.flags is at offset 372
+    // (network order, so the LSB is at 375): ONLINE|IBURST, no PREFER.
+    EXPECT_EQ((*add)[375], 0x1 | 0x4);
 
     NtpServer peer{"192.0.2.11", "peer", false, true};
     auto addPeer = encodeChronyRequest(75, 43, &peer);
     ASSERT_TRUE(addPeer.has_value());
     EXPECT_EQ((*addPeer)[23], 2); // REQ_ADDSRC_PEER
-    EXPECT_EQ((*addPeer)[403], 0x1 | 0x8); // ONLINE|PREFER
+    EXPECT_EQ((*addPeer)[375], 0x1 | 0x8); // ONLINE|PREFER
 
     // Padded lengths from pktlength.c.
     EXPECT_EQ(encodeChronyRequest(14, 1)->size(), 36u); // N_SOURCES
@@ -430,219 +437,204 @@ TEST_F(SystemTest, SparveriusAcceptedAndRefusedReplies)
 
 namespace {
 
-/// Fake chronyd: datagram socket answering N_SOURCES (one
-/// existing server source 192.0.2.10 named old.example),
-/// SOURCE_DATA, NTP_SOURCE_NAME, SELECT_DATA, and recording
-/// ADD_SOURCE2 / DEL_SOURCE commands until told to stop.
-struct FakeChronyd {
-    std::filesystem::path path;
-    UniqueFd listener;
-    std::thread worker;
-    std::vector<std::uint16_t> commands;
-    std::atomic<bool> stop{false};
+/// Real chronyd launched from the CMake-built vendored binary
+/// (STELLERI_CHRONYD_PATH). Test-only harness: stellerid itself
+/// never spawns daemons (Sparverius owns their lifecycle); this
+/// exercises the real candm protocol rather than a socket stub.
+struct RealChronyd {
+    std::filesystem::path dir;
+    std::filesystem::path socketPath;
+    pid_t pid{-1};
 
-    void start(const std::filesystem::path& socketPath)
+    void start(const std::filesystem::path& workDir,
+        const std::filesystem::path& socket,
+        const std::string& initialSource)
     {
-        path = socketPath;
-        listener = UniqueFd(::socket(AF_UNIX, SOCK_DGRAM, 0));
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
-        ASSERT_GE(::bind(listener.get(), reinterpret_cast<sockaddr*>(&address),
-                      sizeof(address)),
+        dir = workDir;
+        socketPath = socket;
+        // chronyd refuses a command socket in a group/world-accessible dir.
+        std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+            std::filesystem::perm_options::replace);
+        const auto conf = dir / "chrony.conf";
+        {
+            std::ofstream out(conf, std::ios::binary);
+            out << "bindcmdaddress " << socketPath.string() << "\n"
+                << "cmdport 0\n"
+                << "pidfile " << (dir / "chronyd.pid").string() << "\n"
+                << "driftfile " << (dir / "drift").string() << "\n"
+                << "makestep 1.0 3\n"
+                << "server " << initialSource << "\n";
+        }
+
+        posix_spawn_file_actions_t actions{};
+        ASSERT_EQ(::posix_spawn_file_actions_init(&actions), 0);
+        const auto log = (dir / "chronyd.log").string();
+        ASSERT_EQ(::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
+                      log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644),
             0);
-        timeval timeout{};
-        timeout.tv_usec = 100'000;
-        ::setsockopt(listener.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        worker = std::thread([this] {
-            std::array<std::uint8_t, 1024> buffer{};
-            while (!stop) {
-                sockaddr_un from{};
-                socklen_t fromLength = sizeof(from);
-                const auto received = ::recvfrom(listener.get(), buffer.data(),
-                    buffer.size(), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);
-                if (received < 28) {
-                    continue;
-                }
-                const std::uint16_t command
-                    = static_cast<std::uint16_t>((buffer[4] << 8) | buffer[5]);
-                commands.push_back(command);
-                std::vector<std::uint8_t> reply(28 + 256, 0);
-                reply[0] = 6;
-                reply[1] = 2;
-                reply[4] = buffer[4];
-                reply[5] = buffer[5];
-                std::memcpy(reply.data() + 16, buffer.data() + 8, 4); // sequence
-                std::size_t length = 32;
-                if (command == 14) { // N_SOURCES -> 1
-                    reply[7] = 2;
-                    reply[31] = 1;
-                } else if (command == 15) { // SOURCE_DATA
-                    reply[7] = 3;
-                    reply[28] = 192;
-                    reply[31] = 10; // 192.0.2.10
-                    reply[28 + 17] = 1; // family v4
-                    length = 28 + 48;
-                } else if (command == 65) { // NTP_SOURCE_NAME
-                    reply[7] = 19;
-                    const char* name = "old.example";
-                    std::memcpy(reply.data() + 28, name, std::strlen(name));
-                    length = 28 + 256;
-                } else if (command == 69) { // SELECT_DATA, no prefer
-                    reply[7] = 23;
-                    length = 28 + 48;
-                }
-                [[maybe_unused]] auto sent = ::sendto(listener.get(), reply.data(),
-                    length, 0, reinterpret_cast<sockaddr*>(&from), fromLength);
-            }
-        });
+        ASSERT_EQ(::posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO,
+                      STDERR_FILENO),
+            0);
+        char* argv[] = {
+            const_cast<char*>(STELLERI_CHRONYD_PATH),
+            const_cast<char*>("-d"),
+            const_cast<char*>("-x"),
+            const_cast<char*>("-U"),
+            const_cast<char*>("-f"),
+            const_cast<char*>(conf.c_str()),
+            nullptr,
+        };
+        ASSERT_EQ(::posix_spawn(&pid, STELLERI_CHRONYD_PATH, &actions, nullptr,
+                      argv, environ),
+            0);
+        ::posix_spawn_file_actions_destroy(&actions);
+        for (int i = 0; i < 100 && !std::filesystem::exists(socketPath); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        ASSERT_TRUE(std::filesystem::exists(socketPath))
+            << "real chronyd did not open " << socketPath.string();
     }
 
     void join()
     {
-        stop = true;
-        if (listener) {
-            ::shutdown(listener.get(), SHUT_RDWR);
-            listener.reset();
-        }
-        if (worker.joinable()) {
-            worker.join();
+        if (pid > 0) {
+            ::kill(pid, SIGTERM);
+            int status = 0;
+            ::waitpid(pid, &status, 0);
+            pid = -1;
         }
     }
+
+    ~RealChronyd() { join(); }
 };
 
-/// Fake unbound control socket: records commands, answers
-/// list_forwards with the current root forwarders and ok to
-/// forward_add/forward_remove, updating its state.
-struct FakeUnbound {
-    std::filesystem::path path;
-    UniqueFd listener;
-    std::thread worker;
-    std::vector<std::string> commands;
-    std::vector<std::string> forwarders{"192.0.2.1"};
-    std::atomic<bool> stop{false};
+/// Real vendored unbound: spawns unbound with a temp config that enables a
+/// local control socket (no TLS). Test-only harness; stellerid never spawns
+/// unbound.
+struct RealUnbound {
+    std::filesystem::path dir;
+    std::filesystem::path confPath;
+    pid_t pid = -1;
 
-    void start(const std::filesystem::path& socketPath)
+    void start(const std::filesystem::path& dirPath,
+        const std::filesystem::path& socketPath,
+        const std::string& initialForwarder)
     {
-        path = socketPath;
-        listener = UniqueFd(::socket(AF_UNIX, SOCK_STREAM, 0));
-        sockaddr_un address{};
-        address.sun_family = AF_UNIX;
-        std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
-        ASSERT_GE(::bind(listener.get(), reinterpret_cast<sockaddr*>(&address),
-                      sizeof(address)),
-            0);
-        ASSERT_GE(::listen(listener.get(), 4), 0);
-        timeval timeout{};
-        timeout.tv_usec = 100'000;
-        ::setsockopt(listener.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        worker = std::thread([this] {
-            while (!stop) {
-                UniqueFd connection(::accept(listener.get(), nullptr, nullptr));
-                if (!connection) {
-                    continue;
-                }
-                std::string request;
-                std::array<char, 1024> buffer{};
-                ssize_t received = 0;
-                while ((received = ::recv(connection.get(), buffer.data(),
-                            buffer.size(), 0))
-                    > 0) {
-                    request.append(buffer.data(), static_cast<std::size_t>(received));
-                    if (request.find('\n') != std::string::npos) {
-                        break;
-                    }
-                }
-                // Strip "UBCT1 " prefix and newline.
-                std::string command = request.substr(6);
-                while (!command.empty()
-                    && (command.back() == '\n' || command.back() == '\r')) {
-                    command.pop_back();
-                }
-                commands.push_back(command);
-                std::string reply;
-                if (command == "list_forwards") {
-                    if (!forwarders.empty()) {
-                        reply = ". IN forward";
-                        for (const auto& forwarder : forwarders) {
-                            reply += " " + forwarder;
-                        }
-                        reply += "\n";
-                    }
-                } else if (command == "forward_remove .") {
-                    forwarders.clear();
-                    reply = "ok\n";
-                } else if (command.starts_with("forward_add . ")) {
-                    forwarders.clear();
-                    std::istringstream rest(command.substr(14));
-                    for (std::string addr; rest >> addr;) {
-                        forwarders.push_back(addr);
-                    }
-                    reply = "ok\n";
-                } else {
-                    reply = "error unknown command\n";
-                }
-                [[maybe_unused]] auto sent
-                    = ::send(connection.get(), reply.data(), reply.size(), 0);
+        dir = dirPath;
+        confPath = dir / "unbound.conf";
+        {
+            std::ofstream conf(confPath);
+            conf << "server:\n"
+                 << "  do-daemonize: no\n"
+                 << "  interface: 127.0.0.1@19153\n"
+                 << "  access-control: 127.0.0.0/8 allow\n"
+                 << "  directory: \"/tmp\"\n"
+                 << "  chroot: \"\"\n"
+                 << "  username: \"\"\n"
+                 << "  use-syslog: no\n"
+                 << "  logfile: \"\"\n"
+                 << "  pidfile: \"\"\n"
+                 << "  auto-trust-anchor-file: \"\"\n"
+                 << "  trust-anchor-file: \"\"\n"
+                 << "  module-config: \"iterator\"\n"
+                 << "remote-control:\n"
+                 << "  control-enable: yes\n"
+                 << "  control-interface: " << socketPath.string() << "\n"
+                 << "  control-use-cert: no\n";
+            if (!initialForwarder.empty()) {
+                conf << "forward-zone:\n"
+                     << "  name: \".\"\n"
+                     << "  forward-addr: " << initialForwarder << "\n";
             }
-        });
+        }
+
+        const std::string confStr = confPath.string();
+        std::vector<std::string> args = {STELLERI_UNBOUND_PATH, "-d", "-c", confStr};
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (auto& a : args) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+
+        posix_spawn_file_actions_t actions;
+        ::posix_spawn_file_actions_init(&actions);
+        ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        ::posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+        const int spawnRc = ::posix_spawn(&pid, STELLERI_UNBOUND_PATH,
+            &actions, nullptr, argv.data(), environ);
+        ::posix_spawn_file_actions_destroy(&actions);
+        ASSERT_EQ(spawnRc, 0) << "posix_spawn(" << STELLERI_UNBOUND_PATH << "): " << std::strerror(spawnRc);
+
+        for (int i = 0; i < 200 && !std::filesystem::exists(socketPath); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        ASSERT_TRUE(std::filesystem::exists(socketPath))
+            << "real unbound did not open " << socketPath.string();
     }
 
     void join()
     {
-        stop = true;
-        if (listener) {
-            ::shutdown(listener.get(), SHUT_RDWR);
-            listener.reset();
-        }
-        if (worker.joinable()) {
-            worker.join();
+        if (pid > 0) {
+            ::kill(pid, SIGTERM);
+            int status = 0;
+            ::waitpid(pid, &status, 0);
+            pid = -1;
         }
     }
+
+    ~RealUnbound() { join(); }
 };
 
 } // namespace
 
 TEST_F(SystemTest, ChronyReconcileDeletesUndesiredAddsDesired)
 {
-    FakeChronyd chronyd;
-    chronyd.start(paths.chronySocket);
+    RealChronyd chronyd;
+    chronyd.start(dir, paths.chronySocket, "192.0.2.10");
     auto listed = chronyListSources(paths);
     ASSERT_TRUE(listed.has_value()) << listed.error().message;
     ASSERT_EQ(listed->size(), 1u);
-    EXPECT_EQ(listed->front().name, "old.example");
     EXPECT_EQ(listed->front().address, "192.0.2.10");
     EXPECT_EQ(listed->front().associationType, "server");
     EXPECT_FALSE(listed->front().prefer);
 
-    const std::vector<NtpServer> desired{{"pool.example", "pool", true, false}};
-    auto reconciled = chronyReconcileSources(paths, desired);
+    // real chronyd resolves names at add time; use a numeric
+    // address so this test never depends on DNS.
+    const std::vector<NtpServer> desired{{"192.0.2.11", "server", false, false}};
+    ASSERT_TRUE(chronyReconcileSources(paths, desired).has_value());
+    auto after = chronyListSources(paths);
     chronyd.join();
-    ASSERT_TRUE(reconciled.has_value()) << reconciled.error().message;
-    // DEL_SOURCE (29) for old.example, ADD_SOURCE2 (75) for pool.
-    EXPECT_TRUE(std::find(chronyd.commands.begin(), chronyd.commands.end(), 29)
-        != chronyd.commands.end());
-    EXPECT_TRUE(std::find(chronyd.commands.begin(), chronyd.commands.end(), 75)
-        != chronyd.commands.end());
+    ASSERT_TRUE(after.has_value()) << after.error().message;
+    ASSERT_EQ(after->size(), 1u);
+    EXPECT_EQ(after->front().address, "192.0.2.11");
 }
 
 TEST_F(SystemTest, UnboundReconcileForwarders)
 {
-    FakeUnbound unbound;
-    unbound.start(paths.unboundSocket);
+    RealUnbound unbound;
+    unbound.start(dir, paths.unboundSocket, "192.0.2.1");
     auto current = unboundRootForwarders(paths);
     ASSERT_TRUE(current.has_value()) << current.error().message;
     EXPECT_EQ(*current, (std::vector<std::string>{"192.0.2.1"}));
 
     ASSERT_TRUE(unboundReconcileForwarders(paths, {"192.0.2.53", "2001:db8::53"})
             .has_value());
-    EXPECT_EQ(unbound.forwarders,
-        (std::vector<std::string>{"192.0.2.53", "2001:db8::53"}));
+    auto after = unboundRootForwarders(paths);
+    ASSERT_TRUE(after.has_value()) << after.error().message;
+    std::vector<std::string> expected{"192.0.2.53", "2001:db8::53"};
+    std::sort(after->begin(), after->end());
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(*after, expected);
+
     // Idempotent, then removal back to plain recursion.
     ASSERT_TRUE(unboundReconcileForwarders(paths, {"192.0.2.53", "2001:db8::53"})
             .has_value());
     ASSERT_TRUE(unboundReconcileForwarders(paths, {}).has_value());
-    EXPECT_TRUE(unbound.forwarders.empty());
+    auto cleared = unboundRootForwarders(paths);
+    ASSERT_TRUE(cleared.has_value()) << cleared.error().message;
+    EXPECT_TRUE(cleared->empty());
     unbound.join();
     EXPECT_FALSE(unboundReconcileForwarders(paths, {"not-an-ip"}).has_value());
 }

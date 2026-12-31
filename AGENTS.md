@@ -11,7 +11,10 @@ Guidance for anyone (human or agent) working on stelleri.
   Kernel configuration goes through `ioctl(2)`, `PF_ROUTE` sockets, `ipfw`
   control sockets, or other kernel interfaces.
 - Dependencies live in `3rdparty/` as `git subtree` imports. Do not add git
-  submodules. Do not hand-edit vendored code; patch upstream instead or wrap it.
+  submodules. Do not modify anything in `3rdparty/` (no hand-edits, no local
+  patches/deltas in vendored source); patch upstream instead or wrap it. The
+  only exception ever allowed was adding SCTP support to libnetconf2 (documented
+  delta; see `docs/libnetconf2-sctp-delta.md`).
 - Prefer the `-cpp` bindings (`libyang-cpp`, `libnetconf2-cpp`). If a binding is
   missing, isolate the C API use in a small wrapper with a comment explaining
   why. Known gaps: libnetconf2-cpp only binds the NETCONF client (the server in

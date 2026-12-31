@@ -53,12 +53,28 @@ target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
     STELLERI_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
+if(TARGET chronyd)
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_CHRONYD_PATH="$<TARGET_FILE:chronyd>")
+else()
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_CHRONYD_PATH="chronyd")
+endif()
+if(TARGET unbound)
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_UNBOUND_PATH="$<TARGET_FILE:unbound>")
+else()
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_UNBOUND_PATH="unbound")
+endif()
+if(STELLERI_BUILD_CHRONY)
+    add_dependencies(stelleri-tests chronyd)
+endif()
+if(TARGET unbound)
+    add_dependencies(stelleri-tests unbound)
+endif()
 
 include(GoogleTest)
 gtest_discover_tests(stelleri-tests)
 
-add_executable(stelleri-privileged-tests
-    main.cpp
+# Privileged/system tests are included in stelleri-tests (no separate binary).
+target_sources(stelleri-tests PRIVATE
     privileged/FirewallPluginTest.cpp
     privileged/InterfacesPluginTest.cpp
     privileged/KernelTest.cpp
@@ -66,12 +82,6 @@ add_executable(stelleri-privileged-tests
     privileged/RoutingPluginTest.cpp
     privileged/VnetPluginTest.cpp
 )
-target_link_libraries(stelleri-privileged-tests PRIVATE stelleri-plugins GTest::gtest)
-target_include_directories(stelleri-privileged-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
-target_compile_definitions(stelleri-privileged-tests PRIVATE
-    STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
-)
-gtest_discover_tests(stelleri-privileged-tests)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

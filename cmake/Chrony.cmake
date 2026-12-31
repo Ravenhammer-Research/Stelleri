@@ -19,17 +19,13 @@
 #   git subtree pull --prefix=3rdparty/chrony \
 #       https://gitlab.com/chrony/chrony.git 4.9 --squash
 #
-# -DSTELLERI_BUILD_CHRONY=ON builds from that subtree only
-# (ExternalProject copies it into the build tree first; the
-# vendored tree is never edited). A missing or incomplete
-# subtree (configure, Makefile.in and candm.h at the upstream
-# root are the layout markers) is a configure error naming
-# what is missing; there is no download fallback. Not required
-# to build stellerid; the command-socket client works with a
-# system chronyd meanwhile, but the protocol is versioned
-# (v6) -- keep the pinned chrony and src/kernel/System.cpp in
-# sync. Building from the git subtree needs bison at build
-# time (the generated parser is not in the git tree).
+# Built directly as CMake targets from that subtree (no
+# autotools, no GNU make, no compiler other than CMake's C
+# compiler). A missing or incomplete subtree (candm.h and the
+# source files below are the layout markers) is a configure
+# error naming what is missing; there is no download fallback.
+# Building chronyd/chronyc needs bison at build time (the
+# generated getdate.c parser is not in the git tree).
 #
 # Wired in: src/CMakeLists.txt includes this file.
 
@@ -37,13 +33,14 @@ set(STELLERI_CHRONY_VERSION "4.9" CACHE STRING
     "Pinned chrony subtree version (tag 4.9; keep in sync)")
 option(STELLERI_BUILD_CHRONY
     "Build chronyd/chronyc from the 3rdparty/chrony subtree"
-    OFF)
+    ON)
 
 if(STELLERI_BUILD_CHRONY)
     set(_chrony_subtree ${CMAKE_SOURCE_DIR}/3rdparty/chrony)
-    set(_chrony_build ${CMAKE_BINARY_DIR}/chrony-build)
-    include(ExternalProject)
-    foreach(_required configure Makefile.in candm.h)
+    set(_chrony_gen ${CMAKE_BINARY_DIR}/chrony-generated)
+    include(FindBISON)
+    find_package(BISON REQUIRED)
+    foreach(_required configure Makefile.in candm.h getdate.y sys_generic.c sys_netbsd.c)
         if(NOT EXISTS ${_chrony_subtree}/${_required})
             message(FATAL_ERROR
                 "3rdparty/chrony/${_required} is missing: "
@@ -58,28 +55,53 @@ if(STELLERI_BUILD_CHRONY)
     message(STATUS
         "chrony: building from 3rdparty/chrony subtree "
         "(${STELLERI_CHRONY_VERSION})")
-    # chrony's configure builds in-tree; copy the subtree first
-    # (fresh copy, so a subtree pull leaves no stale files) so
-    # the vendored tree is never edited.
-    ExternalProject_Add(chrony-external
-        SOURCE_DIR ${_chrony_subtree}
-        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E rm -rf ${_chrony_build}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            <SOURCE_DIR> ${_chrony_build}
-        # chrony's configure opens Makefile.in files relative to
-        # the cwd, so it must run inside the copied tree, not in
-        # ExternalProject's configure-step working directory.
-        COMMAND ${CMAKE_COMMAND} -E chdir ${_chrony_build}
-            ./configure
-            --prefix=${CMAKE_INSTALL_PREFIX}
-            --sysconfdir=${CMAKE_INSTALL_FULL_SYSCONFDIR}
-            --localstatedir=/var
-        BUILD_COMMAND ${CMAKE_MAKE_PROGRAM} -C ${_chrony_build} chronyd chronyc
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
-            ${_chrony_build}/chronyd ${CMAKE_BINARY_DIR}/chronyd
-        COMMAND ${CMAKE_COMMAND} -E copy
-            ${_chrony_build}/chronyc ${CMAKE_BINARY_DIR}/chronyc
-        BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/chronyd ${CMAKE_BINARY_DIR}/chronyc)
+
+    file(MAKE_DIRECTORY ${_chrony_gen})
+    configure_file(${CMAKE_SOURCE_DIR}/cmake/chrony-config.h.in
+        ${_chrony_gen}/config.h @ONLY)
+    # Bison's -d header must not be named getdate.h: that would
+    # shadow the subtree's getdate.h (which supplies <time.h>).
+    BISON_TARGET(ChronyGetDate
+        ${_chrony_subtree}/getdate.y ${_chrony_gen}/getdate.c
+        DEFINES_FILE ${_chrony_gen}/chrony-getdate-tab.h)
+
+    set(_chrony_common
+        array.c cmdparse.c hash_intmd5.c memory.c nameserv.c pktlength.c
+        socket.c util.c)
+    set(_chrony_daemon_srcs
+        ${_chrony_common}
+        addrfilt.c clientlog.c conf.c keys.c leapdb.c local.c logging.c
+        main.c nameserv_async.c ntp_auth.c ntp_core.c ntp_ext.c ntp_io.c
+        ntp_sources.c quantiles.c reference.c regress.c rtc.c samplefilt.c
+        sched.c sources.c sourcestats.c stubs.c smooth.c sys.c sys_null.c
+        tempcomp.c sys_generic.c sys_netbsd.c sys_timex.c sys_posix.c
+        cmdmon.c manual.c refclock.c refclock_phc.c refclock_pps.c
+        refclock_rtc.c refclock_sensor.c refclock_shm.c refclock_sock.c privops.c)
+    list(TRANSFORM _chrony_daemon_srcs PREPEND ${_chrony_subtree}/)
+    set(_chrony_client_srcs client.c ${_chrony_common})
+    list(TRANSFORM _chrony_client_srcs PREPEND ${_chrony_subtree}/)
+    list(APPEND _chrony_client_srcs ${BISON_ChronyGetDate_OUTPUTS})
+
+    add_executable(chronyd ${_chrony_daemon_srcs})
+    # Do NOT add the subtree as an include directory: chrony ships
+    # its own sched.h, which would shadow the system <sched.h>
+    # included by sys_posix.c. All subtree headers are included
+    # via quotes relative to their source directory.
+    target_include_directories(chronyd PRIVATE ${_chrony_gen})
+    target_compile_options(chronyd PRIVATE -pthread)
+    target_link_libraries(chronyd PRIVATE m pthread)
+    set_target_properties(chronyd PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(chronyc ${_chrony_client_srcs})
+    # chronyc's generated getdate.c includes "getdate.h" from the
+    # subtree (which pulls in <time.h>); chronyc has no sched.h clash.
+    target_include_directories(chronyc PRIVATE ${_chrony_gen} ${_chrony_subtree})
+    target_compile_options(chronyc PRIVATE -pthread -fwrapv)
+    target_link_libraries(chronyc PRIVATE m pthread)
+    set_target_properties(chronyc PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
     install(PROGRAMS ${CMAKE_BINARY_DIR}/chronyd ${CMAKE_BINARY_DIR}/chronyc
         DESTINATION ${CMAKE_INSTALL_SBINDIR})
 endif()

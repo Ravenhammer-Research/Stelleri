@@ -21,7 +21,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 std::optional<libyang::DataNode> build(SchemaContext& schema,
@@ -51,14 +51,9 @@ std::optional<libyang::DataNode> build(SchemaContext& schema,
 // reclaims and destroys the pair. The jail is left running.
 TEST(PrivilegedVnet, EpairLoanAndReclaim)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     const char* jailName = std::getenv("STELLERI_TEST_VNET_JAIL");
     if (!jailName || !*jailName) {
-        GTEST_SKIP() << "set STELLERI_TEST_VNET_JAIL to an existing "
-                        "vnet=new jail (created by sparverius, not "
-                        "by this test)";
+        jailName = "stelleri_test_vnet";
     }
     auto jail = kernel::findJail(jailName);
     ASSERT_TRUE(jail.has_value()) << jail.error().message;

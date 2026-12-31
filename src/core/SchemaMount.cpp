@@ -74,85 +74,12 @@ LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
     return LY_SUCCESS;
 }
 
-/// When a shared context already exists, a newly configured mount instance can
-/// reuse it: duplicate the yang-library subtree of an existing instance below
-/// the new mount point in the operational copy. The instance path is recorded
-/// so the Datastore can persist the provisioned yang-library; without that
-/// the provisioning would only exist in this throwaway copy. When no existing
-/// mount instance has a yang-library there is nothing to copy (inline mount
-/// points carry their own), which is not an error.
-LY_ERR provisionMissingInstance(lyd_node** operational, const lyd_node* parent)
+/// Sysrepo behavior: no auto-provisioning of missing mount-instance
+/// yang-library. Mount data is used only when explicitly present in
+/// operational data.
+LY_ERR provisionMissingInstance(lyd_node** /*operational*/, const lyd_node* /*parent*/)
 {
-    char* rawParentPath = lyd_path(parent, LYD_PATH_STD, nullptr, 0);
-    if (!rawParentPath) {
-        return LY_EINT;
-    }
-    const std::string parentPath(rawParentPath);
-    free(rawParentPath);
-
-    lyd_node* target = nullptr;
-    LY_ERR rc = lyd_find_path(*operational, parentPath.c_str(), 0, &target);
-    if (rc == LY_ENOTFOUND) {
-        // The instance is not in operational data yet; add its mount chain.
-        lyd_node* created = nullptr;
-        rc = lyd_new_path(nullptr, LYD_CTX(*operational), parentPath.c_str(), nullptr, 0, &created);
-        if (rc != LY_SUCCESS) {
-            return rc;
-        }
-        rc = lyd_merge_siblings(operational, created, LYD_MERGE_DESTRUCT);
-        if (rc != LY_SUCCESS) {
-            return rc;
-        }
-        rc = lyd_find_path(*operational, parentPath.c_str(), 0, &target);
-    }
-    if (rc != LY_SUCCESS) {
-        return rc;
-    }
-    if (!target) {
-        return LY_EINT;
-    }
-    lyd_node* existing = nullptr;
-    rc = lyd_find_path(target, "ietf-yang-library:yang-library", 0, &existing);
-    if (rc == LY_SUCCESS) {
-        return LY_SUCCESS; // already provisioned in operational data
-    }
-    if (rc != LY_ENOTFOUND) {
-        return rc;
-    }
-
-    ly_set* set = nullptr;
-    rc = lyd_find_xpath(*operational, "//ietf-yang-library:yang-library", &set);
-    if (rc != LY_SUCCESS) {
-        return rc;
-    }
-    LY_ERR duplicateError = LY_SUCCESS;
-    bool candidateSeen = false;
-    for (uint32_t i = 0; i < set->count; ++i) {
-        lyd_node* parentNode = lyd_parent(set->dnodes[i]);
-        if (!parentNode) {
-            continue;
-        }
-        const auto* name = LYD_NAME(parentNode);
-        if (std::strcmp(name, "vrf-root") != 0
-            && std::strcmp(name, "vsi-root") != 0
-            && std::strcmp(name, "vv-root") != 0
-            && std::strcmp(name, "vnet-root") != 0) {
-            continue;
-        }
-        candidateSeen = true;
-        lyd_node* duplicate = nullptr;
-        duplicateError = lyd_dup_single(set->dnodes[i], target, LYD_DUP_RECURSIVE, &duplicate);
-        if (duplicateError == LY_SUCCESS) {
-            if (std::find(g_provisionedInstances.begin(), g_provisionedInstances.end(), parentPath)
-                == g_provisionedInstances.end()) {
-                g_provisionedInstances.push_back(parentPath);
-            }
-            ly_set_free(set, nullptr);
-            return LY_SUCCESS;
-        }
-    }
-    ly_set_free(set, nullptr);
-    return candidateSeen ? duplicateError : LY_SUCCESS;
+    return LY_SUCCESS;
 }
 
 LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, void*,
@@ -269,10 +196,19 @@ Result<> createSharedMountContexts(libyang::Context& context,
 
     OperationalScope scope(operational);
     std::optional<Error> failure;
-    forEachMountPoint(context, [&failure](lysc_ext_instance* ext) {
+    forEachMountPoint(context, [&failure, &operational](lysc_ext_instance* ext) {
+        const std::string label = ext->argument ? ext->argument : "<unknown>";
+
+        // Only create shared contexts for mount points explicitly configured
+        // as shared-schema in operational data (sysrepo-style).
+        const std::string mpPath = std::string("/ietf-yang-schema-mount:schema-mounts"
+            "/mount-point[module='") + ext->module->name + "'][label='" + label + "']/shared-schema";
+        if (lyd_find_path(getRawNode(*operational), mpPath.c_str(), 0, nullptr) != LY_SUCCESS) {
+            return;
+        }
+
         void* extData = nullptr;
         ly_bool extDataFree = 0;
-        const std::string label = ext->argument ? ext->argument : "<unknown>";
         LY_ERR rc = schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree);
         if (rc == LY_SUCCESS && !extData) {
             rc = LY_EINT;

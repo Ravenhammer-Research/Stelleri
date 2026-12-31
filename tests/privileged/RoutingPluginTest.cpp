@@ -22,7 +22,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 bool hasRoute(int fib, const char* destination)
@@ -48,9 +48,6 @@ bool hasRoute(int fib, const char* destination)
 
 TEST(PrivilegedRouting, AppliesMountedVrfRoute)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     const std::string ifName = "epair201";
     [[maybe_unused]] auto unused_1 =kernel::Interface(ifName + "a").destroy();
@@ -105,9 +102,6 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
 
 TEST(PrivilegedRouting, AppliesBlackholeRoute)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     SchemaContext schema(STELLERI_YANG_DIR);
     auto& ctx = schema.context();
@@ -151,9 +145,6 @@ TEST(PrivilegedRouting, AppliesBlackholeRoute)
 
 TEST(PrivilegedRouting, AppliesIpv6Route)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string route =
         "/ietf-routing:routing/control-plane-protocols"

@@ -1972,7 +1972,7 @@ module stelleri-wireless {
         description "WME/WMM support (IEEE80211_IOC_WME).";
       }
       leaf ampdu-density {
-        type decimal64 { fraction-digits 2; };
+        type decimal64 { fraction-digits 2; }
         units microseconds;
         description "Minimum MPDU start spacing (IEEE80211_IOC_AMPDU_DENSITY): 0, 0.25, 0.5, 1, 2, 4, 8 or 16.";
       }
@@ -2028,7 +2028,7 @@ module stelleri-wireless {
         description "Authentication mode (IEEE80211_IOC_AUTHMODE).";
       }
       leaf station-name {
-        type string { length "0..32"; };
+        type string { length "0..32"; }
         description "Station name (IEEE80211_IOC_STATIONNAME).";
       }
       container desired-channel {
@@ -2058,101 +2058,101 @@ module stelleri-wireless {
            Must not be empty (that would disable scanning).";
       }
       leaf beacon-interval {
-        type uint32 { range "1..65535"; };
+        type uint32 { range "1..65535"; }
         units TU;
         description "Beacon interval (IEEE80211_IOC_BEACON_INTERVAL).";
       }
       leaf dtim-period {
-        type uint32 { range "1..15"; };
+        type uint32 { range "1..15"; }
         description "DTIM period in beacon intervals (IEEE80211_IOC_DTIM_PERIOD).";
       }
       leaf bmiss-threshold {
-        type uint32 { range "1..255"; };
+        type uint32 { range "1..255"; }
         description "Missed-beacon roam threshold (IEEE80211_IOC_BMISSTHRESHOLD).";
       }
       leaf bgscan-idle {
-        type uint32 { range "100..65535"; };
+        type uint32 { range "100..65535"; }
         units milliseconds;
         description "Idle time before background scan (IEEE80211_IOC_BGSCAN_IDLE).";
       }
       leaf bgscan-interval {
-        type uint32 { range "15..65535"; };
+        type uint32 { range "15..65535"; }
         units seconds;
         description "Background scan interval (IEEE80211_IOC_BGSCAN_INTERVAL).";
       }
       leaf scan-valid {
-        type uint32 { range "10..65535"; };
+        type uint32 { range "10..65535"; }
         units seconds;
         description "Scan cache validity (IEEE80211_IOC_SCANVALID).";
       }
       leaf frag-threshold {
-        type uint32 { range "256..2346"; };
+        type uint32 { range "256..2346"; }
         units bytes;
         description "Fragmentation threshold; 2346 disables (IEEE80211_IOC_FRAGTHRESHOLD).";
       }
       leaf rts-threshold {
-        type uint32 { range "1..2346"; };
+        type uint32 { range "1..2346"; }
         units bytes;
         description "RTS threshold; 2346 disables (IEEE80211_IOC_RTSTHRESHOLD).";
       }
       leaf powersave-sleep {
-        type uint32 { range "0..65535"; };
+        type uint32 { range "0..65535"; }
         units TU;
         description "Max power-save sleep (IEEE80211_IOC_POWERSAVESLEEP).";
       }
       leaf quiet-period {
-        type uint32 { range "0..255"; };
+        type uint32 { range "0..255"; }
         description "Quiet period in beacon intervals (IEEE80211_IOC_QUIET_PERIOD).";
       }
       leaf quiet-count {
-        type uint32 { range "1..255"; };
+        type uint32 { range "1..255"; }
         description "Quiet count in TBTTs (IEEE80211_IOC_QUIET_COUNT).";
       }
       leaf quiet-offset {
-        type uint32 { range "0..65535"; };
+        type uint32 { range "0..65535"; }
         units TU;
         description "Quiet offset (IEEE80211_IOC_QUIET_OFFSET).";
       }
       leaf quiet-duration {
-        type uint32 { range "0..65535"; };
+        type uint32 { range "0..65535"; }
         units TU;
         description "Quiet duration (IEEE80211_IOC_QUIET_DUR).";
       }
       leaf mesh-ttl {
-        type uint32 { range "0..255"; };
+        type uint32 { range "0..255"; }
         description "Mesh forwarded-packet TTL (IEEE80211_IOC_MESH_TTL).";
       }
       leaf hwmp-max-hops {
-        type uint32 { range "0..255"; };
+        type uint32 { range "0..255"; }
         description "HWMP max hops (IEEE80211_IOC_HWMP_MAXHOPS).";
       }
       leaf hwmp-ttl {
-        type uint32 { range "0..255"; };
+        type uint32 { range "0..255"; }
         description "HWMP TTL (IEEE80211_IOC_HWMP_TTL).";
       }
       leaf tdma-slot {
-        type uint32 { range "0..7"; };
+        type uint32 { range "0..7"; }
         description "TDMA slot; 0 is the master (IEEE80211_IOC_TDMA_SLOT).";
       }
       leaf tdma-slot-count {
-        type uint32 { range "1..8"; };
+        type uint32 { range "1..8"; }
         description "TDMA slots in the BSS (IEEE80211_IOC_TDMA_SLOTCNT).";
       }
       leaf tdma-slot-length {
-        type uint32 { range "150..65000"; };
+        type uint32 { range "150..65000"; }
         units microseconds;
         description "TDMA slot length (IEEE80211_IOC_TDMA_SLOTLEN).";
       }
       leaf tdma-beacon-interval {
-        type uint32 { range "1..65535"; };
+        type uint32 { range "1..65535"; }
         description "TDMA beacon interval in superframes (IEEE80211_IOC_TDMA_BINTERVAL).";
       }
       leaf wep-tx-key {
-        type uint32 { range "0..16"; };
+        type uint32 { range "0..16"; }
         description "Default WEP transmit key, 1-based; 0 clears (IEEE80211_IOC_WEPTXKEY).";
       }
       leaf tx-power {
-        type decimal64 { fraction-digits 1; };
+        type decimal64 { fraction-digits 1; }
         units dBm;
         description "Per-VAP transmit power cap (IEEE80211_IOC_TXPOWER), 0.5 dBm steps. Distinct from the radio tx-power-max.";
       }
@@ -2165,15 +2165,15 @@ module stelleri-wireless {
         description "WEP mode (IEEE80211_IOC_WEP). Legacy; modeled for ifconfig completeness.";
       }
       leaf mesh-id {
-        type string { length "0..32"; };
+        type string { length "0..32"; }
         description "Mesh identifier (IEEE80211_IOC_MESH_ID).";
       }
       leaf mesh-metric {
-        type string { length "1..11"; };
+        type string { length "1..11"; }
         description "Mesh link metric protocol, e.g. AIRTIME (IEEE80211_IOC_MESH_PR_METRIC).";
       }
       leaf mesh-path {
-        type string { length "1..11"; };
+        type string { length "1..11"; }
         description "Mesh path selection protocol, e.g. HWMP (IEEE80211_IOC_MESH_PR_PATH).";
       }
       leaf hwmp-root-mode {

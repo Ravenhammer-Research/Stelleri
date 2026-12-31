@@ -12,7 +12,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 } // namespace
@@ -23,9 +23,6 @@ bool privileged()
 // node names are unlikely to collide with a real configuration.
 TEST(PrivilegedNetgraph, CreateConnectListShutdown)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     auto socket = NetgraphSocket::open();
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
 

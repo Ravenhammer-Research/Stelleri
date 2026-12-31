@@ -1,0 +1,75 @@
+/* Minimal gpsd_config.h for CMake build (FreeBSD). */
+#ifndef GPSD_CONFIG_H
+#define GPSD_CONFIG_H
+
+#define VERSION "@STELLERI_GPSD_VERSION@"
+#define GPSD_URL "https://gpsd.io/"
+#define SYSCONFDIR "/usr/local/etc"
+#define RUNDIR "/var/run"
+#define GPSD_GROUP "nogroup"
+#define GPSD_USER "nobody"
+#define GPSD_PROTO_VERSION_MAJOR 3
+#define GPSD_PROTO_VERSION_MINOR 15
+#define REVISION "release-3.28"
+
+/* features */
+#define CONTROL_SOCKET_ENABLE 1
+#define NET_FEED_ENABLE 1
+#define SHARE_ENABLE 1
+#define SOCKET_EXPORT_ENABLE 1
+#define SHM_EXPORT_ENABLE 1
+#define TIMEHARM_ENABLE 1
+#define LEAPFETCH_ENABLE 0
+#define SYSTEMD_ENABLE 0
+#define DBUS_EXPORT_ENABLE 0
+#define MAGIC_ENABLE 0
+#define NCURSES_ENABLE 0
+#define USB_ENABLE 0
+#define BLUEZ_ENABLE 0
+
+/* limits */
+#define MAX_DEVICES 4
+#define MAX_CLIENTS 64
+
+/* headers/functions */
+#define HAVE_ARPA_INET_H 1
+#define HAVE_CFMAKERAW 1
+#define HAVE_CLOCK_GETTIME 1
+#define HAVE_DAEMON 1
+#define HAVE_ENDIAN_H 1
+#define HAVE_FCNTL_H 1
+#define HAVE_FORK 1
+#define HAVE_GRP_H 1
+#define HAVE_KQUEUE 1
+#define HAVE_MATH_H 1
+#define HAVE_NETDB_H 1
+#define HAVE_NETINET_IN_H 1
+#define HAVE_NETINET_IP_H 1
+#define HAVE_PTHREAD_H 1
+#define HAVE_PWD_H 1
+#define HAVE_SETPGID 1
+#define HAVE_SETGROUPS 1
+#define HAVE_SINL 1
+#define HAVE_STDINT_H 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_STRLCAT 1
+#define HAVE_STRLCPY 1
+#define HAVE_STRPTIME 1
+#define HAVE_SYS_ENDIAN_H 1
+#define HAVE_SYS_IPC_H 1
+#define HAVE_SYS_SELECT_H 1
+#define HAVE_SYS_SHM_H 1
+#define HAVE_SYS_SOCKET_H 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_SYS_TIME_H 1
+#define HAVE_SYS_UN_H 1
+#define HAVE_SYSLOG_H 1
+#define HAVE_TERMIOS_H 1
+#define HAVE_SYS_TERMIOS_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_STRUCT_TIMESPEC 1
+#define HAVE_STRUCT_TERMIOS_C_ISPEED 1
+#define HAVE_NANOSLEEP 1
+#define HAVE_BUILTIN_ENDIAN 1
+
+#endif /* GPSD_CONFIG_H */

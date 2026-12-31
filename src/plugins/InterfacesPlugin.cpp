@@ -1688,6 +1688,9 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     }
 
 
+    if (!state) {
+      return fail("interface " + *name + ": kernel state unavailable");
+    }
     auto desiredResult = interfaceAddresses(iface);
     if (!desiredResult) {
       return fail("interface " + *name + ": " + desiredResult.error().message);
@@ -1720,7 +1723,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     const auto previousIt = previousResolved.find(*name);
     for (const auto &configured : desired) {
       const bool present = contains(state->addresses, configured.address);
-      const bool wasConfigured = previousIt != previousAddresses.end()
+      const bool wasConfigured = previousIt != previousResolved.end()
           && contains(previousIt->second, configured);
       if (present && wasConfigured) {
         continue;
@@ -1740,7 +1743,7 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return res;
       }
     }
-    if (previousIt != previousAddresses.end()) {
+    if (previousIt != previousResolved.end()) {
       for (const auto &configured : previousIt->second) {
         const bool stillDesired = std::any_of(desired.begin(), desired.end(),
             [&](const ConfiguredAddress& entry) {

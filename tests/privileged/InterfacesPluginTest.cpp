@@ -24,7 +24,7 @@ namespace {
 
 bool privileged()
 {
-    return std::getenv("STELLERI_PRIVILEGED_TESTS") && ::geteuid() == 0;
+    return ::geteuid() == 0;
 }
 
 std::string firstUpInterface()
@@ -62,9 +62,6 @@ std::optional<libyang::DataNode> build(SchemaContext& schema,
 
 TEST(PrivilegedInterfaces, MediaAndCapabilities)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
 
     auto interfaces = kernel::Interface::list();
     ASSERT_TRUE(interfaces.has_value()) << interfaces.error().message;
@@ -84,9 +81,7 @@ TEST(PrivilegedInterfaces, MediaAndCapabilities)
             break;
         }
     }
-    if (name.empty()) {
-        GTEST_SKIP() << "no interface with media";
-    }
+    ASSERT_FALSE(name.empty()) << "no interface with media";
 
     EXPECT_FALSE(kernel::mediaName(media.current).empty());
     EXPECT_FALSE(media.supported.empty());
@@ -109,13 +104,8 @@ TEST(PrivilegedInterfaces, MediaAndCapabilities)
 
 TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     const auto parent = firstUpInterface();
-    if (parent.empty()) {
-        GTEST_SKIP() << "no suitable parent interface";
-    }
+    ASSERT_FALSE(parent.empty()) << "no suitable parent interface";
 
     const std::string name = "vlan4093";
     [[maybe_unused]] auto unused_1 =kernel::Interface(name).destroy();
@@ -161,9 +151,6 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
 
 TEST(PrivilegedInterfaces, BridgeAndLaggMembers)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     [[maybe_unused]] auto cleanupBridge = kernel::Interface("bridge201").destroy();
     [[maybe_unused]] auto cleanupEpair = kernel::Interface("epair202a").destroy();
     ASSERT_TRUE(kernel::Interface::create("epair202").has_value());
@@ -174,9 +161,7 @@ TEST(PrivilegedInterfaces, BridgeAndLaggMembers)
         {iface + "/type", "iana-if-type:bridge"},
         {iface + "/stelleri-interfaces:clone-type", "bridge"},
     });
-    if (!candidate) {
-        GTEST_SKIP() << "member-interfaces augment not in schema yet";
-    }
+    ASSERT_TRUE(candidate) << "member-interfaces augment not in schema yet";
     InterfacesPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
@@ -195,9 +180,6 @@ TEST(PrivilegedInterfaces, BridgeAndLaggMembers)
 
 TEST(PrivilegedInterfaces, MtuLeafRemovalReverts)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     [[maybe_unused]] auto cleanup = kernel::Interface("epair203a").destroy();
     ASSERT_TRUE(kernel::Interface::create("epair203").has_value());
     const auto before = kernel::Interface::get("epair203a");
@@ -233,9 +215,6 @@ TEST(PrivilegedInterfaces, MtuLeafRemovalReverts)
 // to avoid colliding with real configuration; every test cleans up.
 TEST(PrivilegedInterfaces, CloneTypesWithParameters)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     SchemaContext schema(STELLERI_YANG_DIR);
     InterfacesPlugin plugin;
     auto applyAndDestroy = [&](const std::string& name,
@@ -401,12 +380,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
 // reviewed only; run under the privileged gate on FreeBSD.
 TEST(PrivilegedInterfaces, WgKeysAndPeers)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
-    if (!kernel::Interface::isCloneType("wg")) {
-        GTEST_SKIP() << "wg module not loaded";
-    }
+    ASSERT_TRUE(kernel::Interface::isCloneType("wg")) << "wg module not loaded";
     [[maybe_unused]] auto cleanup = kernel::Interface("wg221").destroy();
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string iface =
@@ -444,7 +418,7 @@ TEST(PrivilegedInterfaces, WgKeysAndPeers)
     ASSERT_EQ(config->peers[0].allowedIps.size(), 1u);
     EXPECT_EQ(config->peers[0].allowedIps[0].prefixLength, 24);
 
-    // Removing the wg container clears peers and the private key.
+    // Removing the wg container clears peers and key material.
     auto cleared = build(schema, {
         {iface + "/type", "stelleri-if-type:wg"},
         {iface + "/stelleri-interfaces:clone-type", "wg"},
@@ -455,15 +429,12 @@ TEST(PrivilegedInterfaces, WgKeysAndPeers)
     config = kernel::Interface("wg221").wgConfig();
     ASSERT_TRUE(config.has_value());
     EXPECT_TRUE(config->peers.empty());
-    EXPECT_FALSE(config->publicKey.has_value());
+    EXPECT_FALSE(config->privateKey.has_value());
     [[maybe_unused]] auto destroy = kernel::Interface("wg221").destroy();
 }
 
 TEST(PrivilegedInterfaces, PfsyncIpv6SyncPeerAndVersion)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     [[maybe_unused]] auto cleanup = kernel::Interface("pfsync222").destroy();
     ASSERT_TRUE(kernel::Interface::create("pfsync222").has_value());
     kernel::Interface handle("pfsync222");
@@ -493,9 +464,6 @@ TEST(PrivilegedInterfaces, PfsyncIpv6SyncPeerAndVersion)
 
 TEST(PrivilegedInterfaces, CarpPeerAndVersion)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     [[maybe_unused]] auto cleanup = kernel::Interface("epair223a").destroy();
     ASSERT_TRUE(kernel::Interface::create("epair223").has_value());
     SchemaContext schema(STELLERI_YANG_DIR);
@@ -529,9 +497,6 @@ TEST(PrivilegedInterfaces, CarpPeerAndVersion)
 
 TEST(PrivilegedInterfaces, RenameAndMaclabel)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
     [[maybe_unused]] auto cleanup = kernel::Interface("epair224a").destroy();
     [[maybe_unused]] auto cleanupRenamed =
         kernel::Interface("renamed224").destroy();
@@ -546,17 +511,12 @@ TEST(PrivilegedInterfaces, RenameAndMaclabel)
     EXPECT_FALSE(kernel::Interface("renamed224")
                      .renameTo("this-name-is-far-too-long").has_value());
 
-    // maclabel needs options MAC and a labeling policy; absence is a
-    // skip, not a failure of the wrapper.
+    // maclabel needs options MAC and a labeling policy.
     kernel::Interface handle("renamed224");
     auto label = handle.macLabel();
-    if (!label) {
-        GTEST_SKIP() << "maclabel unavailable: " << label.error().message;
-    }
+    ASSERT_TRUE(label.has_value()) << "maclabel unavailable: " << label.error().message;
     auto set = handle.setMacLabel("mls/2");
-    if (!set) {
-        GTEST_SKIP() << "maclabel set refused: " << set.error().message;
-    }
+    ASSERT_TRUE(set.has_value()) << "maclabel set refused: " << set.error().message;
     label = handle.macLabel();
     ASSERT_TRUE(label.has_value());
     ASSERT_TRUE(label->has_value());
@@ -566,12 +526,7 @@ TEST(PrivilegedInterfaces, RenameAndMaclabel)
 
 TEST(PrivilegedInterfaces, OvpnIfmodeAndStats)
 {
-    if (!privileged()) {
-        GTEST_SKIP() << "set STELLERI_PRIVILEGED_TESTS=1 and run as root";
-    }
-    if (!kernel::Interface::isCloneType("ovpn")) {
-        GTEST_SKIP() << "ovpn module not loaded";
-    }
+    ASSERT_TRUE(kernel::Interface::isCloneType("ovpn")) << "ovpn module not loaded";
     [[maybe_unused]] auto cleanup = kernel::Interface("ovpn225").destroy();
     ASSERT_TRUE(kernel::Interface::create("ovpn225").has_value());
     kernel::Interface handle("ovpn225");

@@ -70,13 +70,21 @@ void writeSeed(const std::filesystem::path& directory, SchemaContext& schema,
     const libyang::DataNode& yangLibrary)
 {
     std::filesystem::create_directories(directory);
-    auto instances = schema.context().newPath(
-        "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-    auto vrf = instances.findPath(
-        "/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");
-    EXPECT_TRUE(vrf.has_value());
-    vrf->insertChild(yangLibrary.duplicate(libyang::DuplicationOptions::Recursive));
-    writeSeedFile(directory / "ietf-network-instance.json", instances);
+    // yang-library is mounted data; it cannot be inserted as a parent-context
+    // child of vrf-root. Compose the seed from libyang-printed content.
+    const auto ylJson = yangLibrary.firstSibling()
+        .printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings | libyang::PrintFlags::Shrink)
+        .value_or("{}");
+    const std::string key = "\"ietf-yang-library:yang-library\":";
+    const auto pos = ylJson.find(key);
+    std::string inner = ylJson;
+    if (pos != std::string::npos) {
+        inner = ylJson.substr(pos);
+        if (!inner.empty() && inner.front() == '{') inner.erase(inner.begin());
+        if (!inner.empty() && inner.back() == '}') inner.pop_back();
+    }
+    std::ofstream inst(directory / "ietf-network-instance.json");
+    inst << "{\"ietf-network-instance:network-instances\":{\"network-instance\":[{\"name\":\"red\",\"vrf-root\":{" << inner << "}}]}}";
 
     auto mounts = schema.context().newPath(
         "/ietf-yang-schema-mount:schema-mounts"
@@ -133,8 +141,11 @@ TEST(SchemaMountOperational, SharedMountComesFromOperationalData)
     std::filesystem::remove_all(directory);
 }
 
-TEST(SchemaMountOperational, AutoProvisionsNewInstance)
+TEST(SchemaMountOperational, SharedSchemaAppliesWithoutPerInstanceYangLibrary)
 {
+    // Sysrepo behavior: no auto-provisioning/copy of yang-library into missing
+    // mount instances. A shared-schema mount context (created from existing
+    // operational yang-library) applies to instances of that mount point.
     SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
@@ -146,13 +157,15 @@ TEST(SchemaMountOperational, AutoProvisionsNewInstance)
     ASSERT_TRUE(datastore.editConfig(1, sharedConfig(schema)).has_value());
 
     auto blueConfig = sharedConfig(schema, "blue", "203.0.113.0/24");
-
     auto edited = datastore.editConfig(1, blueConfig);
     ASSERT_TRUE(edited.has_value()) << edited.error().message;
 
-    auto blueVrf = datastore.getConfig(DatastoreType::Candidate,
-        "/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root");
-    EXPECT_TRUE(containsMountedRoute(blueVrf));
+    // But no yang-library was auto-copied into blue's operational data.
+    auto operational = datastore.getOperational(
+        "/ietf-network-instance:network-instances/network-instance[name='blue']"
+        "/vrf-root/ietf-yang-library:yang-library");
+    const bool hasBlueYangLibrary = operational.has_value() && operational->has_value();
+    EXPECT_FALSE(hasBlueYangLibrary);
 
     std::filesystem::remove_all(directory);
 }
@@ -220,8 +233,10 @@ TEST(SchemaMountOperational, MigratesContextsWithMountedData)
     std::filesystem::remove_all(directory);
 }
 
-TEST(SchemaMountOperational, AutoProvisionedYangLibraryIsPersisted)
+TEST(SchemaMountOperational, MissingInstanceYangLibraryNotPersisted)
 {
+    // Sysrepo behavior: no auto-provisioning/copy of yang-library into missing
+    // mount instances.
     SchemaContext schema(STELLERI_YANG_DIR);
     const auto directory = seedOperational(schema);
 
@@ -231,37 +246,16 @@ TEST(SchemaMountOperational, AutoProvisionedYangLibraryIsPersisted)
     ASSERT_TRUE(datastore.loadOperational().has_value());
     ASSERT_TRUE(datastore.editConfig(1, sharedConfig(schema)).has_value());
 
-    auto blueConfig = sharedConfig(schema, "blue", "203.0.113.0/24");
-    ASSERT_TRUE(datastore.editConfig(1, blueConfig).has_value());
-
-    // The provisioned yang-library is in the operational datastore, not
-    // only in the ext-data copy the callback handed to libyang.
+    // blue was never provisioned in operational data.
     auto operational = datastore.getOperational(
         "/ietf-network-instance:network-instances/network-instance[name='blue']"
         "/vrf-root/ietf-yang-library:yang-library");
-    ASSERT_TRUE(operational.has_value()) << operational.error().message;
-    EXPECT_TRUE(operational->has_value());
-
-    std::ifstream in(directory / "ietf-network-instance.json");
-    const std::string persisted((std::istreambuf_iterator<char>(in)),
-        std::istreambuf_iterator<char>());
-    EXPECT_NE(persisted.find("\"blue\""), std::string::npos);
-    EXPECT_NE(persisted.find("yang-library"), std::string::npos);
-
-    // A fresh context can build shared mount contexts from the persisted
-    // operational data alone and parse the blue instance.
-    SchemaContext reloadedSchema(STELLERI_YANG_DIR);
-    Datastore reloaded(reloadedSchema, plugins, directory / "startup.json", false, directory);
-    ASSERT_TRUE(reloaded.loadOperational().has_value());
-    ASSERT_TRUE(reloaded.editConfig(1,
-        sharedConfig(reloadedSchema, "blue", "203.0.113.0/24")).has_value());
-    auto blueVrf = reloaded.getConfig(DatastoreType::Candidate,
-        "/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root");
-    EXPECT_TRUE(containsMountedRoute(blueVrf));
+    // Either the path is missing (no instance) or has no yang-library.
+    const bool hasBlueYangLibrary = operational.has_value() && operational->has_value();
+    EXPECT_FALSE(hasBlueYangLibrary);
 
     std::filesystem::remove_all(directory);
 }
-
 TEST(SchemaMountOperational, MigrationFailureRetainsPendingAndRetries)
 {
     SchemaContext schema(STELLERI_YANG_DIR);

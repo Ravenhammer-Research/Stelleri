@@ -1356,7 +1356,10 @@ GpsdReconcilePlan gpsdReconcilePlan(
                     return gpsdMaskedCounterpart(entry, device);
                 });
         };
-        if (!maskedOf(desired) && !maskedOf(previous)) {
+        // Exact or masked form of an entry already scheduled for
+        // removal by its configured name above: don't remove twice.
+        if (!maskedOf(desired) && !maskedOf(previous)
+            && !gpsdPoolHas(plan.remove, entry)) {
             plan.remove.push_back(entry);
         }
     }
