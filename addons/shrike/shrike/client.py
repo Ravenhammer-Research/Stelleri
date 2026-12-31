@@ -985,7 +985,7 @@ class StelleriClient:
             raise ClientError(str(error)) from error
 
     def apply_network_instance_edit(self, name: str, fib=None, firewall_set=None,
-                                    enabled=None, root_type: str = "fib-root",
+                                    enabled=None, root_type: str = "vrf-root",
                                     remove: bool = False, remove_fields=None, **extra) -> None:
         """Apply and commit one network-instance change on the instance."""
         session = self._session()

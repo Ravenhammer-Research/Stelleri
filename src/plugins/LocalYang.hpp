@@ -14,8 +14,8 @@
 namespace stelleri::localyang {
 
 // Local augment leaves are looked up by leaf name, not by module name.
-// The split modules are stelleri-interfaces (st-if), stelleri-network-
-// instance (st-ni), stelleri-ipfw (st-ipfw), stelleri-routing (st-rt)
+// The split modules are stelleri-interfaces (st-if), stelleri-fib
+// (st-fib), stelleri-ipfw (st-ipfw), stelleri-routing (st-rt)
 // and stelleri-if-type (st-ift); leaf names are the contract, and a leaf
 // in a module whose name starts with "stelleri" is preferred over a
 // same-named standard leaf.
@@ -117,7 +117,7 @@ inline const std::vector<std::string>& candidateModules()
 {
     static const std::vector<std::string> modules = {
         "stelleri-interfaces",
-        "stelleri-network-instance",
+        "stelleri-fib",
         "stelleri-ipfw",
         "stelleri-routing",
         "stelleri-if-type",

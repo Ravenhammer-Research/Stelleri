@@ -81,7 +81,7 @@ Guidance for anyone (human or agent) working on stelleri.
 - `yang/` - bundled models; `ietf/`, `iana/`, `libyang/` and `libnetconf2/`
   are upstream copies, `openconfig/` holds the OpenConfig models,
   the local modules are split by domain: `stelleri-if-type`,
-  `stelleri-interfaces`, `stelleri-routing`, `stelleri-network-instance`,
+  `stelleri-interfaces`, `stelleri-routing`, `stelleri-fib`,
   `stelleri-ipfw`, `stelleri-sctp-server`, `stelleri-wireless`,
   `stelleri-netgraph`, `stelleri-vnet`, `stelleri-jail`, `stelleri-vm`,
   `stelleri-zfs` and `stelleri-system` (no single `stelleri`
@@ -113,19 +113,27 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - FreeBSD stores the FIB per process, not per socket. All `setfib()` calls go
   through `FibScope` in `src/kernel/Route.cpp`; any new socket creation that
   cares about FIB must use the same path.
-- Network instances use `stelleri-network-instance:fib-root`, a local case of the mandatory
-  `root-type` choice. `vrf-root` schema-mount is supported; `vsi-root`/`vv-root`
-  are registered in core but not fully implemented by plugins. Do not enable
-  cwd search in libyang to make unsupported cases "work".
+- Network instances are plain ietf-network-instance: the mandatory
+  `root-type` choice is `vrf-root`/`vsi-root`/`vv-root` schema-mount
+  points, and the only local addition is the `stelleri-fib:fib` leaf
+  (the FreeBSD FIB number). There is no local root-type case.
+  `vrf-root` schema-mount is supported; `vsi-root`/`vv-root` are
+  registered in core but not fully implemented by plugins. Do not
+  enable cwd search in libyang to make unsupported cases "work".
 - ipfw sets named by `stelleri-ipfw:ipfw-set` (or inherited from a network
   instance's `stelleri-ipfw:firewall-set` for mounted ACLs) are owned by
   stelleri and rebuilt on commit. Never point two ACLs at one set.
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
 - Schema mount: the ext-data callback serves the consolidated operational
   datastore (like sysrepo's sr_ly_ext_data_clb), never a hand-built XML string.
-  Mount mode and mounted yang-library come from operational data. When no
-  operational mount data exists, the ext-data callback falls back to an inline
-  yang-library tree.
+  Mount mode and mounted yang-library come from operational data. There is
+  no inline fallback: absent schema-mount operational data is a hard parse
+  failure. The Datastore provisions that data before mounted data is
+  parsed (schema-mounts shared-schema entries with parent-reference and
+  namespace mappings, plus a yang-library below every mount instance,
+  identical content-id everywhere), the schema-mounts file loads first,
+  shared contexts are created, and instance files then parse under
+  OperationalScope.
 - Shared mount contexts are created from operational data before configuration
   is parsed. When schema-mount operational data changes while mounted data
   exists, the migration is deferred to Datastore::tick() between RPCs: all

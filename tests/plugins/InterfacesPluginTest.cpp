@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "core/YangUtils.hpp"
 #include "plugins/InterfacesPlugin.hpp"
@@ -21,6 +22,9 @@ namespace {
 std::optional<libyang::DataNode> build(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
 {
+    // Mounted leaves build under provisioned schema-mount
+    // operational data; there is no inline fallback schema.
+    test::MountedScope scope(schema);
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
         if (!root) {
@@ -239,7 +243,7 @@ TEST(InterfacesConfig, ParsesBindTunnelNiName)
     const std::string gif =
         "/ietf-interfaces:interfaces/interface[name='gif0']";
     auto parsed = build(schema, {
-        {std::format("{}/stelleri-network-instance:fib", ni), "3"},
+        {std::format("{}/stelleri-fib:fib", ni), "3"},
         {std::format("{}/type", gif), "stelleri-if-type:gif"},
         {std::format("{}/stelleri-interfaces:clone-type", gif), "gif"},
         {std::format("{}/stelleri-interfaces:bind-tunnel-ni-name", gif), "red"},

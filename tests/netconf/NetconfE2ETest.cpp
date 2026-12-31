@@ -2,6 +2,7 @@
 #include "core/Datastore.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
+#include "core/SchemaMount.hpp"
 #include "netconf/Server.hpp"
 
 #include <gtest/gtest.h>
@@ -49,11 +50,15 @@ std::string interfaceEdit(libyang::Context& ctx)
     return serialize(root.firstSibling());
 }
 
-std::string mountedEdit(libyang::Context& ctx)
+std::string mountedEdit(libyang::Context& ctx,
+    const std::optional<libyang::DataNode>& operational)
 {
+    // Built under the provisioned schema-mount operational data;
+    // no inline fallback schema.
+    OperationalScope scope(operational);
     const std::string base = "/ietf-network-instance:network-instances" "/network-instance[name='red']";
-    auto root = ctx.newPath(std::format("{}/stelleri-network-instance:fib", base), "10");
-const std::string route = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address", base);
+    auto root = ctx.newPath(std::format("{}/stelleri-fib:fib", base), "10");
+    const std::string route = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address", base);
     root.newPath(route, "192.0.2.1", libyang::CreationOptions::Update);
     return serialize(root.firstSibling());
 }
@@ -504,9 +509,8 @@ TEST_F(NetconfE2ETest, NetworkInstanceEditsViaClient)
     }
     EXPECT_TRUE(hasFirewallSet);
 
-    // A second fib-root instance, removed below, proves entry-scoped delete.
-    // (Creating an empty vrf-root mount point is currently rejected
-    // server-side — see TODO schema-mount provisioning gap.)
+    // A second instance (empty vrf-root mount point, provisioned
+    // server-side), removed below, proves entry-scoped delete.
     stelleri::client::NetworkInstanceEdit green;
     green.name = "green";
     green.fib = 22;
@@ -614,11 +618,13 @@ TEST_F(NetconfE2ETest, MountedNetworkInstanceRoundTrip)
     auto session = connect();
     ASSERT_TRUE(session);
 
+    const auto operational = datastore.getConfig(DatastoreType::Operational);
+    OperationalScope scope(operational);
     session->editConfig(libnetconf::Datastore::Candidate,
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        mountedEdit(schema.context()));
+        mountedEdit(schema.context(), operational));
     session->commit();
 
     auto running = session->getData(libnetconf::NmdaDatastore::Running);

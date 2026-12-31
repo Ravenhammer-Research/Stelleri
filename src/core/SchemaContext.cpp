@@ -69,7 +69,7 @@ constexpr std::array kModules{
     "stelleri-if-type",
     "stelleri-interfaces",
     "stelleri-routing",
-    "stelleri-network-instance",
+    "stelleri-fib",
     "stelleri-ipfw",
     // ZFS before jail/vm (both leafref datasets), jail before
     // vnet (vnet-root augments the jail list).
@@ -202,14 +202,25 @@ std::vector<std::string> featuresFor(std::string_view module)
 } // namespace
 
 SchemaContext::SchemaContext(std::filesystem::path yangDir)
-    : m_context(yangDir / "libyang",
+    : m_context(yangDir / "ietf",
           libyang::ContextOptions::DisableSearchCwd)
 {
-    m_context.setSearchDir(yangDir / "ietf");
+    // Search-directory order is the duplicate-module resolution rule:
+    // several modules exist in more than one bundled directory
+    // (ietf-yang-library, ietf-yang-schema-mount, ietf-datastores,
+    // ietf-inet-types and ietf-yang-types in ietf/ and libyang/;
+    // ietf-netconf-acm and ietf-netconf-monitoring in ietf/ and
+    // libnetconf2/; iana-crypt-hash in iana/ and libnetconf2/).
+    // The ietf/ and iana/ copies are canonical (yang/README.md), so
+    // they come first and libyang/ -- only needed for libyang's own
+    // modules -- comes last. The yang-library locations generated
+    // from this context then name the canonical files, and the
+    // mounted-schema context loads exactly those.
     m_context.setSearchDir(yangDir / "iana");
     m_context.setSearchDir(yangDir / "libnetconf2");
     m_context.setSearchDir(yangDir / "openconfig");
     m_context.setSearchDir(yangDir);
+    m_context.setSearchDir(yangDir / "libyang");
     installSchemaMountCallback(m_context);
 
     // libnetconf2's server-configuration module set loads first, before

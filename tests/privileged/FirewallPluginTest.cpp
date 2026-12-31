@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "core/YangUtils.hpp"
 #include "kernel/Ipfw.hpp"
@@ -32,6 +33,9 @@ bool privileged()
 std::optional<libyang::DataNode> build(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
 {
+    // Mounted leaves build under provisioned schema-mount
+    // operational data; there is no inline fallback schema.
+    test::MountedScope scope(schema);
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
         if (!root) {

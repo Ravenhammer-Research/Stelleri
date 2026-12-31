@@ -370,7 +370,7 @@ class FakeClient:
 
     def network_instances(self):
         return [{"name": "red", "fib": 10, "enabled": True, "description": "",
-                 "root_type": "fib-root", "firewall_set": 7}]
+                 "root_type": "vrf-root", "firewall_set": 7}]
 
     def routes(self):
         return [{"fib": 10, "family": "ipv4", "destination": "203.0.113.0",

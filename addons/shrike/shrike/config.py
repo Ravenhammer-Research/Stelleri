@@ -1021,7 +1021,7 @@ class ConfigMixin:
             name = rest[2]
             base = ("network-instance", name)
             if len(rest) == 3:
-                return rec(base) if delete else rec(base + ("root-type",), "fib-root")
+                return rec(base) if delete else rec(base + ("root-type",), "vrf-root")
             if len(rest) >= 5 and rest[3] == "description":
                 return rec(base + ("description",), " ".join(rest[4:]))
             if len(rest) == 5 and rest[3] in (

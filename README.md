@@ -34,7 +34,7 @@ implemented, and plain (unencrypted) SCTP does not exist.
 | Operational data | interfaces (incl. media/capability state), neighbors, ACL statistics, kernel routes under `ietf-routing` RIBs, LLDP neighbors, `ietf-system` platform/clock/hostname/timezone/DNS/NTP state, yang-library |
 | NACM enforcement | protocol-operation, data-node and notification rules (wheel administers by default) |
 | shrike CLI (modes, completion, one unified grammar with `set`/`delete` path forms, commit of interface settings, LLDP discovery and configuration, UNIX or DTLS/SCTP transport) | working |
-| Schema-mount | `vrf-root` works in plugins; `vsi-root`/`vv-root` registered in core, not implemented end-to-end; `stelleri-network-instance:fib-root` is the unmounted FIB case |
+| Schema-mount | `vrf-root` works in plugins; `vsi-root`/`vv-root` registered in core, not implemented end-to-end; schema-mount operational data is provisioned by the datastore (shared-schema, parent-reference, per-instance yang-library), no inline fallback |
 
 See `TODO.md` for the full list.
 
@@ -72,7 +72,7 @@ The plugin mapping:
 | --- | --- |
 | `ietf-interfaces:interfaces/interface` | `SIOCSIFFLAGS`, `SIOCSIFMTU`, `SIOCSIFDESCR` |
 | `ietf-ip:ipv4/ipv6 address` | `SIOCAIFADDR`, `SIOCAIFADDR_IN6`, `SIOCDIFADDR*` |
-| `ietf-network-instance:network-instance` + `stelleri-network-instance:fib` | FIB number; `SIOCSIFFIB` for interfaces bound to it |
+| `ietf-network-instance:network-instance` + `stelleri-fib:fib` | FIB number; `SIOCSIFFIB` for interfaces bound to it |
 | `ietf-routing` static routes | `PF_ROUTE` (`RTM_ADD`/`RTM_DELETE`) per FIB |
 | `ietf-access-control-list` + `stelleri-ipfw:ipfw-set` | ipfw rule set via `IP_FW3` sockopts |
 | `ietf-interfaces` neighbors (`ietf-ip` neighbor entries) | ARP/NDP via the routing socket |
@@ -453,9 +453,10 @@ state.
 
 ### Network instances and routes
 
-A network instance with `fib-root` is backed by a FreeBSD FIB;
-interfaces bind to it with `network-instance`, and static routes
-select it by name:
+A network instance is an ietf-network-instance entry with a
+`vrf-root` (default) schema-mount point and a `stelleri-fib:fib`
+number backing it with a FreeBSD FIB; interfaces bind to it with
+`network-instance`, and static routes select it by name:
 
 ```
 (config)# network-instance red fib 10

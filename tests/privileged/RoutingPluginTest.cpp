@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Interface.hpp"
 #include "kernel/Route.hpp"
@@ -69,13 +70,14 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     ASSERT_TRUE(addAddress.has_value()) << addAddress.error().message;
 
     SchemaContext schema(STELLERI_YANG_DIR);
+    test::MountedScope scope(schema);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
 const std::string proto = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']", base);
 const std::string route = std::format("{}/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']", proto);
     std::optional<libyang::DataNode> candidate;
     ASSERT_NO_THROW(candidate = schema.context().newPath(
-std::format("{}/stelleri-network-instance:fib", base), "10"));
+        std::format("{}/stelleri-fib:fib", base), "10"));
     ASSERT_TRUE(candidate.has_value());
     ASSERT_TRUE(candidate->newPath(
 std::format("{}/next-hop/ietf-ipv4-unicast-routing:next-hop-address", route),

@@ -1,4 +1,5 @@
 #include "core/Datastore.hpp"
+#include "core/SchemaMount.hpp"
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
 #include "core/YangLibrary.hpp"
@@ -28,10 +29,14 @@ using namespace stelleri;
 
 namespace {
 
-/// Edit payload built as libyang nodes, serialized only at the
-/// libnetconf2-cpp string boundary. No hand-written XML.
-std::string sharedConfig(libyang::Context& ctx)
+/// Edit payload built as libyang nodes under the provisioned
+/// schema-mount operational data, serialized only at the
+/// libnetconf2-cpp string boundary. No hand-written XML, no
+/// inline fallback schema.
+std::string sharedConfig(libyang::Context& ctx,
+    const std::optional<libyang::DataNode>& operational)
 {
+    OperationalScope scope(operational);
     const std::string route = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root/ietf-routing:routing" "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']" "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4" "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
     auto root = ctx.newPath(route, "192.0.2.1");
     return root.firstSibling()
@@ -107,8 +112,10 @@ protected:
     }
 
     /// Test fixture data: yang-library below the mount point plus a
-    /// shared mount-point entry, built as data nodes and printed by
-    /// libyang. Production code never assembles this.
+    /// shared mount-point entry with parent-reference and namespace,
+    /// built as data nodes and printed by libyang. Production
+    /// provisioning generates the same shape (and fills in the
+    /// remaining mount points at load).
     void seedOperational()
     {
         auto yangLibrary = generateYangLibrary(schema.context());
@@ -133,7 +140,14 @@ protected:
             out << "{\"ietf-network-instance:network-instances\":{\"network-instance\":[{\"name\":\"red\",\"vrf-root\":{" << inner << "}}]}}";
         }
         auto mounts = schema.context().newPath(
-            "/ietf-yang-schema-mount:schema-mounts" "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
+            "/ietf-yang-schema-mount:schema-mounts"
+            "/mount-point[module='ietf-network-instance'][label='vrf-root']"
+            "/shared-schema/parent-reference",
+            "/ni:network-instances/ni:network-instance");
+        mounts.newPath("/ietf-yang-schema-mount:schema-mounts"
+                       "/namespace[prefix='ni']/uri",
+            "urn:ietf:params:xml:ns:yang:ietf-network-instance",
+            libyang::CreationOptions::Update);
         {
             std::ofstream out(operationalDir / "ietf-yang-schema-mount.json");
             out << mounts.firstSibling()
@@ -179,11 +193,16 @@ TEST_F(NetconfMountE2ETest, SharedMountFromOperationalOverNetconf)
     auto session = connect();
     ASSERT_TRUE(session);
 
+    // The test client shares the server context: mounted edit
+    // building and reply parsing run under the provisioned
+    // schema-mount operational data, as the real client does.
+    const auto operational = datastore.getConfig(DatastoreType::Operational);
+    OperationalScope scope(operational);
     session->editConfig(libnetconf::Datastore::Candidate,
         libnetconf::EditDefaultOp::Merge,
         libnetconf::EditTestOpt::Unknown,
         libnetconf::EditErrorOpt::Stop,
-        sharedConfig(schema.context()));
+        sharedConfig(schema.context(), operational));
 
     auto candidate = session->getData(libnetconf::NmdaDatastore::Candidate);
     ASSERT_TRUE(candidate.has_value());

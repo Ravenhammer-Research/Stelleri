@@ -122,6 +122,26 @@ std::string printTree(const std::optional<libyang::DataNode>& tree)
         .value_or(std::string{});
 }
 
+/// The schema-mount-relevant slice of an operational tree:
+/// schema-mounts plus every yang-library (top-level and below mount
+/// instances). A change here invalidates shared mount contexts.
+std::string printMountData(const std::optional<libyang::DataNode>& tree)
+{
+    if (!tree) {
+        return {};
+    }
+    std::string result = printTree(findSubtree(tree, "/ietf-yang-schema-mount:schema-mounts"));
+    try {
+        for (auto node : tree->findXPath("//ietf-yang-library:yang-library")) {
+            result += node.path();
+            result += printTree(std::optional(node));
+        }
+    } catch (const std::exception&) {
+        result += "<unreadable yang-library>";
+    }
+    return result;
+}
+
 std::string operationOf(const libyang::DataNode& node)
 {
     for (const auto& meta : node.meta()) {
@@ -246,6 +266,7 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
     if (instances.empty()) {
         return std::vector<std::string>{};
     }
+    OperationalScope scope(operationalTree);
     try {
         std::vector<std::string> applied;
         for (const auto& instancePath : instances) {
@@ -282,10 +303,16 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                 }
             }
             if (!existing) {
-                recordProvisionedMountInstances(instances);
-                return fail(std::format(
-                    "auto-provisioned yang-library for mount instance {} has no existing mount yang-library to persist from",
-                    instancePath));
+                // First mount instance: nothing to copy from, so
+                // generate the yang-library (identical content-id to
+                // every later copy) instead of failing.
+                existing = generateYangLibrary(m_schema.context());
+                if (!existing) {
+                    recordProvisionedMountInstances(instances);
+                    return fail(std::format(
+                        "cannot generate yang-library for mount instance {}",
+                        instancePath));
+                }
             }
             if (!parent) {
                 auto skeleton = m_schema.context().newPath(instancePath);
@@ -335,11 +362,51 @@ Result<bool> Datastore::persistProvisionedLocked()
     return true;
 }
 
+Result<> Datastore::provisionMountOperationalLocked()
+{
+    auto before = duplicateTree(m_operational);
+    auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
+    if (!provisioned) {
+        m_operational = std::move(before);
+        splitOperationalModules();
+        return std::unexpected(provisioned.error());
+    }
+    if (!m_mountProvisioned) {
+        if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
+            !created) {
+            destroySharedMountContexts(m_schema.context());
+            m_operational = std::move(before);
+            splitOperationalModules();
+            return created;
+        }
+        m_mountProvisioned = true;
+    }
+    if (*provisioned) {
+        splitOperationalModules();
+        // A legacy single-file operational path cannot hold the
+        // per-module files; provisioning stays in memory there
+        // instead of failing the load (production uses a directory).
+        if (!std::filesystem::is_regular_file(m_operationalPath)) {
+            if (auto saved = saveOperationalLocked(); !saved) {
+                m_operational = std::move(before);
+                splitOperationalModules();
+                return saved;
+            }
+        }
+    }
+    return {};
+}
+
 Result<> Datastore::loadStartup()
 {
     std::lock_guard lock(m_mutex);
     if (auto ready = checkMigrationLocked(); !ready) {
         return ready;
+    }
+    // Schema-mount operational data and shared contexts before the
+    // startup parse: mounted startup data has no fallback schema.
+    if (auto provisioned = provisionMountOperationalLocked(); !provisioned) {
+        return provisioned;
     }
     try {
         std::optional<libyang::DataNode> startup;
@@ -449,12 +516,34 @@ Result<> Datastore::loadOperational()
     if (auto ready = checkMigrationLocked(); !ready) {
         return ready;
     }
-    if (!std::filesystem::exists(m_operationalPath)) {
-        return {};
-    }
 
     const auto previousOperational = m_operational;
     const auto previousModules = m_operationalModules;
+    const bool previousProvisioned = m_mountProvisioned;
+    auto restorePrevious = [this, &previousOperational, &previousModules,
+                               previousProvisioned](const Error& cause) {
+        // Restore the previous operational data and its contexts; a
+        // half-created context set must not serve later parses.
+        destroySharedMountContexts(m_schema.context());
+        // Instances recorded while parsing the rejected data must
+        // not leak into a later operation's persistence.
+        [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
+        m_operational = previousOperational;
+        m_operationalModules = previousModules;
+        m_mountProvisioned = previousProvisioned;
+        if (previousOperational) {
+            if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+                !recreated) {
+                m_pendingMigration = captureMigrationLocked();
+                m_migrationFailed = true;
+                return fail(std::format(
+                    "{}; restoring the previous mount contexts also failed: {}; migration pending, retry with Datastore::tick()",
+                    cause.message, recreated.error().message));
+            }
+            m_mountProvisioned = true;
+        }
+        return Result<>{std::unexpected(cause)};
+    };
     try {
         std::map<std::string, libyang::DataNode> modules;
         auto absorb = [&modules](const std::optional<libyang::DataNode>& parsed) {
@@ -471,10 +560,9 @@ Result<> Datastore::loadOperational()
                 }
             }
         };
-        auto parseFile = [this](const std::filesystem::path& path) {
-            const auto data = readFile(path);
+        auto parseText = [this](const std::string& data, const std::string& what) {
             if (isBlank(data)) {
-                throw std::runtime_error(std::format("operational file {} is empty", path.string()));
+                throw std::runtime_error(std::format("{} is empty", what));
             }
             try {
                 // Operational data contains state nodes, so validation is skipped.
@@ -483,45 +571,91 @@ Result<> Datastore::loadOperational()
                     libyang::ParseOptions::ParseOnly,
                     libyang::ValidationOptions::NoState);
             } catch (const std::exception& e) {
-                throw std::runtime_error(std::format("cannot parse operational file {}: {}", path.string(), e.what()));
+                throw std::runtime_error(
+                    std::format("cannot parse {}: {}", what, e.what()));
             }
         };
+        auto parseFile = [&parseText](const std::filesystem::path& path) {
+            return parseText(readFile(path), "operational file " + path.string());
+        };
 
+        // Load order (sysrepo-faithful): the schema-mounts file
+        // first, provision whatever schema-mount operational data is
+        // missing, create the shared mount contexts, and only then
+        // parse the instance files under OperationalScope. Mounted
+        // operational data (a yang-library below a vrf-root) has no
+        // fallback schema to parse against.
+        std::optional<libyang::DataNode> mountData;
+        std::vector<std::filesystem::path> instanceFiles;
+        std::optional<std::string> singleFile;
         if (std::filesystem::is_directory(m_operationalPath)) {
-            std::vector<std::filesystem::path> files;
             for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
-                if (entry.is_regular_file() && entry.path().extension() == ".json") {
-                    files.push_back(entry.path());
+                if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+                    continue;
+                }
+                if (entry.path().filename() == "ietf-yang-schema-mount.json") {
+                    mountData = parseFile(entry.path());
+                } else {
+                    instanceFiles.push_back(entry.path());
                 }
             }
-            std::sort(files.begin(), files.end());
-            for (const auto& path : files) {
+            std::sort(instanceFiles.begin(), instanceFiles.end());
+        } else if (std::filesystem::exists(m_operationalPath)) {
+            singleFile = readFile(m_operationalPath);
+        }
+
+        if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), mountData);
+            !provisioned) {
+            return std::unexpected(provisioned.error());
+        }
+        absorb(mountData);
+        if (auto created = createSharedMountContexts(m_schema.context(), mountData);
+            !created) {
+            return restorePrevious(created.error());
+        }
+        {
+            OperationalScope scope(mountData);
+            for (const auto& path : instanceFiles) {
                 absorb(parseFile(path));
             }
-        } else {
-            absorb(parseFile(m_operationalPath));
+            if (singleFile) {
+                absorb(parseText(*singleFile,
+                    "operational file " + m_operationalPath.string()));
+            }
         }
 
         auto operational = consolidateOperational(modules);
+        // Per-instance yang-library for instances whose files lacked
+        // one (and schema-mounts entries a single-file tree lacked).
+        auto provisioned = provisionSchemaMountOperational(m_schema.context(), operational);
+        if (!provisioned) {
+            return restorePrevious(provisioned.error());
+        }
         m_operationalModules = std::move(modules);
         m_operational = std::move(operational);
-        if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
-            // Restore the previous operational data and its contexts; a
-            // half-created context set must not serve later parses.
-            destroySharedMountContexts(m_schema.context());
-            m_operational = previousOperational;
-            m_operationalModules = previousModules;
-            if (previousOperational) {
-                if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
-                    !recreated) {
-                    m_pendingMigration = captureMigrationLocked();
-                    m_migrationFailed = true;
-                    return fail(std::format(
-                        "{}; restoring the previous mount contexts also failed: {}; migration pending, retry with Datastore::tick()",
-                        created.error().message, recreated.error().message));
-                }
+        splitOperationalModules();
+        // Recreate the shared contexts from the real operational
+        // data: the bootstrap contexts above only served parsing the
+        // instance files, and a persisted yang-library that does not
+        // describe a loadable schema must fail the load here, not
+        // at the first mounted edit.
+        destroySharedMountContexts(m_schema.context());
+        if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
+            !created) {
+            return restorePrevious(created.error());
+        }
+        m_mountProvisioned = true;
+        // Persist provisioning (and any yang-library the ext-data
+        // callback auto-provisioned while parsing instance files).
+        if (std::filesystem::is_regular_file(m_operationalPath)) {
+            [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
+        } else if (auto persisted = persistProvisionedLocked(); !persisted) {
+            return restorePrevious(persisted.error());
+        }
+        if (*provisioned && !std::filesystem::is_regular_file(m_operationalPath)) {
+            if (auto saved = saveOperationalLocked(); !saved) {
+                return restorePrevious(saved.error());
             }
-            return created;
         }
         ++m_generation;
         refreshMigrationSnapshotLocked();
@@ -1069,6 +1203,11 @@ Result<> Datastore::editConfig(SessionId session, const libyang::DataNode& edit)
         if (auto locked = checkLockedBy(session, DatastoreType::Candidate); !locked) {
             return locked;
         }
+        if (!m_mountProvisioned) {
+            if (auto provisioned = provisionMountOperationalLocked(); !provisioned) {
+                return provisioned;
+            }
+        }
         if (auto provisioned = persistProvisionedLocked(); !provisioned) {
             return std::unexpected(provisioned.error());
         }
@@ -1114,6 +1253,11 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
         if (auto locked = checkLockedBy(session, DatastoreType::Operational); !locked) {
             return locked;
         }
+        if (!m_mountProvisioned) {
+            if (auto provisioned = provisionMountOperationalLocked(); !provisioned) {
+                return provisioned;
+            }
+        }
         if (auto provisioned = persistProvisionedLocked(); !provisioned) {
             return std::unexpected(provisioned.error());
         }
@@ -1131,15 +1275,20 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
         if (auto provisioned = applyProvisionedLocked(next); !provisioned) {
             return std::unexpected(provisioned.error());
         }
+        // Schema-mount operational data is provisioned, not optional:
+        // an edit that deletes schema-mounts or a mount instance's
+        // yang-library gets it regenerated, never a fallback schema.
+        if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), next);
+            !provisioned) {
+            return std::unexpected(provisioned.error());
+        }
 
-        // A change of schema-mount operational data invalidates mounted schema
-        // contexts. Defer migration to tick() when mounted data exists so
-        // in-flight RPC trees are not invalidated; otherwise rebuild now.
-        mountDataChanged
-            = printTree(subtree(before, "/ietf-yang-schema-mount:schema-mounts"))
-                  != printTree(subtree(next, "/ietf-yang-schema-mount:schema-mounts"))
-            || printTree(subtree(before, "/ietf-yang-library:yang-library"))
-                != printTree(subtree(next, "/ietf-yang-library:yang-library"));
+        // A change of schema-mount operational data (schema-mounts or
+        // any yang-library, top-level or below a mount instance)
+        // invalidates mounted schema contexts. Defer migration to
+        // tick() when mounted data exists so in-flight RPC trees are
+        // not invalidated; otherwise rebuild now.
+        mountDataChanged = printMountData(before) != printMountData(next);
 
         auto change = prepareChangeLocked(DatastoreType::Operational, before, next);
         if (!change) {
@@ -1423,6 +1572,7 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
         }
         try {
             if (m_candidate) {
+                OperationalScope scope(m_operational);
                 libyang::validateAll(m_candidate, libyang::ValidationOptions::NoState);
             }
         } catch (const std::exception& e) {
@@ -1620,19 +1770,40 @@ Result<> Datastore::migratePendingLocked()
     destroySharedMountContexts(m_schema.context());
 
     try {
-        // Rebuild operational data first, without an operational scope: mount
-        // points are parsed with the inline fallback, exactly like a restart.
+        // Rebuild operational data first, exactly like a restart:
+        // provisioned schema-mounts in scope and shared contexts
+        // created before the operational forest (which carries
+        // yang-library below mount instances) is parsed. There is
+        // no inline fallback.
+        std::optional<libyang::DataNode> mountData;
+        if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), mountData);
+            !provisioned) {
+            return failMigration(provisioned.error().message);
+        }
+        if (auto created = createSharedMountContexts(m_schema.context(), mountData); !created) {
+            destroySharedMountContexts(m_schema.context());
+            return failMigration(created.error().message);
+        }
         if (!pending.operational.empty()) {
+            OperationalScope scope(mountData);
             m_operational = m_schema.context().parseData(pending.operational,
                 libyang::DataFormat::JSON,
                 libyang::ParseOptions::ParseOnly,
                 libyang::ValidationOptions::NoState);
         }
-
+        if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
+            !provisioned) {
+            return failMigration(provisioned.error().message);
+        }
+        // Shared contexts from the real operational data, as in
+        // loadOperational: a yang-library that does not describe a
+        // loadable schema fails the migration, pending retained.
+        destroySharedMountContexts(m_schema.context());
         if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
             destroySharedMountContexts(m_schema.context());
             return failMigration(created.error().message);
         }
+        m_mountProvisioned = true;
 
         OperationalScope scope(m_operational);
         auto parseConfig = [this](const std::string& json) -> std::optional<libyang::DataNode> {
@@ -1754,6 +1925,7 @@ Result<> Datastore::validate(DatastoreType type)
     try {
         auto& t = tree(type);
         if (t) {
+            OperationalScope scope(m_operational);
             libyang::validateAll(t, type == DatastoreType::Operational
                     ? static_cast<libyang::ValidationOptions>(0)
                     : libyang::ValidationOptions::NoState);
@@ -1793,6 +1965,7 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
         next = duplicateTree(tree(from));
         try {
             if (next) {
+                OperationalScope scope(to == DatastoreType::Operational ? next : m_operational);
                 libyang::validateAll(next, to == DatastoreType::Operational
                         ? static_cast<libyang::ValidationOptions>(0)
                         : libyang::ValidationOptions::NoState);
@@ -1844,11 +2017,40 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
             }
             tree(to) = next;
             if (to == DatastoreType::Operational) {
+                // Schema-mount operational data is provisioned into
+                // the copy; a change to it rebuilds the shared
+                // contexts now, or defers to tick() migration when
+                // mounted configuration exists.
+                if (auto provisioned = provisionSchemaMountOperational(
+                        m_schema.context(), m_operational);
+                    !provisioned) {
+                    tree(to) = before;
+                    splitOperationalModules();
+                    return std::unexpected(provisioned.error());
+                }
                 splitOperationalModules();
                 if (auto saved = saveOperationalLocked(); !saved) {
                     tree(to) = before;
                     splitOperationalModules();
                     return saved;
+                }
+                if (printMountData(before) != printMountData(m_operational)) {
+                    if (m_pendingMigration || hasMountedData(m_running)
+                        || hasMountedData(m_candidate) || hasMountedData(m_startup)) {
+                        m_pendingMigration = captureMigrationLocked();
+                    } else {
+                        destroySharedMountContexts(m_schema.context());
+                        if (auto created = createSharedMountContexts(
+                                m_schema.context(), m_operational);
+                            !created) {
+                            destroySharedMountContexts(m_schema.context());
+                            m_pendingMigration = captureMigrationLocked();
+                            m_migrationFailed = true;
+                            return fail(created.error().message
+                                + "; migration pending, retry with Datastore::tick()");
+                        }
+                        m_mountProvisioned = true;
+                    }
                 }
             }
             if (to == DatastoreType::Startup) {

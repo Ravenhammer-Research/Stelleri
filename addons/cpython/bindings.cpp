@@ -684,7 +684,7 @@ stelleri::client::NetworkInstanceEdit networkInstanceEditFromDict(const py::dict
     edit.fib = kwOpt<std::uint32_t>(dict, "fib");
     edit.firewallSet = kwOpt<std::uint16_t>(dict, "firewall_set");
     edit.enabled = kwOpt<bool>(dict, "enabled");
-    edit.rootType = kwOpt<std::string>(dict, "root_type").value_or("fib-root");
+    edit.rootType = kwOpt<std::string>(dict, "root_type").value_or("vrf-root");
     edit.removeFields = kwList(dict, "remove_fields");
     edit.remove = kwOpt<bool>(dict, "remove").value_or(false);
     edit.description = kwOpt<std::string>(dict, "description");
@@ -2194,7 +2194,7 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("name"), py::arg("fib") = std::nullopt,
             py::arg("firewall_set") = std::nullopt, py::arg("enabled") = std::nullopt,
-            py::arg("root_type") = "fib-root", py::arg("remove") = false,
+            py::arg("root_type") = "vrf-root", py::arg("remove") = false,
             py::arg("remove_fields") = std::vector<std::string>{},
             "Apply and commit a network-instance change.")
         .def("apply_acl_edit",

@@ -305,7 +305,7 @@ module stelleri-interfaces {
         path "/ni:network-instances/ni:network-instance/ni:name";
       }
       description
-        "Network instance whose FIB (stelleri-network-instance:fib) is
+        "Network instance whose FIB (stelleri-fib:fib) is
          used for tunnel outer (encapsulated) route lookups on
          gif/gre/vxlan/wg interfaces: ifconfig 'tunnelfib'
          (SIOCSTUNFIB, ifr_fib). This is distinct from the

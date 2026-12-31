@@ -51,6 +51,60 @@ TEST(YangLibrary, GeneratesSupportedDatastores)
     EXPECT_TRUE(yangLibrary->findPath("/ietf-yang-library:yang-library/content-id").has_value());
 }
 
+TEST(YangLibrary, ContentIdIsStableModuleSetHash)
+{
+    // The content-id is a hash of the module set (names, revisions,
+    // features), not a per-context counter: regenerating in the
+    // same context and in a fresh context yields the identical id,
+    // which shared-schema mount instances require.
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto first = generateYangLibrary(schema.context());
+    auto second = generateYangLibrary(schema.context());
+    ASSERT_TRUE(first.has_value() && second.has_value());
+    auto contentId = [](const libyang::DataNode& tree) {
+        auto node = tree.findPath("/ietf-yang-library:yang-library/content-id");
+        return node && node->isTerm() ? node->asTerm().valueStr() : std::string{};
+    };
+    EXPECT_FALSE(contentId(*first).empty());
+    EXPECT_EQ(contentId(*first), contentId(*second));
+
+    SchemaContext fresh(STELLERI_YANG_DIR);
+    auto regenerated = generateYangLibrary(fresh.context());
+    ASSERT_TRUE(regenerated.has_value());
+    EXPECT_EQ(contentId(*first), contentId(*regenerated));
+}
+
+TEST(YangLibrary, LocationsAreRealModuleFiles)
+{
+    SchemaContext schema(STELLERI_YANG_DIR);
+    auto yangLibrary = generateYangLibrary(schema.context());
+    ASSERT_TRUE(yangLibrary.has_value());
+
+    // Every module loaded from the bundled yang directory names
+    // its real file; the canonical ietf/ copy wins for modules
+    // duplicated in libyang/ or libnetconf2/.
+    auto locationOf = [&yangLibrary](const char* module) {
+        auto entry = yangLibrary->findPath(
+            std::string("/ietf-yang-library:yang-library/module-set/module[name='")
+            + module + "']/location");
+        if (!entry) {
+            entry = yangLibrary->findPath(
+                std::string("/ietf-yang-library:yang-library/module-set/import-only-module[name='")
+                + module + "']/location");
+        }
+        return entry && entry->isTerm() ? entry->asTerm().valueStr() : std::string{};
+    };
+    const auto networkInstance = locationOf("ietf-network-instance");
+    EXPECT_NE(networkInstance.find("file://"), std::string::npos);
+    EXPECT_NE(networkInstance.find("/ietf/ietf-network-instance@"), std::string::npos)
+        << networkInstance;
+    const auto yangLibraryLocation = locationOf("ietf-yang-library");
+    EXPECT_NE(yangLibraryLocation.find("/ietf/ietf-yang-library@"), std::string::npos)
+        << yangLibraryLocation;
+    const auto fib = locationOf("stelleri-fib");
+    EXPECT_NE(fib.find("/stelleri-fib@"), std::string::npos) << fib;
+}
+
 namespace {
 
 // Synthetic DER fixtures (not real certificates/keys):

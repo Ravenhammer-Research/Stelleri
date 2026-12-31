@@ -87,11 +87,17 @@ public:
     /// Persist the startup datastore to disk.
     Result<> saveStartup(SessionId session);
 
-    /// Load the operational datastore from disk (if present). The operational
-    /// path is a directory with one JSON file per module. A malformed file or
-    /// a shared schema-mount context failure is an error and leaves the
-    /// previous operational data installed. Initialization: no change
-    /// events are delivered.
+    /// Load the operational datastore from disk and provision
+    /// schema-mount operational data into it (schema-mounts entries
+    /// plus a yang-library below every mount instance), creating the
+    /// shared mount contexts. The operational path is a directory
+    /// with one JSON file per module; the schema-mounts file is
+    /// parsed first, shared contexts are created, then the instance
+    /// files are parsed under OperationalScope. A missing directory
+    /// is provisioned from scratch. A malformed file or a shared
+    /// schema-mount context failure is an error and leaves the
+    /// previous operational data installed. Initialization: no
+    /// change events are delivered.
     Result<> loadOperational();
 
     /// Persist the operational datastore to disk.
@@ -312,6 +318,12 @@ private:
     /// datastore. Returns true when something was persisted.
     Result<bool> persistProvisionedLocked();
 
+    /// Provision schema-mount operational data into m_operational
+    /// and, the first time, create the shared mount contexts.
+    /// Persisted when provisioning changed the tree. Must run before
+    /// any mounted data is parsed (startup load, first edit).
+    Result<> provisionMountOperationalLocked();
+
     Result<> applyEditForest(const libyang::DataNode& edit,
         std::optional<libyang::DataNode>& target,
         bool validate,
@@ -348,6 +360,9 @@ private:
     /// contexts were dropped; mutating operations are refused until a tick
     /// completes the migration from the retained snapshot.
     bool m_migrationFailed = false;
+    /// Shared mount contexts have been created from provisioned
+    /// operational data at least once.
+    bool m_mountProvisioned = false;
 };
 
 } // namespace stelleri

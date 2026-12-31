@@ -1,0 +1,40 @@
+module stelleri-fib {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-fib";
+  prefix st-fib;
+
+  import ietf-network-instance {
+    prefix ni;
+    reference
+      "RFC 8529: YANG Data Model for Network Instances";
+  }
+
+  organization "stelleri";
+  description
+    "The FreeBSD FIB (forwarding information base, routing table)
+     number backing an ietf-network-instance network instance.
+     This is the only local addition to ietf-network-instance: the
+     instance itself, its mandatory root-type choice
+     (vrf-root/vsi-root/vv-root schema-mount points) and interface
+     binding are all RFC 8529. No standard module carries a FIB
+     number: ietf-network-instance has no such leaf, ietf-routing
+     (RFC 8349) models RIBs and control-plane protocols without a
+     kernel routing-table id, and the OpenConfig network-instance
+     models name forwarding instances without a FreeBSD FIB id
+     (checked 2026-12-31; see yang/README.md).";
+
+  revision 2026-12-27 {
+    description
+      "Initial revision.";
+  }
+
+  augment "/ni:network-instances/ni:network-instance" {
+    leaf fib {
+      type uint32;
+      default 0;
+      description
+        "FreeBSD forwarding information base (routing table) used
+         for this network instance.";
+    }
+  }
+}

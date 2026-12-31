@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "plugins/WirelessPlugin.hpp"
 
@@ -19,6 +20,7 @@ protected:
     std::optional<libyang::DataNode> build(
         const std::vector<std::pair<std::string, std::string>>& leaves)
     {
+        test::MountedScope scope(schema);
         std::optional<libyang::DataNode> root;
         for (const auto& [path, value] : leaves) {
             try {

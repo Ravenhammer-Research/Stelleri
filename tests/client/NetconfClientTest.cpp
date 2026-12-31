@@ -27,7 +27,7 @@ bool loadClientModules(SchemaContext& schema)
         {"ietf-yang-push", {"on-change"}},
         {"stelleri-interfaces", {}},
         {"stelleri-routing", {}},
-        {"stelleri-network-instance", {}},
+        {"stelleri-fib", {}},
         {"stelleri-ipfw", {"ipfw-nat", "ipfw-dummynet"}},
         {"stelleri-if-type", {}},
     };
@@ -203,21 +203,21 @@ TEST(ClientNetworkInstances, ParsesOperationalTree)
     auto tree = buildTree(schema.context(), {
         {"/ietf-network-instance:network-instances/network-instance[name='red']/name",
             "red"},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/" "stelleri-network-instance:fib",
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/" "stelleri-fib:fib",
             "10"},
         {"/ietf-network-instance:network-instances/network-instance[name='red']/" "stelleri-ipfw:firewall-set",
             "7"},
         {"/ietf-network-instance:network-instances/network-instance[name='red']/enabled",
             "false"},
     });
-    tree.newPath("/ietf-network-instance:network-instances/" "network-instance[name='red']/stelleri-network-instance:fib-root");
+    tree.newPath("/ietf-network-instance:network-instances/" "network-instance[name='red']/vrf-root");
     auto instances = client::parseNetworkInstances(tree);
     ASSERT_EQ(instances.size(), 1u);
     EXPECT_EQ(instances[0].name, "red");
     EXPECT_EQ(instances[0].fib, 10u);
     EXPECT_EQ(instances[0].firewallSet, 7);
     EXPECT_FALSE(instances[0].enabled);
-    EXPECT_EQ(instances[0].rootType, "fib-root");
+    EXPECT_EQ(instances[0].rootType, "vrf-root");
 }
 
 TEST(ClientSubscription, Validation)

@@ -453,7 +453,7 @@ INTERFACE_TABLE_TYPES = ("ethernet", "wireless", "loopback", "vlan", "bridge",
 DATASTORES = ("running", "candidate", "startup", "operational")
 
 
-ROOT_TYPES = {"fib-root", "vrf-root", "vsi-root", "vv-root"}
+ROOT_TYPES = {"vrf-root", "vsi-root", "vv-root"}
 
 
 SPECIAL_NEXT_HOPS = {"blackhole", "unreachable", "prohibit"}

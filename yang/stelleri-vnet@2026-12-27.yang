@@ -37,9 +37,8 @@ module stelleri-vnet {
      openconfig-network-instance types (L3VRF/L2VSI/L2L3) are the
      same forwarding-instance concept. None of them can name a
      jail, or the fact that an interface left the host. Augmenting ietf-network-instance with a jail binding
-     was rejected for the same reason stelleri-network-instance
-     only adds fib-root/fib: a vnet jail is not a FIB and
-     root-type is mandatory there. The per-jail mounted tree is
+     was rejected: a vnet jail is not a network instance, and
+     stelleri-fib adds only the fib leaf to one. The per-jail mounted tree is
      instead the vnet-root schema-mount point this module
      augments onto the stelleri-jail jail list (below): the
      mounted schema is the same ietf-interfaces / ietf-ip /

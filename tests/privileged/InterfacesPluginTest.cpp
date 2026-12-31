@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Interface.hpp"
 #include "plugins/InterfacesPlugin.hpp"
@@ -45,6 +46,9 @@ std::string firstUpInterface()
 std::optional<libyang::DataNode> build(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
 {
+    // Mounted leaves build under provisioned schema-mount
+    // operational data; there is no inline fallback schema.
+    test::MountedScope scope(schema);
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
         if (!root) {
@@ -121,7 +125,7 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
         "/ietf-network-instance:network-instances/network-instance[name='red']";
 const std::string iface = std::format("{}/vrf-root/ietf-interfaces:interfaces/interface[name='vlan4093']", base);
     auto candidate = build(schema, {
-        {std::format("{}/stelleri-network-instance:fib", base), "10"},
+        {std::format("{}/stelleri-fib:fib", base), "10"},
         {std::format("{}/type", iface), "iana-if-type:l2vlan"},
         {std::format("{}/stelleri-interfaces:clone-type", iface), "vlan"},
         {std::format("{}/stelleri-interfaces:parent-interface", iface), parent},
@@ -278,7 +282,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         add(leaves, "gif212", "/stelleri-interfaces:gif/ecn-friendly", "true");
         // tunnelfib by network-instance name (fib 0 always exists).
         leaves.emplace_back(
-            "/ietf-network-instance:network-instances" "/network-instance[name='tunnelred']" "/stelleri-network-instance:fib", "0");
+            "/ietf-network-instance:network-instances" "/network-instance[name='tunnelred']" "/stelleri-fib:fib", "0");
         add(leaves, "gif212",
             "/stelleri-interfaces:bind-tunnel-ni-name", "tunnelred");
         applyAndDestroy("gif212", leaves);

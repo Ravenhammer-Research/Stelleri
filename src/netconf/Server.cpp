@@ -1,5 +1,6 @@
 #include "netconf/Server.hpp"
 
+#include "core/SchemaMount.hpp"
 #include "core/YangUtils.hpp"
 #include "kernel/System.hpp"
 #include "kernel/Wireless.hpp"
@@ -1448,6 +1449,7 @@ namespace {
 /// nodes.
 std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx,
     const libyang::DataNode& node,
+    const std::optional<libyang::DataNode>& operational,
     bool allowState = false)
 {
     char* text = nullptr;
@@ -1460,6 +1462,9 @@ std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx,
         return std::nullopt;
     }
     try {
+        // Mounted edit data parses against the operational
+        // datastore's schema-mount data; there is no fallback schema.
+        OperationalScope scope(operational);
         auto parseOpts = libyang::ParseOptions::ParseOnly;
         auto validOpts = libyang::ValidationOptions::NoState;
         if (!allowState) {
@@ -2302,7 +2307,8 @@ nc_server_reply* NetconfServer::handleEditConfig(const libyang::DataNode& rpc, n
     if (!config) {
         return errorReply(ctx, "edit-config is missing the config element");
     }
-    auto edit = anydataForest(m_schema.context(), *config);
+    auto edit = anydataForest(m_schema.context(), *config,
+        m_datastore.getConfig(DatastoreType::Operational));
     if (!edit) {
         return errorReply(ctx, "cannot parse the edit-config payload");
     }
@@ -2358,7 +2364,8 @@ nc_server_reply* NetconfServer::handleEditData(const libyang::DataNode& rpc, nc_
     if (!content) {
         return errorReply(ctx, "edit-data is missing its content");
     }
-    auto edit = anydataForest(m_schema.context(), *content, true);
+    auto edit = anydataForest(m_schema.context(), *content,
+        m_datastore.getConfig(DatastoreType::Operational), true);
     if (!edit) {
         return errorReply(ctx, "cannot parse the edit-data payload");
     }

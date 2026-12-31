@@ -117,7 +117,7 @@ class ShowMixin:
             for instance in self.client.network_instances()
         ]
         if not any(row[1] == "0" for row in rows):
-            rows.insert(0, ["default", "0", "fib-root", "true", "-"])
+            rows.insert(0, ["default", "0", "-", "true", "-"])
         output.print_table("Routing instances",
             ["name", "fib", "root-type", "enabled", "firewall-set"], rows)
 

@@ -1,3 +1,4 @@
+#include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
 #include "plugins/LocalYang.hpp"
 #include "plugins/NetworkInstance.hpp"
@@ -37,16 +38,26 @@ std::optional<libyang::DataNode> build(SchemaContext& schema,
 TEST(NetworkInstance, FibMapping)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
+    // root-type is a mandatory choice in ietf-network-instance:
+    // every instance carries a vrf-root/vsi-root/vv-root mount
+    // point; the FIB number is the stelleri-fib:fib leaf.
     auto tree = build(schema, {
         {"/ietf-network-instance:network-instances/network-instance[name='red']/enabled", "true"},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-network-instance:fib-root", ""},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-network-instance:fib", "10"},
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-fib:fib", "10"},
         {"/ietf-network-instance:network-instances/network-instance[name='blue']/enabled", "true"},
-        {"/ietf-network-instance:network-instances/network-instance[name='blue']/stelleri-network-instance:fib-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root", ""},
         {"/ietf-network-instance:network-instances/network-instance[name='off']/enabled", "false"},
-        {"/ietf-network-instance:network-instances/network-instance[name='off']/stelleri-network-instance:fib", "11"},
+        {"/ietf-network-instance:network-instances/network-instance[name='off']/vrf-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='off']/stelleri-fib:fib", "11"},
     });
     ASSERT_TRUE(tree.has_value());
+    // The whole tree validates, mandatory root-type included,
+    // under the provisioned schema-mount operational data.
+    {
+        test::MountedScope scope(schema);
+        EXPECT_NO_THROW(libyang::validateAll(tree, libyang::ValidationOptions::NoState));
+    }
 
     const auto map = networkInstanceFibs(tree);
     ASSERT_EQ(map.size(), 2u); // disabled instance excluded
@@ -55,7 +66,7 @@ TEST(NetworkInstance, FibMapping)
 
     const auto all = networkInstances(tree);
     ASSERT_EQ(all.size(), 3u);
-    EXPECT_EQ(all[0].rootName, "fib-root");
+    EXPECT_EQ(all[0].rootName, "vrf-root");
 }
 
 TEST(LocalYang, RootLayerChecks)

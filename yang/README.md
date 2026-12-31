@@ -203,7 +203,7 @@ each holding only the FreeBSD mechanism no standard module models:
   gif/gre/vxlan/wg drivers, ifconfig 'tunnelfib'), so
   `stelleri-interfaces:bind-tunnel-ni-name` is a local leafref to
   the ietf-network-instance name, resolved through that instance's
-  `stelleri-network-instance:fib`; the numeric kernel value stays
+  `stelleri-fib:fib`; the numeric kernel value stays
   operational as `kernel-state/tunnel-fib`. There is no numeric
   configuration leaf: the instance name is the single source.
 - `stelleri-routing@2026-12-27.yang` - augments `ietf-routing`: the
@@ -212,9 +212,16 @@ each holding only the FreeBSD mechanism no standard module models:
   under `/ietf-routing:routing/ribs/rib/routes` (RFC 8349), observed via
   yang-push (RFC 8641); there is no local route container or
   route-change notification.
-- `stelleri-network-instance@2026-12-27.yang` - augments
-  `ietf-network-instance`: the `fib-root` root-type case and the `fib`
-  leaf.
+- `stelleri-fib@2026-12-27.yang` - the only local addition to
+  `ietf-network-instance`: the `fib` leaf (FreeBSD FIB number).
+  There is no stelleri network-instance module and no local
+  root-type case; instances use the RFC 8529 mandatory root-type
+  choice (`vrf-root`/`vsi-root`/`vv-root` schema-mount points).
+  Checked 2026-12-31: `ietf-network-instance` has no FIB-number
+  leaf, `ietf-routing` (RFC 8349) models RIBs/control-plane
+  protocols without a kernel routing-table id, and the OpenConfig
+  network-instance models name forwarding instances without a
+  FreeBSD FIB id, so the leaf stays local.
 - `stelleri-ipfw@2026-12-27.yang` - augments `ietf-access-control-list`
   and `ietf-network-instance`: `ipfw-set` per ACL, `firewall-set` per
   network instance, and the feature-gated (`ipfw-nat`, `ipfw-dummynet`,
@@ -401,7 +408,7 @@ config entry is only needed for radio config leaves).
   VRF/VSI forwarding instances inside one stack (mandatory
   `root-type` choice: `vrf-root`/`vsi-root`/`vv-root` schema-mount
   points, `bind-ni-name` interface binding; the local
-  `stelleri-network-instance` adds only `fib-root`/`fib`) -- a
+  `stelleri-fib` adds only the `fib` leaf) -- a
   FIB/VRF selection is not a jail, and binding an interface there
   does not make it leave the host stack, disappear from the host,
   or lose its host configuration the way `SIOCSIFVNET` does;

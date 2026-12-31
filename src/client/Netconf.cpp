@@ -1,5 +1,6 @@
 #include "client/Netconf.hpp"
 
+#include "core/SchemaMount.hpp"
 #include "core/YangUtils.hpp"
 
 #include <libnetconf2-cpp/netconf-client.hpp>
@@ -230,26 +231,41 @@ std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
 // The client context needs the instance's modules: its default search
 // paths do not exist on a system without installed YANG modules, and the
 // NETCONF hello names every module the server implements.
-Result<std::optional<libyang::Context>> makeClientContext(const std::string& yangDir)
-{
+struct ClientContext {
     std::optional<libyang::Context> context;
+    /// Provisioned schema-mount operational data for this context:
+    /// parsing replies or building edits below a mount point needs
+    /// it in OperationalScope; there is no fallback schema.
+    std::optional<libyang::DataNode> mountOperational;
+};
+
+Result<ClientContext> makeClientContext(const std::string& yangDir)
+{
+    ClientContext result;
+    auto& context = result.context;
     if (!yangDir.empty()) {
         const std::filesystem::path directory(yangDir);
         if (nc_client_set_schema_searchpath(directory.c_str()) != 0) {
             return fail("cannot set the NETCONF schema search path");
         }
-        const auto libyangModules = directory / "libyang";
+        // Same search-directory order as SchemaContext: ietf/ and
+        // iana/ copies are canonical for modules duplicated in
+        // libnetconf2/ or libyang/, which comes last.
+        const auto ietfModules = directory / "ietf";
         context.emplace(
-            std::filesystem::exists(libyangModules)
-                ? std::make_optional(libyangModules)
+            std::filesystem::exists(ietfModules)
+                ? std::make_optional(ietfModules)
                 : std::nullopt,
             libyang::ContextOptions::DisableSearchCwd);
-        for (const auto* subdirectory : {"ietf", "iana", "libnetconf2", "openconfig"}) {
+        for (const auto* subdirectory : {"iana", "libnetconf2", "openconfig"}) {
             if (std::filesystem::exists(directory / subdirectory)) {
                 context->setSearchDir(directory / subdirectory);
             }
         }
         context->setSearchDir(directory);
+        if (std::filesystem::exists(directory / "libyang")) {
+            context->setSearchDir(directory / "libyang");
+        }
         // Preload the modules the client builds RPC/edit trees for, with
         // the features it uses, before any data tree exists (implementing
         // a module afterwards invalidates schema pointers). Best-effort:
@@ -288,7 +304,7 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
             {"ietf-yang-push", {"on-change"}},
             {"stelleri-interfaces", {}},
             {"stelleri-routing", {}},
-            {"stelleri-network-instance", {}},
+            {"stelleri-fib", {}},
             {"stelleri-ipfw", {"ipfw-nat", "ipfw-dummynet"}},
             {"stelleri-if-type", {}},
             {"stelleri-wireless", {}},
@@ -351,8 +367,21 @@ Result<std::optional<libyang::Context>> makeClientContext(const std::string& yan
                 // Reported by the operation that needs the module.
             }
         }
+        // Schema-mount: same provisioning as the daemon, from the
+        // same bundled modules, so mounted replies parse and
+        // mounted edits build. Best-effort like the preload: an
+        // older yang directory without the mount modules still
+        // connects, and mounted data then fails to parse loudly.
+        try {
+            installSchemaMountCallback(*context);
+            if (provisionSchemaMountOperational(*context, result.mountOperational)) {
+                [[maybe_unused]] auto created
+                    = createSharedMountContexts(*context, result.mountOperational);
+            }
+        } catch (const std::exception&) {
+        }
     }
-    return context;
+    return result;
 }
 
 std::string currentUsername()
@@ -427,7 +456,7 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
                 if (ancestor->schema().name() == "network-instance"
                     && ancestor->schema().module().name() == "ietf-network-instance") {
                     instanceName = leaf(*ancestor, "name", "ietf-network-instance");
-                    instanceFib = number(*ancestor, "fib", "stelleri-network-instance");
+                    instanceFib = number(*ancestor, "fib", "stelleri-fib");
                     break;
                 }
             }
@@ -542,7 +571,7 @@ std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data
     for (auto node : yang::children(*instances, "network-instance", "ietf-network-instance")) {
         NetworkInstance instance;
         instance.name = leaf(node, "name", "ietf-network-instance");
-        instance.fib = number(node, "fib", "stelleri-network-instance");
+        instance.fib = number(node, "fib", "stelleri-fib");
         instance.description = leaf(node, "description", "ietf-network-instance");
         if (auto enabled = yang::boolean(node, "enabled", "ietf-network-instance")) {
             instance.enabled = *enabled;
@@ -551,7 +580,7 @@ std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data
             instance.firewallSet
                 = static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
         }
-        for (const auto* root : {"fib-root", "vrf-root", "vsi-root", "vv-root"}) {
+        for (const auto* root : {"vrf-root", "vsi-root", "vv-root"}) {
             for (auto child : node.immediateChildren()) {
                 if (child.schema().name() == root) {
                     instance.rootType = root;
@@ -668,17 +697,25 @@ SystemState parseSystemState(const libyang::DataNode& data)
 }
 
 NetconfSession::NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
-    std::optional<libyang::Context> context, nc_session* rawSession)
+    std::optional<libyang::Context> context, nc_session* rawSession,
+    std::optional<libyang::DataNode> mountOperational)
     : context_(std::move(context))
+    , mountOperational_(std::move(mountOperational))
     , session_(std::move(session))
     , rawSession_(rawSession)
 {
+}
+
+NetconfSession::MountScope NetconfSession::mountScope() const
+{
+    return MountScope(mountOperational_);
 }
 
 NetconfSession::~NetconfSession() = default;
 
 NetconfSession::NetconfSession(NetconfSession&& other) noexcept
     : context_(std::move(other.context_))
+    , mountOperational_(std::move(other.mountOperational_))
     , session_(std::move(other.session_))
     , rawSession_(other.rawSession_)
     , pendingNotifications_(std::move(other.pendingNotifications_))
@@ -691,6 +728,7 @@ NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept
     if (this != &other) {
         session_ = std::move(other.session_);
         context_ = std::move(other.context_);
+        mountOperational_ = std::move(other.mountOperational_);
         rawSession_ = other.rawSession_;
         other.rawSession_ = nullptr;
         pendingNotifications_ = std::move(other.pendingNotifications_);
@@ -716,7 +754,9 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
         if (!contextResult) {
             return std::unexpected(contextResult.error());
         }
-        auto context = std::move(*contextResult);
+        auto clientContext = std::move(*contextResult);
+        auto context = std::move(clientContext.context);
+        auto mountOperational = std::move(clientContext.mountOperational);
 
         // A copy of the context is kept: the session holds a raw ly_ctx
         // pointer that must stay valid until the session is destroyed.
@@ -735,7 +775,8 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
             return fail(std::format("cannot connect to NETCONF socket '{}'", path));
         }
         auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context), raw);
+        return NetconfSession(std::move(session), std::move(context), raw,
+            std::move(mountOperational));
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap(std::format("cannot connect to NETCONF socket '{}'", path), exception));
@@ -817,7 +858,9 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
         if (!contextResult) {
             return std::unexpected(contextResult.error());
         }
-        auto context = std::move(*contextResult);
+        auto clientContext = std::move(*contextResult);
+        auto context = std::move(clientContext.context);
+        auto mountOperational = std::move(clientContext.mountOperational);
 
         const uint32_t previousLogOptions = ly_log_options(0);
         nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
@@ -829,7 +872,8 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
             return fail(std::format("cannot connect over DTLS/SCTP to '{}'", options.host));
         }
         auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context), raw);
+        return NetconfSession(std::move(session), std::move(context), raw,
+            std::move(mountOperational));
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap(std::format("cannot connect over DTLS/SCTP to '{}'", options.host), exception));
@@ -854,6 +898,7 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, 
 
 Result<std::vector<Interface>> NetconfSession::interfaces()
 {
+    auto scope = mountScope();
     try {
         auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         std::vector<Interface> result;
@@ -962,6 +1007,7 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
 
 Result<std::vector<Route>> NetconfSession::routes()
 {
+    auto scope = mountScope();
     try {
         auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
@@ -975,6 +1021,7 @@ Result<std::vector<Route>> NetconfSession::routes()
 
 Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
 {
+    auto scope = mountScope();
     try {
         auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
@@ -1470,6 +1517,7 @@ Result<> NetconfSession::advertiseInstance(const std::string& name,
 
 Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
 {
+    auto scope = mountScope();
     try {
         auto data = session_->get();
         std::vector<ConfigEntry> result;
@@ -1520,6 +1568,7 @@ Result<SystemState> NetconfSession::systemState()
 
 Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& trees, bool commit)
 {
+    auto scope = mountScope();
     try {
         // libnetconf2 takes the edit as serialized data; libyang produces
         // the bytes from the trees built by the callers.
@@ -2159,9 +2208,7 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
             continue;
         }
         std::string container;
-        if (edit.rootType == "fib-root") {
-            container = std::format("{}/stelleri-network-instance:fib-root", base);
-        } else if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
+        if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
             || edit.rootType == "vv-root") {
             container = std::format("{}/ietf-network-instance:{}", base, edit.rootType);
         } else {
@@ -2183,7 +2230,7 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
             return fail(std::format("cannot create root-type container for network instance {}", edit.name));
         }
         if (edit.fib) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-network-instance:fib", base),
+            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-fib:fib", base),
                     std::to_string(*edit.fib)); !res) {
                 return res;
             }
@@ -2208,7 +2255,7 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
         }
         for (const auto& field : edit.removeFields) {
             const std::pair<std::string, std::string> targets[] = {
-                {"fib", std::format("{}/stelleri-network-instance:fib|0", base)},
+                {"fib", std::format("{}/stelleri-fib:fib|0", base)},
                 {"firewall-set", std::format("{}/stelleri-ipfw:firewall-set|0", base)},
                 {"enabled", std::format("{}/enabled|true", base)},
                 {"description", std::format("{}/description|", base)},
@@ -3901,6 +3948,7 @@ Result<> checkWithDefaults(const std::optional<std::string>& withDefaults)
 Result<std::vector<ConfigEntry>> NetconfSession::get(
     const std::optional<std::string>& withDefaults)
 {
+    auto scope = mountScope();
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
         return std::unexpected(valid.error());
     }
@@ -3918,6 +3966,7 @@ Result<std::vector<ConfigEntry>> NetconfSession::get(
 Result<std::vector<ConfigEntry>> NetconfSession::getConfig(const std::string& datastore,
     const std::optional<std::string>& withDefaults)
 {
+    auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name) || name == "operational") {
         return fail(std::format("get-config source must be running/candidate/startup, not '{}' (operational is get-data)", datastore));
@@ -3944,6 +3993,7 @@ Result<std::vector<ConfigEntry>> NetconfSession::getData(const std::string& data
     const std::vector<std::string>& negatedOriginFilter,
     const std::optional<std::string>& maxDepth, bool withOrigin)
 {
+    auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name)) {
         return fail(std::format("get-data datastore must be running/candidate/startup/operational, not '{}'", datastore));
@@ -3986,6 +4036,7 @@ Result<std::vector<ConfigEntry>> NetconfSession::getData(const std::string& data
 
 Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(const std::string& datastore)
 {
+    auto scope = mountScope();
     return datastoreSuffix(datastore) == "operational" ? getData(datastore)
                                                        : getConfig(datastore);
 }
@@ -3993,6 +4044,7 @@ Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(const std::stri
 Result<> NetconfSession::editData(const std::string& datastore,
     const std::vector<LeafEdit>& edits)
 {
+    auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (name != "candidate" && name != "operational") {
         return fail(std::format("edit-data supports the candidate and operational datastores, not '{}'", datastore));
@@ -4588,6 +4640,7 @@ Notification parseNotification(const libyang::DataNode& data, const std::string&
 
 Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::DataNode& rpc)
 {
+    auto scope = mountScope();
     if (!rawSession_) {
         return fail("the session has no raw NETCONF handle for generic RPCs");
     }

@@ -18,7 +18,7 @@ struct NetworkInstanceInfo {
     bool enabled = true;
     std::uint32_t fib = 0;
     std::optional<std::uint16_t> firewallSet;
-    std::string rootName; // vrf-root/vsi-root/vv-root/fib-root, empty if none
+    std::string rootName; // vrf-root/vsi-root/vv-root, empty if none
 };
 
 /// All configured network instances. Disabled instances are included with
@@ -44,9 +44,6 @@ inline std::vector<NetworkInstanceInfo> networkInstances(
         info.firewallSet = localyang::u16(instance, "firewall-set");
         for (const auto& root : localyang::mountedRoots(instance)) {
             info.rootName = root.rootName;
-        }
-        if (info.rootName.empty() && localyang::child(instance, "fib-root")) {
-            info.rootName = "fib-root";
         }
         result.push_back(std::move(info));
     }

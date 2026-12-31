@@ -46,7 +46,7 @@ class FakeSession:
         instance.fib = 10
         instance.enabled = True
         instance.description = ""
-        instance.root_type = "fib-root"
+        instance.root_type = "vrf-root"
         instance.firewall_set = 7
         return [instance]
 
@@ -160,7 +160,7 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(route["network_instance"], "red")
         self.assertEqual(route["flags"], 3)
         instance = client.network_instances()[0]
-        self.assertEqual(instance["root_type"], "fib-root")
+        self.assertEqual(instance["root_type"], "vrf-root")
         self.assertEqual(instance["firewall_set"], 7)
 
     def test_subscription_wrappers(self):
