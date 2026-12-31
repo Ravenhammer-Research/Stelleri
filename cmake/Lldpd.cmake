@@ -109,7 +109,7 @@ target_include_directories(lldpctl
 # Built from the same vendored sources as lldpctl so the daemon and the client
 # library always speak the same (struct-based) control protocol. Only the
 # FreeBSD implementation is wired up; the appliance runs FreeBSD.
-if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND STELLERI_SERVICE_LLDPD)
     add_executable(lldpd
         ${LLDPD_SOURCE_DIR}/src/daemon/main.c
         ${LLDPD_SOURCE_DIR}/src/daemon/frame.c

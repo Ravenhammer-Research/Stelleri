@@ -44,6 +44,7 @@ set(STELLERI_UNITDIR "${CMAKE_INSTALL_SYSCONFDIR}/sparverius/units" CACHE PATH
 set(STELLERI_PAMDIR "${CMAKE_INSTALL_SYSCONFDIR}/pam.d" CACHE PATH
     "Directory for the stelleri-netconf PAM service file")
 
+include(cmake/Services.cmake)
 include(cmake/Dependencies.cmake)
 
 add_subdirectory(src)
@@ -60,6 +61,16 @@ if(STELLERI_BUILD_PYTHON)
     else()
         message(STATUS "Python development files not found: skipping addons/cpython")
     endif()
+endif()
+
+# Sparverius (PID 1 service manager) is vendored as a subtree in
+# addons/sparverius (gitlab.com/IAmPaigeAT/sparverius). It is the
+# supervisor stellerid requests restart/shutdown and jail/VM/ZFS
+# lifecycle from over the SPARVERIUS/1+2 IPC (docs/sparverius-ipc.md).
+# Built on demand like the services category, never by default.
+option(STELLERI_BUILD_SPARVERIUS "Build the vendored sparverius supervisor" OFF)
+if(STELLERI_BUILD_SPARVERIUS)
+    add_subdirectory(addons/sparverius)
 endif()
 
 install(DIRECTORY yang/ DESTINATION ${CMAKE_INSTALL_DATADIR}/stelleri/yang)

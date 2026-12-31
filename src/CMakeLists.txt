@@ -17,13 +17,21 @@
 # Optional wpa_supplicant binary (system path or, once the hostap
 # subtree lands, the vendored build); the control-socket client in
 # kernel/Wireless.cpp works with any wpa_supplicant meanwhile.
-include(${CMAKE_SOURCE_DIR}/cmake/WpaSupplicant.cmake)
-# Vendored-daemon builds (subtree if present, else pinned tarball):
-# chronyd (NTP), unbound (DNS), gpsd (GPS). stellerid configures
+# Services category (cmake/Services.cmake): vendored daemons are
+# enabled on demand only, never by default. stellerid configures
 # them over their control sockets only; it manages no config files.
-include(${CMAKE_SOURCE_DIR}/cmake/Chrony.cmake)
-include(${CMAKE_SOURCE_DIR}/cmake/Unbound.cmake)
-include(${CMAKE_SOURCE_DIR}/cmake/Gpsd.cmake)
+if(STELLERI_SERVICE_WPA_SUPPLICANT)
+    include(${CMAKE_SOURCE_DIR}/cmake/WpaSupplicant.cmake)
+endif()
+if(STELLERI_SERVICE_CHRONY)
+    include(${CMAKE_SOURCE_DIR}/cmake/Chrony.cmake)
+endif()
+if(STELLERI_SERVICE_UNBOUND)
+    include(${CMAKE_SOURCE_DIR}/cmake/Unbound.cmake)
+endif()
+if(STELLERI_SERVICE_GPSD)
+    include(${CMAKE_SOURCE_DIR}/cmake/Gpsd.cmake)
+endif()
 
 add_library(stelleri-core STATIC
     core/Datastore.cpp
