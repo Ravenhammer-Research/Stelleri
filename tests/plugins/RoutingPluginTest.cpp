@@ -6,6 +6,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 
 using namespace stelleri;
@@ -53,8 +54,7 @@ TEST(RoutingOperational, ReportsMultipathAndLookupAlgorithms)
     // available ones, per FIB and family.
     for (const char* ribName : {"fib0-ipv4", "fib0-ipv6"}) {
         auto rib = root->findPath(
-            std::string("/ietf-routing:routing/ribs/rib[name='")
-            + ribName + "']");
+            std::format("/ietf-routing:routing/ribs/rib[name='{}']", ribName));
         ASSERT_TRUE(rib.has_value()) << ribName;
         const auto current = yang::value(*rib,
             "current-lookup-algorithm", "stelleri-routing");
@@ -82,8 +82,7 @@ TEST(RoutingApply, RejectsUnavailableLookupAlgorithm)
     SchemaContext schema(STELLERI_YANG_DIR);
     RoutingPlugin plugin;
     std::optional<libyang::DataNode> candidate = schema.context().newPath(
-        "/ietf-routing:routing/ribs/rib[name='fib0-ipv6']"
-        "/stelleri-routing:lookup-algorithm",
+        "/ietf-routing:routing/ribs/rib[name='fib0-ipv6']" "/stelleri-routing:lookup-algorithm",
         "bsearch");
     // Walk to the top-level node, as apply() receives whole trees.
     while (candidate->parent()) {
@@ -101,8 +100,7 @@ TEST(RoutingApply, RejectsLookupAlgorithmOnUserRib)
     SchemaContext schema(STELLERI_YANG_DIR);
     RoutingPlugin plugin;
     std::optional<libyang::DataNode> candidate = schema.context().newPath(
-        "/ietf-routing:routing/ribs/rib[name='mine']"
-        "/stelleri-routing:lookup-algorithm",
+        "/ietf-routing:routing/ribs/rib[name='mine']" "/stelleri-routing:lookup-algorithm",
         "radix");
     // Walk to the top-level node, as apply() receives whole trees.
     while (candidate->parent()) {

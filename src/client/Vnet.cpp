@@ -5,6 +5,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdlib>
+#include <format>
 
 namespace stelleri::client {
 namespace {
@@ -30,20 +31,17 @@ std::optional<libyang::DataNode> vnetNode(const libyang::DataNode& data)
 /// XPath string literal for a list key value.
 std::string keyLiteral(const std::string& value)
 {
-    if (value.find('\'') == std::string::npos) {
-        return "'" + value + "'";
-    }
-    return "\"" + value + "\"";
+    return std::format("'{}'", value);
 }
 
 std::string jailBase(const std::string& name)
 {
-    return "/stelleri-vnet:vnet/jail[name=" + keyLiteral(name) + "]";
+    return std::format("/stelleri-vnet:vnet/jail[name={}]", keyLiteral(name));
 }
 
 std::string pairBase(const std::string& name)
 {
-    return "/stelleri-vnet:vnet/epair-pair[name=" + keyLiteral(name) + "]";
+    return std::format("/stelleri-vnet:vnet/epair-pair[name={}]", keyLiteral(name));
 }
 
 // Name checks mirroring the stelleri-vnet YANG patterns, so a bad
@@ -120,8 +118,8 @@ std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data)
         pair.bJail = leaf(entry, "b-jail");
         // Ends are derived from the pair name even when the
         // server reports no pair-state (pair not created yet).
-        pair.aInterface = pair.name + "a";
-        pair.bInterface = pair.name + "b";
+        pair.aInterface = std::format("{}a", pair.name);
+        pair.bInterface = std::format("{}b", pair.name);
         pair.aLocation = "absent";
         pair.bLocation = "absent";
         if (auto state = yang::child(entry, "pair-state", kModule)) {
@@ -155,8 +153,7 @@ Result<std::vector<VnetJail>> NetconfSession::vnetJails()
         }
         return parseVnetJails(*data);
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read vnet jails: ")
-            + exception.what());
+        return fail(std::string("cannot read vnet jails: ") + exception.what());
     }
 }
 
@@ -170,8 +167,7 @@ Result<std::vector<EpairPair>> NetconfSession::epairPairs()
         }
         return parseEpairPairs(*data);
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read epair pairs: ")
-            + exception.what());
+        return fail(std::format("cannot read epair pairs: {}", exception.what()));
     }
 }
 
@@ -186,14 +182,14 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
     };
     for (const auto& edit : jailEdits) {
         if (!validJailName(edit.name)) {
-            return fail("vnet jail edit requires a jail name with no "
-                        "dot, slash or whitespace, got '"
-                + edit.name + "'");
+            return fail(std::format(
+                "vnet jail edit requires a jail name with no dot, slash or whitespace, got '{}'",
+                edit.name));
         }
         for (const auto& interface : edit.interfaces) {
             if (interface.empty() || interface.size() >= 16) {
-                return fail("interface name '" + interface
-                    + "' does not fit IFNAMSIZ");
+                return fail(std::format(
+                    "interface name '{}' does not fit IFNAMSIZ", interface));
             }
         }
         const std::string base = jailBase(edit.name);
@@ -204,27 +200,26 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
         // Ensure the binding entry exists even when the edit only
         // adds an interface: creating a binding never creates a
         // jail, it only names one sparverius already created.
-        set(base + "/name", edit.name);
+        set(std::format("{}/name", base), edit.name);
         if (edit.enabled) {
-            set(base + "/enabled", *edit.enabled ? "true" : "false");
+            set(std::format("{}/enabled", base), *edit.enabled ? "true" : "false");
         }
         for (const auto& interface : edit.interfaces) {
-            set(base + "/interfaces", interface);
+            set(std::format("{}/interfaces", base), interface);
         }
         for (const auto& interface : edit.removeInterfaces) {
             leafEdits.push_back(
-                LeafEdit{base + "/interfaces", interface, "delete"});
+                LeafEdit{std::format("{}/interfaces", base), interface, "delete"});
         }
     }
     for (const auto& edit : pairEdits) {
         if (!validPairName(edit.name)) {
-            return fail("epair pair edit requires a pair name "
-                        "(epair<N>), got '"
-                + edit.name + "'");
+            return fail(std::format(
+                "epair pair edit requires a pair name (epair<N>), got '{}'", edit.name));
         }
         for (const auto& jail : {edit.aJail, edit.bJail}) {
             if (jail && !validJailName(*jail)) {
-                return fail("invalid jail name '" + *jail + "'");
+                return fail(std::format("invalid jail name '{}'", *jail));
             }
         }
         const std::string base = pairBase(edit.name);
@@ -232,27 +227,27 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
             leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
             continue;
         }
-        set(base + "/name", edit.name);
+        set(std::format("{}/name", base), edit.name);
         if (edit.aJail) {
             // The a-jail leafref targets the jail binding list;
             // ensure that binding entry exists in the candidate
             // too, so creating a pair and its binding in one
             // batch works in either order.
-            set(jailBase(*edit.aJail) + "/name", *edit.aJail);
-            set(base + "/a-jail", *edit.aJail);
+            set(std::format("{}/name", jailBase(*edit.aJail)), *edit.aJail);
+            set(std::format("{}/a-jail", base), *edit.aJail);
         }
         if (edit.bJail) {
-            set(jailBase(*edit.bJail) + "/name", *edit.bJail);
-            set(base + "/b-jail", *edit.bJail);
+            set(std::format("{}/name", jailBase(*edit.bJail)), *edit.bJail);
+            set(std::format("{}/b-jail", base), *edit.bJail);
         }
         for (const auto& field : edit.removeFields) {
             if (field != "a-jail" && field != "b-jail") {
-                return fail("unknown epair pair field to remove: " + field);
+                return fail(std::format("unknown epair pair field to remove: {}", field));
             }
             // No value: the placeholder is the running value,
             // supplied by applyLeafEdits / applyEditBatch.
             leafEdits.push_back(
-                LeafEdit{base + "/" + field, std::nullopt, "delete"});
+                LeafEdit{std::format("{}/{}", base, field), std::nullopt, "delete"});
         }
     }
     return leafEdits;

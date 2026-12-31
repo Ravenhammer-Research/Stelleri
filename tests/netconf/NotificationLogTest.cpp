@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <ctime>
+#include <format>
 #include <string>
 
 using namespace stelleri;

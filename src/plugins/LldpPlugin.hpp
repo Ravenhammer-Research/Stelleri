@@ -5,6 +5,7 @@
 
 #include <libyang-cpp/DataNode.hpp>
 
+#include <format>
 #include <optional>
 
 namespace stelleri {

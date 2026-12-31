@@ -8,6 +8,7 @@
 #include <libyang/libyang.h>
 
 #include <cstdlib>
+#include <format>
 #include <utility>
 
 namespace stelleri::netconf {

@@ -9,6 +9,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -52,10 +53,9 @@ libyang::DataNode subtreeFilter(libyang::Context& ctx,
     const std::string& interfaceName,
     bool withDescription)
 {
-    auto root = ctx.newPath("/ietf-interfaces:interfaces/interface[name='" + interfaceName + "']");
+    auto root = ctx.newPath(std::format("/ietf-interfaces:interfaces/interface[name='{}']", interfaceName));
     if (withDescription) {
-        root.newPath("/ietf-interfaces:interfaces/interface[name='" + interfaceName
-            + "']/description");
+        root.newPath(std::format("/ietf-interfaces:interfaces/interface[name='{}']/description", interfaceName));
     }
     return root.firstSibling();
 }

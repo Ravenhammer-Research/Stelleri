@@ -9,6 +9,7 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -175,7 +176,7 @@ kernel::LldpSettings LldpPlugin::desiredSettings(
                 pattern = "*";
                 any = true;
             }
-            pattern += enabled ? ",!!" + *name : ",!" + *name;
+            pattern += enabled ? std::format(",!!{}", *name) : std::format(",!{}", *name);
         }
         if (any) {
             settings.ifacePattern = pattern;
@@ -201,8 +202,8 @@ Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     if (auto config = yang::child(*lldp, "config", kModule)) {
         if (auto type = yang::value(*config, "chassis-id-type", kModule);
             type && *type != "LOCAL") {
-            return fail("LLDP chassis-id-type '" + *type
-                + "' is not supported (lldpd chassis-id override is a local value; use LOCAL)");
+            return fail(std::format(
+                "LLDP chassis-id-type '{}' is not supported (lldpd chassis-id override is a local value; use LOCAL)", *type));
         }
         bool suppressMgmt = false;
         for (const auto& suppressed
@@ -211,8 +212,9 @@ Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
             if (suffix == "MANAGEMENT_ADDRESS") {
                 suppressMgmt = true;
             } else if (suffix != "SYSTEM_CAPABILITIES") {
-                return fail("LLDP suppress-tlv-advertisement '" + suffix
-                    + "' is not supported (only MANAGEMENT_ADDRESS and SYSTEM_CAPABILITIES map to lldpd toggles)");
+                return fail(std::format(
+                    "LLDP suppress-tlv-advertisement '{}' is not supported (only MANAGEMENT_ADDRESS and SYSTEM_CAPABILITIES map to lldpd toggles)",
+                    suffix));
             }
         }
         if (auto mgmt = yang::value(*config, "management-interface", kModule)) {
@@ -220,7 +222,7 @@ Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
                 return fail("LLDP management-interface conflicts with suppressing MANAGEMENT_ADDRESS");
             }
             if (!kernel::Interface::exists(*mgmt)) {
-                return fail("LLDP management-interface '" + *mgmt + "' does not exist");
+                return fail(std::format("LLDP management-interface '{}' does not exist", *mgmt));
             }
             auto linkLocal = kernel::linkLocalAddresses();
             if (!linkLocal) {
@@ -228,11 +230,11 @@ Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
             }
             const bool hasAddress = std::any_of(linkLocal->begin(), linkLocal->end(),
                 [&mgmt](const std::string& entry) {
-                    return entry.ends_with("%" + *mgmt);
+                    return entry.ends_with(std::format("%{}", *mgmt));
                 });
             if (!hasAddress) {
-                return fail("LLDP management-interface '" + *mgmt
-                    + "' has no link-local address to advertise");
+                return fail(std::format(
+                    "LLDP management-interface '{}' has no link-local address to advertise", *mgmt));
             }
         }
     }
@@ -319,39 +321,42 @@ Result<> LldpPlugin::provideOperational(std::optional<libyang::DataNode>& root,
                 if (n.interface.empty() || n.id.empty()) {
                     continue;
                 }
-                const std::string base = "interfaces/interface[name='" + n.interface + "']/neighbors/neighbor[id='" + n.id + "']";
-                lldp->newPath(base + "/id", n.id, libyang::CreationOptions::Update);
-                lldp->newPath(base + "/state/id", n.id, libyang::CreationOptions::Update);
-                if (n.portId) lldp->newPath(base + "/state/port-id", *n.portId, libyang::CreationOptions::Update);
-                if (n.portDescription) lldp->newPath(base + "/state/port-description", *n.portDescription, libyang::CreationOptions::Update);
-                if (n.chassisId) lldp->newPath(base + "/state/chassis-id", *n.chassisId, libyang::CreationOptions::Update);
-                if (n.systemName) lldp->newPath(base + "/state/system-name", *n.systemName, libyang::CreationOptions::Update);
-                if (n.systemDescription) lldp->newPath(base + "/state/system-description", *n.systemDescription, libyang::CreationOptions::Update);
+                const std::string base = std::format(
+                    "interfaces/interface[name='{}']/neighbors/neighbor[id='{}']", n.interface, n.id);
+                lldp->newPath(std::format("{}/id", base), n.id, libyang::CreationOptions::Update);
+                lldp->newPath(std::format("{}/state/id", base), n.id, libyang::CreationOptions::Update);
+                if (n.portId) lldp->newPath(std::format("{}/state/port-id", base), *n.portId, libyang::CreationOptions::Update);
+                if (n.portDescription) lldp->newPath(std::format("{}/state/port-description", base), *n.portDescription, libyang::CreationOptions::Update);
+                if (n.chassisId) lldp->newPath(std::format("{}/state/chassis-id", base), *n.chassisId, libyang::CreationOptions::Update);
+                if (n.systemName) lldp->newPath(std::format("{}/state/system-name", base), *n.systemName, libyang::CreationOptions::Update);
+                if (n.systemDescription) lldp->newPath(std::format("{}/state/system-description", base), *n.systemDescription, libyang::CreationOptions::Update);
                 if (n.chassisIdType) {
                     const auto mapped = mapIdType(*n.chassisIdType);
-                    if (!mapped.empty()) lldp->newPath(base + "/state/chassis-id-type", mapped, libyang::CreationOptions::Update);
+                    if (!mapped.empty()) lldp->newPath(std::format("{}/state/chassis-id-type", base), mapped, libyang::CreationOptions::Update);
                 }
                 if (n.portIdType) {
                     const auto mapped = mapIdType(*n.portIdType);
-                    if (!mapped.empty()) lldp->newPath(base + "/state/port-id-type", mapped, libyang::CreationOptions::Update);
+                    if (!mapped.empty()) lldp->newPath(std::format("{}/state/port-id-type", base), mapped, libyang::CreationOptions::Update);
                 }
-                if (n.managementAddress) lldp->newPath(base + "/state/management-address", *n.managementAddress, libyang::CreationOptions::Update);
+                if (n.managementAddress) lldp->newPath(std::format("{}/state/management-address", base), *n.managementAddress, libyang::CreationOptions::Update);
                 for (const auto& address : n.managementAddresses) {
-                    lldp->newPath(base + "/mgmt-addresses/mgmt-address[address='" + address + "']/state/address",
+                    lldp->newPath(std::format("{}/mgmt-addresses/mgmt-address[address='{}']/state/address", base, address),
                         address, libyang::CreationOptions::Update);
                 }
                 for (const auto& [capability, enabled] : n.capabilities) {
-                    const std::string capBase = base + "/capabilities/capability[name='openconfig-lldp-types:" + capability + "']";
-                    lldp->newPath(capBase + "/state/name", "openconfig-lldp-types:" + capability, libyang::CreationOptions::Update);
-                    lldp->newPath(capBase + "/state/enabled", enabled ? "true" : "false", libyang::CreationOptions::Update);
+                    const std::string capBase = std::format(
+                        "{}/capabilities/capability[name='openconfig-lldp-types:{}']", base, capability);
+                    lldp->newPath(std::format("{}/state/name", capBase),
+                        std::format("openconfig-lldp-types:{}", capability), libyang::CreationOptions::Update);
+                    lldp->newPath(std::format("{}/state/enabled", capBase), enabled ? "true" : "false", libyang::CreationOptions::Update);
                 }
-                if (n.ttl) lldp->newPath(base + "/state/ttl", std::to_string(*n.ttl), libyang::CreationOptions::Update);
-                if (n.ageSeconds) lldp->newPath(base + "/state/age", std::to_string(*n.ageSeconds), libyang::CreationOptions::Update);
+                if (n.ttl) lldp->newPath(std::format("{}/state/ttl", base), std::to_string(*n.ttl), libyang::CreationOptions::Update);
+                if (n.ageSeconds) lldp->newPath(std::format("{}/state/age", base), std::to_string(*n.ageSeconds), libyang::CreationOptions::Update);
             }
         }
         return {};
     } catch (const std::exception& e) {
-        return fail(std::string("cannot add LLDP state: ") + e.what());
+        return fail(std::format("cannot add LLDP state: {}", e.what()));
     }
 }
 

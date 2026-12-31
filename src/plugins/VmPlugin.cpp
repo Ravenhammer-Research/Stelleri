@@ -6,6 +6,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <format>
 #include <map>
 #include <set>
 #include <utility>
@@ -48,9 +49,9 @@ Result<> validate(const Entries& vms,
     std::map<std::string, std::string> macOwner;
     for (const auto& [name, entry] : vms) {
         if (!kernel::validJailName(name)) {
-            return fail("virtual machine '" + name
-                + "': invalid VM name (no dot, slash or whitespace; "
-                  "it is the /dev/vmm instance name)");
+            return fail(std::format(
+                "virtual machine '{}': invalid VM name (no dot, slash or whitespace; it is the /dev/vmm instance name)",
+                name));
         }
         int bootDisks = 0;
         for (auto disk : yang::children(entry, "disk", kModule)) {
@@ -67,71 +68,69 @@ Result<> validate(const Entries& vms,
             }
             if (source == "zvol") {
                 if (!dataset) {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName
-                        + "': source zvol needs a dataset");
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': source zvol needs a dataset",
+                        name, diskName));
                 }
                 if (path) {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName
-                        + "': source zvol takes dataset, not path");
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': source zvol takes dataset, not path",
+                        name, diskName));
                 }
                 if (format != "raw") {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName + "': a zvol is always raw, not "
-                        + format);
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': a zvol is always raw, not {}",
+                        name, diskName, format));
                 }
                 const auto configured = datasets.find(*dataset);
                 if (configured != datasets.end()
                     && configured->second != "volume") {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName + "': dataset '" + *dataset
-                        + "' is configured as a " + configured->second
-                        + ", not a volume");
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': dataset '{}' is configured as a {}, not a volume",
+                        name, diskName, *dataset, configured->second));
                 }
             } else {
                 if (!path) {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName + "': source " + source
-                        + " needs a path");
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': source {} needs a path",
+                        name, diskName, source));
                 }
                 if (dataset) {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName + "': source " + source
-                        + " takes path, not dataset");
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': source {} takes path, not dataset",
+                        name, diskName, source));
                 }
                 if (source == "device" && format != "raw") {
-                    return fail("virtual machine '" + name + "' disk '"
-                        + diskName + "': a device is always raw, not "
-                        + format);
+                    return fail(std::format(
+                        "virtual machine '{}' disk '{}': a device is always raw, not {}",
+                        name, diskName, format));
                 }
             }
         }
         if (bootDisks > 1) {
-            return fail("virtual machine '" + name + "': "
-                + std::to_string(bootDisks)
-                + " disks are marked boot; at most one may be");
+            return fail(std::format(
+                "virtual machine '{}': {} disks are marked boot; at most one may be",
+                name, bootDisks));
         }
         for (auto network : yang::children(entry, "network", kModule)) {
             if (auto mac = yang::value(network, "mac-address", kModule)) {
                 auto [it, inserted] = macOwner.emplace(*mac, name);
                 if (!inserted) {
-                    return fail("mac-address " + *mac
-                        + " is claimed by both virtual machine '"
-                        + it->second + "' and '" + name + "'");
+                    return fail(std::format(
+                        "mac-address {} is claimed by both virtual machine '{}' and '{}'",
+                        *mac, it->second, name));
                 }
             }
         }
         auto depends = yang::values(entry, "depends", kModule);
         for (const auto& dep : depends) {
             if (dep == name) {
-                return fail("virtual machine '" + name
-                    + "': depends on itself");
+                return fail(std::format("virtual machine '{}': depends on itself", name));
             }
             if (!vms.contains(dep)) {
-                return fail("virtual machine '" + name
-                    + "': depends on virtual machine '" + dep
-                    + "', which is not configured");
+                return fail(std::format(
+                    "virtual machine '{}': depends on virtual machine '{}', which is not configured",
+                    name, dep));
             }
         }
         dependsOf[name] = std::move(depends);
@@ -193,11 +192,7 @@ Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         return {};
     }
     if (!m_backend.socketPresent || !m_backend.socketPresent()) {
-        return fail("virtual machine lifecycle needs sparverius: its "
-                    "control socket is absent, so stelleri cannot "
-                    "start, update or stop guests (sparverius "
-                    "supervises bhyve; stelleri owns the "
-                    "configuration). Nothing was applied.");
+        return fail("virtual machine lifecycle needs sparverius: its " "control socket is absent, so stelleri cannot " "start, update or stop guests (sparverius " "supervises bhyve; stelleri owns the " "configuration). Nothing was applied.");
     }
     for (const auto& operation : operations) {
         kernel::SparveriusRequest request;
@@ -205,8 +200,8 @@ Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         request.fields = operation.fields;
         auto reply = m_backend.request(request);
         if (!reply) {
-            return fail("virtual machine '" + operation.name + "': "
-                + operation.verb + " failed: " + reply.error().message);
+            return fail(std::format("virtual machine '{}': {} failed: {}",
+                operation.name, operation.verb, reply.error().message));
         }
     }
     return {};

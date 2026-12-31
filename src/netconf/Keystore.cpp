@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -218,7 +219,7 @@ std::string fileStem(const std::string& endpointName)
     }
     // Sanitized names can collide ("a/b" vs "a_b"); the digest of
     // the original name keeps endpoints' material apart.
-    return stem + "-" + digestOf(endpointName, "", "").substr(0, 8);
+    return std::format("{}-{}", stem, digestOf(endpointName, "", "").substr(0, 8));
 }
 
 Result<> writeFileIfChanged(const std::filesystem::path& path,
@@ -234,11 +235,11 @@ Result<> writeFileIfChanged(const std::filesystem::path& path,
             }
         }
     }
-    const std::filesystem::path tmp = path.string() + ".tmp";
+    const std::filesystem::path tmp = std::format("{}.tmp", path.string());
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
     if (fd < 0) {
-        return fail("cannot write DTLS material file " + tmp.string()
-            + ": " + std::strerror(errno));
+        return fail(std::format("cannot write DTLS material file {}: {}",
+            tmp.string(), std::strerror(errno)));
     }
     std::size_t written = 0;
     while (written < content.size()) {
@@ -248,23 +249,23 @@ Result<> writeFileIfChanged(const std::filesystem::path& path,
             const int error = errno;
             ::close(fd);
             ::unlink(tmp.c_str());
-            return fail("cannot write DTLS material file " + tmp.string()
-                + ": " + std::strerror(error));
+            return fail(std::format("cannot write DTLS material file {}: {}",
+                tmp.string(), std::strerror(error)));
         }
         written += static_cast<std::size_t>(n);
     }
     if (::fchmod(fd, mode) != 0 || ::close(fd) != 0) {
         const int error = errno;
         ::unlink(tmp.c_str());
-        return fail("cannot finish DTLS material file " + tmp.string()
-            + ": " + std::strerror(error));
+        return fail(std::format("cannot finish DTLS material file {}: {}",
+            tmp.string(), std::strerror(error)));
     }
     std::error_code error;
     std::filesystem::rename(tmp, path, error);
     if (error) {
         ::unlink(tmp.c_str());
-        return fail("cannot install DTLS material file " + path.string()
-            + ": " + error.message());
+        return fail(std::format("cannot install DTLS material file {}: {}",
+            path.string(), error.message()));
     }
     return {};
 }
@@ -275,11 +276,11 @@ Result<std::string> binaryLeaf(const libyang::DataNode& parent,
 {
     auto text = leaf(parent, name);
     if (!text) {
-        return fail(what + ": missing '" + name + "'");
+        return fail(std::format("{}: missing '{}'", what, name));
     }
     auto decoded = base64Decode(*text);
     if (!decoded || decoded->empty()) {
-        return fail(what + ": '" + name + "' is not valid base64 binary");
+        return fail(std::format("{}: '{}' is not valid base64 binary", what, name));
     }
     return *decoded;
 }
@@ -293,7 +294,7 @@ Result<std::string> certDataPem(const libyang::DataNode& parent,
     }
     auto pem = certificatePemFromCertData(*der);
     if (!pem) {
-        return fail(what + ": " + pem.error().message);
+        return fail(std::format("{}: {}", what, pem.error().message));
     }
     return *pem;
 }
@@ -305,21 +306,20 @@ Result<std::string> privateKeyPemFrom(const libyang::DataNode& node,
 {
     if (child(node, "hidden-private-key")
         || child(node, "encrypted-private-key")) {
-        return fail(what
-            + ": hidden/encrypted private keys are not resolved; "
-              "configure a cleartext-private-key");
+        return fail(std::format(
+            "{}: hidden/encrypted private keys are not resolved; configure a cleartext-private-key", what));
     }
-    auto format = leaf(node, "private-key-format");
-    if (!format) {
-        return fail(what + ": missing 'private-key-format'");
+    auto formatName = leaf(node, "private-key-format");
+    if (!formatName) {
+        return fail(std::format("{}: missing 'private-key-format'", what));
     }
     auto der = binaryLeaf(node, "cleartext-private-key", what);
     if (!der) {
         return std::unexpected(der.error());
     }
-    auto pem = privateKeyPem(*der, *format);
+    auto pem = privateKeyPem(*der, *formatName);
     if (!pem) {
-        return fail(what + ": " + pem.error().message);
+        return fail(std::format("{}: {}", what, pem.error().message));
     }
     return *pem;
 }
@@ -351,7 +351,7 @@ Result<std::string> truststoreBagPem(
     auto bags = truststore ? child(*truststore, "certificate-bags")
                            : std::nullopt;
     if (!bags) {
-        return fail(what + ": no ietf-truststore certificate bags configured");
+        return fail(std::format("{}: no ietf-truststore certificate bags configured", what));
     }
     for (auto bag : yang::children(*bags, "certificate-bag")) {
         if (leaf(bag, "name").value_or("") != bagName) {
@@ -360,21 +360,20 @@ Result<std::string> truststoreBagPem(
         std::string pem;
         for (auto cert : yang::children(bag, "certificate")) {
             auto one = certDataPem(cert,
-                what + " truststore certificate '"
-                    + leaf(cert, "name").value_or("?") + "'");
+                std::format("{} truststore certificate '{}'",
+                    what, leaf(cert, "name").value_or("?")));
             if (!one) {
                 return std::unexpected(one.error());
             }
-            pem += *one;
+            pem.append(*one);
         }
         if (pem.empty()) {
-            return fail(what + ": truststore certificate bag '" + bagName
-                + "' holds no certificates");
+            return fail(std::format("{}: truststore certificate bag '{}' holds no certificates",
+                what, bagName));
         }
         return pem;
     }
-    return fail(what + ": truststore certificate bag '" + bagName
-        + "' not found");
+    return fail(std::format("{}: truststore certificate bag '{}' not found", what, bagName));
 }
 
 /// One ca-certs / ee-certs container (inline-or-truststore certs).
@@ -389,21 +388,20 @@ Result<std::string> clientCertsPem(
         std::string pem;
         for (auto cert : yang::children(*inlineDef, "certificate")) {
             auto one = certDataPem(cert,
-                what + " inline certificate '"
-                    + leaf(cert, "name").value_or("?") + "'");
+                std::format("{} inline certificate '{}'",
+                    what, leaf(cert, "name").value_or("?")));
             if (!one) {
                 return std::unexpected(one.error());
             }
-            pem += *one;
+            pem.append(*one);
         }
         if (pem.empty()) {
-            return fail(what + ": inline-definition holds no certificates");
+            return fail(std::format("{}: inline-definition holds no certificates", what));
         }
         return pem;
     }
-    return fail(what
-        + ": neither inline-definition nor "
-          "central-truststore-reference is configured");
+    return fail(std::format(
+        "{}: neither inline-definition nor central-truststore-reference is configured", what));
 }
 
 } // namespace
@@ -497,7 +495,7 @@ Result<std::string> privateKeyPem(const std::string& der,
     } else if (format == "one-asymmetric-key-format") {
         label = "PRIVATE KEY"; // PKCS#8 OneAsymmetricKey
     } else {
-        return fail("unsupported private-key-format '" + formatIdentity + "'");
+        return fail(std::format("unsupported private-key-format '{}'", formatIdentity));
     }
     auto outer = parseTlv(der, 0);
     if (!outer || outer->tag != 0x30 || outer->total() != der.size()) {
@@ -523,29 +521,28 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
     const libyang::DataNode& tlsServerParameters,
     const std::string& endpointName)
 {
-    const std::string what = "DTLS endpoint '" + endpointName + "'";
+    const std::string what = std::format("DTLS endpoint '{}'", endpointName);
 
     auto identity = child(tlsServerParameters, "server-identity");
     if (!identity) {
-        return fail(what + ": no server-identity configured");
+        return fail(std::format("{}: no server-identity configured", what));
     }
     auto certificate = child(*identity, "certificate");
     if (!certificate) {
-        return fail(what
-            + ": only the certificate server-identity case is "
-              "resolved (no raw-private-key or PSK identity)");
+        return fail(std::format(
+            "{}: only the certificate server-identity case is resolved (no raw-private-key or PSK identity)", what));
     }
 
     std::string certPem;
     std::string keyPem;
     if (auto inlineDef = child(*certificate, "inline-definition")) {
-        auto cert = certDataPem(*inlineDef, what + " inline server identity");
+        auto cert = certDataPem(*inlineDef, std::format("{} inline server identity", what));
         if (!cert) {
             return std::unexpected(cert.error());
         }
         certPem = *cert;
         auto key = privateKeyPemFrom(*inlineDef,
-            what + " inline server identity");
+            std::format("{} inline server identity", what));
         if (!key) {
             return std::unexpected(key.error());
         }
@@ -554,17 +551,15 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
         auto keyName = leaf(*ref, "asymmetric-key");
         auto certName = leaf(*ref, "certificate");
         if (!keyName || !certName) {
-            return fail(what
-                + ": central-keystore-reference needs both "
-                  "asymmetric-key and certificate");
+            return fail(std::format(
+                "{}: central-keystore-reference needs both asymmetric-key and certificate", what));
         }
         auto key = keystoreAsymmetricKey(config, *keyName);
         if (!key) {
-            return fail(what + ": ietf-keystore asymmetric key '" + *keyName
-                + "' not found");
+            return fail(std::format("{}: ietf-keystore asymmetric key '{}' not found", what, *keyName));
         }
         auto keyResult = privateKeyPemFrom(*key,
-            what + " keystore key '" + *keyName + "'");
+            std::format("{} keystore key '{}'", what, *keyName));
         if (!keyResult) {
             return std::unexpected(keyResult.error());
         }
@@ -577,7 +572,7 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
                     continue;
                 }
                 auto certResult = certDataPem(cert,
-                    what + " keystore certificate '" + *certName + "'");
+                    std::format("{} keystore certificate '{}'", what, *certName));
                 if (!certResult) {
                     return std::unexpected(certResult.error());
                 }
@@ -587,37 +582,34 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
             }
         }
         if (!found) {
-            return fail(what + ": certificate '" + *certName
-                + "' not found on ietf-keystore asymmetric key '"
-                + *keyName + "'");
+            return fail(std::format(
+                "{}: certificate '{}' not found on ietf-keystore asymmetric key '{}'",
+                what, *certName, *keyName));
         }
     } else {
-        return fail(what
-            + ": server identity has neither inline-definition nor "
-              "central-keystore-reference");
+        return fail(std::format(
+            "{}: server identity has neither inline-definition nor central-keystore-reference", what));
     }
 
     auto clientAuth = child(tlsServerParameters, "client-authentication");
     if (!clientAuth) {
-        return fail(what
-            + ": no client-authentication configured; DTLS client "
-              "certificates are mandatory");
+        return fail(std::format(
+            "{}: no client-authentication configured; DTLS client certificates are mandatory", what));
     }
     std::string caPem;
     for (const char* name : {"ca-certs", "ee-certs"}) {
         if (auto container = child(*clientAuth, name)) {
             auto pem = clientCertsPem(config, *container,
-                what + " " + name);
+                std::format("{} {}", what, name));
             if (!pem) {
                 return std::unexpected(pem.error());
             }
-            caPem += *pem;
+            caPem.append(*pem);
         }
     }
     if (caPem.empty()) {
-        return fail(what
-            + ": client-authentication has neither ca-certs nor "
-              "ee-certs");
+        return fail(std::format(
+            "{}: client-authentication has neither ca-certs nor ee-certs", what));
     }
 
     return ResolvedDtlsMaterial{certPem, keyPem, caPem,
@@ -632,7 +624,7 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     const std::filesystem::path& dir,
     const std::string& endpointName)
 {
-    const std::string what = "DTLS endpoint '" + endpointName + "'";
+    const std::string what = std::format("DTLS endpoint '{}'", endpointName);
     auto resolved = resolveDtlsMaterial(config, tlsServerParameters, endpointName);
     if (!resolved) {
         return std::unexpected(resolved.error());
@@ -644,22 +636,22 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
-        return fail(what + ": cannot create DTLS material directory "
-            + dir.string() + ": " + error.message());
+        return fail(std::format("{}: cannot create DTLS material directory {}: {}",
+            what, dir.string(), error.message()));
     }
     std::filesystem::permissions(dir,
         std::filesystem::perms::owner_all,
         std::filesystem::perm_options::replace, error);
     if (error) {
-        return fail(what + ": cannot restrict DTLS material directory "
-            + dir.string() + ": " + error.message());
+        return fail(std::format("{}: cannot restrict DTLS material directory {}: {}",
+            what, dir.string(), error.message()));
     }
 
     const std::string stem = fileStem(endpointName);
     DtlsMaterialPaths paths;
-    paths.certPath = (dir / (stem + "-cert.pem")).string();
-    paths.keyPath = (dir / (stem + "-key.pem")).string();
-    paths.caPath = (dir / (stem + "-ca.pem")).string();
+    paths.certPath = (dir / std::format("{}-cert.pem", stem)).string();
+    paths.keyPath = (dir / std::format("{}-key.pem", stem)).string();
+    paths.caPath = (dir / std::format("{}-ca.pem", stem)).string();
     paths.digest = resolved->digest;
     if (auto res = writeFileIfChanged(paths.certPath, certPem, 0644); !res) {
         return std::unexpected(res.error());
@@ -704,7 +696,7 @@ Result<> validateDtlsEndpoints(
         const std::string name = yang::value(endpointNode, "name",
                                      "ietf-netconf-server")
                                      .value_or("stelleri-sctp");
-        const std::string what = "DTLS endpoint '" + name + "'";
+        const std::string what = std::format("DTLS endpoint '{}'", name);
 
         auto params = yang::child(*sctp, "sctp-server-parameters",
             "stelleri-sctp-server");
@@ -720,24 +712,24 @@ Result<> validateDtlsEndpoints(
                 const auto port = yang::u16(bind, "local-port",
                                       "stelleri-sctp-server")
                                       .value_or(6513);
-                binds.push_back(*address + ":" + std::to_string(port));
+                binds.push_back(std::format("{}:{}", *address, port));
                 for (const auto& extra : yang::values(bind,
                          "additional-local-address", "stelleri-sctp-server")) {
-                    binds.push_back(extra + ":" + std::to_string(port));
+                    binds.push_back(std::format("{}:{}", extra, port));
                 }
             }
         }
         if (binds.empty()) {
-            return fail(what
-                + ": no sctp-server-parameters/local-bind configured; "
-                  "name the local address (and port) to listen on");
+            return fail(std::format(
+                "{}: no sctp-server-parameters/local-bind configured; name the local address (and port) to listen on",
+                what));
         }
         for (const auto& key : binds) {
             for (const auto& [boundKey, boundEndpoint] : bound) {
                 if (boundKey == key) {
-                    return fail(what + ": local-bind " + key
-                        + " is already bound by DTLS endpoint '"
-                        + boundEndpoint + "'");
+                    return fail(std::format(
+                        "{}: local-bind {} is already bound by DTLS endpoint '{}'",
+                        what, key, boundEndpoint));
                 }
             }
             bound.emplace_back(key, name);
@@ -746,10 +738,9 @@ Result<> validateDtlsEndpoints(
         if (auto tlsParams = yang::child(*sctp, "tls-server-parameters",
                 "stelleri-sctp-server")) {
             if (!hasMaterialDir) {
-                return fail(what
-                    + ": tls-server-parameters are configured but no "
-                      "DTLS material directory is configured "
-                      "(--dtls-material-dir); the endpoint cannot serve");
+                return fail(std::format(
+                    "{}: tls-server-parameters are configured but no DTLS material directory is configured (--dtls-material-dir); the endpoint cannot serve",
+                    what));
             }
             auto resolved = resolveDtlsMaterial(config, *tlsParams, name);
             if (!resolved) {
@@ -769,13 +760,9 @@ Result<> validateDtlsEndpoints(
                 }
             }
             if (!match || !match->certPath || !match->keyPath || !match->caPath) {
-                return fail(what
-                    + ": no tls-server-parameters configured and no "
-                      "bootstrap --sctp/--dtls-* endpoint named '"
-                    + name
-                    + "' to take certificate material from; configure "
-                      "tls-server-parameters (server-identity and "
-                      "client-authentication) or remove the endpoint");
+                return fail(std::format(
+                    "{}: no tls-server-parameters configured and no bootstrap --sctp/--dtls-* endpoint named '{}' to take certificate material from; configure tls-server-parameters (server-identity and client-authentication) or remove the endpoint",
+                    what, name));
             }
         }
         // cert-to-name entries must be usable: known map-type,
@@ -801,14 +788,13 @@ Result<> validateDtlsEndpoints(
                         || mapType == "san-any"
                         || mapType == "common-name";
                     if (!known) {
-                        return fail(what + ": cert-to-name map-type '"
-                            + mapType + "' is not an "
-                              "ietf-x509-cert-to-name identity");
+                        return fail(std::format(
+                            "{}: cert-to-name map-type '{}' is not an ietf-x509-cert-to-name identity",
+                            what, mapType));
                     }
                     if ((mapType == "specified") != nameLeaf.has_value()) {
-                        return fail(what
-                            + ": cert-to-name name is required exactly "
-                              "for map-type specified");
+                        return fail(std::format(
+                            "{}: cert-to-name name is required exactly for map-type specified", what));
                     }
                     if (fingerprint) {
                         const auto& fp = *fingerprint;
@@ -819,9 +805,8 @@ Result<> validateDtlsEndpoints(
                                       static_cast<unsigned char>(fp[i])) != 0;
                         }
                         if (!ok) {
-                            return fail(what
-                                + ": cert-to-name fingerprint is not in "
-                                  "tls-fingerprint hex form");
+                            return fail(std::format(
+                                "{}: cert-to-name fingerprint is not in tls-fingerprint hex form", what));
                         }
                     }
                 }

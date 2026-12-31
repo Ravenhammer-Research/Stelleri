@@ -5,6 +5,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -146,28 +147,21 @@ TEST(VnetClient, ParseOperationalJailsAndPairs)
             "/jails/web" },
         { "/stelleri-vnet:vnet/jail[name='web']/jail-state/hostname",
             "web.example" },
-        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/"
-          "interfaces-present",
+        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/" "interfaces-present",
             "lo0" },
-        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/"
-          "interfaces-present",
+        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/" "interfaces-present",
             "igb1" },
-        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/"
-          "assigned-interface[name='igb1']/location",
+        { "/stelleri-vnet:vnet/jail[name='web']/jail-state/" "assigned-interface[name='igb1']/location",
             "jail" },
         { "/stelleri-vnet:vnet/jail[name='ghost']/enabled", "true" },
         { "/stelleri-vnet:vnet/epair-pair[name='epair0']/b-jail", "web" },
-        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/"
-          "a-interface",
+        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/" "a-interface",
             "epair0a" },
-        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/"
-          "b-interface",
+        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/" "b-interface",
             "epair0b" },
-        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/"
-          "a-location",
+        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/" "a-location",
             "host" },
-        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/"
-          "b-location",
+        { "/stelleri-vnet:vnet/epair-pair[name='epair0']/pair-state/" "b-location",
             "jail" },
     });
     ASSERT_TRUE(root.has_value());

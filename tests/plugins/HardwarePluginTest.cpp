@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <format>
 #include <optional>
 
 using namespace stelleri;
@@ -75,7 +76,7 @@ protected:
         const std::optional<libyang::DataNode>& root, const std::string& name)
     {
         return yang::subtree(root,
-            "/ietf-hardware:hardware/component[name='" + name + "']");
+            std::format("/ietf-hardware:hardware/component[name='{}']", name));
     }
 
     SchemaContext schema{STELLERI_YANG_DIR};

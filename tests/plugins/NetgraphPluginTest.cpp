@@ -6,6 +6,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <set>
 
@@ -103,7 +104,7 @@ public:
     Result<> createNode(const std::string& name, const std::string& type,
         const std::string& creationHook) override
     {
-        m_graph.log.push_back("create " + name + " " + type + " " + creationHook);
+        m_graph.log.push_back(std::format("create {} {} {}", name, type, creationHook));
         if (m_graph.nodes.contains(name))
             return fail("name in use", 17);
         m_graph.addNode(name, type);
@@ -111,7 +112,7 @@ public:
     }
     Result<> shutdownNode(const std::string& name) override
     {
-        m_graph.log.push_back("shutdown " + name);
+        m_graph.log.push_back(std::format("shutdown {}", name));
         auto found = m_graph.nodes.find(name);
         if (found == m_graph.nodes.end())
             return fail("no such node", 2);
@@ -123,8 +124,7 @@ public:
     Result<> connect(const std::string& node, const std::string& hook,
         const std::string& peerNode, const std::string& peerHook) override
     {
-        m_graph.log.push_back("connect " + node + ":" + hook + " " + peerNode
-            + ":" + peerHook);
+        m_graph.log.push_back(std::format("connect {}:{} {}:{}", node, hook, peerNode, peerHook));
         if (peerNode == m_graph.failConnectTo || node == m_graph.failConnectTo)
             return fail("connect refused by fake", 22);
         if (!m_graph.nodes.contains(node) || !m_graph.nodes.contains(peerNode))
@@ -137,7 +137,7 @@ public:
     }
     Result<> disconnect(const std::string& node, const std::string& hook) override
     {
-        m_graph.log.push_back("disconnect " + node + ":" + hook);
+        m_graph.log.push_back(std::format("disconnect {}:{}", node, hook));
         auto found = m_graph.nodes.find(node);
         if (found == m_graph.nodes.end()
             || !found->second.hooks.contains(hook))
@@ -359,7 +359,7 @@ public:
     Result<> tcpmssSetConfig(const std::string&,
         const kernel::NetgraphTcpmssConfig& config) override
     {
-        m_graph.log.push_back("tcpmss set-config " + config.inHook);
+        m_graph.log.push_back(std::format("tcpmss set-config {}", config.inHook));
         m_graph.tcpmssConfigs.push_back(config);
         return {};
     }
@@ -394,8 +394,7 @@ protected:
                                     fields)
             -> Result<kernel::PppDaemonReply> {
             if (graph.daemonAbsent)
-                return fail("ppp daemon socket " + socketPath
-                    + ": No such file or directory", 2);
+                return fail(std::format("ppp daemon socket {}{}", socketPath, ": No such file or directory", 2));
             graph.daemonLog.push_back(verb);
             graph.daemonFields[verb] = fields;
             kernel::PppDaemonReply reply;
@@ -431,7 +430,7 @@ protected:
 
     static std::string nodePath(const std::string& name, const std::string& leaf)
     {
-        return "/stelleri-netgraph:netgraph/node[name='" + name + "']/" + leaf;
+        return std::format("/stelleri-netgraph:netgraph/node[name='{}']/{}", name, leaf);
     }
 
     SchemaContext schema { STELLERI_YANG_DIR };
@@ -450,8 +449,7 @@ TEST_F(NetgraphPluginTest, CreatesNodeAndConnectsHooks)
         { nodePath("em0", "managed"), "false" },
         { nodePath("br0", "type"), "bridge" },
         { nodePath("br0", "bridge/loop-timeout"), "30" },
-        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']"
-          "[peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']" "[peer-node='em0'][peer-hook='lower']/node",
             "br0" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -530,11 +528,9 @@ TEST_F(NetgraphPluginTest, ReverseDuplicateConnectionRejected)
         { nodePath("em0", "type"), "ether" },
         { nodePath("em0", "managed"), "false" },
         { nodePath("br0", "type"), "bridge" },
-        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']"
-          "[peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']" "[peer-node='em0'][peer-hook='lower']/node",
             "br0" },
-        { "/stelleri-netgraph:netgraph/connection[node='em0'][hook='lower']"
-          "[peer-node='br0'][peer-hook='link0']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='em0'][hook='lower']" "[peer-node='br0'][peer-hook='link0']/node",
             "em0" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -554,8 +550,7 @@ TEST_F(NetgraphPluginTest, DisconnectsUndesiredHooksOnManagedNode)
     NetgraphPlugin plugin(backend());
     auto candidate = build({
         { nodePath("br0", "type"), "bridge" },
-        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']"
-          "[peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']" "[peer-node='em0'][peer-hook='lower']/node",
             "br0" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -576,8 +571,7 @@ TEST_F(NetgraphPluginTest, RollbackOnConnectFailure)
         { nodePath("em0", "type"), "ether" },
         { nodePath("em0", "managed"), "false" },
         { nodePath("br0", "type"), "bridge" },
-        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']"
-          "[peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']" "[peer-node='em0'][peer-hook='lower']/node",
             "br0" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -784,8 +778,7 @@ TEST_F(NetgraphPluginTest, PppSessionUpsertDeleteAndKeystoreSecret)
         { nodePath("ppp0", "type"), "ppp" },
         { nodePath("ppp-daemon", "type"), "socket" },
         { nodePath("ppp-daemon", "managed"), "false" },
-        { "/stelleri-netgraph:netgraph/connection[node='ppp0']"
-          "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='ppp0']" "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
             "ppp0" },
         { nodePath("ppp0", "ppp/session/role"), "client" },
         { nodePath("ppp0", "ppp/session/auth/protocol"), "chap" },
@@ -795,9 +788,9 @@ TEST_F(NetgraphPluginTest, PppSessionUpsertDeleteAndKeystoreSecret)
         { nodePath("ppp0", "ppp/session/ipcp/request-dns"), "true" },
         { nodePath("ppp0", "ppp/session/multilink/enabled"), "true" },
         { nodePath("ppp0", "ppp/session/multilink/min-links"), "1" },
-        { key + "/key-format",
+        {std::format("{}/key-format", key),
             "ietf-crypto-types:octet-string-key-format" },
-        { key + "/cleartext-symmetric-key", "aHVudGVyMg==" },
+        {std::format("{}/cleartext-symmetric-key", key), "aHVudGVyMg==" },
     });
     ASSERT_TRUE(candidate.has_value());
     auto result = plugin.apply(candidate, std::nullopt);
@@ -844,8 +837,7 @@ TEST_F(NetgraphPluginTest, PppSessionAbsentDaemonFailsCommit)
         { nodePath("ppp0", "type"), "ppp" },
         { nodePath("ppp-daemon", "type"), "socket" },
         { nodePath("ppp-daemon", "managed"), "false" },
-        { "/stelleri-netgraph:netgraph/connection[node='ppp0']"
-          "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='ppp0']" "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
             "ppp0" },
         { nodePath("ppp0", "ppp/session/role"), "client" },
     });
@@ -881,8 +873,7 @@ TEST_F(NetgraphPluginTest, PppSessionUnresolvableKeystoreRefFails)
         { nodePath("ppp0", "type"), "ppp" },
         { nodePath("ppp-daemon", "type"), "socket" },
         { nodePath("ppp-daemon", "managed"), "false" },
-        { "/stelleri-netgraph:netgraph/connection[node='ppp0']"
-          "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='ppp0']" "[hook='bypass'][peer-node='ppp-daemon'][peer-hook='hook']/node",
             "ppp0" },
         { nodePath("ppp0", "ppp/session/auth/protocol"), "pap" },
         { nodePath("ppp0", "ppp/session/auth/password-keystore-ref"),
@@ -935,16 +926,14 @@ TEST_F(NetgraphPluginTest, SessionRemovalPaths)
             "client" },
         { nodePath("em0", "type"), "ether" },
         { nodePath("em0", "managed"), "false" },
-        { "/stelleri-netgraph:netgraph/connection[node='pppoe0']"
-          "[hook='sess0'][peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='pppoe0']" "[hook='sess0'][peer-node='em0'][peer-hook='lower']/node",
             "pppoe0" },
     });
     auto pppoeCandidate = build({
         { nodePath("pppoe0", "type"), "pppoe" },
         { nodePath("em0", "type"), "ether" },
         { nodePath("em0", "managed"), "false" },
-        { "/stelleri-netgraph:netgraph/connection[node='pppoe0']"
-          "[hook='sess0'][peer-node='em0'][peer-hook='lower']/node",
+        { "/stelleri-netgraph:netgraph/connection[node='pppoe0']" "[hook='sess0'][peer-node='em0'][peer-hook='lower']/node",
             "pppoe0" },
     });
     ASSERT_TRUE(pppoeRunning.has_value() && pppoeCandidate.has_value());
@@ -1012,25 +1001,20 @@ TEST_F(NetgraphPluginTest, OperationalNewTypedState)
             return std::optional<std::string> {};
         return yang::value(*node, leaf, "stelleri-netgraph");
     };
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='hole0']"
-                      "/hole/hook-statistics[hook='in']",
+    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='hole0']" "/hole/hook-statistics[hook='in']",
                   "frames"),
         std::optional<std::string>("3"));
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='etf0']"
-                      "/etf/statistics",
+    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='etf0']" "/etf/statistics",
                   "packets-in"),
         std::optional<std::string>("11"));
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='pipe0']"
-                      "/pipe/statistics/downstream",
+    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='pipe0']" "/pipe/statistics/downstream",
                   "fwd-frames"),
         std::optional<std::string>("4"));
     // Connected but unconfigured multilink link reported.
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='ppp0']"
-                      "/ppp/link-statistics[index='2']",
+    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='ppp0']" "/ppp/link-statistics[index='2']",
                   "xmit-frames"),
         std::optional<std::string>("3"));
-    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='ppp0']"
-                      "/ppp/session/state",
+    EXPECT_EQ(valueAt("/stelleri-netgraph:netgraph/node[name='ppp0']" "/ppp/session/state",
                   "phase"),
         std::optional<std::string>("open"));
     auto eiface = yang::subtree(root,
@@ -1060,8 +1044,7 @@ TEST_F(NetgraphPluginTest, OperationalL2tpSessionStatisticsAndKernelType)
     EXPECT_EQ(yang::value(*entry, "kernel-type", "stelleri-netgraph"),
         "l2tp");
     auto stats = yang::subtree(root,
-        "/stelleri-netgraph:netgraph/node[name='l2tp0']"
-        "/l2tp/session-statistics[session-id='7']");
+        "/stelleri-netgraph:netgraph/node[name='l2tp0']" "/l2tp/session-statistics[session-id='7']");
     ASSERT_TRUE(stats.has_value());
     EXPECT_EQ(yang::value(*stats, "xmit-packets", "stelleri-netgraph"),
         "3");

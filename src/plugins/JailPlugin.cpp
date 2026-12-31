@@ -5,6 +5,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <format>
 #include <map>
 #include <set>
 #include <utility>
@@ -22,38 +23,34 @@ Result<> validate(const Entries& jails)
     std::map<std::string, std::vector<std::string>> dependsOf;
     for (const auto& [name, entry] : jails) {
         if (!kernel::validJailName(name)) {
-            return fail("jail '" + name
-                + "': invalid jail name (no dot, slash or whitespace)");
+            return fail(std::format("jail '{}': invalid jail name (no dot, slash or whitespace)", name));
         }
         const bool enabled
             = yang::boolean(entry, "enabled", kModule).value_or(true);
         const auto path = yang::value(entry, "path", kModule);
         const auto dataset = yang::value(entry, "dataset", kModule);
         if (enabled && !path && !dataset) {
-            return fail("jail '" + name
-                + "': enabled jail needs a path or a ZFS dataset "
-                  "for its root");
+            return fail(std::format(
+                "jail '{}': enabled jail needs a path or a ZFS dataset for its root", name));
         }
         const std::string vnet
             = yang::value(entry, "vnet", kModule).value_or("inherit");
         if (vnet == "new"
             && (!yang::values(entry, "ip4-address", kModule).empty()
                 || !yang::values(entry, "ip6-address", kModule).empty())) {
-            return fail("jail '" + name
-                + "': ip4-address/ip6-address are host-stack prison "
-                  "parameters and do not apply to a vnet=new jail; "
-                  "address its interfaces in the mounted vnet-root "
-                  "ietf-interfaces tree instead");
+            return fail(std::format(
+                "jail '{}': ip4-address/ip6-address are host-stack prison parameters and do not apply to a vnet=new jail; address its interfaces in the mounted vnet-root ietf-interfaces tree instead",
+                name));
         }
         auto depends = yang::values(entry, "depends", kModule);
         for (const auto& dep : depends) {
             if (dep == name) {
-                return fail("jail '" + name + "': depends on itself");
+                return fail(std::format("jail '{}': depends on itself", name));
             }
             if (!jails.contains(dep)) {
-                return fail("jail '" + name + "': depends on jail '" + dep
-                    + "', which is not configured; sparverius cannot "
-                      "order a jail stelleri does not define");
+                return fail(std::format(
+                    "jail '{}': depends on jail '{}', which is not configured; sparverius cannot order a jail stelleri does not define",
+                    name, dep));
             }
         }
         dependsOf[name] = std::move(depends);
@@ -118,11 +115,7 @@ Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     }
     if (!m_backend.sparverius.socketPresent
         || !m_backend.sparverius.socketPresent()) {
-        return fail("jail lifecycle needs sparverius: its control "
-                    "socket is absent, so stelleri cannot create, "
-                    "update or remove jails (sparverius supervises "
-                    "jails; stelleri owns the configuration). "
-                    "Nothing was applied.");
+        return fail("jail lifecycle needs sparverius: its control " "socket is absent, so stelleri cannot create, " "update or remove jails (sparverius supervises " "jails; stelleri owns the configuration). " "Nothing was applied.");
     }
     for (const auto& operation : operations) {
         kernel::SparveriusRequest request;
@@ -130,8 +123,8 @@ Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         request.fields = operation.fields;
         auto reply = m_backend.sparverius.request(request);
         if (!reply) {
-            return fail("jail '" + operation.name + "': " + operation.verb
-                + " failed: " + reply.error().message);
+            return fail(std::format("jail '{}': {} failed: {}",
+                operation.name, operation.verb, reply.error().message));
         }
     }
     return {};
@@ -202,8 +195,7 @@ Result<> JailPlugin::provideOperational(
         }
         return {};
     } catch (const std::exception& e) {
-        return fail(std::string("cannot add stelleri-jail state: ")
-            + e.what());
+        return fail(std::string("cannot add stelleri-jail state: ") + e.what());
     }
 }
 

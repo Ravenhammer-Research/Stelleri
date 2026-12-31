@@ -7,6 +7,7 @@
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <format>
 #include <string>
 
 using namespace stelleri;

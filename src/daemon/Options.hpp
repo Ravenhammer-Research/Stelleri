@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -109,7 +110,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
         const std::string& arg = args[i];
         auto next = [&]() -> std::optional<std::string> {
             if (i + 1 >= args.size()) {
-                error = "missing value for " + arg;
+                error = std::format("missing value for {}", arg);
                 return std::nullopt;
             }
             return args[++i];
@@ -153,7 +154,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             if (!value) return std::nullopt;
             auto target = parseSctpTarget(*value);
             if (!target) {
-                error = "bad --sctp address " + *value + " (expected ADDR:PORT or [IPv6]:PORT)";
+                error = std::format("bad --sctp address {} (expected ADDR:PORT or [IPv6]:PORT)", *value);
                 return std::nullopt;
             }
             SctpEndpointConfig endpoint;
@@ -189,7 +190,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             if (!value) return std::nullopt;
             auto parsed = parseUnsigned(*value, 65535);
             if (!parsed) {
-                error = "bad --max-sessions value " + *value;
+                error = std::format("bad --max-sessions value {}", *value);
                 return std::nullopt;
             }
             options.netconfOptions.maxSessions = static_cast<std::uint16_t>(*parsed);
@@ -198,7 +199,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             if (!value) return std::nullopt;
             auto parsed = parseUnsigned(*value, 0xffffffffu);
             if (!parsed) {
-                error = "bad --idle-timeout value " + *value;
+                error = std::format("bad --idle-timeout value {}", *value);
                 return std::nullopt;
             }
             options.netconfOptions.idleTimeoutSeconds = *parsed;
@@ -209,12 +210,12 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             if (!value) return std::nullopt;
             auto parsed = parseUnsigned(*value, 0xffffffffu);
             if (!parsed) {
-                error = "bad --wait-timeout value " + *value;
+                error = std::format("bad --wait-timeout value {}", *value);
                 return std::nullopt;
             }
             options.waitTimeoutSeconds = *parsed;
         } else {
-            error = "unknown option " + arg;
+            error = std::format("unknown option {}", arg);
             return std::nullopt;
         }
     }

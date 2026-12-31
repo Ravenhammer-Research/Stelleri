@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <vector>
 
 namespace stelleri::kernel {
@@ -53,7 +54,7 @@ void append(std::vector<std::uint32_t>& words, const T& instruction)
 
 Error errnoError(const std::string& what)
 {
-    return Error(what + ": " + std::strerror(errno), errno);
+    return Error(std::format("{}: {}", what, std::strerror(errno)), errno);
 }
 
 } // namespace
@@ -333,8 +334,8 @@ Result<> setEtherIpfw(int value)
         return std::unexpected(actual.error());
     }
     if (*actual != value) {
-        return fail("sysctl net.link.ether.ipfw is " + std::to_string(*actual)
-            + " after setting it to " + std::to_string(value));
+        return fail(std::format("sysctl net.link.ether.ipfw is {} after setting it to {}",
+            *actual, value));
     }
     return {};
 }
@@ -371,8 +372,7 @@ Result<> IpfwSocket::addRule(const IpfwRule& rule)
 
     std::memcpy(fwRule->cmd, encoded->words.data(), encoded->words.size() * sizeof(std::uint32_t));
 
-    const std::size_t ruleSize = sizeof(ip_fw_rule) - sizeof(ipfw_insn)
-        + encoded->words.size() * sizeof(std::uint32_t);
+    const std::size_t ruleSize = sizeof(ip_fw_rule) - sizeof(ipfw_insn) + encoded->words.size() * sizeof(std::uint32_t);
     const std::size_t alignedSize = roundup8(ruleSize);
 
     op3->opcode = IP_FW_XADD;
@@ -640,7 +640,7 @@ Result<> IpfwSocket::configureNat44(std::uint16_t instance,
         std::memcpy(&request.config.ip, address->bytes.data(), 4);
     }
     if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
-        return fail(errnoError("IP_FW_NAT44_XCONFIG " + name).message, errno);
+        return fail(errnoError(std::format("IP_FW_NAT44_XCONFIG {}", name)).message, errno);
     }
     return {};
 }
@@ -654,7 +654,7 @@ Result<> IpfwSocket::destroyNat44(std::uint16_t instance)
     request.ntlv.head.length = sizeof(request.ntlv);
     std::strncpy(request.ntlv.name, name.c_str(), sizeof(request.ntlv.name) - 1);
     if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
-        return fail(errnoError("IP_FW_NAT44_DESTROY " + name).message, errno);
+        return fail(errnoError(std::format("IP_FW_NAT44_DESTROY {}", name)).message, errno);
     }
     return {};
 }
@@ -817,25 +817,25 @@ Result<> sendDummynet(int fd, const Result<std::vector<std::uint8_t>>& request,
 Result<> IpfwSocket::configureDummynetPipe(const DummynetPipe& pipe)
 {
     return sendDummynet(m_fd.get(), encodeDummynetPipe(pipe),
-        "IP_DUMMYNET3 pipe " + std::to_string(pipe.number));
+        std::format("IP_DUMMYNET3 pipe {}", pipe.number));
 }
 
 Result<> IpfwSocket::configureDummynetQueue(const DummynetQueue& queue)
 {
     return sendDummynet(m_fd.get(), encodeDummynetQueue(queue),
-        "IP_DUMMYNET3 queue " + std::to_string(queue.number));
+        std::format("IP_DUMMYNET3 queue {}", queue.number));
 }
 
 Result<> IpfwSocket::destroyDummynetPipe(std::uint16_t number)
 {
     return sendDummynet(m_fd.get(), encodeDummynetDelete(true, number),
-        "IP_DUMMYNET3 delete pipe " + std::to_string(number));
+        std::format("IP_DUMMYNET3 delete pipe {}", number));
 }
 
 Result<> IpfwSocket::destroyDummynetQueue(std::uint16_t number)
 {
     return sendDummynet(m_fd.get(), encodeDummynetDelete(false, number),
-        "IP_DUMMYNET3 delete queue " + std::to_string(number));
+        std::format("IP_DUMMYNET3 delete queue {}", number));
 }
 
 } // namespace stelleri::kernel

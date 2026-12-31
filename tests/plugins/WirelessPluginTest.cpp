@@ -5,6 +5,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <algorithm>
+#include <format>
 #include <optional>
 
 using namespace stelleri;
@@ -35,9 +36,7 @@ protected:
 
     static std::string base(const std::string& ssid)
     {
-        return "/ietf-interfaces:interfaces/interface[name='wlan0']"
-               "/stelleri-wireless:wireless/network[ssid='"
-            + ssid + "']";
+        return std::format("/ietf-interfaces:interfaces/interface[name='wlan0']/stelleri-wireless:wireless/network[ssid='{}']", ssid);
     }
 };
 
@@ -59,14 +58,13 @@ TEST_F(WirelessPluginTest, PersonalNetworkTranslation)
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {"/ietf-interfaces:interfaces/interface[name='wlan0']"
-         "/stelleri-wireless:wireless/country",
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless/country",
             "US"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "WPA3_2_SAE_TRANSITION"},
-        {base("Home") + "/passphrase", "correct horse"},
-        {base("Home") + "/priority", "10"},
-        {base("Home") + "/hidden", "true"},
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "WPA3_2_SAE_TRANSITION"},
+        {std::format("{}Home", base("Home")), "correct horse"},
+        {std::format("{}Home", base("Home")), "10"},
+        {std::format("{}Home", base("Home")), "true"},
     });
     ASSERT_TRUE(tree.has_value());
 
@@ -89,13 +87,13 @@ TEST_F(WirelessPluginTest, EnterpriseNetworkTranslation)
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Corp") + "/ssid", "Corp"},
-        {base("Corp") + "/security", "WPA2_ENTERPRISE"},
-        {base("Corp") + "/eap/method", "PEAP"},
-        {base("Corp") + "/eap/identity", "user@example.com"},
-        {base("Corp") + "/eap/password", "secret"},
-        {base("Corp") + "/eap/ca-certificate", "/etc/ssl/corp-ca.pem"},
-        {base("Corp") + "/enabled", "false"},
+        {std::format("{}Corp", base("Corp")), "Corp"},
+        {std::format("{}Corp", base("Corp")), "WPA2_ENTERPRISE"},
+        {std::format("{}Corp", base("Corp")), "PEAP"},
+        {std::format("{}Corp", base("Corp")), "user@example.com"},
+        {std::format("{}Corp", base("Corp")), "secret"},
+        {std::format("{}Corp", base("Corp")), "/etc/ssl/corp-ca.pem"},
+        {std::format("{}Corp", base("Corp")), "false"},
     });
     ASSERT_TRUE(tree.has_value());
 
@@ -115,14 +113,11 @@ TEST_F(WirelessPluginTest, InterfaceLeavesTranslation)
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {"/ietf-interfaces:interfaces/interface[name='wlan0']"
-         "/stelleri-wireless:wireless/roaming",
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless/roaming",
             "manual"},
-        {"/ietf-interfaces:interfaces/interface[name='wlan0']"
-         "/stelleri-wireless:wireless/power-save",
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless/power-save",
             "true"},
-        {"/ietf-interfaces:interfaces/interface[name='wlan0']"
-         "/stelleri-wireless:wireless/background-scan",
+        {"/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless/background-scan",
             "false"},
     });
     ASSERT_TRUE(tree.has_value());
@@ -143,8 +138,8 @@ TEST_F(WirelessPluginTest, ApplyWithoutChangeIsNoop)
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "OPEN"},
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "OPEN"},
     });
     ASSERT_TRUE(tree.has_value());
     EXPECT_TRUE(plugin.apply(tree, tree).has_value());
@@ -167,19 +162,18 @@ TEST_F(WirelessPluginTest, RootsCoverInterfaces)
 TEST_F(WirelessPluginTest, VapModeParentAndRoamTranslation)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/mode", "mesh"},
-        {wireless + "/parent-device", "iwn0"},
-        {wireless + "/scan-interval", "15"},
-        {wireless + "/roam-thresholds/signal-threshold-db", "-70"},
-        {wireless + "/roam-thresholds/relative-rssi", "5"},
-        {base("meshnet") + "/ssid", "meshnet"},
-        {base("meshnet") + "/security", "OPEN"},
-        {base("meshnet") + "/frequency", "5180"},
+        {std::format("{}/mode", wireless), "mesh"},
+        {std::format("{}/parent-device", wireless), "iwn0"},
+        {std::format("{}/scan-interval", wireless), "15"},
+        {std::format("{}/roam-thresholds/signal-threshold-db", wireless), "-70"},
+        {std::format("{}/roam-thresholds/relative-rssi", wireless), "5"},
+        {std::format("{}meshnet", base("meshnet")), "meshnet"},
+        {std::format("{}meshnet", base("meshnet")), "OPEN"},
+        {std::format("{}meshnet", base("meshnet")), "5180"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -198,18 +192,17 @@ TEST_F(WirelessPluginTest, KeystorePassphraseRefResolved)
     // passphrase-keystore-ref leafref resolves to its cleartext
     // octet-string bytes ("correct horse", base64 in the tree).
     const std::string key
-        = "/ietf-keystore:keystore/symmetric-keys"
-          "/symmetric-key[name='home-psk']";
+        = "/ietf-keystore:keystore/symmetric-keys" "/symmetric-key[name='home-psk']";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "WPA2_PERSONAL"},
-        {base("Home") + "/passphrase-keystore-ref", "home-psk"},
-        {key + "/name", "home-psk"},
-        {key + "/key-format",
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "WPA2_PERSONAL"},
+        {std::format("{}Home", base("Home")), "home-psk"},
+        {std::format("{}/name", key), "home-psk"},
+        {std::format("{}/key-format", key),
             "ietf-crypto-types:octet-string-key-format"},
-        {key + "/cleartext-symmetric-key", "Y29ycmVjdCBob3JzZQ=="},
+        {std::format("{}/cleartext-symmetric-key", key), "Y29ycmVjdCBob3JzZQ=="},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -221,21 +214,20 @@ TEST_F(WirelessPluginTest, KeystorePassphraseRefResolved)
 TEST_F(WirelessPluginTest, KeystorePasswordRefResolved)
 {
     const std::string key
-        = "/ietf-keystore:keystore/symmetric-keys"
-          "/symmetric-key[name='eap-pw']";
+        = "/ietf-keystore:keystore/symmetric-keys" "/symmetric-key[name='eap-pw']";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Corp") + "/ssid", "Corp"},
-        {base("Corp") + "/security", "WPA2_ENTERPRISE"},
-        {base("Corp") + "/eap/method", "PEAP"},
-        {base("Corp") + "/eap/identity", "paige"},
-        {base("Corp") + "/eap/password-keystore-ref", "eap-pw"},
-        {key + "/name", "eap-pw"},
-        {key + "/key-format",
+        {std::format("{}Corp", base("Corp")), "Corp"},
+        {std::format("{}Corp", base("Corp")), "WPA2_ENTERPRISE"},
+        {std::format("{}Corp", base("Corp")), "PEAP"},
+        {std::format("{}Corp", base("Corp")), "paige"},
+        {std::format("{}Corp", base("Corp")), "eap-pw"},
+        {std::format("{}/name", key), "eap-pw"},
+        {std::format("{}/key-format", key),
             "ietf-crypto-types:octet-string-key-format"},
         // "hunter2" base64.
-        {key + "/cleartext-symmetric-key", "aHVudGVyMg=="},
+        {std::format("{}/cleartext-symmetric-key", key), "aHVudGVyMg=="},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -255,9 +247,9 @@ TEST_F(WirelessPluginTest, KeystoreRefUnresolvedStaysUnresolved)
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "WPA2_PERSONAL"},
-        {base("Home") + "/passphrase-keystore-ref", "missing-psk"},
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "WPA2_PERSONAL"},
+        {std::format("{}Home", base("Home")), "missing-psk"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -282,9 +274,9 @@ TEST_F(WirelessPluginTest, RadioConfigTranslation)
     const std::string radio
         = "/stelleri-wireless:wireless/radio[name='iwlwifi0']";
     auto tree = build({
-        {radio + "/name", "iwlwifi0"},
-        {radio + "/country", "US"},
-        {radio + "/tx-power-max", "15.5"},
+        {std::format("{}/name", radio), "iwlwifi0"},
+        {std::format("{}/country", radio), "US"},
+        {std::format("{}/tx-power-max", radio), "15.5"},
         {"/stelleri-wireless:wireless/radio[name='ath0']/name", "ath0"},
     });
     ASSERT_TRUE(tree.has_value());
@@ -304,13 +296,12 @@ TEST_F(WirelessPluginTest, RadioConfigTranslation)
 TEST_F(WirelessPluginTest, VapParentLeafrefAndWdsMode)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan1']"
-          "/stelleri-wireless:wireless";
+        = "/ietf-interfaces:interfaces/interface[name='wlan1']" "/stelleri-wireless:wireless";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan1']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/mode", "wds"},
-        {wireless + "/parent-device", "ath0"},
+        {std::format("{}/mode", wireless), "wds"},
+        {std::format("{}/parent-device", wireless), "ath0"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -322,18 +313,17 @@ TEST_F(WirelessPluginTest, VapParentLeafrefAndWdsMode)
 TEST_F(WirelessPluginTest, SsidOctetsAndHostapTranslation)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/mode", "hostap"},
-        {wireless + "/hostap/channel", "36"},
-        {wireless + "/hostap/max-num-sta", "16"},
-        {base("placeholder") + "/ssid", "placeholder"},
+        {std::format("{}/mode", wireless), "hostap"},
+        {std::format("{}/hostap/channel", wireless), "36"},
+        {std::format("{}/hostap/max-num-sta", wireless), "16"},
+        {std::format("{}placeholder", base("placeholder")), "placeholder"},
         // 0xff 0xfe 'A' base64: a non-UTF-8 SSID.
-        {base("placeholder") + "/ssid-octets", "//5B"},
-        {base("placeholder") + "/security", "OPEN"},
+        {std::format("{}placeholder", base("placeholder")), "//5B"},
+        {std::format("{}placeholder", base("placeholder")), "OPEN"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -350,46 +340,42 @@ TEST_F(WirelessPluginTest, SsidOctetsAndHostapTranslation)
 TEST_F(WirelessPluginTest, KeystoreAsymmetricRefResolved)
 {
     const std::string key
-        = "/ietf-keystore:keystore/asymmetric-keys"
-          "/asymmetric-key[name='host-key']";
+        = "/ietf-keystore:keystore/asymmetric-keys" "/asymmetric-key[name='host-key']";
     const std::string symmetric
-        = "/ietf-keystore:keystore/symmetric-keys"
-          "/symmetric-key[name='key-pass']";
+        = "/ietf-keystore:keystore/symmetric-keys" "/symmetric-key[name='key-pass']";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Corp") + "/ssid", "Corp"},
-        {base("Corp") + "/security", "WPA2_ENTERPRISE"},
-        {base("Corp") + "/eap/method", "TLS"},
-        {base("Corp") + "/eap/identity", "host.example.com"},
-        {base("Corp") + "/eap/asymmetric-key", "host-key"},
-        {base("Corp") + "/eap/certificate", "host-cert"},
-        {base("Corp") + "/eap/private-key-passphrase-keystore-ref",
+        {std::format("{}Corp", base("Corp")), "Corp"},
+        {std::format("{}Corp", base("Corp")), "WPA2_ENTERPRISE"},
+        {std::format("{}Corp", base("Corp")), "TLS"},
+        {std::format("{}Corp", base("Corp")), "host.example.com"},
+        {std::format("{}Corp", base("Corp")), "host-key"},
+        {std::format("{}Corp", base("Corp")), "host-cert"},
+        {std::format("{}Corp", base("Corp")),
             "key-pass"},
-        {key + "/name", "host-key"},
-        {key + "/private-key-format",
+        {std::format("{}/name", key), "host-key"},
+        {std::format("{}/private-key-format", key),
             "ietf-crypto-types:one-asymmetric-key-format"},
         // DER SEQUENCE { INTEGER 1 } base64.
-        {key + "/cleartext-private-key", "MAMCAQE="},
-        {key + "/certificates/certificate[name='host-cert']/name",
+        {std::format("{}/cleartext-private-key", key), "MAMCAQE="},
+        {std::format("{}/certificates/certificate[name='host-cert']/name", key),
             "host-cert"},
-        {key + "/certificates/certificate[name='host-cert']/cert-data",
+        {std::format("{}/certificates/certificate[name='host-cert']/cert-data", key),
             "MAYwBAICAQE="},
-        {symmetric + "/name", "key-pass"},
-        {symmetric + "/key-format",
+        {std::format("{}/name", symmetric), "key-pass"},
+        {std::format("{}/key-format", symmetric),
             "ietf-crypto-types:octet-string-key-format"},
-        {symmetric + "/cleartext-symmetric-key", "a2V5LXBhc3M="},
+        {std::format("{}/cleartext-symmetric-key", symmetric), "a2V5LXBhc3M="},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
     const auto& network = configs.at("wlan0").networks[0];
     EXPECT_EQ(network.asymmetricKeyRef.value_or(""), "host-key");
     EXPECT_EQ(network.privateKeyPem.value_or(""),
-        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n"
-        "-----END PRIVATE KEY-----\n");
+        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n" "-----END PRIVATE KEY-----\n");
     EXPECT_EQ(network.clientCertificatePem.value_or(""),
-        "-----BEGIN CERTIFICATE-----\nMAYwBAICAQE=\n"
-        "-----END CERTIFICATE-----\n");
+        "-----BEGIN CERTIFICATE-----\nMAYwBAICAQE=\n" "-----END CERTIFICATE-----\n");
     EXPECT_EQ(network.privateKeyPassphrase.value_or(""), "key-pass");
 }
 
@@ -400,24 +386,19 @@ TEST_F(WirelessPluginTest, MountedWirelessTraversal)
     // it collapses to one desired config and applies as a
     // no-op against itself (no kernel touch).
     const std::string mounted
-        = "/ietf-network-instance:network-instances"
-          "/network-instance[name='red']/vrf-root";
-    const std::string mountedNetwork = mounted
-        + "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless/network[ssid='Home']";
+        = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root";
+const std::string mountedNetwork = std::format("{}/ietf-interfaces:interfaces/interface[name='wlan0']/stelleri-wireless:wireless/network[ssid='Home']", mounted);
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "WPA2_PERSONAL"},
-        {base("Home") + "/passphrase", "correct horse"},
-        {mounted
-                + "/ietf-interfaces:interfaces"
-                  "/interface[name='wlan0']/type",
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "WPA2_PERSONAL"},
+        {std::format("{}Home", base("Home")), "correct horse"},
+        {std::format("{}/ietf-interfaces:interfaces/interface[name='wlan0']/type", mounted),
             "iana-if-type:ieee80211"},
-        {mountedNetwork + "/ssid", "Home"},
-        {mountedNetwork + "/security", "WPA2_PERSONAL"},
-        {mountedNetwork + "/passphrase", "correct horse"},
+        {std::format("{}/ssid", mountedNetwork), "Home"},
+        {std::format("{}/security", mountedNetwork), "WPA2_PERSONAL"},
+        {std::format("{}/passphrase", mountedNetwork), "correct horse"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -430,18 +411,13 @@ TEST_F(WirelessPluginTest, MountedWirelessTraversal)
 TEST_F(WirelessPluginTest, MountedOnlyAndDisabledInstance)
 {
     const std::string mounted
-        = "/ietf-network-instance:network-instances"
-          "/network-instance[name='red']/vrf-root";
-    const std::string mountedNetwork = mounted
-        + "/ietf-interfaces:interfaces/interface[name='wlan2']"
-          "/stelleri-wireless:wireless/network[ssid='Guest']";
+        = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root";
+const std::string mountedNetwork = std::format("{}/ietf-interfaces:interfaces/interface[name='wlan2']/stelleri-wireless:wireless/network[ssid='Guest']", mounted);
     auto tree = build({
-        {mounted
-                + "/ietf-interfaces:interfaces"
-                  "/interface[name='wlan2']/type",
+        {std::format("{}/ietf-interfaces:interfaces/interface[name='wlan2']/type", mounted),
             "iana-if-type:ieee80211"},
-        {mountedNetwork + "/ssid", "Guest"},
-        {mountedNetwork + "/security", "OPEN"},
+        {std::format("{}/ssid", mountedNetwork), "Guest"},
+        {std::format("{}/security", mountedNetwork), "OPEN"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -450,15 +426,12 @@ TEST_F(WirelessPluginTest, MountedOnlyAndDisabledInstance)
 
     // A disabled network instance contributes nothing.
     auto disabled = build({
-        {"/ietf-network-instance:network-instances"
-         "/network-instance[name='red']/enabled",
+        {"/ietf-network-instance:network-instances" "/network-instance[name='red']/enabled",
             "false"},
-        {mounted
-                + "/ietf-interfaces:interfaces"
-                  "/interface[name='wlan2']/type",
+        {std::format("{}/ietf-interfaces:interfaces/interface[name='wlan2']/type", mounted),
             "iana-if-type:ieee80211"},
-        {mountedNetwork + "/ssid", "Guest"},
-        {mountedNetwork + "/security", "OPEN"},
+        {std::format("{}/ssid", mountedNetwork), "Guest"},
+        {std::format("{}/security", mountedNetwork), "OPEN"},
     });
     ASSERT_TRUE(disabled.has_value());
     EXPECT_TRUE(WirelessPlugin::desiredConfigs(disabled).empty());
@@ -471,24 +444,19 @@ TEST_F(WirelessPluginTest, MountedConflictRejectedBeforeKernel)
     // state is touched (apply against an empty running tree
     // would otherwise try to clone/apply wlan0).
     const std::string mounted
-        = "/ietf-network-instance:network-instances"
-          "/network-instance[name='red']/vrf-root";
-    const std::string mountedNetwork = mounted
-        + "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless/network[ssid='Home']";
+        = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root";
+const std::string mountedNetwork = std::format("{}/ietf-interfaces:interfaces/interface[name='wlan0']/stelleri-wireless:wireless/network[ssid='Home']", mounted);
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {base("Home") + "/ssid", "Home"},
-        {base("Home") + "/security", "WPA2_PERSONAL"},
-        {base("Home") + "/passphrase", "correct horse"},
-        {mounted
-                + "/ietf-interfaces:interfaces"
-                  "/interface[name='wlan0']/type",
+        {std::format("{}Home", base("Home")), "Home"},
+        {std::format("{}Home", base("Home")), "WPA2_PERSONAL"},
+        {std::format("{}Home", base("Home")), "correct horse"},
+        {std::format("{}/ietf-interfaces:interfaces/interface[name='wlan0']/type", mounted),
             "iana-if-type:ieee80211"},
-        {mountedNetwork + "/ssid", "Home"},
-        {mountedNetwork + "/security", "WPA3_SAE"},
-        {mountedNetwork + "/passphrase", "correct horse"},
+        {std::format("{}/ssid", mountedNetwork), "Home"},
+        {std::format("{}/security", mountedNetwork), "WPA3_SAE"},
+        {std::format("{}/passphrase", mountedNetwork), "correct horse"},
     });
     ASSERT_TRUE(tree.has_value());
     WirelessPlugin plugin;
@@ -503,21 +471,19 @@ TEST_F(WirelessPluginTest, MountedConflictRejectedBeforeKernel)
 TEST_F(WirelessPluginTest, MountedRadioTraversalAndConflict)
 {
     const std::string mounted
-        = "/ietf-network-instance:network-instances"
-          "/network-instance[name='red']/vrf-root";
+        = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root";
     const std::string radio
         = "/stelleri-wireless:wireless/radio[name='ath0']";
-    const std::string mountedRadio
-        = mounted + "/stelleri-wireless:wireless/radio[name='ath0']";
+    const std::string mountedRadio = std::format("{}/stelleri-wireless:wireless/radio[name='ath0']", mounted);
     auto tree = build({
-        {radio + "/name", "ath0"},
-        {radio + "/country", "US"},
-        {radio + "/location", "indoor"},
-        {radio + "/ecm", "true"},
-        {mountedRadio + "/name", "ath0"},
-        {mountedRadio + "/country", "US"},
-        {mountedRadio + "/location", "indoor"},
-        {mountedRadio + "/ecm", "true"},
+        {std::format("{}/name", radio), "ath0"},
+        {std::format("{}/country", radio), "US"},
+        {std::format("{}/location", radio), "indoor"},
+        {std::format("{}/ecm", radio), "true"},
+        {std::format("{}/name", mountedRadio), "ath0"},
+        {std::format("{}/country", mountedRadio), "US"},
+        {std::format("{}/location", mountedRadio), "indoor"},
+        {std::format("{}/ecm", mountedRadio), "true"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredRadioConfigs(tree);
@@ -528,10 +494,10 @@ TEST_F(WirelessPluginTest, MountedRadioTraversalAndConflict)
     EXPECT_TRUE(plugin.apply(tree, tree).has_value());
 
     auto conflict = build({
-        {radio + "/name", "ath0"},
-        {radio + "/location", "indoor"},
-        {mountedRadio + "/name", "ath0"},
-        {mountedRadio + "/location", "outdoor"},
+        {std::format("{}/name", radio), "ath0"},
+        {std::format("{}/location", radio), "indoor"},
+        {std::format("{}/name", mountedRadio), "ath0"},
+        {std::format("{}/location", mountedRadio), "outdoor"},
     });
     ASSERT_TRUE(conflict.has_value());
     auto applied = plugin.apply(conflict, std::nullopt);
@@ -543,36 +509,35 @@ TEST_F(WirelessPluginTest, MountedRadioTraversalAndConflict)
 TEST_F(WirelessPluginTest, HostapFtFilsDppEapServerTranslation)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/mode", "hostap"},
-        {wireless + "/parent-device", "ath0"},
-        {wireless + "/hostap/channel", "36"},
-        {wireless + "/hostap/ht-capab", "HT40+"},
-        {wireless + "/hostap/ht-capab", "SHORT-GI-40"},
-        {wireless + "/hostap/vht-capab", "SHORT-GI-80"},
-        {wireless + "/hostap/eap-server", "true"},
-        {wireless + "/hostap/eap-user-file", "/etc/hostapd/eap_users"},
-        {wireless + "/hostap/server-certificate", "/etc/ssl/ap.pem"},
-        {wireless + "/hostap/private-key", "/etc/ssl/ap-key.pem"},
-        {wireless + "/hostap/mobility-domain", "a1b2"},
-        {wireless + "/hostap/nas-identifier", "ap1.example.com"},
-        {wireless + "/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/mac",
+        {std::format("{}/mode", wireless), "hostap"},
+        {std::format("{}/parent-device", wireless), "ath0"},
+        {std::format("{}/hostap/channel", wireless), "36"},
+        {std::format("{}/hostap/ht-capab", wireless), "HT40+"},
+        {std::format("{}/hostap/ht-capab", wireless), "SHORT-GI-40"},
+        {std::format("{}/hostap/vht-capab", wireless), "SHORT-GI-80"},
+        {std::format("{}/hostap/eap-server", wireless), "true"},
+        {std::format("{}/hostap/eap-user-file", wireless), "/etc/hostapd/eap_users"},
+        {std::format("{}/hostap/server-certificate", wireless), "/etc/ssl/ap.pem"},
+        {std::format("{}/hostap/private-key", wireless), "/etc/ssl/ap-key.pem"},
+        {std::format("{}/hostap/mobility-domain", wireless), "a1b2"},
+        {std::format("{}/hostap/nas-identifier", wireless), "ap1.example.com"},
+        {std::format("{}/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/mac", wireless),
             "aa:bb:cc:dd:ee:01"},
-        {wireless + "/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/nas-id",
+        {std::format("{}/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/nas-id", wireless),
             "ap2.example.com"},
-        {wireless + "/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/key",
+        {std::format("{}/hostap/r0kh[mac='aa:bb:cc:dd:ee:01']/key", wireless),
             "0123456789abcdef0123456789abcdef"},
-        {wireless + "/hostap/fils-realm", "example.com"},
-        {wireless + "/hostap/fils-cache-id", "1234"},
-        {wireless + "/hostap/dpp-configurator-connectivity", "sta-dpp"},
-        {base("Corp") + "/ssid", "Corp"},
-        {base("Corp") + "/security", "WPA3_ENTERPRISE"},
-        {base("Corp") + "/fast-transition", "true"},
-        {base("Corp") + "/fils", "true"},
+        {std::format("{}/hostap/fils-realm", wireless), "example.com"},
+        {std::format("{}/hostap/fils-cache-id", wireless), "1234"},
+        {std::format("{}/hostap/dpp-configurator-connectivity", wireless), "sta-dpp"},
+        {std::format("{}Corp", base("Corp")), "Corp"},
+        {std::format("{}Corp", base("Corp")), "WPA3_ENTERPRISE"},
+        {std::format("{}Corp", base("Corp")), "true"},
+        {std::format("{}Corp", base("Corp")), "true"},
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -605,39 +570,38 @@ TEST_F(WirelessPluginTest, HostapFtFilsDppEapServerTranslation)
 TEST_F(WirelessPluginTest, LongTailTranslationAndTdmaMode)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless";
-    const std::string lt = wireless + "/long-tail";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless";
+const std::string lt = std::format("{}/long-tail", wireless);
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/mode", "tdma"},
-        {wireless + "/parent-device", "ath0"},
-        {lt + "/ampdu-tx", "true"},
-        {lt + "/ampdu-rx", "false"},
-        {lt + "/ampdu-density", "0.25"},
-        {lt + "/ht-conf", "ht40"},
-        {lt + "/auth-mode", "ieee8021x"},
-        {lt + "/desired-channel/channel", "36"},
-        {lt + "/desired-channel/width", "80"},
-        {lt + "/desired-channel/mode", "vht"},
-        {lt + "/chan-list", "36"},
-        {lt + "/chan-list", "40"},
-        {lt + "/tdma-slot", "1"},
-        {lt + "/tdma-slot-count", "4"},
-        {lt + "/tx-power", "12.5"},
-        {lt + "/mac-acl-policy", "allow"},
-        {lt + "/mac-acl-entry", "aa:bb:cc:dd:ee:ff"},
-        {lt + "/tx-params[mode='ieee11a']/mode", "ieee11a"},
-        {lt + "/tx-params[mode='ieee11a']/unicast-rate", "54.0"},
-        {lt + "/roam-params[mode='ieee11ng']/mode", "ieee11ng"},
-        {lt + "/roam-params[mode='ieee11ng']/rssi", "-70.0"},
-        {lt + "/wme-ac[ac='VO']/ac", "VO"},
-        {lt + "/wme-ac[ac='VO']/aifs", "2"},
-        {lt + "/wep-key[index='1']/index", "1"},
-        {lt + "/wep-key[index='1']/key", "MTIzNDU="}, // "12345"
-        {lt + "/app-ie[frame-type='128']/frame-type", "128"},
-        {lt + "/app-ie[frame-type='128']/data", "AQID"}, // 01 02 03
+        {std::format("{}/mode", wireless), "tdma"},
+        {std::format("{}/parent-device", wireless), "ath0"},
+        {std::format("{}/ampdu-tx", lt), "true"},
+        {std::format("{}/ampdu-rx", lt), "false"},
+        {std::format("{}/ampdu-density", lt), "0.25"},
+        {std::format("{}/ht-conf", lt), "ht40"},
+        {std::format("{}/auth-mode", lt), "ieee8021x"},
+        {std::format("{}/desired-channel/channel", lt), "36"},
+        {std::format("{}/desired-channel/width", lt), "80"},
+        {std::format("{}/desired-channel/mode", lt), "vht"},
+        {std::format("{}/chan-list", lt), "36"},
+        {std::format("{}/chan-list", lt), "40"},
+        {std::format("{}/tdma-slot", lt), "1"},
+        {std::format("{}/tdma-slot-count", lt), "4"},
+        {std::format("{}/tx-power", lt), "12.5"},
+        {std::format("{}/mac-acl-policy", lt), "allow"},
+        {std::format("{}/mac-acl-entry", lt), "aa:bb:cc:dd:ee:ff"},
+        {std::format("{}/tx-params[mode='ieee11a']/mode", lt), "ieee11a"},
+        {std::format("{}/tx-params[mode='ieee11a']/unicast-rate", lt), "54.0"},
+        {std::format("{}/roam-params[mode='ieee11ng']/mode", lt), "ieee11ng"},
+        {std::format("{}/roam-params[mode='ieee11ng']/rssi", lt), "-70.0"},
+        {std::format("{}/wme-ac[ac='VO']/ac", lt), "VO"},
+        {std::format("{}/wme-ac[ac='VO']/aifs", lt), "2"},
+        {std::format("{}/wep-key[index='1']/index", lt), "1"},
+        {std::format("{}/wep-key[index='1']/key", lt), "MTIzNDU="}, // "12345"
+        {std::format("{}/app-ie[frame-type='128']/frame-type", lt), "128"},
+        {std::format("{}/app-ie[frame-type='128']/data", lt), "AQID"}, // 01 02 03
     });
     ASSERT_TRUE(tree.has_value());
     const auto configs = WirelessPlugin::desiredConfigs(tree);
@@ -682,12 +646,11 @@ TEST_F(WirelessPluginTest, LongTailTranslationAndTdmaMode)
 TEST_F(WirelessPluginTest, LongTailInvalidCombinationRejectedBeforeKernel)
 {
     const std::string wireless
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless";
     auto tree = build({
         {"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
             "iana-if-type:ieee80211"},
-        {wireless + "/long-tail/ampdu-tx", "true"}, // no ampdu-rx
+        {std::format("{}/long-tail/ampdu-tx", wireless), "true"}, // no ampdu-rx
     });
     ASSERT_TRUE(tree.has_value());
     WirelessPlugin plugin;

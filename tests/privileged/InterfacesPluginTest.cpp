@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,16 +119,15 @@ TEST(PrivilegedInterfaces, MountedInterfaceBindsNetworkInstanceFib)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
-    const std::string iface = base
-        + "/vrf-root/ietf-interfaces:interfaces/interface[name='vlan4093']";
+const std::string iface = std::format("{}/vrf-root/ietf-interfaces:interfaces/interface[name='vlan4093']", base);
     auto candidate = build(schema, {
-        {base + "/stelleri-network-instance:fib", "10"},
-        {iface + "/type", "iana-if-type:l2vlan"},
-        {iface + "/stelleri-interfaces:clone-type", "vlan"},
-        {iface + "/stelleri-interfaces:parent-interface", parent},
-        {iface + "/stelleri-interfaces:vlan-id", "4093"},
-        {iface + "/ietf-ip:ipv4/address[ip='198.51.100.10']/prefix-length", "24"},
-        {iface + "/description", "mounted"},
+        {std::format("{}/stelleri-network-instance:fib", base), "10"},
+        {std::format("{}/type", iface), "iana-if-type:l2vlan"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "vlan"},
+        {std::format("{}/stelleri-interfaces:parent-interface", iface), parent},
+        {std::format("{}/stelleri-interfaces:vlan-id", iface), "4093"},
+        {std::format("{}/ietf-ip:ipv4/address[ip='198.51.100.10']/prefix-length", iface), "24"},
+        {std::format("{}/description", iface), "mounted"},
     });
     ASSERT_TRUE(candidate.has_value());
 
@@ -159,8 +159,8 @@ TEST(PrivilegedInterfaces, BridgeAndLaggMembers)
     const std::string iface =
         "/ietf-interfaces:interfaces/interface[name='bridge201']";
     auto candidate = build(schema, {
-        {iface + "/type", "iana-if-type:bridge"},
-        {iface + "/stelleri-interfaces:clone-type", "bridge"},
+        {std::format("{}/type", iface), "iana-if-type:bridge"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "bridge"},
     });
     ASSERT_TRUE(candidate) << "member-interfaces augment not in schema yet";
     InterfacesPlugin plugin;
@@ -190,13 +190,13 @@ TEST(PrivilegedInterfaces, MtuLeafRemovalReverts)
     const std::string iface =
         "/ietf-interfaces:interfaces/interface[name='epair203a']";
     auto withMtu = build(schema, {
-        {iface + "/type", "stelleri-if-type:epair"},
-        {iface + "/stelleri-interfaces:clone-type", "epair"},
-        {iface + "/ietf-ip:ipv4/mtu", "1400"},
+        {std::format("{}/type", iface), "stelleri-if-type:epair"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "epair"},
+        {std::format("{}/ietf-ip:ipv4/mtu", iface), "1400"},
     });
     auto withoutMtu = build(schema, {
-        {iface + "/type", "stelleri-if-type:epair"},
-        {iface + "/stelleri-interfaces:clone-type", "epair"},
+        {std::format("{}/type", iface), "stelleri-if-type:epair"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "epair"},
     });
     ASSERT_TRUE(withMtu.has_value());
     ASSERT_TRUE(withoutMtu.has_value());
@@ -238,17 +238,17 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
     auto base = [](const std::string& name, const std::string& type,
                    const std::string& clone) {
         const std::string iface =
-            "/ietf-interfaces:interfaces/interface[name='" + name + "']";
+            std::format("/ietf-interfaces:interfaces/interface[name='{}']", name);
         return std::vector<std::pair<std::string, std::string>>{
-            {iface + "/type", type},
-            {iface + "/stelleri-interfaces:clone-type", clone},
+            {std::format("{}/type", iface), type},
+            {std::format("{}/stelleri-interfaces:clone-type", iface), clone},
         };
     };
     auto add = [](std::vector<std::pair<std::string, std::string>>& leaves,
                   const std::string& name, const std::string& leaf,
                   const std::string& value) {
         leaves.emplace_back(
-            "/ietf-interfaces:interfaces/interface[name='" + name + "']" + leaf,
+            std::format("/ietf-interfaces:interfaces/interface[name='{}']{}", name, leaf),
             value);
     };
 
@@ -267,7 +267,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
                  {"me211", "me"}}) {
             const std::string type = clone == std::string("stf")
                 ? "iana-if-type:sixToFour"
-                : "stelleri-if-type:" + std::string(clone);
+                : std::format("stelleri-if-type:{}", std::string(clone));
             applyAndDestroy(name, base(name, type, clone));
         }
     }
@@ -278,9 +278,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         add(leaves, "gif212", "/stelleri-interfaces:gif/ecn-friendly", "true");
         // tunnelfib by network-instance name (fib 0 always exists).
         leaves.emplace_back(
-            "/ietf-network-instance:network-instances"
-            "/network-instance[name='tunnelred']"
-            "/stelleri-network-instance:fib", "0");
+            "/ietf-network-instance:network-instances" "/network-instance[name='tunnelred']" "/stelleri-network-instance:fib", "0");
         add(leaves, "gif212",
             "/stelleri-interfaces:bind-tunnel-ni-name", "tunnelred");
         applyAndDestroy("gif212", leaves);
@@ -336,13 +334,12 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         const std::string iface =
             "/ietf-interfaces:interfaces/interface[name='epair218a']";
         auto candidate = build(schema, {
-            {iface + "/type", "stelleri-if-type:epair"},
-            {iface + "/stelleri-interfaces:clone-type", "epair"},
-            {iface + "/ietf-ip:ipv4/address[ip='192.0.2.10']/prefix-length", "24"},
-            {iface + "/ietf-ip:ipv4/address[ip='192.0.2.10']"
-                    "/stelleri-interfaces:vhid", "7"},
-            {iface + "/stelleri-interfaces:carp[vhid='7']/advskew", "100"},
-            {iface + "/stelleri-interfaces:carp[vhid='7']/password", "secret"},
+            {std::format("{}/type", iface), "stelleri-if-type:epair"},
+            {std::format("{}/stelleri-interfaces:clone-type", iface), "epair"},
+            {std::format("{}/ietf-ip:ipv4/address[ip='192.0.2.10']/prefix-length", iface), "24"},
+            {std::format("{}/ietf-ip:ipv4/address[ip='192.0.2.10']/stelleri-interfaces:vhid", iface), "7"},
+            {std::format("{}/stelleri-interfaces:carp[vhid='7']/advskew", iface), "100"},
+            {std::format("{}/stelleri-interfaces:carp[vhid='7']/password", iface), "secret"},
         });
         ASSERT_TRUE(candidate.has_value());
         auto applied = plugin.apply(candidate, std::nullopt);
@@ -372,7 +369,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
                 continue; // module not loaded on this host
             }
             applyAndDestroy(name,
-                base(name, "stelleri-if-type:" + std::string(clone), clone));
+                base(name, std::format("stelleri-if-type:{}", std::string(clone)), clone));
         }
     }
 }
@@ -391,18 +388,14 @@ TEST(PrivilegedInterfaces, WgKeysAndPeers)
     const std::string peerKey =
         "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
     auto candidate = build(schema, {
-        {iface + "/type", "stelleri-if-type:wg"},
-        {iface + "/stelleri-interfaces:clone-type", "wg"},
-        {iface + "/stelleri-interfaces:wg/private-key", privateKey},
-        {iface + "/stelleri-interfaces:wg/listen-port", "51821"},
-        {iface + "/stelleri-interfaces:wg/peer[public-key='" + peerKey
-            + "']/endpoint-address", "192.0.2.1"},
-        {iface + "/stelleri-interfaces:wg/peer[public-key='" + peerKey
-            + "']/endpoint-port", "51820"},
-        {iface + "/stelleri-interfaces:wg/peer[public-key='" + peerKey
-            + "']/persistent-keepalive", "25"},
-        {iface + "/stelleri-interfaces:wg/peer[public-key='" + peerKey
-            + "']/allowed-ips", "10.221.0.0/24"},
+        {std::format("{}/type", iface), "stelleri-if-type:wg"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "wg"},
+        {std::format("{}/stelleri-interfaces:wg/private-key", iface), privateKey},
+        {std::format("{}/stelleri-interfaces:wg/listen-port", iface), "51821"},
+        {std::format("{}/stelleri-interfaces:wg/peer[public-key='{}']/endpoint-address", iface, peerKey), "192.0.2.1"},
+        {std::format("{}/stelleri-interfaces:wg/peer[public-key='{}']/endpoint-port", iface, peerKey), "51820"},
+        {std::format("{}/stelleri-interfaces:wg/peer[public-key='{}']/persistent-keepalive", iface, peerKey), "25"},
+        {std::format("{}/stelleri-interfaces:wg/peer[public-key='{}']/allowed-ips", iface, peerKey), "10.221.0.0/24"},
     });
     ASSERT_TRUE(candidate.has_value());
     InterfacesPlugin plugin;
@@ -421,8 +414,8 @@ TEST(PrivilegedInterfaces, WgKeysAndPeers)
 
     // Removing the wg container clears peers and key material.
     auto cleared = build(schema, {
-        {iface + "/type", "stelleri-if-type:wg"},
-        {iface + "/stelleri-interfaces:clone-type", "wg"},
+        {std::format("{}/type", iface), "stelleri-if-type:wg"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "wg"},
     });
     ASSERT_TRUE(cleared.has_value());
     applied = plugin.apply(cleared, candidate);
@@ -476,15 +469,14 @@ TEST(PrivilegedInterfaces, CarpPeerAndVersion)
     const std::string iface =
         "/ietf-interfaces:interfaces/interface[name='epair223a']";
     auto candidate = build(schema, {
-        {iface + "/type", "stelleri-if-type:epair"},
-        {iface + "/stelleri-interfaces:clone-type", "epair"},
-        {iface + "/ietf-ip:ipv4/address[ip='192.0.2.20']/prefix-length", "24"},
-        {iface + "/ietf-ip:ipv4/address[ip='192.0.2.20']"
-                "/stelleri-interfaces:vhid", "9"},
-        {iface + "/stelleri-interfaces:carp[vhid='9']/peer", "192.0.2.21"},
-        {iface + "/stelleri-interfaces:carp[vhid='9']/version", "vrrpv3"},
-        {iface + "/stelleri-interfaces:carp[vhid='9']/vrrp-priority", "100"},
-        {iface + "/stelleri-interfaces:carp[vhid='9']/vrrp-interval", "100"},
+        {std::format("{}/type", iface), "stelleri-if-type:epair"},
+        {std::format("{}/stelleri-interfaces:clone-type", iface), "epair"},
+        {std::format("{}/ietf-ip:ipv4/address[ip='192.0.2.20']/prefix-length", iface), "24"},
+        {std::format("{}/ietf-ip:ipv4/address[ip='192.0.2.20']/stelleri-interfaces:vhid", iface), "9"},
+        {std::format("{}/stelleri-interfaces:carp[vhid='9']/peer", iface), "192.0.2.21"},
+        {std::format("{}/stelleri-interfaces:carp[vhid='9']/version", iface), "vrrpv3"},
+        {std::format("{}/stelleri-interfaces:carp[vhid='9']/vrrp-priority", iface), "100"},
+        {std::format("{}/stelleri-interfaces:carp[vhid='9']/vrrp-interval", iface), "100"},
     });
     ASSERT_TRUE(candidate.has_value());
     InterfacesPlugin plugin;

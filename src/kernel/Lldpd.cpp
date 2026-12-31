@@ -10,6 +10,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <format>
 
 namespace stelleri::kernel {
 namespace {
@@ -20,7 +21,7 @@ Result<> requireLldpd()
     // returns empty results, which would look like "no configuration".
     const std::string path(lldpcli::LldpCtl::get_default_transport());
     if (!std::filesystem::exists(path)) {
-        return fail("lldpd is not running (no control socket at " + path + ")");
+        return fail(std::format("lldpd is not running (no control socket at {})", path));
     }
     return {};
 }
@@ -154,7 +155,7 @@ Result<std::vector<LldpNeighbor>> listLldpNeighbors()
                     out.ageSeconds = static_cast<std::uint32_t>(*age);
                 }
                 // A stable id for the YANG list key.
-                out.id = out.chassisId.value_or("") + ":" + out.portId.value_or("");
+                out.id = std::format("{}:{}", out.chassisId.value_or(""), out.portId.value_or(""));
                 if (out.id == ":") {
                     out.id = ifName;
                 }

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>

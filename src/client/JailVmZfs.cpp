@@ -5,10 +5,13 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdlib>
+#include <format>
 #include <set>
 
 namespace stelleri::client {
 namespace {
+
+
 
 struct Domain {
     const char* module;
@@ -69,10 +72,7 @@ const Domain& zfsDomain()
 
 std::string keyLiteral(const std::string& value)
 {
-    if (value.find('\'') == std::string::npos) {
-        return "'" + value + "'";
-    }
-    return "\"" + value + "\"";
+    return std::format("'{}'", value);
 }
 
 bool validEntryName(const std::string& name)
@@ -152,37 +152,35 @@ Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
     std::vector<LeafEdit> leafEdits;
     for (const auto& edit : edits) {
         if (!validEntryName(edit.name)) {
-            return fail(std::string(what)
-                + " edit requires a name with no dot, slash or "
-                  "whitespace, got '"
-                + edit.name + "'");
+            return fail(std::format(
+                "{} edit requires a name with no dot, slash or whitespace, got '{}'",
+                what, edit.name));
         }
-        const std::string base = "/" + std::string(domain.module) + ":"
-            + domain.container + "/" + domain.list + "[name="
-            + keyLiteral(edit.name) + "]";
+        const std::string base = std::format("/{0}:{1}/{2}[name={3}]",
+            domain.module, domain.container, domain.list, keyLiteral(edit.name));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
             continue;
         }
-        leafEdits.push_back(LeafEdit{base + "/name", edit.name, "merge"});
+        leafEdits.push_back(LeafEdit{std::format("{}/name", base), edit.name, "merge"});
         for (const auto& [path, value] : edit.fields) {
             const auto stripped = strippedPath(path);
             if (!stripped || !domain.leaves.contains(*stripped)) {
-                return fail(std::string(what) + " '" + edit.name
-                    + "': unknown or invalid field '" + path + "'");
+                return fail(std::format("{} '{}': unknown or invalid field '{}'",
+                    what, edit.name, path));
             }
             leafEdits.push_back(
-                LeafEdit{base + "/" + path, value, "merge"});
+                LeafEdit{std::format("{}/{}", base, path), value, "merge"});
         }
         for (const auto& [path, values] : edit.lists) {
             const auto stripped = strippedPath(path);
             if (!stripped || !domain.leafLists.contains(*stripped)) {
-                return fail(std::string(what) + " '" + edit.name
-                    + "': unknown or invalid leaf-list '" + path + "'");
+                return fail(std::format("{} '{}': unknown or invalid leaf-list '{}'",
+                    what, edit.name, path));
             }
             for (const auto& value : values) {
                 leafEdits.push_back(
-                    LeafEdit{base + "/" + path, value, "merge"});
+                    LeafEdit{std::format("{}/{}", base, path), value, "merge"});
             }
         }
         for (const auto& path : edit.removeFields) {
@@ -196,12 +194,12 @@ Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
                 || (!domain.leaves.contains(*stripped)
                     && !domain.leafLists.contains(*stripped)
                     && !sublists.contains(*stripped))) {
-                return fail(std::string(what) + " '" + edit.name
-                    + "': unknown or invalid field to remove '" + path
-                    + "'");
+                return fail(std::format(
+                    "{} '{}': unknown or invalid field to remove '{}'",
+                    what, edit.name, path));
             }
             leafEdits.push_back(
-                LeafEdit{base + "/" + path, std::nullopt, "delete"});
+                LeafEdit{std::format("{}/{}", base, path), std::nullopt, "delete"});
         }
     }
     return leafEdits;
@@ -420,8 +418,7 @@ Result<std::vector<VirtualMachine>> NetconfSession::virtualMachines()
         }
         return parseVirtualMachines(*data);
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read virtual machines: ")
-            + exception.what());
+        return fail(std::string("cannot read virtual machines: ") + exception.what());
     }
 }
 
@@ -435,8 +432,7 @@ Result<std::vector<ZfsPool>> NetconfSession::zfsPools()
         }
         return parseZfsPools(*data);
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read zfs pools: ")
-            + exception.what());
+        return fail(std::string("cannot read zfs pools: ") + exception.what());
     }
 }
 

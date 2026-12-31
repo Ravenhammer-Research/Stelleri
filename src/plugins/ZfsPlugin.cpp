@@ -5,6 +5,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <format>
 #include <map>
 #include <set>
 #include <utility>
@@ -42,9 +43,9 @@ Result<> validatePool(const std::string& name,
     const bool create = yang::boolean(pool, "create", kModule).value_or(false);
     const auto vdevs = yang::children(pool, "vdev", kModule);
     if (create && vdevs.empty()) {
-        return fail("zfs pool '" + name
-            + "': create=true needs a vdev layout; stelleri will not "
-              "guess which disks to overwrite");
+        return fail(std::format(
+            "zfs pool '{}': create=true needs a vdev layout; stelleri will not guess which disks to overwrite",
+            name));
     }
     for (auto vdev : vdevs) {
         const std::string type
@@ -54,16 +55,17 @@ Result<> validatePool(const std::string& name,
             ? 2
             : type == "raidz2" ? 3 : type == "raidz3" ? 4 : 1;
         if (devices.size() < minimum) {
-            return fail("zfs pool '" + name + "' vdev '"
-                + yang::value(vdev, "name", kModule).value_or("") + "' ("
-                + type + ") needs at least " + std::to_string(minimum)
-                + " devices, has " + std::to_string(devices.size()));
+            return fail(std::format(
+                "zfs pool '{}' vdev '{}' ({}) needs at least {} devices, has {}",
+                name, yang::value(vdev, "name", kModule).value_or(""), type,
+                minimum, devices.size()));
         }
         std::set<std::string> seen;
         for (const auto& device : devices) {
             if (!seen.insert(device).second) {
-                return fail("zfs pool '" + name + "': device '" + device
-                    + "' is listed twice in one vdev");
+                return fail(std::format(
+                    "zfs pool '{}': device '{}' is listed twice in one vdev",
+                    name, device));
             }
         }
     }
@@ -81,20 +83,17 @@ Result<> validatePool(const std::string& name,
         };
         if (vdevSpec(pool) != vdevSpec(*previousPool)
             && !vdevSpec(*previousPool).empty()) {
-            return fail("zfs pool '" + name
-                + "': changing the vdev layout of an existing pool is "
-                  "not a configuration edit stelleri applies (pool "
-                  "topology changes are explicit zpool add/attach "
-                  "operations, not modeled); refusing rather than "
-                  "silently ignoring the new layout");
+            return fail(std::format(
+                "zfs pool '{}': changing the vdev layout of an existing pool is not a configuration edit stelleri applies (pool topology changes are explicit zpool add/attach operations, not modeled); refusing rather than silently ignoring the new layout",
+                name));
         }
     }
     for (const auto& [datasetName, dataset] : subEntries(pool, "dataset")) {
         if (datasetName != name
-            && !datasetName.starts_with(name + "/")) {
-            return fail("zfs dataset '" + datasetName
-                + "' is configured under pool '" + name
-                + "' but its name does not start with that pool");
+            && !datasetName.starts_with(std::format("{}/", name))) {
+            return fail(std::format(
+                "zfs dataset '{}' is configured under pool '{}' but its name does not start with that pool",
+                datasetName, name));
         }
         const std::string type
             = yang::value(dataset, "type", kModule).value_or("filesystem");
@@ -102,35 +101,36 @@ Result<> validatePool(const std::string& name,
             for (const char* leaf :
                 {"mountpoint", "exec", "setuid", "recordsize-kib"}) {
                 if (yang::value(dataset, leaf, kModule)) {
-                    return fail("zfs dataset '" + datasetName
-                        + "': " + leaf
-                        + " does not apply to a volume");
+                    return fail(std::format(
+                        "zfs dataset '{}': {} does not apply to a volume",
+                        datasetName, leaf));
                 }
             }
         } else {
             for (const char* leaf : {"volsize-mib", "refreservation-mib"}) {
                 if (yang::value(dataset, leaf, kModule)) {
-                    return fail("zfs dataset '" + datasetName + "': " + leaf
-                        + " applies only to a volume");
+                    return fail(std::format(
+                        "zfs dataset '{}': {} applies only to a volume",
+                        datasetName, leaf));
                 }
             }
         }
         if (auto recordsize = yang::u32(dataset, "recordsize-kib", kModule)) {
             const std::uint32_t value = *recordsize;
             if (value == 0 || (value & (value - 1)) != 0) {
-                return fail("zfs dataset '" + datasetName
-                    + "': recordsize-kib " + std::to_string(value)
-                    + " is not a power of two");
+                return fail(std::format(
+                    "zfs dataset '{}': recordsize-kib {} is not a power of two",
+                    datasetName, value));
             }
         }
     }
     for (const auto& [snapshotName, snapshot] : subEntries(pool, "snapshot")) {
         [[maybe_unused]] const auto& snapshotEntry = snapshot;
-        if (!snapshotName.starts_with(name + "/")
-            && !snapshotName.starts_with(name + "@")) {
-            return fail("zfs snapshot '" + snapshotName
-                + "' is configured under pool '" + name
-                + "' but its name does not start with that pool");
+        if (!snapshotName.starts_with(std::format("{}/", name))
+            && !snapshotName.starts_with(std::format("{}@", name))) {
+            return fail(std::format(
+                "zfs snapshot '{}' is configured under pool '{}' but its name does not start with that pool",
+                snapshotName, name));
         }
     }
     return {};
@@ -230,10 +230,9 @@ Result<> ZfsPlugin::apply(const std::optional<libyang::DataNode>& candidate,
                     = yang::value(it->second, "rollback-snapshot", kModule);
             }
             if (previousRollback != rollback) {
-                const std::string prefix
-                    = "rollback." + std::to_string(rollbackIndex++);
-                spec.emplace_back(prefix + ".dataset", datasetName);
-                spec.emplace_back(prefix + ".snapshot", *rollback);
+                const std::string prefix = std::format("rollback.{}", rollbackIndex++);
+                spec.emplace_back(std::format("{}.dataset", prefix), datasetName);
+                spec.emplace_back(std::format("{}.snapshot", prefix), *rollback);
             }
         }
         if (before != previous.end() && rollbackIndex == 0
@@ -254,12 +253,7 @@ Result<> ZfsPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         return {};
     }
     if (!m_backend.socketPresent || !m_backend.socketPresent()) {
-        return fail("ZFS lifecycle needs sparverius: its control socket "
-                    "is absent, so stelleri cannot import, create or "
-                    "destroy pools, datasets or snapshots (sparverius "
-                    "owns pool import/mount sequencing; stelleri owns "
-                    "the configuration and does not link libzfs). "
-                    "Nothing was applied.");
+        return fail("ZFS lifecycle needs sparverius: its control socket " "is absent, so stelleri cannot import, create or " "destroy pools, datasets or snapshots (sparverius " "owns pool import/mount sequencing; stelleri owns " "the configuration and does not link libzfs). " "Nothing was applied.");
     }
     for (const auto& operation : operations) {
         kernel::SparveriusRequest request;
@@ -267,8 +261,8 @@ Result<> ZfsPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         request.fields = operation.fields;
         auto reply = m_backend.request(request);
         if (!reply) {
-            return fail("zfs '" + operation.what + "': " + operation.verb
-                + " failed: " + reply.error().message);
+            return fail(std::format("zfs '{}': {} failed: {}",
+                operation.what, operation.verb, reply.error().message));
         }
     }
     return {};
@@ -345,9 +339,8 @@ Result<> ZfsPlugin::provideOperational(std::optional<libyang::DataNode>& root,
                     }
                 }
                 for (int i = 0;; ++i) {
-                    const std::string base
-                        = prefix + "." + std::to_string(i);
-                    const auto entryName = reply->field(base + ".name");
+                    const std::string base = std::format("{}.{}", prefix, i);
+                    const auto entryName = reply->field(std::format("{}.name", base));
                     if (!entryName) {
                         break;
                     }
@@ -356,8 +349,8 @@ Result<> ZfsPlugin::provideOperational(std::optional<libyang::DataNode>& root,
                         continue; // unconfigured: count only, not adopted
                     }
                     for (const auto& leaf : leaves) {
-                        if (auto value = reply->field(base + "." + leaf)) {
-                            it->second.newPath("state/" + leaf, *value,
+                        if (auto value = reply->field(std::format("{}.{}", base, leaf))) {
+                            it->second.newPath(std::format("state/{}", leaf), *value,
                                 libyang::CreationOptions::Update);
                         }
                     }

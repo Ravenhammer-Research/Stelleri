@@ -6,6 +6,7 @@
 #include <libyang-cpp/Module.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -57,7 +58,7 @@ libyang::DataNode buildTree(libyang::Context& context,
         if (root && marker != std::string::npos) {
             const std::string routeParent = path.substr(0, marker);
             const std::string suffix = path.substr(marker + kRouteMarker.size());
-            auto routesNode = root->findPath(routeParent + "/routes");
+            auto routesNode = root->findPath(std::format("{}/routes", routeParent));
             if (routesNode) {
                 std::optional<libyang::DataNode> lastRoute;
                 std::optional<libyang::DataNode> routeWithDest;
@@ -156,32 +157,24 @@ TEST(ClientRoutes, ParsesStandardRibs)
         {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/address-family",
             "ietf-ipv4-unicast-routing:ipv4-unicast"},
         {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/stelleri-routing:fib", "3"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/"
-         "ietf-ipv4-unicast-routing:destination-prefix",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/" "ietf-ipv4-unicast-routing:destination-prefix",
             "203.0.113.0/24"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/"
-         "source-protocol",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/" "source-protocol",
             "ietf-routing:static"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/"
-         "route-preference",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/" "route-preference",
             "10"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/"
-         "stelleri-routing:flags",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/" "stelleri-routing:flags",
             "3"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/next-hop/"
-         "ietf-ipv4-unicast-routing:next-hop-address",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/next-hop/" "ietf-ipv4-unicast-routing:next-hop-address",
             "192.0.2.1"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/next-hop/"
-         "outgoing-interface",
+        {"/ietf-routing:routing/ribs/rib[name='ipv4-master']/routes/route/next-hop/" "outgoing-interface",
             "em0"},
         {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/name", "ipv6-master"},
         {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/address-family",
             "ietf-ipv6-unicast-routing:ipv6-unicast"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/routes/route/"
-         "ietf-ipv6-unicast-routing:destination-prefix",
+        {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/routes/route/" "ietf-ipv6-unicast-routing:destination-prefix",
             "2001:db8::/32"},
-        {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/routes/route/next-hop/"
-         "special-next-hop",
+        {"/ietf-routing:routing/ribs/rib[name='ipv6-master']/routes/route/next-hop/" "special-next-hop",
             "blackhole"},
     });
     auto routes = client::parseRoutes(tree);
@@ -210,17 +203,14 @@ TEST(ClientNetworkInstances, ParsesOperationalTree)
     auto tree = buildTree(schema.context(), {
         {"/ietf-network-instance:network-instances/network-instance[name='red']/name",
             "red"},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/"
-         "stelleri-network-instance:fib",
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/" "stelleri-network-instance:fib",
             "10"},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/"
-         "stelleri-ipfw:firewall-set",
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/" "stelleri-ipfw:firewall-set",
             "7"},
         {"/ietf-network-instance:network-instances/network-instance[name='red']/enabled",
             "false"},
     });
-    tree.newPath("/ietf-network-instance:network-instances/"
-                 "network-instance[name='red']/stelleri-network-instance:fib-root");
+    tree.newPath("/ietf-network-instance:network-instances/" "network-instance[name='red']/stelleri-network-instance:fib-root");
     auto instances = client::parseNetworkInstances(tree);
     ASSERT_EQ(instances.size(), 1u);
     EXPECT_EQ(instances[0].name, "red");
@@ -291,12 +281,10 @@ TEST(ClientSubscription, BuildsRpcTrees)
         "establish-subscription", std::nullopt, push);
     ASSERT_TRUE(pushRpc.has_value()) << pushRpc.error().message;
     EXPECT_EQ(leafValue(*pushRpc,
-                  "/ietf-subscribed-notifications:establish-subscription/"
-                  "ietf-yang-push:datastore"),
+                  "/ietf-subscribed-notifications:establish-subscription/" "ietf-yang-push:datastore"),
         "ietf-datastores:operational");
     EXPECT_EQ(leafValue(*pushRpc,
-                  "/ietf-subscribed-notifications:establish-subscription/"
-                  "ietf-yang-push:periodic/period"),
+                  "/ietf-subscribed-notifications:establish-subscription/" "ietf-yang-push:periodic/period"),
         "1000");
 
     client::SubscriptionRequest onChange;
@@ -379,8 +367,7 @@ TEST(ClientLeafEdit, BuildsForestAcrossModules)
         {"/ietf-netconf-acm:nacm/enable-nacm", "true", "merge"},
         {"/stelleri-ipfw:ipfw/dummynet/pipe[pipe='1']/bandwidth", "1000000", "merge"},
         {"/stelleri-ipfw:ipfw/nat44/instance[instance='1']/interface", "igb0", "merge"},
-        {"/ietf-interfaces:interfaces/interface[name='bridge0']"
-         "/stelleri-interfaces:member-interfaces", "igb0", "merge"},
+        {"/ietf-interfaces:interfaces/interface[name='bridge0']" "/stelleri-interfaces:member-interfaces", "igb0", "merge"},
     });
     ASSERT_TRUE(forest.has_value()) << forest.error().message;
     EXPECT_EQ(forest->size(), 4u); // one tree per top-level node
@@ -485,14 +472,12 @@ TEST(ClientEditBatch, BuildsOneForestAcrossDomains)
     };
     EXPECT_EQ(valueAt("/ietf-interfaces:interfaces/interface[name='igb0']/description"),
         "uplink");
-    EXPECT_EQ(valueAt("/ietf-interfaces:interfaces/interface[name='igb0']"
-                      "/ietf-ip:ipv4/address[ip='192.0.2.1']/prefix-length"),
+    EXPECT_EQ(valueAt("/ietf-interfaces:interfaces/interface[name='igb0']" "/ietf-ip:ipv4/address[ip='192.0.2.1']/prefix-length"),
         "24");
     EXPECT_EQ(valueAt("/ietf-system:system/hostname"), "lab1");
     EXPECT_EQ(valueAt("/ietf-system:system/clock/timezone-name"), "America/Los_Angeles");
     EXPECT_EQ(valueAt("/ietf-system:system/contact"), "ops@example");
-    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='edge']"
-                      "/stelleri-ipfw:ipfw-set"),
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='edge']" "/stelleri-ipfw:ipfw-set"),
         "10");
     // The leaf delete carries ietf-netconf operation metadata.
     bool sawDelete = false;
@@ -698,8 +683,7 @@ TEST(ClientInterfaceCloneTypes, ForestCarriesCloneTypeAndIdentity)
         "/ietf-interfaces:interfaces/interface[name='carp0']/type");
     EXPECT_NE(carpType.find("other"), std::string::npos) << carpType;
     EXPECT_EQ(leafValue((*forest)[0],
-                  "/ietf-interfaces:interfaces/interface[name='carp0']"
-                  "/stelleri-interfaces:clone-type"),
+                  "/ietf-interfaces:interfaces/interface[name='carp0']" "/stelleri-interfaces:clone-type"),
         "carp");
     const auto loType = leafValue((*forest)[0],
         "/ietf-interfaces:interfaces/interface[name='lo1']/type");
@@ -721,26 +705,19 @@ TEST(ClientKeystore, ParsesMasked)
         GTEST_SKIP() << "client YANG modules not in the yang directory";
     }
     auto tree = buildTree(schema.context(), {
-        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']"
-         "/key-format",
+        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']" "/key-format",
             "ietf-crypto-types:octet-string-key-format"},
-        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']"
-         "/cleartext-symmetric-key",
+        {"/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='wifi']" "/cleartext-symmetric-key",
             "c2VjcmV0"},
-        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
-         "/public-key-format",
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']" "/public-key-format",
             "ietf-crypto-types:subject-public-key-info-format"},
-        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
-         "/public-key",
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']" "/public-key",
             "cHVi"},
-        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
-         "/private-key-format",
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']" "/private-key-format",
             "ietf-crypto-types:one-asymmetric-key-format"},
-        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
-         "/cleartext-private-key",
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']" "/cleartext-private-key",
             "cHJpdg=="},
-        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']"
-         "/certificates/certificate[name='ee']/cert-data",
+        {"/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='host']" "/certificates/certificate[name='ee']/cert-data",
             "Y2VydA=="},
     });
     auto store = client::parseKeystore(tree);
@@ -766,11 +743,9 @@ TEST(ClientTruststore, ParsesMasked)
         GTEST_SKIP() << "client YANG modules not in the yang directory";
     }
     auto tree = buildTree(schema.context(), {
-        {"/ietf-truststore:truststore/certificate-bags"
-         "/certificate-bag[name='ca']/description",
+        {"/ietf-truststore:truststore/certificate-bags" "/certificate-bag[name='ca']/description",
             "client CA"},
-        {"/ietf-truststore:truststore/certificate-bags"
-         "/certificate-bag[name='ca']/certificate[name='root']/cert-data",
+        {"/ietf-truststore:truststore/certificate-bags" "/certificate-bag[name='ca']/certificate[name='root']/cert-data",
             "Y2VydA=="},
     });
     auto store = client::parseTruststore(tree);
@@ -790,28 +765,21 @@ TEST(ClientAclEth, ParsesEthAndMixed)
     auto tree = buildTree(schema.context(), {
         {"/ietf-access-control-list:acls/acl[name='l2']/type",
             "ietf-access-control-list:eth-acl-type"},
-        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
-         "/matches/eth/source-mac-address",
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']" "/matches/eth/source-mac-address",
             "02:00:00:00:00:01"},
-        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
-         "/matches/eth/source-mac-address-mask",
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']" "/matches/eth/source-mac-address-mask",
             "ff:ff:ff:00:00:00"},
-        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
-         "/matches/eth/ethertype",
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']" "/matches/eth/ethertype",
             "arp"},
-        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']"
-         "/actions/forwarding",
+        {"/ietf-access-control-list:acls/acl[name='l2']/aces/ace[name='arp']" "/actions/forwarding",
             "ietf-access-control-list:accept"},
         {"/ietf-access-control-list:acls/acl[name='mix']/type",
             "ietf-access-control-list:mixed-eth-ipv4-acl-type"},
-        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
-         "/matches/eth/destination-mac-address",
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']" "/matches/eth/destination-mac-address",
             "02:00:00:00:00:02"},
-        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
-         "/matches/ipv4/destination-ipv4-network",
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']" "/matches/ipv4/destination-ipv4-network",
             "192.0.2.2/32"},
-        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']"
-         "/actions/forwarding",
+        {"/ietf-access-control-list:acls/acl[name='mix']/aces/ace[name='web']" "/actions/forwarding",
             "ietf-access-control-list:accept"},
     });
     auto acls = client::parseAcls(tree);
@@ -888,23 +856,15 @@ TEST(ClientKeystoreTruststoreEth, BatchBuildsOneForest)
         }
         return std::string{};
     };
-    EXPECT_EQ(valueAt("/ietf-keystore:keystore/symmetric-keys"
-                      "/symmetric-key[name='wifi']/cleartext-symmetric-key"),
+    EXPECT_EQ(valueAt("/ietf-keystore:keystore/symmetric-keys" "/symmetric-key[name='wifi']/cleartext-symmetric-key"),
         "c2VjcmV0");
-    EXPECT_EQ(valueAt("/ietf-keystore:keystore/asymmetric-keys"
-                      "/asymmetric-key[name='host']/certificates"
-                      "/certificate[name='ee']/cert-data"),
+    EXPECT_EQ(valueAt("/ietf-keystore:keystore/asymmetric-keys" "/asymmetric-key[name='host']/certificates" "/certificate[name='ee']/cert-data"),
         "Y2VydA==");
-    EXPECT_EQ(valueAt("/ietf-truststore:truststore/certificate-bags"
-                      "/certificate-bag[name='ca']/certificate[name='root']"
-                      "/cert-data"),
+    EXPECT_EQ(valueAt("/ietf-truststore:truststore/certificate-bags" "/certificate-bag[name='ca']/certificate[name='root']" "/cert-data"),
         "Y2VydA==");
-    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']"
-                      "/aces/ace[name='web']/matches/eth"
-                      "/destination-mac-address"),
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']" "/aces/ace[name='web']/matches/eth" "/destination-mac-address"),
         "02:00:00:00:00:02");
-    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']"
-                      "/aces/ace[name='arp']/matches/eth/ethertype"),
+    EXPECT_EQ(valueAt("/ietf-access-control-list:acls/acl[name='mix']" "/aces/ace[name='arp']/matches/eth/ethertype"),
         "arp");
 
     // Deletes build too.
@@ -998,26 +958,21 @@ TEST(ClientLeafEdit, BuildsSctpServerIdentityCertificateLeaves)
         GTEST_SKIP() << "client YANG modules not in the yang directory";
     }
     const std::string endpoint =
-        "/ietf-netconf-server:netconf-server/listen/endpoints"
-        "/endpoint[name='sctp1']/stelleri-sctp-server:sctp";
-    const std::string identity = endpoint
-        + "/tls-server-parameters/server-identity/certificate"
-          "/central-keystore-reference";
+        "/ietf-netconf-server:netconf-server/listen/endpoints" "/endpoint[name='sctp1']/stelleri-sctp-server:sctp";
+    const std::string identity = std::format("{}/tls-server-parameters/server-identity/certificate/central-keystore-reference", endpoint);
     auto forest = client::buildLeafEditForest(schema.context(), {
-        {endpoint + "/sctp-server-parameters/local-bind"
-                    "[local-address='0.0.0.0']/local-address",
+        {std::format("{}/sctp-server-parameters/local-bind[local-address='0.0.0.0']/local-address", endpoint),
             "0.0.0.0", "merge"},
-        {identity + "/asymmetric-key", "host", "merge"},
-        {identity + "/certificate", "ee", "merge"},
-        {endpoint + "/tls-server-parameters/client-authentication"
-                    "/ca-certs/central-truststore-reference",
+        {std::format("{}/asymmetric-key", identity), "host", "merge"},
+        {std::format("{}/certificate", identity), "ee", "merge"},
+        {std::format("{}/tls-server-parameters/client-authentication/ca-certs/central-truststore-reference", endpoint),
             "ca", "merge"},
     });
     ASSERT_TRUE(forest.has_value()) << forest.error().message;
     ASSERT_EQ(forest->size(), 1u);
-    EXPECT_EQ(leafValue(forest->front(), identity + "/asymmetric-key"),
+    EXPECT_EQ(leafValue(forest->front(), std::format("{}/asymmetric-key", identity)),
         "host");
-    EXPECT_EQ(leafValue(forest->front(), identity + "/certificate"),
+    EXPECT_EQ(leafValue(forest->front(), std::format("{}/certificate", identity)),
         "ee");
 }
 
@@ -1036,19 +991,18 @@ TEST(NetconfClient, WirelessLongTailLeafEdits)
     auto edits = client::wirelessLeafEdits({edit});
     ASSERT_TRUE(edits.has_value()) << edits.error().message;
     const std::string base
-        = "/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-wireless:wireless/long-tail";
+        = "/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-wireless:wireless/long-tail";
     bool sawAmpdu = false;
     bool sawTxParams = false;
     int chanList = 0;
     bool sawDelete = false;
     for (const auto& leafEdit : *edits) {
-        sawAmpdu |= leafEdit.path == base + "/ampdu-tx"
+        sawAmpdu |= leafEdit.path == std::format("{}/ampdu-tx", base)
             && leafEdit.value == "true";
         sawTxParams |= leafEdit.path
-            == base + "/tx-params[mode='ieee11a']/unicast-rate";
-        chanList += leafEdit.path == base + "/chan-list" ? 1 : 0;
-        sawDelete |= leafEdit.path == base + "/hide-ssid"
+            == std::format("{}/tx-params[mode='ieee11a']/unicast-rate", base);
+        chanList += leafEdit.path == std::format("{}/chan-list", base) ? 1 : 0;
+        sawDelete |= leafEdit.path == std::format("{}/hide-ssid", base)
             && !leafEdit.value.has_value()
             && leafEdit.operation == "delete";
     }

@@ -4,6 +4,7 @@
 #include "core/YangUtils.hpp"
 
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -147,9 +148,9 @@ inline bool add(libyang::DataNode& parent, const std::string& relativePath,
     for (const auto& module : modules) {
         try {
             auto created = update
-                ? parent.newPath(module + ":" + relativePath, leafValue,
+                ? parent.newPath(std::format("{}:{}", module, relativePath), leafValue,
                       libyang::CreationOptions::Update)
-                : parent.newPath(module + ":" + relativePath, leafValue);
+                : parent.newPath(std::format("{}:{}", module, relativePath), leafValue);
             if (created) {
                 return true;
             }
@@ -194,12 +195,12 @@ inline Result<> checkRootAllows(const std::string& rootName, bool layer3,
     const std::string& what)
 {
     if (rootName == "vsi-root" && layer3) {
-        return fail(what + " is layer-3 configuration below a vsi-root "
-                           "(L2-only) network instance");
+        return fail(std::format(
+            "{} is layer-3 configuration below a vsi-root (L2-only) network instance", what));
     }
     if (rootName == "vrf-root" && !layer3) {
-        return fail(what + " is layer-2 configuration below a vrf-root "
-                           "(L3-only) network instance");
+        return fail(std::format(
+            "{} is layer-2 configuration below a vrf-root (L3-only) network instance", what));
     }
     return {};
 }

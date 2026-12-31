@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,9 +65,9 @@ TEST(PrivilegedVnet, EpairLoanAndReclaim)
     // Find an epair unit that is not in use.
     std::string pairName;
     for (int unit = 100; unit < 200; ++unit) {
-        std::string candidate = "epair" + std::to_string(unit);
-        if (!kernel::Interface::exists(candidate + "a")
-            && !kernel::Interface::exists(candidate + "b")) {
+        std::string candidate = std::format("epair{}", std::to_string(unit));
+        if (!kernel::Interface::exists(std::format("{}a", candidate))
+            && !kernel::Interface::exists(std::format("{}b", candidate))) {
             pairName = candidate;
             break;
         }
@@ -76,10 +77,10 @@ TEST(PrivilegedVnet, EpairLoanAndReclaim)
     SchemaContext schema{ STELLERI_YANG_DIR };
     VnetPlugin plugin;
     const std::string jailBase
-        = "/stelleri-vnet:vnet/jail[name='" + std::string(jailName) + "']";
+        = std::format("/stelleri-vnet:vnet/jail[name='{}']", jailName);
     auto candidate = build(schema, {
-        { jailBase + "/enabled", "true" },
-        { "/stelleri-vnet:vnet/epair-pair[name='" + pairName + "']/b-jail",
+        {std::format("{}/enabled", jailBase), "true" },
+        { std::format("/stelleri-vnet:vnet/epair-pair[name='{}']/b-jail", pairName),
             jailName },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -88,22 +89,22 @@ TEST(PrivilegedVnet, EpairLoanAndReclaim)
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
     // a-end stays on the host as the peer; b-end disappears into
     // the jail.
-    EXPECT_TRUE(kernel::Interface::exists(pairName + "a"));
-    EXPECT_FALSE(kernel::Interface::exists(pairName + "b"));
+    EXPECT_TRUE(kernel::Interface::exists(std::format("{}a", pairName)));
+    EXPECT_FALSE(kernel::Interface::exists(std::format("{}b", pairName)));
     auto inside = kernel::listJailInterfaces((*jail)->jid);
     ASSERT_TRUE(inside.has_value()) << inside.error().message;
     EXPECT_TRUE(std::find(inside->begin(), inside->end(), "lo0")
         != inside->end());
-    EXPECT_TRUE(std::find(inside->begin(), inside->end(), pairName + "b")
+    EXPECT_TRUE(std::find(inside->begin(), inside->end(), std::format("{}b", pairName))
         != inside->end());
 
     // Removing the pair reclaims the b-end and destroys both ends.
     auto empty = build(schema, {
-        { jailBase + "/enabled", "true" },
+        {std::format("{}/enabled", jailBase), "true" },
     });
     ASSERT_TRUE(empty.has_value());
     auto removed = plugin.apply(empty, candidate);
     ASSERT_TRUE(removed.has_value()) << removed.error().message;
-    EXPECT_FALSE(kernel::Interface::exists(pairName + "a"));
-    EXPECT_FALSE(kernel::Interface::exists(pairName + "b"));
+    EXPECT_FALSE(kernel::Interface::exists(std::format("{}a", pairName)));
+    EXPECT_FALSE(kernel::Interface::exists(std::format("{}b", pairName)));
 }

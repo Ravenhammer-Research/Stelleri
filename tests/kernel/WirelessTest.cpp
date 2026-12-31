@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <net/route.h>
+#include <format>
 #include <map>
 
 using namespace stelleri::kernel;
@@ -149,16 +150,7 @@ TEST(WirelessTest, QuoteEscapes)
 TEST(WirelessTest, ParseStatusCompleted)
 {
     auto state = parseWpaStatus(
-        "bssid=aa:bb:cc:dd:ee:ff\n"
-        "freq=5180\n"
-        "ssid=Home Net\n"
-        "id=0\n"
-        "mode=station\n"
-        "pairwise_cipher=CCMP\n"
-        "group_cipher=CCMP\n"
-        "key_mgmt=WPA2-PSK\n"
-        "wpa_state=COMPLETED\n"
-        "address=11:22:33:44:55:66\n");
+        "bssid=aa:bb:cc:dd:ee:ff\n" "freq=5180\n" "ssid=Home Net\n" "id=0\n" "mode=station\n" "pairwise_cipher=CCMP\n" "group_cipher=CCMP\n" "key_mgmt=WPA2-PSK\n" "wpa_state=COMPLETED\n" "address=11:22:33:44:55:66\n");
     ASSERT_TRUE(state.has_value());
     EXPECT_TRUE(state->wpaSupplicantAvailable);
     EXPECT_EQ(state->clientState, "AUTHENTICATED");
@@ -183,14 +175,7 @@ TEST(WirelessTest, ParseStatusDisconnectedClearsAssociation)
 TEST(WirelessTest, ParseWpaScanResults)
 {
     auto results = parseWpaScanResults(
-        "bssid / frequency / signal level / flags / ssid\n"
-        "aa:bb:cc:dd:ee:ff\t5180\t-52\t[WPA2-PSK-CCMP][ESS]\tHome Net\n"
-        "aa:bb:cc:dd:ee:00\t2412\t-70\t[RSN-SAE-CCMP][ESS]\tHome3\n"
-        "aa:bb:cc:dd:ee:01\t2437\t-80\t[WPA2-PSK-CCMP][RSN-SAE-CCMP]"
-        "[ESS]\tTransition\n"
-        "aa:bb:cc:dd:ee:02\t2462\t-60\t[ESS]\tCafe\n"
-        "aa:bb:cc:dd:ee:03\t2462\t-60\t[WEP][ESS]\tOld\n"
-        "aa:bb:cc:dd:ee:04\t5180\t-65\t[WPA2-EAP-CCMP][ESS]\tCorp\n");
+        "bssid / frequency / signal level / flags / ssid\n" "aa:bb:cc:dd:ee:ff\t5180\t-52\t[WPA2-PSK-CCMP][ESS]\tHome Net\n" "aa:bb:cc:dd:ee:00\t2412\t-70\t[RSN-SAE-CCMP][ESS]\tHome3\n" "aa:bb:cc:dd:ee:01\t2437\t-80\t[WPA2-PSK-CCMP][RSN-SAE-CCMP]" "[ESS]\tTransition\n" "aa:bb:cc:dd:ee:02\t2462\t-60\t[ESS]\tCafe\n" "aa:bb:cc:dd:ee:03\t2462\t-60\t[WEP][ESS]\tOld\n" "aa:bb:cc:dd:ee:04\t5180\t-65\t[WPA2-EAP-CCMP][ESS]\tCorp\n");
     ASSERT_TRUE(results.has_value());
     ASSERT_EQ(results->size(), 6U);
     EXPECT_EQ(results->at(0).security, "WPA2_PERSONAL");
@@ -552,8 +537,7 @@ TEST(WirelessTest, NonUtf8SsidHexEncoding)
 TEST(WirelessTest, PemEncodeAndUnresolvedAsymmetricRef)
 {
     EXPECT_EQ(pemEncode("PRIVATE KEY", std::string("\x30\x03\x02\x01\x01", 5)),
-        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n"
-        "-----END PRIVATE KEY-----\n");
+        "-----BEGIN PRIVATE KEY-----\nMAMCAQE=\n" "-----END PRIVATE KEY-----\n");
 
     WirelessNetwork network;
     network.ssid = "Corp";
@@ -738,8 +722,7 @@ TEST(WirelessTest, HostapdFtFilsDppAndCapabFields)
         "0123456789abcdef0123456789abcdef"});
     config.hostap->r1kh.push_back(WirelessFtKeyHolder{
         "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02",
-        "0123456789abcdef0123456789abcdef"
-        "0123456789abcdef0123456789abcdef"});
+        "0123456789abcdef0123456789abcdef" "0123456789abcdef0123456789abcdef"});
     config.hostap->filsRealm = "example.com";
     config.hostap->filsCacheId = "1234";
     config.hostap->filsDhGroup = 19;
@@ -763,12 +746,9 @@ TEST(WirelessTest, HostapdFtFilsDppAndCapabFields)
     EXPECT_EQ(byName.at("ft_over_ds"), "1");
     EXPECT_EQ(byName.at("pmk_r1_push"), "1");
     EXPECT_EQ(byName.at("r0kh"),
-        "aa:bb:cc:dd:ee:01 ap2.example.com "
-        "0123456789abcdef0123456789abcdef");
+        "aa:bb:cc:dd:ee:01 ap2.example.com " "0123456789abcdef0123456789abcdef");
     EXPECT_EQ(byName.at("r1kh"),
-        "aa:bb:cc:dd:ee:01 aa:bb:cc:dd:ee:02 "
-        "0123456789abcdef0123456789abcdef"
-        "0123456789abcdef0123456789abcdef");
+        "aa:bb:cc:dd:ee:01 aa:bb:cc:dd:ee:02 " "0123456789abcdef0123456789abcdef" "0123456789abcdef0123456789abcdef");
     EXPECT_EQ(byName.at("fils_realm"), "example.com");
     EXPECT_EQ(byName.at("fils_cache_id"), "1234");
     EXPECT_EQ(byName.at("fils_dh_group"), "19");
@@ -887,8 +867,7 @@ TEST(WirelessTest, RouteScanEventParsing)
 TEST(WirelessTest, ScanResultSsidOctets)
 {
     auto results = parseWpaScanResults(
-        "bssid / frequency / signal level / flags / ssid\n"
-        "aa:bb:cc:dd:ee:ff\t5180\t-52\t[ESS]\tHome\n");
+        "bssid / frequency / signal level / flags / ssid\n" "aa:bb:cc:dd:ee:ff\t5180\t-52\t[ESS]\tHome\n");
     ASSERT_TRUE(results.has_value());
     ASSERT_EQ(results->size(), 1U);
     EXPECT_EQ(results->at(0).ssidOctets.value_or(""), "Home");

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <set>
 #include <stdexcept>
 
@@ -156,7 +157,7 @@ Result<> ModInfo::collectXpath(libyang::Context& ctx,
     const LY_ERR rc = lys_find_xpath(rawCtx, nullptr, xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     if (rc != LY_SUCCESS) {
         ly_set_free(set, nullptr);
-        return fail("invalid XPath '" + xpath + "'");
+        return fail(std::format("invalid XPath '{}'", xpath));
     }
 
     for (uint32_t i = 0; i < set->count; ++i) {
@@ -165,8 +166,9 @@ Result<> ModInfo::collectXpath(libyang::Context& ctx,
             // Mounted schema node: never silently skip it, the caller asked
             // for data this ModInfo cannot select by XPath.
             ly_set_free(set, nullptr);
-            return fail("XPath '" + xpath + "' selects mounted-schema data of module '"
-                + snode->module->name + "', which cannot be subscribed by XPath");
+            return fail(std::format(
+                "XPath '{}' selects mounted-schema data of module '{}', which cannot be subscribed by XPath",
+                xpath, snode->module->name));
         }
         if ((snode->nodetype & (LYS_RPC | LYS_NOTIF))
             || ((snode->flags & LYS_CONFIG_R) && ds != DatastoreType::Operational)) {
@@ -423,7 +425,7 @@ Result<> ModInfo::consolidateChecked(libyang::Context& ctx)
 Result<bool> ModInfo::diffAt(libyang::Context& ctx, const std::string& path) const
 {
     if (!lys_find_path(retrieveContext(ctx), nullptr, path.c_str(), 0)) {
-        return fail("invalid diff path '" + path + "'");
+        return fail(std::format("invalid diff path '{}'", path));
     }
     const auto& diff = m_dsDiff ? m_dsDiff : m_notifyDiff;
     if (!diff) {
@@ -432,7 +434,7 @@ Result<bool> ModInfo::diffAt(libyang::Context& ctx, const std::string& path) con
     try {
         return diff->findPath(path).has_value();
     } catch (const std::exception& e) {
-        return fail("cannot evaluate diff path '" + path + "': " + e.what());
+        return fail(std::format("cannot evaluate diff path '{}': {}", path, e.what()));
     }
 }
 

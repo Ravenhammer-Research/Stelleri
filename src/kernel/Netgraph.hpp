@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <format>
 #include <string>
 #include <vector>
 

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <unistd.h>
@@ -38,19 +39,16 @@ libyang::DataNode sharedConfig(SchemaContext& schema,
     const std::string& name = "red",
     const std::string& prefix = "198.51.100.0/24")
 {
-    const std::string route = "/ietf-network-instance:network-instances"
-        "/network-instance[name='" + name + "']/vrf-root/ietf-routing:routing"
-        "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']"
-        "[name='static-" + name + "']/static-routes/ietf-ipv4-unicast-routing:ipv4"
-        "/route[destination-prefix='" + prefix + "']/next-hop/next-hop-address";
+    const std::string route = std::format(
+        "/ietf-network-instance:network-instances/network-instance[name='{}']/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-{}']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='{}']/next-hop/next-hop-address",
+        name, name, prefix);
     return schema.context().newPath(route, "192.0.2.1").firstSibling();
 }
 
 libyang::DataNode addVsiMount(SchemaContext& schema)
 {
     auto root = schema.context().newPath(
-        "/ietf-yang-schema-mount:schema-mounts"
-        "/mount-point[module='ietf-network-instance'][label='vsi-root']/inline");
+        "/ietf-yang-schema-mount:schema-mounts" "/mount-point[module='ietf-network-instance'][label='vsi-root']/inline");
     return root.firstSibling();
 }
 
@@ -87,8 +85,7 @@ void writeSeed(const std::filesystem::path& directory, SchemaContext& schema,
     inst << "{\"ietf-network-instance:network-instances\":{\"network-instance\":[{\"name\":\"red\",\"vrf-root\":{" << inner << "}}]}}";
 
     auto mounts = schema.context().newPath(
-        "/ietf-yang-schema-mount:schema-mounts"
-        "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
+        "/ietf-yang-schema-mount:schema-mounts" "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
     writeSeedFile(directory / "ietf-yang-schema-mount.json", mounts);
 }
 
@@ -98,7 +95,7 @@ std::filesystem::path seedOperational(SchemaContext& schema)
     EXPECT_TRUE(yangLibrary.has_value());
 
     const auto directory = std::filesystem::temp_directory_path()
-        / ("stelleri-sm-oper-" + std::to_string(::getpid()));
+        / (std::format("stelleri-sm-oper-{}", std::to_string(::getpid())));
     std::filesystem::remove_all(directory);
     writeSeed(directory, schema, *yangLibrary);
     return directory;
@@ -162,8 +159,7 @@ TEST(SchemaMountOperational, SharedSchemaAppliesWithoutPerInstanceYangLibrary)
 
     // But no yang-library was auto-copied into blue's operational data.
     auto operational = datastore.getOperational(
-        "/ietf-network-instance:network-instances/network-instance[name='blue']"
-        "/vrf-root/ietf-yang-library:yang-library");
+        "/ietf-network-instance:network-instances/network-instance[name='blue']" "/vrf-root/ietf-yang-library:yang-library");
     const bool hasBlueYangLibrary = operational.has_value() && operational->has_value();
     EXPECT_FALSE(hasBlueYangLibrary);
 
@@ -199,7 +195,7 @@ TEST(SchemaMountOperational, MigratesContextsWithMountedData)
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
     const auto startupPath = std::filesystem::temp_directory_path()
-        / ("stelleri-sm-startup-" + std::to_string(::getpid()) + ".json");
+        / std::format("stelleri-sm-startup-{}.json", ::getpid());
     std::filesystem::remove(startupPath);
     Datastore datastore(schema, plugins, startupPath, true, directory);
 
@@ -248,8 +244,7 @@ TEST(SchemaMountOperational, MissingInstanceYangLibraryNotPersisted)
 
     // blue was never provisioned in operational data.
     auto operational = datastore.getOperational(
-        "/ietf-network-instance:network-instances/network-instance[name='blue']"
-        "/vrf-root/ietf-yang-library:yang-library");
+        "/ietf-network-instance:network-instances/network-instance[name='blue']" "/vrf-root/ietf-yang-library:yang-library");
     // Either the path is missing (no instance) or has no yang-library.
     const bool hasBlueYangLibrary = operational.has_value() && operational->has_value();
     EXPECT_FALSE(hasBlueYangLibrary);
@@ -264,7 +259,7 @@ TEST(SchemaMountOperational, MigrationFailureRetainsPendingAndRetries)
     NoopPlugin plugin;
     std::array<Plugin*, 1> plugins{&plugin};
     const auto startupPath = std::filesystem::temp_directory_path()
-        / ("stelleri-sm-startup-fail-" + std::to_string(::getpid()) + ".json");
+        / std::format("stelleri-sm-startup-fail-{}.json", ::getpid());
     std::filesystem::remove(startupPath);
     Datastore datastore(schema, plugins, startupPath, true, directory);
 
@@ -370,7 +365,7 @@ TEST(SchemaMountOperational, SharedContextCreationFailurePropagates)
     ASSERT_TRUE(renamed);
 
     const auto directory = std::filesystem::temp_directory_path()
-        / ("stelleri-sm-broken-" + std::to_string(::getpid()));
+        / (std::format("stelleri-sm-broken-{}", std::to_string(::getpid())));
     std::filesystem::remove_all(directory);
     writeSeed(directory, schema, *yangLibrary);
 

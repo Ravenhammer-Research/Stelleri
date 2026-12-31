@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <format>
 
 namespace stelleri::kernel {
 
@@ -15,7 +16,7 @@ namespace {
 
 std::string errnoText(const char* what)
 {
-    return std::string(what) + ": " + std::strerror(errno);
+    return std::format("{}: {}", what, std::strerror(errno));
 }
 
 std::uint8_t familyOf(const Address& ip)
@@ -73,7 +74,7 @@ Result<> NeighborSocket::request(std::uint16_t type, std::uint16_t flags,
 {
     const unsigned index = ::if_nametoindex(interface.c_str());
     if (index == 0) {
-        return fail("unknown interface " + interface);
+        return fail(std::format("unknown interface {}", interface));
     }
 
     std::array<std::uint8_t, 256> buffer{};
@@ -192,8 +193,7 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
             bool haveIp = false;
             bool haveMac = false;
 
-            auto* attributesStart = reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry))
-                + NLA_ALIGN(sizeof(ndmsg));
+            auto* attributesStart = reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry)) + NLA_ALIGN(sizeof(ndmsg));
             const int attributesLength = static_cast<int>(message->nlmsg_len)
                 - static_cast<int>(NLMSG_HDRLEN) - static_cast<int>(NLA_ALIGN(sizeof(ndmsg)));
             AttributeIterator attributes{

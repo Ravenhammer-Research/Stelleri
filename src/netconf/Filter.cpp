@@ -8,6 +8,7 @@
 #include <libyang-cpp/Enum.hpp>
 #include <libyang-cpp/Set.hpp>
 
+#include <format>
 #include <string>
 #include <vector>
 
@@ -240,10 +241,10 @@ Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpa
     ly_set_free(set, nullptr);
 
     if (rc != LY_SUCCESS) {
-        return fail("invalid XPath filter '" + xpath + "'");
+        return fail(std::format("invalid XPath filter '{}'", xpath));
     }
     if (!found) {
-        return fail("XPath filter '" + xpath + "' does not select any notification");
+        return fail(std::format("XPath filter '{}' does not select any notification", xpath));
     }
     return {};
 }
@@ -265,10 +266,10 @@ Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath)
     ly_set_free(set, nullptr);
 
     if (rc != LY_SUCCESS) {
-        return fail("invalid XPath filter '" + xpath + "'");
+        return fail(std::format("invalid XPath filter '{}'", xpath));
     }
     if (!found) {
-        return fail("XPath filter '" + xpath + "' does not select any data node");
+        return fail(std::format("XPath filter '{}' does not select any data node", xpath));
     }
     return {};
 }

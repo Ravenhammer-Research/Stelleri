@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,14 +62,13 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string acl =
-        "/ietf-network-instance:network-instances/network-instance[name='red']"
-        "/vrf-root/ietf-access-control-list:acls/acl[name='mounted']";
+        "/ietf-network-instance:network-instances/network-instance[name='red']" "/vrf-root/ietf-access-control-list:acls/acl[name='mounted']";
     auto candidate = build(schema, {
         {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-ipfw:firewall-set", "29"},
-        {acl + "/type", "ietf-access-control-list:ipv4-acl-type"},
-        {acl + "/aces/ace[name='allow-http']/matches/ipv4/protocol", "6"},
-        {acl + "/aces/ace[name='allow-http']/matches/ipv4/destination-ipv4-network", "192.0.2.2/32"},
-        {acl + "/aces/ace[name='allow-http']/actions/forwarding", "ietf-access-control-list:accept"},
+        {std::format("{}/type", acl), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}/aces/ace[name='allow-http']/matches/ipv4/protocol", acl), "6"},
+        {std::format("{}/aces/ace[name='allow-http']/matches/ipv4/destination-ipv4-network", acl), "192.0.2.2/32"},
+        {std::format("{}/aces/ace[name='allow-http']/actions/forwarding", acl), "ietf-access-control-list:accept"},
     });
     ASSERT_TRUE(candidate.has_value());
 
@@ -92,15 +92,14 @@ TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
     auto aclPath = [&base](const std::string& name) {
-        return base + "/vrf-root/ietf-access-control-list:acls/acl[name='"
-            + name + "']";
+        return std::format("{}/vrf-root/ietf-access-control-list:acls/acl[name='{}']", base, name);
     };
     auto candidate = build(schema, {
-        {base + "/stelleri-ipfw:firewall-set", "25"},
-        {aclPath("one") + "/type", "ietf-access-control-list:ipv4-acl-type"},
-        {aclPath("one") + "/aces/ace[name='a']/actions/forwarding", "ietf-access-control-list:accept"},
-        {aclPath("two") + "/type", "ietf-access-control-list:ipv4-acl-type"},
-        {aclPath("two") + "/aces/ace[name='a']/actions/forwarding", "ietf-access-control-list:drop"},
+        {std::format("{}/stelleri-ipfw:firewall-set", base), "25"},
+        {std::format("{}one", aclPath("one")), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}one", aclPath("one")), "ietf-access-control-list:accept"},
+        {std::format("{}two", aclPath("two")), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}two", aclPath("two")), "ietf-access-control-list:drop"},
     });
     ASSERT_TRUE(candidate.has_value());
 
@@ -125,10 +124,10 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
     const std::string acl = "/ietf-access-control-list:acls/acl[name='attached']";
     auto candidate = build(schema, {
         {"/ietf-interfaces:interfaces/interface[name='lo0']/type", "iana-if-type:softwareLoopback"},
-        {acl + "/type", "ietf-access-control-list:ipv4-acl-type"},
-        {acl + "/stelleri-ipfw:ipfw-set", "28"},
-        {acl + "/aces/ace[name='allow-tcp']/matches/ipv4/protocol", "6"},
-        {acl + "/aces/ace[name='allow-tcp']/actions/forwarding", "ietf-access-control-list:accept"},
+        {std::format("{}/type", acl), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}/stelleri-ipfw:ipfw-set", acl), "28"},
+        {std::format("{}/aces/ace[name='allow-tcp']/matches/ipv4/protocol", acl), "6"},
+        {std::format("{}/aces/ace[name='allow-tcp']/actions/forwarding", acl), "ietf-access-control-list:accept"},
         {"/ietf-access-control-list:acls/attachment-points/interface[interface-id='lo0']/ingress/acl-sets/acl-set[name='attached']/name", "attached"},
         {"/ietf-access-control-list:acls/attachment-points/interface[interface-id='lo0']/egress/acl-sets/acl-set[name='attached']/name", "attached"},
     });
@@ -170,16 +169,13 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
     // Operational statistics are present per ACE and per interface.
     std::optional<libyang::DataNode> root = candidate;
     ASSERT_TRUE(plugin.provideOperational(root, schema.context()).has_value());
-    auto ace = root->findPath(acl + "/aces/ace[name='allow-tcp']");
+    auto ace = root->findPath(std::format("{}/aces/ace[name='allow-tcp']", acl));
     ASSERT_TRUE(ace.has_value());
     EXPECT_TRUE(ace->findPath(
         "ietf-access-control-list:statistics/matched-packets").has_value());
     try {
         auto ingressStats = root->findPath(
-            "/ietf-access-control-list:acls/attachment-points"
-            "/interface[interface-id='lo0']/ingress/acl-sets"
-            "/acl-set[name='attached']/ace-statistics[name='allow-tcp']"
-            "/matched-packets");
+            "/ietf-access-control-list:acls/attachment-points" "/interface[interface-id='lo0']/ingress/acl-sets" "/acl-set[name='attached']/ace-statistics[name='allow-tcp']" "/matched-packets");
         EXPECT_TRUE(ingressStats.has_value());
     } catch (const std::exception&) {
         // interface-stats feature not enabled in schema
@@ -193,13 +189,13 @@ TEST(PrivilegedFirewall, NatAndDummynetActions)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string acl = "/ietf-access-control-list:acls/acl[name='shaped']";
     auto candidate = build(schema, {
-        {acl + "/type", "ietf-access-control-list:ipv4-acl-type"},
-        {acl + "/stelleri-ipfw:ipfw-set", "27"},
-        {acl + "/aces/ace[name='nat']/matches/ipv4/source-ipv4-network", "10.0.0.0/8"},
-        {acl + "/aces/ace[name='nat']/actions/forwarding", "ietf-access-control-list:accept"},
-        {acl + "/aces/ace[name='nat']/actions/stelleri-ipfw:nat-instance", "7"},
-        {acl + "/aces/ace[name='pipe']/actions/forwarding", "ietf-access-control-list:accept"},
-        {acl + "/aces/ace[name='pipe']/actions/stelleri-ipfw:pipe", "3"},
+        {std::format("{}/type", acl), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}/stelleri-ipfw:ipfw-set", acl), "27"},
+        {std::format("{}/aces/ace[name='nat']/matches/ipv4/source-ipv4-network", acl), "10.0.0.0/8"},
+        {std::format("{}/aces/ace[name='nat']/actions/forwarding", acl), "ietf-access-control-list:accept"},
+        {std::format("{}/aces/ace[name='nat']/actions/stelleri-ipfw:nat-instance", acl), "7"},
+        {std::format("{}/aces/ace[name='pipe']/actions/forwarding", acl), "ietf-access-control-list:accept"},
+        {std::format("{}/aces/ace[name='pipe']/actions/stelleri-ipfw:pipe", acl), "3"},
         {"/stelleri-ipfw:ipfw/nat44/instance[instance='7']/address", "192.0.2.1"},
         {"/stelleri-ipfw:ipfw/dummynet/pipe[pipe='3']/bandwidth", "10000000"},
         {"/stelleri-ipfw:ipfw/dummynet/pipe[pipe='3']/delay", "50"},
@@ -243,13 +239,12 @@ TEST(PrivilegedFirewall, FirewallSetOnlyChangeMovesRules)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
-    const std::string acl = base
-        + "/vrf-root/ietf-access-control-list:acls/acl[name='mounted']";
+const std::string acl = std::format("{}/vrf-root/ietf-access-control-list:acls/acl[name='mounted']", base);
     auto make = [&](const std::string& set) {
         return build(schema, {
-            {base + "/stelleri-ipfw:firewall-set", set},
-            {acl + "/type", "ietf-access-control-list:ipv4-acl-type"},
-            {acl + "/aces/ace[name='a']/actions/forwarding", "ietf-access-control-list:accept"},
+            {std::format("{}/stelleri-ipfw:firewall-set", base), set},
+            {std::format("{}/type", acl), "ietf-access-control-list:ipv4-acl-type"},
+            {std::format("{}/aces/ace[name='a']/actions/forwarding", acl), "ietf-access-control-list:accept"},
         });
     };
     auto before = make("24");
@@ -294,18 +289,17 @@ void expectPlanFails(const std::vector<std::pair<std::string, std::string>>& lea
 }
 
 std::vector<std::pair<std::string, std::string>> aclLeaves(
-    const std::string& type,
+    const std::string& aclType,
     const std::vector<std::pair<std::string, std::string>>& aceLeaves)
 {
     const std::string acl = "/ietf-access-control-list:acls/acl[name='a']";
     std::vector<std::pair<std::string, std::string>> leaves = {
-        {acl + "/type", "ietf-access-control-list:" + type},
-        {acl + "/stelleri-ipfw:ipfw-set", "22"},
-        {acl + "/aces/ace[name='e']/actions/forwarding",
-            "ietf-access-control-list:accept"},
+        {std::format("{}/type", acl), std::format("ietf-access-control-list:{}", aclType)},
+        {std::format("{}/stelleri-ipfw:ipfw-set", acl), "22"},
+        {std::format("{}/aces/ace[name='e']/actions/forwarding", acl), "ietf-access-control-list:accept"},
     };
     for (const auto& [path, value] : aceLeaves) {
-        leaves.emplace_back(acl + "/aces/ace[name='e']/matches/" + path, value);
+        leaves.emplace_back(std::format("{}/aces/ace[name='e']/matches/{}", acl, path), value);
     }
     return leaves;
 }
@@ -358,8 +352,7 @@ TEST(FirewallEth, RejectsPipeInEthAcl)
     auto leaves = aclLeaves("eth-acl-type",
         {{"eth/ethertype", "lldp"}});
     leaves.emplace_back(
-        "/ietf-access-control-list:acls/acl[name='a']/aces/ace[name='e']"
-        "/actions/stelleri-ipfw:pipe", "3");
+        "/ietf-access-control-list:acls/acl[name='a']/aces/ace[name='e']" "/actions/stelleri-ipfw:pipe", "3");
     expectPlanFails(leaves, "pipe/queue action in an eth ACL");
 }
 
@@ -369,29 +362,29 @@ TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
     const std::string ethAcl = "/ietf-access-control-list:acls/acl[name='l2']";
     const std::string mixedAcl = "/ietf-access-control-list:acls/acl[name='mix']";
     auto candidate = build(schema, {
-        {ethAcl + "/type", "ietf-access-control-list:eth-acl-type"},
-        {ethAcl + "/stelleri-ipfw:ipfw-set", "21"},
-        {ethAcl + "/aces/ace[name='arp']/matches/eth/ethertype", "arp"},
-        {ethAcl + "/aces/ace[name='arp']/matches/eth/source-mac-address",
+        {std::format("{}/type", ethAcl), "ietf-access-control-list:eth-acl-type"},
+        {std::format("{}/stelleri-ipfw:ipfw-set", ethAcl), "21"},
+        {std::format("{}/aces/ace[name='arp']/matches/eth/ethertype", ethAcl), "arp"},
+        {std::format("{}/aces/ace[name='arp']/matches/eth/source-mac-address", ethAcl),
             "02:00:00:00:00:01"},
-        {ethAcl + "/aces/ace[name='arp']/actions/forwarding",
+        {std::format("{}/aces/ace[name='arp']/actions/forwarding", ethAcl),
             "ietf-access-control-list:accept"},
-        {ethAcl + "/aces/ace[name='rest']/actions/forwarding",
+        {std::format("{}/aces/ace[name='rest']/actions/forwarding", ethAcl),
             "ietf-access-control-list:drop"},
-        {mixedAcl + "/type",
+        {std::format("{}/type", mixedAcl),
             "ietf-access-control-list:mixed-eth-ipv4-acl-type"},
-        {mixedAcl + "/stelleri-ipfw:ipfw-set", "20"},
-        {mixedAcl + "/aces/ace[name='web']/matches/eth/destination-mac-address",
+        {std::format("{}/stelleri-ipfw:ipfw-set", mixedAcl), "20"},
+        {std::format("{}/aces/ace[name='web']/matches/eth/destination-mac-address", mixedAcl),
             "02:00:00:00:00:02"},
-        {mixedAcl + "/aces/ace[name='web']/matches/ipv4/destination-ipv4-network",
+        {std::format("{}/aces/ace[name='web']/matches/ipv4/destination-ipv4-network", mixedAcl),
             "192.0.2.2/32"},
-        {mixedAcl + "/aces/ace[name='web']/matches/tcp/destination-port/port",
+        {std::format("{}/aces/ace[name='web']/matches/tcp/destination-port/port", mixedAcl),
             "443"},
-        {mixedAcl + "/aces/ace[name='web']/actions/forwarding",
+        {std::format("{}/aces/ace[name='web']/actions/forwarding", mixedAcl),
             "ietf-access-control-list:accept"},
         // Ethertype-only ACE in a mixed ACL: no O_IP4 may be added.
-        {mixedAcl + "/aces/ace[name='lldp']/matches/eth/ethertype", "35020"},
-        {mixedAcl + "/aces/ace[name='lldp']/actions/forwarding",
+        {std::format("{}/aces/ace[name='lldp']/matches/eth/ethertype", mixedAcl), "35020"},
+        {std::format("{}/aces/ace[name='lldp']/actions/forwarding", mixedAcl),
             "ietf-access-control-list:accept"},
     });
     ASSERT_TRUE(candidate.has_value())

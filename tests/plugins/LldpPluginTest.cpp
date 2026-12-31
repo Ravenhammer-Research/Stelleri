@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <format>
 #include <optional>
 
 using namespace stelleri;

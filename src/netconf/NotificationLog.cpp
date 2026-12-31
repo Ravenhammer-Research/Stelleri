@@ -1,6 +1,7 @@
 #include "netconf/NotificationLog.hpp"
 
 #include <cstdio>
+#include <format>
 #include <cstring>
 #include <ctime>
 

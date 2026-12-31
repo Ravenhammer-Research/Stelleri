@@ -14,6 +14,7 @@
 
 #include <cstdlib>
 #include <optional>
+#include <format>
 #include <string>
 
 using namespace stelleri;
@@ -50,10 +51,10 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
 {
 
     const std::string ifName = "epair201";
-    [[maybe_unused]] auto unused_1 =kernel::Interface(ifName + "a").destroy();
+    [[maybe_unused]] auto unused_1 =kernel::Interface(std::format("{}a", ifName)).destroy();
     auto created = kernel::Interface::create(ifName);
     ASSERT_TRUE(created.has_value()) << created.error().message;
-    kernel::Interface a(ifName + "a");
+    kernel::Interface a(std::format("{}a", ifName));
     auto setFib = a.setFib(10);
     ASSERT_TRUE(setFib.has_value()) << setFib.error().message;
     auto setEnabled = a.setEnabled(true);
@@ -70,18 +71,14 @@ TEST(PrivilegedRouting, AppliesMountedVrfRoute)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string base =
         "/ietf-network-instance:network-instances/network-instance[name='red']";
-    const std::string proto = base
-        + "/vrf-root/ietf-routing:routing/control-plane-protocols"
-          "/control-plane-protocol[type='ietf-routing:static'][name='static-red']";
-    const std::string route = proto
-        + "/static-routes/ietf-ipv4-unicast-routing:ipv4"
-          "/route[destination-prefix='203.0.113.0/24']";
+const std::string proto = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']", base);
+const std::string route = std::format("{}/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']", proto);
     std::optional<libyang::DataNode> candidate;
     ASSERT_NO_THROW(candidate = schema.context().newPath(
-        base + "/stelleri-network-instance:fib", "10"));
+std::format("{}/stelleri-network-instance:fib", base), "10"));
     ASSERT_TRUE(candidate.has_value());
     ASSERT_TRUE(candidate->newPath(
-        route + "/next-hop/ietf-ipv4-unicast-routing:next-hop-address",
+std::format("{}/next-hop/ietf-ipv4-unicast-routing:next-hop-address", route),
         "198.51.100.2", libyang::CreationOptions::Update).has_value());
     while (auto parent = candidate->parent()) {
         candidate = *parent;
@@ -106,16 +103,13 @@ TEST(PrivilegedRouting, AppliesBlackholeRoute)
     SchemaContext schema(STELLERI_YANG_DIR);
     auto& ctx = schema.context();
     const std::string protoBase =
-        "/ietf-routing:routing/control-plane-protocols/control-plane-protocol"
-        "[type='ietf-routing:static'][name='static1']";
-    const std::string routeBase = protoBase
-        + "/static-routes/ietf-ipv4-unicast-routing:ipv4"
-          "/route[destination-prefix='198.51.100.0/24']";
+        "/ietf-routing:routing/control-plane-protocols/control-plane-protocol" "[type='ietf-routing:static'][name='static1']";
+const std::string routeBase = std::format("{}/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='198.51.100.0/24']", protoBase);
     // One newPath to the deepest leaf creates the whole ancestor chain,
     // including every list key predicate (type, name, destination-prefix).
     std::optional<libyang::DataNode> candidate;
     ASSERT_NO_THROW(candidate = ctx.newPath(
-        routeBase + "/next-hop/special-next-hop", "blackhole"));
+std::format("{}/next-hop/special-next-hop", routeBase), "blackhole"));
     ASSERT_TRUE(candidate.has_value());
     while (auto parent = candidate->parent()) {
         candidate = *parent;
@@ -147,13 +141,10 @@ TEST(PrivilegedRouting, AppliesIpv6Route)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string route =
-        "/ietf-routing:routing/control-plane-protocols"
-        "/control-plane-protocol[type='ietf-routing:static'][name='static6']"
-        "/static-routes/ietf-ipv6-unicast-routing:ipv6"
-        "/route[destination-prefix='2001:db8:ffff::/48']";
+        "/ietf-routing:routing/control-plane-protocols" "/control-plane-protocol[type='ietf-routing:static'][name='static6']" "/static-routes/ietf-ipv6-unicast-routing:ipv6" "/route[destination-prefix='2001:db8:ffff::/48']";
     std::optional<libyang::DataNode> candidate;
     ASSERT_NO_THROW(candidate = schema.context().newPath(
-        route + "/next-hop/special-next-hop", "blackhole"));
+std::format("{}/next-hop/special-next-hop", route), "blackhole"));
     ASSERT_TRUE(candidate.has_value());
     while (auto parent = candidate->parent()) {
         candidate = *parent;

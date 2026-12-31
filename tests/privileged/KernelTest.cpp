@@ -15,6 +15,7 @@
 
 #include <sys/socket.h>
 
+#include <format>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -83,11 +84,11 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
 {
 
     const std::string name = "epair200";
-    [[maybe_unused]] auto unused_1 =Interface(name + "a").destroy();
+    [[maybe_unused]] auto unused_1 =Interface(std::format("{}a", name)).destroy();
     auto created = Interface::create(name);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
-    Interface a(name + "a");
+    Interface a(std::format("{}a", name));
     auto fibSet = a.setFib(10);
     ASSERT_TRUE(fibSet.has_value()) << fibSet.error().message;
     auto enabled = a.setEnabled(true);
@@ -119,7 +120,7 @@ TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
     inet_pton(AF_INET, "198.51.100.2", &gw);
     std::memcpy(gateway.bytes.data(), &gw, 4);
     route.gateway = gateway;
-    route.interface = name + "a";
+    route.interface = std::format("{}a", name);
 
     auto added = socket->add(route);
     ASSERT_TRUE(added.has_value()) << added.error().message;

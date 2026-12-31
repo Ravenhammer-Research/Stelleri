@@ -8,6 +8,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -166,17 +167,13 @@ TEST(VmPluginTest, EnsureAndZvolTypeCheck)
     FakeSparverius fake;
     VmPlugin plugin(fake.backend());
     auto candidate = buildTree(schema,
-        {{"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-          "/memory-mib",
+        {{"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/memory-mib",
              "4096"},
-            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-             "/disk[name='root']/source",
+            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/source",
                 "zvol"},
-            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-             "/disk[name='root']/dataset",
+            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/dataset",
                 "tank/vm/web-disk0"},
-            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/vm/"
-             "web-disk0']/type",
+            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/vm/" "web-disk0']/type",
                 "volume"}});
     ASSERT_TRUE(plugin.apply(candidate, std::nullopt).has_value());
     EXPECT_EQ(fake.verbs(), std::vector<std::string>{"VM_ENSURE"});
@@ -185,17 +182,13 @@ TEST(VmPluginTest, EnsureAndZvolTypeCheck)
 
     // Same VM, dataset now a filesystem: rejected before IPC.
     auto bad = buildTree(schema,
-        {{"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-          "/memory-mib",
+        {{"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/memory-mib",
              "4096"},
-            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-             "/disk[name='root']/source",
+            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/source",
                 "zvol"},
-            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-             "/disk[name='root']/dataset",
+            {"/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/dataset",
                 "tank/vm/web-disk0"},
-            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/vm/"
-             "web-disk0']/type",
+            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/vm/" "web-disk0']/type",
                 "filesystem"}});
     fake.requests.clear();
     EXPECT_FALSE(plugin.apply(bad, std::nullopt).has_value());
@@ -216,11 +209,9 @@ TEST(ZfsPluginTest, CreateNeedsLayoutAndDestroyNeedsCommittedFlag)
         {{"/stelleri-zfs:zfs/pool[name='tank']/create", "true"},
             {"/stelleri-zfs:zfs/pool[name='tank']/vdev[name='data']/type",
                 "mirror"},
-            {"/stelleri-zfs:zfs/pool[name='tank']/vdev[name='data']"
-             "/device",
+            {"/stelleri-zfs:zfs/pool[name='tank']/vdev[name='data']" "/device",
                 "ada0"},
-            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/"
-             "jails/web']/mountpoint",
+            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/" "jails/web']/mountpoint",
                 "/srv/jails/web"}});
     // One device in a mirror is rejected.
     EXPECT_FALSE(plugin.apply(candidate, std::nullopt).has_value());
@@ -234,8 +225,7 @@ TEST(ZfsPluginTest, RemovalForgetsUnlessDestroyCommitted)
     ZfsPlugin plugin(fake.backend());
     auto running = buildTree(schema,
         {{"/stelleri-zfs:zfs/pool[name='tank']/enabled", "true"},
-            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/"
-             "jails/web']/mountpoint",
+            {"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/" "jails/web']/mountpoint",
                 "/srv/jails/web"}});
     ASSERT_TRUE(plugin.apply(std::nullopt, running).has_value());
     EXPECT_EQ(fake.field("ZFS_DATASET_REMOVE", "destroy"), "false");
@@ -255,12 +245,10 @@ TEST(ZfsPluginTest, RollbackIsOneShotOnChange)
     FakeSparverius fake;
     ZfsPlugin plugin(fake.backend());
     auto before = buildTree(schema,
-        {{"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/"
-          "jails/web']/mountpoint",
+        {{"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/" "jails/web']/mountpoint",
             "/srv/jails/web"}});
     auto after = buildTree(schema,
-        {{"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/"
-          "jails/web']/rollback-snapshot",
+        {{"/stelleri-zfs:zfs/pool[name='tank']/dataset[name='tank/" "jails/web']/rollback-snapshot",
             "before-upgrade"}});
     ASSERT_TRUE(plugin.apply(after, before).has_value());
     EXPECT_EQ(fake.field("ZFS_POOL_ENSURE", "rollback.0.dataset"),
@@ -280,19 +268,9 @@ TEST(VnetMountedTest, MountedTreeTranslatesToInJailOps)
     auto tree = buildTree(schema,
         {{"/stelleri-jail:jails/jail[name='web']/path", "/srv/jails/web"},
             {"/stelleri-jail:jails/jail[name='web']/vnet", "new"},
-            {"/stelleri-jail:jails/jail[name='web']"
-             "/stelleri-vnet:vnet-root/ietf-interfaces:interfaces"
-             "/interface[name='epair0b']/ietf-ip:ipv4"
-             "/address[ip='10.0.0.2']/prefix-length",
+            {"/stelleri-jail:jails/jail[name='web']" "/stelleri-vnet:vnet-root/ietf-interfaces:interfaces" "/interface[name='epair0b']/ietf-ip:ipv4" "/address[ip='10.0.0.2']/prefix-length",
                 "24"},
-            {"/stelleri-jail:jails/jail[name='web']"
-             "/stelleri-vnet:vnet-root/ietf-routing:routing"
-             "/control-plane-protocols"
-             "/control-plane-protocol[type='ietf-routing:static']"
-             "[name='static1']/static-routes"
-             "/ietf-ipv4-unicast-routing:ipv4"
-             "/route[destination-prefix='0.0.0.0/0']/next-hop"
-             "/ietf-ipv4-unicast-routing:next-hop-address",
+            {"/stelleri-jail:jails/jail[name='web']" "/stelleri-vnet:vnet-root/ietf-routing:routing" "/control-plane-protocols" "/control-plane-protocol[type='ietf-routing:static']" "[name='static1']/static-routes" "/ietf-ipv4-unicast-routing:ipv4" "/route[destination-prefix='0.0.0.0/0']/next-hop" "/ietf-ipv4-unicast-routing:next-hop-address",
                 "10.0.0.1"}});
     auto mounted = VnetPlugin::mountedConfig(tree);
     ASSERT_TRUE(mounted.has_value()) << mounted.error().message;
@@ -311,9 +289,7 @@ TEST(VnetMountedTest, MountedAclRejectedByName)
     SchemaContext schema(STELLERI_YANG_DIR);
     auto tree = buildTree(schema,
         {{"/stelleri-jail:jails/jail[name='web']/path", "/srv/jails/web"},
-            {"/stelleri-jail:jails/jail[name='web']"
-             "/stelleri-vnet:vnet-root"
-             "/ietf-access-control-list:acls/acl[name='in']/type",
+            {"/stelleri-jail:jails/jail[name='web']" "/stelleri-vnet:vnet-root" "/ietf-access-control-list:acls/acl[name='in']/type",
                 "ietf-access-control-list:ipv4-acl-type"}});
     auto mounted = VnetPlugin::mountedConfig(tree);
     ASSERT_FALSE(mounted.has_value());

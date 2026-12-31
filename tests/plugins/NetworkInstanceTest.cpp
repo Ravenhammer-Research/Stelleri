@@ -8,6 +8,7 @@
 
 #include <optional>
 #include <utility>
+#include <format>
 #include <vector>
 
 using namespace stelleri;

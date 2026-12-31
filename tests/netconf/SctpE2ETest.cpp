@@ -15,6 +15,7 @@
 #include <memory>
 #include <netinet/in.h>
 #include <netinet/sctp.h>
+#include <format>
 #include <optional>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -41,11 +42,11 @@ protected:
     explicit SctpE2ETest(bool pam = false)
         : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
-              / ("stelleri-sctp-" + std::to_string(::getpid()) + ".sock"))
+              / std::format("stelleri-sctp-{}.sock", ::getpid()))
         , startupPath(std::filesystem::temp_directory_path()
-              / ("stelleri-sctp-" + std::to_string(::getpid()) + ".json"))
+              / std::format("stelleri-sctp-{}.json", ::getpid()))
         , operationalPath(std::filesystem::temp_directory_path()
-              / ("stelleri-sctp-" + std::to_string(::getpid()) + "-operational.json"))
+              / std::format("stelleri-sctp-{}-operational.json", ::getpid()))
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
@@ -172,9 +173,7 @@ std::optional<libyang::DataNode> buildForest(SchemaContext& schema,
 
 std::string sctpEndpoint(const std::string& name)
 {
-    return "/ietf-netconf-server:netconf-server/listen/endpoints"
-           "/endpoint[name='"
-        + name + "']/stelleri-sctp-server:sctp";
+    return std::format("/ietf-netconf-server:netconf-server/listen/endpoints/endpoint[name='{}']/stelleri-sctp-server:sctp", name);
 }
 
 /// Inline server identity + pinned EE client certificate leaves for
@@ -182,22 +181,18 @@ std::string sctpEndpoint(const std::string& name)
 std::vector<std::pair<std::string, std::string>> inlineTlsLeaves(
     const std::string& sctp, const std::string& certData)
 {
-    const std::string identity
-        = sctp + "/tls-server-parameters/server-identity/certificate"
-                 "/inline-definition";
+    const std::string identity = std::format("{}/tls-server-parameters/server-identity/certificate/inline-definition", sctp);
     return {
-        {identity + "/public-key-format",
+        {std::format("{}/public-key-format", identity),
             "ietf-crypto-types:subject-public-key-info-format"},
-        {identity + "/public-key", "MAMCAQA="},
-        {identity + "/private-key-format",
+        {std::format("{}/public-key", identity), "MAMCAQA="},
+        {std::format("{}/private-key-format", identity),
             "ietf-crypto-types:rsa-private-key-format"},
-        {identity + "/cleartext-private-key", "MAMCAQA="},
-        {identity + "/cert-data", certData},
-        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
-                "/inline-definition/certificate[name='pinned']/name",
+        {std::format("{}/cleartext-private-key", identity), "MAMCAQA="},
+        {std::format("{}/cert-data", identity), certData},
+        {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/name", sctp),
             "pinned"},
-        {sctp + "/tls-server-parameters/client-authentication/ee-certs"
-                "/inline-definition/certificate[name='pinned']/cert-data",
+        {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/cert-data", sctp),
             "MAUwAwIBAQ=="},
     };
 }
@@ -207,12 +202,9 @@ std::vector<std::pair<std::string, std::string>> bindLeaves(
 {
     const std::string sctp = sctpEndpoint(name);
     return {
-        {"/ietf-netconf-server:netconf-server/listen/endpoints"
-         "/endpoint[name='"
-                + name + "']/name",
+        {std::format("/ietf-netconf-server:netconf-server/listen/endpoints/endpoint[name='{}']/name", name),
             name},
-        {sctp + "/sctp-server-parameters/local-bind[local-address='"
-                + address + "']/local-address",
+        {std::format("{}/sctp-server-parameters/local-bind[local-address='{}']/local-address", sctp, address),
             address},
     };
 }
@@ -247,8 +239,7 @@ TEST(DtlsEndpointValidation, MissingLocalBindRejected)
     const std::string sctp = sctpEndpoint("dtls1");
     auto leaves = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
     leaves.insert(leaves.begin(),
-        {"/ietf-netconf-server:netconf-server/listen/endpoints"
-         "/endpoint[name='dtls1']/name",
+        {"/ietf-netconf-server:netconf-server/listen/endpoints" "/endpoint[name='dtls1']/name",
             "dtls1"});
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
@@ -293,7 +284,7 @@ TEST(DtlsEndpointValidation, EmptyTlsParametersRejected)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string sctp = sctpEndpoint("dtls1");
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
-    leaves.emplace_back(sctp + "/tls-server-parameters", "");
+    leaves.emplace_back(std::format("{}/tls-server-parameters", sctp), "");
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
 
@@ -362,17 +353,15 @@ TEST(DtlsEndpointValidation, CertToNameEntriesValidated)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string sctp = sctpEndpoint("dtls1");
-    const std::string map = sctp
-        + "/netconf-server-parameters/client-identity-mappings"
-          "/cert-to-name[id='1']";
+const std::string map = std::format("{}/netconf-server-parameters/client-identity-mappings/cert-to-name[id='1']", sctp);
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
     auto tls = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
     leaves.insert(leaves.end(), tls.begin(), tls.end());
-    leaves.emplace_back(map + "/id", "1");
-    leaves.emplace_back(map + "/map-type",
+    leaves.emplace_back(std::format("{}/id", map), "1");
+    leaves.emplace_back(std::format("{}/map-type", map),
         "ietf-x509-cert-to-name:specified");
-    leaves.emplace_back(map + "/name", "tester");
-    leaves.emplace_back(map + "/fingerprint", "04:aa:bb:cc");
+    leaves.emplace_back(std::format("{}/name", map), "tester");
+    leaves.emplace_back(std::format("{}/fingerprint", map), "04:aa:bb:cc");
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
     EXPECT_TRUE(netconf::validateDtlsEndpoints(config, true, {})
@@ -523,14 +512,11 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
     NullPlugin plugin;
     std::array<Plugin*, 1> pluginList{&plugin};
     const auto socketPath = std::filesystem::temp_directory_path()
-        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
-            + ".sock");
+        / std::format("stelleri-sctp-per-endpoint-{}.sock", ::getpid());
     const auto startupPath = std::filesystem::temp_directory_path()
-        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
-            + ".json");
+        / std::format("stelleri-sctp-per-endpoint-{}.json", ::getpid());
     const auto operationalPath = std::filesystem::temp_directory_path()
-        / ("stelleri-sctp-per-endpoint-" + std::to_string(::getpid())
-            + "-operational.json");
+        / std::format("stelleri-sctp-per-endpoint-{}-operational.json", ::getpid());
     std::filesystem::remove(socketPath);
     std::filesystem::remove(startupPath);
     std::filesystem::remove_all(operationalPath);
@@ -544,7 +530,7 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
     options.idleTimeoutSeconds = 2;
     for (std::size_t i = 0; i < ports.size(); ++i) {
         SctpEndpointConfig endpoint;
-        endpoint.name = "dtls" + std::to_string(i + 1);
+        endpoint.name = std::format("dtls{}", std::to_string(i + 1));
         endpoint.address = "127.0.0.1";
         endpoint.port = ports[i];
         endpoint.certPath = (dir / "server.crt").string();

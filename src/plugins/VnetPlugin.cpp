@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <format>
 #include <set>
 #include <utility>
 
@@ -121,38 +122,31 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
 {
     for (const auto& [name, jail] : desired.jails) {
         if (!kernel::validJailName(name)) {
-            return fail("vnet jail '" + name
-                + "': invalid jail name (no dot, slash or whitespace; "
-                  "a dot would be a hierarchical child-jail name)");
+            return fail(std::format("vnet jail '{}': invalid jail name (no dot, slash or whitespace; a dot would be a hierarchical child-jail name)", name));
         }
         std::set<std::string> seen;
         for (const auto& interface : jail.interfaces) {
             if (interface.empty() || interface.size() >= 16
                 || interface.find_first_of(" \t/'\"[]")
                     != std::string::npos) {
-                return fail("vnet jail '" + name + "': interface name '"
-                    + interface + "' is not a usable interface name");
+                return fail(std::format("vnet jail '{}': interface name '{}' is not a usable interface name", name, interface));
             }
             if (!seen.insert(interface).second) {
-                return fail("vnet jail '" + name + "': interface '"
-                    + interface + "' is listed twice");
+                return fail(std::format("vnet jail '{}': interface '{}' is listed twice", name, interface));
             }
         }
     }
     std::set<std::string> pairEnds;
     for (const auto& [name, pair] : desired.pairs) {
         if (!kernel::validEpairPairName(name)) {
-            return fail("epair pair '" + name
-                + "': name must be epair<N> (the ends are epair<N>a "
-                  "and epair<N>b)");
+            return fail(std::format("epair pair '{}': name must be epair<N> (the ends are epair<N>a and epair<N>b)", name));
         }
         auto ends = kernel::epairEnds(name);
         pairEnds.insert(ends->first);
         pairEnds.insert(ends->second);
         for (const auto& jailName : {pair.aJail, pair.bJail}) {
             if (jailName && !desired.jails.contains(*jailName)) {
-                return fail("epair pair '" + name + "': jail '" + *jailName
-                    + "' has no vnet jail binding");
+                return fail(std::format("epair pair '{}': jail '{}' has no vnet jail binding", name, *jailName));
             }
         }
     }
@@ -161,11 +155,7 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
     for (const auto& [name, jail] : desired.jails) {
         for (const auto& interface : jail.interfaces) {
             if (pairEnds.contains(interface)) {
-                return fail("vnet jail '" + name + "': interface '"
-                    + interface
-                    + "' is an epair-pair end; assign it with the "
-                      "pair's a-jail/b-jail, not the jail's interface "
-                      "list");
+                return fail(std::format("vnet jail '{}': interface '{}' is an epair-pair end; assign it with the pair's a-jail/b-jail, not the jail's interface list", name, interface));
             }
         }
     }
@@ -178,9 +168,7 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
                      const std::string& jail) -> Result<> {
         auto [it, inserted] = owner.emplace(interface, jail);
         if (!inserted && it->second != jail) {
-            return fail("interface '" + interface
-                + "' is assigned to both vnet jail '" + it->second
-                + "' and '" + jail + "'");
+            return fail(std::format("interface '{}' is assigned to both vnet jail '{}' and '{}'", interface, it->second, jail));
         }
         return {};
     };
@@ -216,13 +204,10 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
     const auto entries = interfaceEntries(candidate);
     for (const auto& [interface, jail] : assigned) {
         if (interface == "lo0") {
-            return fail("vnet jail '" + jail
-                + "': lo0 cannot be loaned; every vnet has its own "
-                  "loopback");
+            return fail(std::format("vnet jail '{}': lo0 cannot be loaned; every vnet has its own loopback", jail));
         }
         if (interface.empty() || interface.size() >= 16) {
-            return fail("vnet jail '" + jail + "': interface name '"
-                + interface + "' does not fit IFNAMSIZ");
+            return fail(std::format("vnet jail '{}': interface name '{}' does not fit IFNAMSIZ", jail, interface));
         }
         auto entry = entries.find(interface);
         if (entry == entries.end()) {
@@ -234,39 +219,19 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
         // commit in the interfaces plugin. Reject it by name.
         const auto managed = localyang::boolean(entry->second, "managed");
         if (!managed || *managed) {
-            return fail("interface '" + interface + "' is assigned to "
-                "vnet jail '" + jail
-                + "' but has a managed ietf-interfaces entry; a "
-                  "loaned interface is absent from the host and "
-                  "cannot be configured there -- remove the entry "
-                  "or set stelleri-interfaces:managed=false (name/"
-                  "type/peer-interface only)");
+            return fail(std::format("interface '{}' is assigned to vnet jail '{}' but has a managed ietf-interfaces entry; a loaned interface is absent from the host and cannot be configured there -- remove the entry or set stelleri-interfaces:managed=false (name/type/peer-interface only)", interface, jail));
         }
         for (const char* container : {"ipv4", "ipv6"}) {
             if (yang::child(entry->second, container, "ietf-ip")) {
-                return fail("interface '" + interface
-                    + "' is assigned to vnet jail '" + jail + "' but has "
-                    + container
-                    + " configuration; the move strips host "
-                      "configuration -- address it in the jail's "
-                      "mounted vnet-root ietf-interfaces tree "
-                      "instead");
+                return fail(std::format("interface '{}' is assigned to vnet jail '{}' but has {} configuration; the move strips host configuration -- address it in the jail's mounted vnet-root ietf-interfaces tree instead", interface, jail, container));
             }
         }
         if (yang::value(entry->second, "bind-ni-name",
                 "ietf-network-instance")) {
-            return fail("interface '" + interface
-                + "' is assigned to vnet jail '" + jail
-                + "' but has a bind-ni-name; a FIB binding is host-"
-                  "stack state and does not survive the move into "
-                  "the jail's own stack");
+            return fail(std::format("interface '{}' is assigned to vnet jail '{}' but has a bind-ni-name; a FIB binding is host-stack state and does not survive the move into the jail's own stack", interface, jail));
         }
         if (localyang::child(entry->second, "wireless")) {
-            return fail("interface '" + interface
-                + "' is assigned to vnet jail '" + jail
-                + "' but has wireless configuration; the wireless "
-                  "plugin configures the host stack and cannot see "
-                  "a loaned VAP");
+            return fail(std::format("interface '{}' is assigned to vnet jail '{}' but has wireless configuration; the wireless plugin configures the host stack and cannot see a loaned VAP", interface, jail));
         }
     }
 
@@ -279,21 +244,17 @@ Result<> validateDesired(const VnetPlugin::Desired& desired,
         }
         if (auto expected = kernel::epairPeer(name);
             expected && *peer != *expected) {
-            return fail("interface '" + name + "': peer-interface '"
-                + *peer + "' is not the other end of the pair ('"
-                + *expected + "')");
+            return fail(std::format("interface '{}': peer-interface '{}' is not the other end of the pair ('{}')", name, *peer, *expected));
         }
         if (*peer == name) {
-            return fail("interface '" + name
-                + "': peer-interface cannot be itself");
+            return fail(std::format("interface '{}': peer-interface cannot be itself", name));
         }
         auto peerEntry = entries.find(*peer);
         if (peerEntry != entries.end()) {
             if (auto back = yang::value(peerEntry->second,
                     "peer-interface", kModule);
                 back && *back != name) {
-                return fail("interface '" + name + "': peer-interface '"
-                    + *peer + "' points back at '" + *back + "'");
+                return fail(std::format("interface '{}': peer-interface '{}' points back at '{}'", name, *peer, *back));
             }
         }
     }
@@ -330,11 +291,9 @@ Result<> rejectUnsupported(const libyang::DataNode& parent,
     for (auto child : parent.immediateChildren()) {
         const std::string name(child.schema().name());
         if (!allowed.contains(name)) {
-            return fail(where + ": mounted node '" + name
-                + "' (" + std::string(child.schema().module().name())
-                + ") is not applied inside a jail yet; refusing "
-                  "rather than accepting configuration that would "
-                  "be silently dropped or applied to the host stack");
+            return fail(std::format(
+                "{}: mounted node '{}' ({}) is not applied inside a jail yet; refusing rather than accepting configuration that would be silently dropped or applied to the host stack",
+                where, name, std::string(child.schema().module().name())));
         }
     }
     return {};
@@ -357,7 +316,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
         if (!root || jailName.empty()) {
             continue;
         }
-        const std::string where = "jail '" + jailName + "' vnet-root";
+        const std::string where = std::format("jail '{}' vnet-root", jailName);
         if (auto res = rejectUnsupported(*root,
                 {"interfaces", "routing", "yang-library"}, where);
             !res) {
@@ -373,7 +332,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                                      "ietf-interfaces")
                                      .value_or("");
                 const std::string iwhere
-                    = where + " interface '" + interface.name + "'";
+                    = std::format("{} interface '{}'", where, interface.name);
                 if (auto res = rejectUnsupported(entry,
                         {"name", "type", "enabled", "mtu", "ipv4", "ipv6"},
                         iwhere);
@@ -399,9 +358,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                     if (auto enabled
                         = yang::boolean(*ip, "enabled", "ietf-ip");
                         enabled && !*enabled) {
-                        return fail(iwhere + ": " + container
-                            + " enabled=false is not applied inside a "
-                              "jail; remove the addresses instead");
+                        return fail(std::format("{}: {} enabled=false is not applied inside a jail; remove the addresses instead", iwhere, container));
                     }
                     for (auto addressEntry
                         : yang::children(*ip, "address", "ietf-ip")) {
@@ -418,20 +375,15 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                         if (!prefix
                             && yang::value(addressEntry, "netmask",
                                 "ietf-ip")) {
-                            return fail(iwhere
-                                + ": netmask form is not applied "
-                                  "inside a jail; use prefix-length");
+                        return fail(std::format("{}: netmask form is not applied inside a jail; use prefix-length", iwhere));
                         }
                         if (!ipText || !prefix || *prefix > 128) {
-                            return fail(iwhere
-                                + ": address needs ip and "
-                                  "prefix-length");
+                            return fail(std::format("{}: address needs ip and " "prefix-length", iwhere));
                         }
                         auto parsed = parseInJailAddress(*ipText, family,
                             static_cast<std::uint8_t>(*prefix));
                         if (!parsed) {
-                            return fail(iwhere + ": invalid address '"
-                                + *ipText + "'");
+                            return fail(std::format("{}: invalid address '{}'", iwhere, *ipText));
                         }
                         interface.addresses.push_back(*parsed);
                     }
@@ -455,10 +407,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                         yang::value(protocol, "type", "ietf-routing")
                             .value_or(""));
                     if (type != "static") {
-                        return fail(where
-                            + ": routing protocol '" + type
-                            + "' is not applied inside a jail; only "
-                              "static routes are");
+                        return fail(std::format("{}: routing protocol '{}' is not applied inside a jail; only static routes are", where, type));
                     }
                     if (auto res = rejectUnsupported(protocol,
                             {"type", "name", "static-routes"}, where);
@@ -485,15 +434,11 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                             const auto prefix = yang::value(routeNode,
                                 "destination-prefix", module);
                             if (!prefix) {
-                                return fail(where
-                                    + ": static route is missing "
-                                      "destination-prefix");
+                                return fail(std::format("{}: static route is missing destination-prefix", where));
                             }
                             const auto slash = prefix->rfind('/');
                             if (slash == std::string::npos) {
-                                return fail(where
-                                    + ": invalid destination-prefix '"
-                                    + *prefix + "'");
+                                return fail(std::format("{}: invalid destination-prefix '{}'", where, *prefix));
                             }
                             int prefixLength = -1;
                             try {
@@ -507,9 +452,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                                     prefixLength < 0 ? 0 : prefixLength));
                             if (!destination || prefixLength < 0
                                 || prefixLength > 128) {
-                                return fail(where
-                                    + ": invalid destination-prefix '"
-                                    + *prefix + "'");
+                                return fail(std::format("{}: invalid destination-prefix '{}'", where, *prefix));
                             }
                             kernel::Route route;
                             route.family = family;
@@ -517,15 +460,11 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                             auto nextHop
                                 = yang::child(routeNode, "next-hop", module);
                             if (!nextHop) {
-                                return fail(where + ": static route "
-                                    + *prefix + " is missing next-hop");
+                                return fail(std::format("{}: static route {} is missing next-hop", where, *prefix));
                             }
                             if (yang::child(*nextHop, "next-hop-list",
                                     module)) {
-                                return fail(where + ": static route "
-                                    + *prefix
-                                    + ": next-hop-list is not applied "
-                                      "inside a jail");
+                                return fail(std::format("{}: static route {}: next-hop-list is not applied " "inside a jail", where, *prefix));
                             }
                             if (auto special = yang::value(*nextHop,
                                     "special-next-hop")) {
@@ -537,11 +476,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                                     || kind == "prohibit") {
                                     route.reject = true;
                                 } else {
-                                    return fail(where + ": static route "
-                                        + *prefix
-                                        + ": special-next-hop '" + kind
-                                        + "' is not applied inside a "
-                                          "jail");
+                                    return fail(std::format("{}: static route {}: special-next-hop '{}' is not applied inside a " "jail", where, *prefix, kind));
                                 }
                             }
                             if (auto gateway = yang::value(*nextHop,
@@ -549,10 +484,7 @@ VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
                                 auto parsed = parseInJailAddress(*gateway,
                                     family, 0);
                                 if (!parsed) {
-                                    return fail(where + ": static route "
-                                        + *prefix
-                                        + ": invalid next-hop-address '"
-                                        + *gateway + "'");
+                                    return fail(std::format("{}: static route {}: invalid next-hop-address '{}'", where, *prefix, *gateway));
                                 }
                                 route.gateway = *parsed;
                             }
@@ -647,11 +579,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         for (const auto& [jailName, config] : *mounted) {
             auto binding = desired.jails.find(jailName);
             if (binding == desired.jails.end() || !binding->second.enabled) {
-                return fail("jail '" + jailName
-                    + "' has a mounted vnet-root tree but no enabled "
-                      "vnet jail binding; bind it (vnet jail "
-                    + jailName + ") so its interfaces are loaned in "
-                      "before the mounted tree is applied");
+                return fail(std::format("jail '{}' has a mounted vnet-root tree but no enabled vnet jail binding; bind it (vnet jail {}) so its interfaces are loaned in before the mounted tree is applied", jailName, jailName));
             }
             for (const auto& interface : config.interfaces) {
                 if (interface.name == "lo0") {
@@ -659,10 +587,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
                 }
                 const auto owner = assigned.find(interface.name);
                 if (owner == assigned.end() || owner->second != jailName) {
-                    return fail("jail '" + jailName
-                        + "' vnet-root interface '" + interface.name
-                        + "' is not assigned to that jail; assign it "
-                          "in the vnet binding or epair pair first");
+                    return fail(std::format("jail '{}' vnet-root interface '{}' is not assigned to that jail; assign it in the vnet binding or epair pair first", jailName, interface.name));
                 }
             }
         }
@@ -697,23 +622,15 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
             return std::unexpected(info.error());
         }
         if (!*info) {
-            return fail("vnet jail '" + jailName
-                + "' does not exist; define it in stelleri-jail "
-                  "(vnet=new) in the same commit so sparverius "
-                  "creates it before interfaces are loaned, or "
-                  "create it with sparverius first");
+            return fail(std::format("vnet jail '{}' does not exist; define it in stelleri-jail (vnet=new) in the same commit so sparverius creates it before interfaces are loaned, or create it with sparverius first", jailName));
         }
         if (!(*info)->vnet) {
-            return fail("jail '" + jailName
-                + "' exists but has no virtual network stack "
-                  "(vnet=inherit"
-                + ((*info)->vnetKnown
-                        ? std::string()
-                        : std::string(", or this kernel has no VIMAGE "
-                                      "vnet parameter"))
-                + "); interfaces cannot be loaned into it -- set "
-                  "vnet=new in stelleri-jail so sparverius recreates "
-                  "the prison with its own stack");
+            const std::string detail = (*info)->vnetKnown
+                ? std::string()
+                : std::string(", or this kernel has no VIMAGE vnet parameter");
+            return fail(std::format(
+                "jail '{}' exists but has no virtual network stack (vnet=inherit{}); interfaces cannot be loaned into it -- set vnet=new in stelleri-jail so sparverius recreates the prison with its own stack",
+                jailName, detail));
         }
         jailInfos.emplace(jailName, **info);
     }
@@ -759,9 +676,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         }
         if (auto res = m_backend.reclaimInterface(interface, (*info)->jid);
             !res) {
-            return fail("cannot reclaim interface '" + interface
-                + "' from vnet jail '" + jailName + "': "
-                + res.error().message);
+            return fail(std::format("cannot reclaim interface '{}' from vnet jail '{}': {}", interface, jailName, res.error().message));
         }
     }
 
@@ -780,8 +695,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         for (const auto& end : {ends->first, ends->second}) {
             if (m_backend.interfaceExists(end)) {
                 if (auto res = m_backend.destroyInterface(end); !res) {
-                    return fail("cannot destroy epair pair '" + name
-                        + "' via '" + end + "': " + res.error().message);
+                    return fail(std::format("cannot destroy epair pair '{}' via '{}': {}", name, end, res.error().message));
                 }
                 break;
             }
@@ -806,8 +720,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         }
         if (auto res = m_backend.createEpair(name);
             !res && res.error().code != EEXIST) {
-            return fail("cannot create epair pair '" + name + "': "
-                + res.error().message);
+            return fail(std::format("cannot create epair pair '{}': {}", name, res.error().message));
         }
     }
 
@@ -820,9 +733,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         if (m_backend.interfaceExists(interface)) {
             const int jid = jailInfos.at(jailName).jid;
             if (auto res = m_backend.moveInterface(interface, jid); !res) {
-                return fail("cannot loan interface '" + interface
-                    + "' into vnet jail '" + jailName + "' (jid "
-                    + std::to_string(jid) + "): " + res.error().message);
+                return fail(std::format("cannot loan interface '{}' into vnet jail '{}' (jid {}): {}", interface, jailName, std::to_string(jid), res.error().message));
             }
             continue;
         }
@@ -830,12 +741,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         if (before != previousAssignments.end() && before->second == jailName) {
             continue;
         }
-        return fail("interface '" + interface
-            + "' is not on the host, so it cannot be loaned into "
-              "vnet jail '"
-            + jailName
-            + "' (it does not exist, or it is already in another "
-              "jail)");
+        return fail(std::format("interface '{}' is not on the host, so it cannot be loaned into " "vnet jail '{}' (it does not exist, or it is already in another " "jail)", interface, jailName));
     }
     // 5. Mounted vnet-root trees, inside each jail, after the
     //    loans above. Diff against the running mounted tree:
@@ -881,9 +787,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         }
         const int jid = jailInfos.at(jailName).jid;
         if (auto res = m_backend.applyInJail(jid, ops); !res) {
-            return fail("cannot apply mounted vnet-root tree in jail '"
-                + jailName + "' (jid " + std::to_string(jid)
-                + "): " + res.error().message);
+            return fail(std::format("cannot apply mounted vnet-root tree in jail '{}' (jid {}): {}", jailName, jid, res.error().message));
         }
     }
     // A mounted tree that was deleted entirely while the jail
@@ -911,9 +815,7 @@ Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         ops.removeRoutes = config.routes;
         if (!ops.empty()) {
             if (auto res = m_backend.applyInJail((*info)->jid, ops); !res) {
-                return fail("cannot remove mounted vnet-root tree in "
-                            "jail '"
-                    + jailName + "': " + res.error().message);
+                return fail(std::format("cannot remove mounted vnet-root tree in jail '{}': {}", jailName, res.error().message));
             }
         }
     }
@@ -970,13 +872,13 @@ Result<> VnetPlugin::provideOperational(
                 std::to_string((*info)->jid),
                 libyang::CreationOptions::Update);
             if (!state) {
-                return fail("cannot create jail-state for '" + name + "'");
+                return fail(std::format("cannot create jail-state for '{}'", name));
             }
             // newPath returns the created leaf; state leaves are
             // siblings under jail-state, reached via the parent.
             auto jailState = yang::child(entry, "jail-state", kModule);
             if (!jailState) {
-                return fail("cannot create jail-state for '" + name + "'");
+                return fail(std::format("cannot create jail-state for '{}'", name));
             }
             update(*jailState, "vnet", (*info)->vnet ? "true" : "false");
             update(*jailState, "persist",
@@ -1040,7 +942,7 @@ Result<> VnetPlugin::provideOperational(
                     location = "absent";
                 }
                 jailState->newPath(
-                    "assigned-interface[name='" + interface + "']/location",
+                    std::format("assigned-interface[name='{}']/location", interface),
                     location, libyang::CreationOptions::Update);
             }
         }
@@ -1074,7 +976,7 @@ Result<> VnetPlugin::provideOperational(
                 libyang::CreationOptions::Update);
             auto pairState = yang::child(entry, "pair-state", kModule);
             if (!pairState) {
-                return fail("cannot create pair-state for '" + name + "'");
+                return fail(std::format("cannot create pair-state for '{}'", name));
             }
             update(*pairState, "b-interface", ends->second);
             update(*pairState, "a-peer", ends->second);
@@ -1086,8 +988,7 @@ Result<> VnetPlugin::provideOperational(
         }
         return {};
     } catch (const std::exception& e) {
-        return fail(std::string("cannot add stelleri-vnet state: ")
-            + e.what());
+        return fail(std::string("cannot add stelleri-vnet state: ") + e.what());
     }
 }
 

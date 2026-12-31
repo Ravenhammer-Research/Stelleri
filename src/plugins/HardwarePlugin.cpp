@@ -6,6 +6,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/Enum.hpp>
 
+#include <format>
 #include <map>
 #include <set>
 #include <utility>
@@ -75,19 +76,18 @@ std::optional<std::string> mismatch(const ConfiguredComponent& configured,
     if (configured.classIdentity
         && yang::identitySuffix(*configured.classIdentity)
             != yang::identitySuffix(classIdentity(detected.hardwareClass))) {
-        return "class " + *configured.classIdentity + " does not match detected "
-            + classIdentity(detected.hardwareClass);
+        return std::format("class {} does not match detected {}",
+            *configured.classIdentity, classIdentity(detected.hardwareClass));
     }
     if (configured.parent && configured.parent != detected.parent) {
-        return "parent " + *configured.parent + " does not match detected parent "
-            + detected.parent.value_or("(none)");
+        return std::format("parent {} does not match detected parent {}",
+            *configured.parent, detected.parent.value_or("(none)"));
     }
     if (configured.parentRelPos
         && configured.parentRelPos != detected.parentRelPos) {
-        return "parent-rel-pos " + std::to_string(*configured.parentRelPos)
-            + " does not match detected parent-rel-pos "
-            + (detected.parentRelPos ? std::to_string(*detected.parentRelPos)
-                                     : std::string("(none)"));
+        return std::format("parent-rel-pos {} does not match detected parent-rel-pos {}",
+            *configured.parentRelPos,
+            detected.parentRelPos ? std::to_string(*detected.parentRelPos) : std::string("(none)"));
     }
     return std::nullopt;
 }
@@ -158,9 +158,9 @@ Result<> HardwarePlugin::apply(const std::optional<libyang::DataNode>& candidate
             continue;
         }
         if (auto why = mismatch(entry, *found->second)) {
-            return fail("ietf-hardware component '" + entry.name + "': " + *why
-                + "; alias/asset-id/uri are stored configuration for the "
-                  "detected component and cannot reclassify it");
+            return fail(std::format(
+                "ietf-hardware component '{}': {}; alias/asset-id/uri are stored configuration for the detected component and cannot reclassify it",
+                entry.name, *why));
         }
     }
     return {};
@@ -238,14 +238,13 @@ Result<> HardwarePlugin::provideOperational(std::optional<libyang::DataNode>& ro
             if (found == entries.end()) {
                 // Detected names come from the kernel (chassis, cpuN,
                 // memory, interface names) and contain no quote.
-                hardware->newPath("component[name='" + component.name + "']/class",
+                hardware->newPath(std::format("component[name='{}']/class", component.name),
                     classIdentity(component.hardwareClass),
                     libyang::CreationOptions::Update);
                 auto created = yang::subtree(root,
-                    std::string(kRootPath) + "/component[name='" + component.name + "']");
+                    std::format("{}/component[name='{}']", kRootPath, component.name));
                 if (!created) {
-                    return fail("cannot create ietf-hardware component '"
-                        + component.name + "'");
+                    return fail(std::format("cannot create ietf-hardware component '{}'", component.name));
                 }
                 found = entries.emplace(component.name, *created).first;
             }

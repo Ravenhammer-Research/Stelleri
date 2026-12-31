@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,7 +36,7 @@ protected:
         };
         backend.moveInterface = [this](const std::string& interface,
                                     int jid) -> Result<> {
-            calls.push_back("move " + interface + " " + std::to_string(jid));
+            calls.push_back(std::format("move {} {}", interface, std::to_string(jid)));
             hostInterfaces.erase(interface);
             jailInterfaces[jid].push_back(interface);
             return {};
@@ -43,7 +44,7 @@ protected:
         backend.reclaimInterface = [this](const std::string& interface,
                                        int jid) -> Result<> {
             calls.push_back(
-                "reclaim " + interface + " " + std::to_string(jid));
+                std::format("reclaim {} {}", interface, std::to_string(jid)));
             hostInterfaces.insert(interface);
             return {};
         };
@@ -62,14 +63,14 @@ protected:
             return hostInterfaces.contains(name);
         };
         backend.createEpair = [this](const std::string& name) -> Result<> {
-            calls.push_back("create " + name);
-            hostInterfaces.insert(name + "a");
-            hostInterfaces.insert(name + "b");
+            calls.push_back(std::format("create {}", name));
+            hostInterfaces.insert(std::format("{}a", name));
+            hostInterfaces.insert(std::format("{}b", name));
             return {};
         };
         backend.destroyInterface = [this](const std::string& name)
             -> Result<> {
-            calls.push_back("destroy " + name);
+            calls.push_back(std::format("destroy {}", name));
             hostInterfaces.erase(name);
             // Destroying one end destroys the pair.
             if (name.ends_with('a') || name.ends_with('b')) {
@@ -101,12 +102,12 @@ protected:
 
     static std::string jail(const std::string& name)
     {
-        return "/stelleri-vnet:vnet/jail[name='" + name + "']";
+        return std::format("/stelleri-vnet:vnet/jail[name='{}']", name);
     }
 
     static std::string pair(const std::string& name)
     {
-        return "/stelleri-vnet:vnet/epair-pair[name='" + name + "']";
+        return std::format("/stelleri-vnet:vnet/epair-pair[name='{}']", name);
     }
 
     void addJail(const std::string& name, int jid, bool vnet = true)
@@ -114,8 +115,8 @@ protected:
         kernel::JailInfo info;
         info.jid = jid;
         info.name = name;
-        info.path = "/jails/" + name;
-        info.hostname = name + ".example";
+        info.path = std::format("/jails/{}", name);
+        info.hostname = std::format("{}.example", name);
         info.vnet = vnet;
         info.persist = true;
         jails[name] = info;
@@ -135,10 +136,10 @@ protected:
 TEST_F(VnetPluginTest, DesiredConfigTranslation)
 {
     auto tree = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
-        { jail("db") + "/enabled", "false" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
+        { std::format("{}/enabled", jail("db")), "false" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(tree.has_value());
     auto desired = VnetPlugin::desiredConfig(tree);
@@ -158,8 +159,8 @@ TEST_F(VnetPluginTest, AssignInterfaceToExistingVnetJail)
     addJail("web", 7);
     hostInterfaces = { "igb1" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -172,8 +173,8 @@ TEST_F(VnetPluginTest, AbsentJailWithAssignmentFailsPlainly)
 {
     hostInterfaces = { "igb1" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -191,8 +192,8 @@ TEST_F(VnetPluginTest, NonVnetJailFailsPlainly)
     addJail("web", 7, /*vnet=*/false);
     hostInterfaces = { "igb1" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -208,7 +209,7 @@ TEST_F(VnetPluginTest, AbsentJailBindingWithoutAssignmentsStored)
     // Pre-provisioning: the binding may name a jail sparverius has
     // not created yet, as long as nothing is assigned to it.
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -221,12 +222,12 @@ TEST_F(VnetPluginTest, DisabledBindingReclaims)
 {
     addJail("web", 7);
     auto running = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     auto candidate = build({
-        { jail("web") + "/enabled", "false" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "false" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(running.has_value());
     ASSERT_TRUE(candidate.has_value());
@@ -240,11 +241,11 @@ TEST_F(VnetPluginTest, RemovingAssignmentReclaims)
 {
     addJail("web", 7);
     auto running = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
     });
     ASSERT_TRUE(running.has_value());
     ASSERT_TRUE(candidate.has_value());
@@ -259,11 +260,11 @@ TEST_F(VnetPluginTest, RemovingAssignmentFromGoneJailDoesNotTrap)
     // The jail was destroyed (its loaned interfaces were released
     // by the kernel); removing the assignment must still commit.
     auto running = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
     });
     ASSERT_TRUE(running.has_value());
     ASSERT_TRUE(candidate.has_value());
@@ -278,14 +279,14 @@ TEST_F(VnetPluginTest, MovingAssignmentBetweenJails)
     addJail("web", 7);
     addJail("db", 8);
     auto running = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
-        { jail("db") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
+        { std::format("{}/enabled", jail("db")), "true" },
     });
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("db") + "/enabled", "true" },
-        { jail("db") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/enabled", jail("db")), "true" },
+        { std::format("{}/interfaces", jail("db")), "igb1" },
     });
     ASSERT_TRUE(running.has_value());
     ASSERT_TRUE(candidate.has_value());
@@ -303,8 +304,8 @@ TEST_F(VnetPluginTest, AlreadyLoanedInterfaceIsSkipped)
     // from the host: it is already in the jail, not an error.
     addJail("web", 7);
     auto tree = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(tree.has_value());
     VnetPlugin plugin(backend());
@@ -317,8 +318,8 @@ TEST_F(VnetPluginTest, AbsentInterfaceWithNewAssignmentFails)
 {
     addJail("web", 7);
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb9" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb9" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -334,10 +335,10 @@ TEST_F(VnetPluginTest, DuplicateAssignmentRejected)
     addJail("db", 8);
     hostInterfaces = { "igb1" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
-        { jail("db") + "/enabled", "true" },
-        { jail("db") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
+        { std::format("{}/enabled", jail("db")), "true" },
+        { std::format("{}/interfaces", jail("db")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -353,9 +354,9 @@ TEST_F(VnetPluginTest, EpairEndListedUnderJailRejected)
     addJail("web", 7);
     hostInterfaces = { "epair0a", "epair0b" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "epair0b" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "epair0b" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -369,8 +370,8 @@ TEST_F(VnetPluginTest, LoopbackRejected)
     addJail("web", 7);
     hostInterfaces = { "lo0" };
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "lo0" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "lo0" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -387,8 +388,8 @@ TEST_F(VnetPluginTest, ManagedInterfaceEntryRejected)
     auto candidate = build({
         { "/ietf-interfaces:interfaces/interface[name='igb1']/type",
             "iana-if-type:ethernetCsmacd" },
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -405,22 +406,18 @@ TEST_F(VnetPluginTest, UnmanagedEntryWithPeerAccepted)
     auto candidate = build({
         { "/ietf-interfaces:interfaces/interface[name='epair0a']/type",
             "stelleri-if-type:epair" },
-        { "/ietf-interfaces:interfaces/interface[name='epair0a']"
-          "/stelleri-interfaces:managed",
+        { "/ietf-interfaces:interfaces/interface[name='epair0a']" "/stelleri-interfaces:managed",
             "false" },
-        { "/ietf-interfaces:interfaces/interface[name='epair0a']"
-          "/stelleri-vnet:peer-interface",
+        { "/ietf-interfaces:interfaces/interface[name='epair0a']" "/stelleri-vnet:peer-interface",
             "epair0b" },
         { "/ietf-interfaces:interfaces/interface[name='epair0b']/type",
             "stelleri-if-type:epair" },
-        { "/ietf-interfaces:interfaces/interface[name='epair0b']"
-          "/stelleri-interfaces:managed",
+        { "/ietf-interfaces:interfaces/interface[name='epair0b']" "/stelleri-interfaces:managed",
             "false" },
-        { "/ietf-interfaces:interfaces/interface[name='epair0b']"
-          "/stelleri-vnet:peer-interface",
+        { "/ietf-interfaces:interfaces/interface[name='epair0b']" "/stelleri-vnet:peer-interface",
             "epair0a" },
-        { jail("web") + "/enabled", "true" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -436,14 +433,12 @@ TEST_F(VnetPluginTest, AddressConfigForAssignedRejected)
     auto candidate = build({
         { "/ietf-interfaces:interfaces/interface[name='igb1']/type",
             "iana-if-type:ethernetCsmacd" },
-        { "/ietf-interfaces:interfaces/interface[name='igb1']"
-          "/stelleri-interfaces:managed",
+        { "/ietf-interfaces:interfaces/interface[name='igb1']" "/stelleri-interfaces:managed",
             "false" },
-        { "/ietf-interfaces:interfaces/interface[name='igb1']"
-          "/ietf-ip:ipv4/enabled",
+        { "/ietf-interfaces:interfaces/interface[name='igb1']" "/ietf-ip:ipv4/enabled",
             "true" },
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -458,8 +453,7 @@ TEST_F(VnetPluginTest, PeerMismatchRejected)
     auto candidate = build({
         { "/ietf-interfaces:interfaces/interface[name='epair0a']/type",
             "stelleri-if-type:epair" },
-        { "/ietf-interfaces:interfaces/interface[name='epair0a']"
-          "/stelleri-vnet:peer-interface",
+        { "/ietf-interfaces:interfaces/interface[name='epair0a']" "/stelleri-vnet:peer-interface",
             "epair1b" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -475,13 +469,11 @@ TEST_F(VnetPluginTest, NonReciprocalPeerRejected)
     auto candidate = build({
         { "/ietf-interfaces:interfaces/interface[name='igb1']/type",
             "iana-if-type:ethernetCsmacd" },
-        { "/ietf-interfaces:interfaces/interface[name='igb1']"
-          "/stelleri-vnet:peer-interface",
+        { "/ietf-interfaces:interfaces/interface[name='igb1']" "/stelleri-vnet:peer-interface",
             "igb2" },
         { "/ietf-interfaces:interfaces/interface[name='igb2']/type",
             "iana-if-type:ethernetCsmacd" },
-        { "/ietf-interfaces:interfaces/interface[name='igb2']"
-          "/stelleri-vnet:peer-interface",
+        { "/ietf-interfaces:interfaces/interface[name='igb2']" "/stelleri-vnet:peer-interface",
             "igb3" },
     });
     ASSERT_TRUE(candidate.has_value());
@@ -496,8 +488,8 @@ TEST_F(VnetPluginTest, EpairPairCreatedAndBJailLoaned)
 {
     addJail("web", 7);
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(candidate.has_value());
     VnetPlugin plugin(backend());
@@ -514,11 +506,11 @@ TEST_F(VnetPluginTest, EpairPairRemovalReclaimsThenDestroys)
     addJail("web", 7);
     hostInterfaces = { "epair0a" }; // b-end loaned, absent from host
     auto running = build({
-        { jail("web") + "/enabled", "true" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     auto candidate = build({
-        { jail("web") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
     });
     ASSERT_TRUE(running.has_value());
     ASSERT_TRUE(candidate.has_value());
@@ -537,10 +529,10 @@ TEST_F(VnetPluginTest, ExistingPairNotRecreatedWhenBothEndsAbsent)
     addJail("web", 7);
     addJail("db", 8);
     auto tree = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("db") + "/enabled", "true" },
-        { pair("epair0") + "/a-jail", "db" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/enabled", jail("db")), "true" },
+        { std::format("{}/a-jail", pair("epair0")), "db" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(tree.has_value());
     VnetPlugin plugin(backend());
@@ -555,17 +547,17 @@ TEST_F(VnetPluginTest, OperationalState)
     jailInterfaces[7] = { "lo0", "igb1", "epair0b" };
     hostInterfaces = { "epair0a" };
     auto root = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
-        { jail("ghost") + "/enabled", "true" },
-        { pair("epair0") + "/b-jail", "web" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
+        { std::format("{}/enabled", jail("ghost")), "true" },
+        { std::format("{}/b-jail", pair("epair0")), "web" },
     });
     ASSERT_TRUE(root.has_value());
     VnetPlugin plugin(backend());
     auto result = plugin.provideOperational(root, schema.context());
     ASSERT_TRUE(result.has_value()) << result.error().message;
 
-    auto state = yang::subtree(root, jail("web") + "/jail-state");
+    auto state = yang::subtree(root, std::format("{}/jail-state", jail("web")));
     ASSERT_TRUE(state.has_value());
     EXPECT_EQ(yang::value(*state, "jid", "stelleri-vnet"),
         std::optional<std::string>("7"));
@@ -576,16 +568,16 @@ TEST_F(VnetPluginTest, OperationalState)
     EXPECT_EQ(yang::values(*state, "interfaces-present", "stelleri-vnet"),
         (std::vector<std::string>{ "lo0", "igb1", "epair0b" }));
     auto assigned = yang::subtree(root,
-        jail("web") + "/jail-state/assigned-interface[name='igb1']");
+        std::format("{}/jail-state/assigned-interface[name='igb1']", jail("web")));
     ASSERT_TRUE(assigned.has_value());
     EXPECT_EQ(yang::value(*assigned, "location", "stelleri-vnet"),
         std::optional<std::string>("jail"));
 
     // Absent jail: no jail-state at all; absence is the report.
     EXPECT_FALSE(
-        yang::subtree(root, jail("ghost") + "/jail-state").has_value());
+        yang::subtree(root, std::format("{}/jail-state", jail("ghost"))).has_value());
 
-    auto pairState = yang::subtree(root, pair("epair0") + "/pair-state");
+    auto pairState = yang::subtree(root, std::format("{}/pair-state", pair("epair0")));
     ASSERT_TRUE(pairState.has_value());
     EXPECT_EQ(yang::value(*pairState, "a-interface", "stelleri-vnet"),
         std::optional<std::string>("epair0a"));
@@ -604,21 +596,21 @@ TEST_F(VnetPluginTest, OperationalPresentErrorDoesNotFailRead)
     addJail("web", 7);
     listError = true;
     auto root = build({
-        { jail("web") + "/enabled", "true" },
-        { jail("web") + "/interfaces", "igb1" },
+        { std::format("{}/enabled", jail("web")), "true" },
+        { std::format("{}/interfaces", jail("web")), "igb1" },
     });
     ASSERT_TRUE(root.has_value());
     VnetPlugin plugin(backend());
     auto result = plugin.provideOperational(root, schema.context());
     ASSERT_TRUE(result.has_value()) << result.error().message;
-    auto state = yang::subtree(root, jail("web") + "/jail-state");
+    auto state = yang::subtree(root, std::format("{}/jail-state", jail("web")));
     ASSERT_TRUE(state.has_value());
     EXPECT_TRUE(
         yang::value(*state, "present-error", "stelleri-vnet").has_value());
     // Assigned and absent from the host while the jail exists:
     // location is inferred as jail even without the in-jail list.
     auto assigned = yang::subtree(root,
-        jail("web") + "/jail-state/assigned-interface[name='igb1']");
+        std::format("{}/jail-state/assigned-interface[name='igb1']", jail("web")));
     ASSERT_TRUE(assigned.has_value());
     EXPECT_EQ(yang::value(*assigned, "location", "stelleri-vnet"),
         std::optional<std::string>("jail"));
@@ -628,13 +620,13 @@ TEST_F(VnetPluginTest, OperationalNonVnetJail)
 {
     addJail("web", 7, /*vnet=*/false);
     auto root = build({
-        { jail("web") + "/enabled", "true" },
+        { std::format("{}/enabled", jail("web")), "true" },
     });
     ASSERT_TRUE(root.has_value());
     VnetPlugin plugin(backend());
     auto result = plugin.provideOperational(root, schema.context());
     ASSERT_TRUE(result.has_value()) << result.error().message;
-    auto state = yang::subtree(root, jail("web") + "/jail-state");
+    auto state = yang::subtree(root, std::format("{}/jail-state", jail("web")));
     ASSERT_TRUE(state.has_value());
     EXPECT_EQ(yang::value(*state, "vnet", "stelleri-vnet"),
         std::optional<std::string>("false"));

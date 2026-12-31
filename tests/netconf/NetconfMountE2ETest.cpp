@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <format>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -31,11 +32,7 @@ namespace {
 /// libnetconf2-cpp string boundary. No hand-written XML.
 std::string sharedConfig(libyang::Context& ctx)
 {
-    const std::string route = "/ietf-network-instance:network-instances"
-        "/network-instance[name='red']/vrf-root/ietf-routing:routing"
-        "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']"
-        "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4"
-        "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
+    const std::string route = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root/ietf-routing:routing" "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']" "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4" "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
     auto root = ctx.newPath(route, "192.0.2.1");
     return root.firstSibling()
         .printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings)
@@ -58,11 +55,11 @@ protected:
     NetconfMountE2ETest()
         : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
-              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + ".sock"))
+              / std::format("stelleri-mount-e2e-{}.sock", ::getpid()))
         , operationalDir(std::filesystem::temp_directory_path()
-              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + "-operational"))
+              / std::format("stelleri-mount-e2e-{}-operational", ::getpid()))
         , startupPath(std::filesystem::temp_directory_path()
-              / ("stelleri-mount-e2e-" + std::to_string(::getpid()) + "-startup.json"))
+              / std::format("stelleri-mount-e2e-{}-startup.json", ::getpid()))
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalDir)
     {
@@ -136,8 +133,7 @@ protected:
             out << "{\"ietf-network-instance:network-instances\":{\"network-instance\":[{\"name\":\"red\",\"vrf-root\":{" << inner << "}}]}}";
         }
         auto mounts = schema.context().newPath(
-            "/ietf-yang-schema-mount:schema-mounts"
-            "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
+            "/ietf-yang-schema-mount:schema-mounts" "/mount-point[module='ietf-network-instance'][label='vrf-root']/shared-schema");
         {
             std::ofstream out(operationalDir / "ietf-yang-schema-mount.json");
             out << mounts.firstSibling()

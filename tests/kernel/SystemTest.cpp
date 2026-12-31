@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <format>
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -31,7 +32,7 @@ protected:
     void SetUp() override
     {
         dir = std::filesystem::temp_directory_path()
-            / ("stelleri-system-test-" + std::to_string(::getpid()));
+            / (std::format("stelleri-system-test-{}", std::to_string(::getpid())));
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir / "zoneinfo" / "America");
         std::filesystem::create_directories(dir / "db");
@@ -133,8 +134,7 @@ TEST_F(SystemTest, UnboundCommandAndForwardsParsing)
 {
     EXPECT_EQ(encodeUnboundCommand("list_forwards"), "UBCT1 list_forwards\n");
     auto zones = parseUnboundForwards(
-        ". IN forward 192.0.2.53 2001:db8::53\n"
-        "example.com. IN forward +i 192.0.2.1\n");
+        ". IN forward 192.0.2.53 2001:db8::53\n" "example.com. IN forward +i 192.0.2.1\n");
     ASSERT_TRUE(zones.has_value()) << zones.error().message;
     ASSERT_EQ(zones->size(), 2u);
     EXPECT_EQ((*zones)[0].first, ".");
@@ -148,9 +148,7 @@ TEST_F(SystemTest, UnboundCommandAndForwardsParsing)
 TEST_F(SystemTest, GpsdTpvParsing)
 {
     auto fix = parseGpsdTpv(
-        "{\"class\":\"TPV\",\"device\":\"/dev/cuaU0\",\"mode\":3,"
-        "\"time\":\"2026-12-27T20:00:00.000Z\",\"lat\":47.6062,"
-        "\"lon\":-122.3321,\"altHAE\":56.5,\"speed\":0.12,\"track\":90.0}");
+        "{\"class\":\"TPV\",\"device\":\"/dev/cuaU0\",\"mode\":3," "\"time\":\"2026-12-27T20:00:00.000Z\",\"lat\":47.6062," "\"lon\":-122.3321,\"altHAE\":56.5,\"speed\":0.12,\"track\":90.0}");
     ASSERT_TRUE(fix.has_value()) << fix.error().message;
     ASSERT_TRUE(fix->has_value());
     EXPECT_EQ((*fix)->mode, 3);
@@ -172,10 +170,7 @@ TEST_F(SystemTest, GpsdTpvParsing)
 TEST_F(SystemTest, GpsdPollParsing)
 {
     auto fix = parseGpsdPoll(
-        "{\"class\":\"POLL\",\"time\":\"2026-12-27T20:00:01.000Z\",\"active\":1,"
-        "\"tpv\":[{\"class\":\"TPV\",\"device\":\"/dev/cuaU0\",\"mode\":2,"
-        "\"time\":\"2026-12-27T20:00:00.000Z\",\"lat\":47.6062,"
-        "\"lon\":-122.3321}],\"sky\":[{\"class\":\"SKY\"}]}");
+        "{\"class\":\"POLL\",\"time\":\"2026-12-27T20:00:01.000Z\",\"active\":1," "\"tpv\":[{\"class\":\"TPV\",\"device\":\"/dev/cuaU0\",\"mode\":2," "\"time\":\"2026-12-27T20:00:00.000Z\",\"lat\":47.6062," "\"lon\":-122.3321}],\"sky\":[{\"class\":\"SKY\"}]}");
     ASSERT_TRUE(fix.has_value()) << fix.error().message;
     ASSERT_TRUE(fix->has_value());
     EXPECT_EQ((*fix)->mode, 2);

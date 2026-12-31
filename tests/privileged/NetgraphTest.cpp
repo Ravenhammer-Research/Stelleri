@@ -1,5 +1,6 @@
 #include "kernel/Netgraph.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 #include <cstdlib>

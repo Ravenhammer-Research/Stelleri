@@ -1,6 +1,7 @@
 #include "client/Netconf.hpp"
 #include "core/SchemaContext.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 using namespace stelleri;
@@ -38,8 +39,7 @@ TEST(NetgraphClient, ConnectionAndRemoveEdits)
     ASSERT_TRUE(leaves.has_value()) << leaves.error().message;
     ASSERT_EQ(leaves->size(), 2u);
     EXPECT_EQ((*leaves)[0].path,
-        "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']"
-        "[peer-node='em0'][peer-hook='lower']");
+        "/stelleri-netgraph:netgraph/connection[node='br0'][hook='link0']" "[peer-node='em0'][peer-hook='lower']");
     EXPECT_EQ((*leaves)[0].operation, "merge");
     EXPECT_EQ((*leaves)[1].path,
         "/stelleri-netgraph:netgraph/node[name='old0']");
@@ -65,8 +65,7 @@ TEST(NetgraphClient, TypedListEdits)
             || leaf.path.find("vlan/filter[vid='20'][hook='v20']/pcp")
                 != std::string::npos;
         sawInstruction = sawInstruction
-            || leaf.path.find("bpf/program[hook='in']/instruction[index='0']"
-                              "/code")
+            || leaf.path.find("bpf/program[hook='in']/instruction[index='0']" "/code")
                 != std::string::npos;
         sawSession = sawSession
             || leaf.path.find("pppoe/session[hook='sess0']/role")

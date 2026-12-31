@@ -10,6 +10,7 @@
 #include <array>
 #include <stdexcept>
 #include <string_view>
+#include <format>
 #include <vector>
 
 namespace stelleri {

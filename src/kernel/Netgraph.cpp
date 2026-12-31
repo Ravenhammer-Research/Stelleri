@@ -37,6 +37,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <poll.h>
 #include <unistd.h>
 
@@ -46,7 +47,7 @@ namespace {
 std::unexpected<Error> errnoFail(const std::string& what)
 {
     const int code = errno;
-    return fail(what + ": " + std::strerror(code), code);
+    return fail(std::format("{}: {}", what, std::strerror(code)), code);
 }
 
 bool validToken(const std::string& value)
@@ -72,8 +73,7 @@ template <typename T>
 Result<T> fromBytes(std::span<const std::uint8_t> payload, const char* what)
 {
     if (payload.size() < sizeof(T))
-        return fail(std::string("netgraph ") + what + " reply too short ("
-            + std::to_string(payload.size()) + " bytes)");
+        return fail(std::format("netgraph {} reply too short ({} bytes)", what, payload.size()));
     T value {};
     std::memcpy(&value, payload.data(), sizeof(T));
     return value;
@@ -120,7 +120,7 @@ Result<std::string> replyString(std::span<const std::uint8_t> payload,
     const char* what)
 {
     if (payload.empty())
-        return fail(std::string("netgraph ") + what + " reply empty");
+        return fail(std::format("netgraph {} reply empty", what));
     return fixedString(reinterpret_cast<const char*>(payload.data()),
         payload.size());
 }
@@ -165,12 +165,12 @@ bool validNetgraphType(const std::string& type)
 
 std::string netgraphNodePath(const std::string& name)
 {
-    return name + ":";
+    return std::format("{}:", name);
 }
 
 std::string netgraphIdPath(std::uint32_t id)
 {
-    return "[" + std::to_string(id) + "]:";
+    return std::format("[{}]:", id);
 }
 
 std::optional<std::string> netgraphCreationHook(const std::string& type)
@@ -258,8 +258,7 @@ Result<std::vector<NetgraphNodeInfo>> parseNetgraphNodeList(
         return fail("netgraph node list reply too short");
     std::uint32_t count = 0;
     std::memcpy(&count, payload.data(), sizeof(count));
-    const std::size_t needed = sizeof(std::uint32_t)
-        + static_cast<std::size_t>(count) * sizeof(struct nodeinfo);
+    const std::size_t needed = sizeof(std::uint32_t) + static_cast<std::size_t>(count) * sizeof(struct nodeinfo);
     if (payload.size() < needed)
         return fail("netgraph node list reply truncated");
     std::vector<NetgraphNodeInfo> nodes;
@@ -281,8 +280,7 @@ Result<NetgraphHookList> parseNetgraphHookList(
     if (!header)
         return std::unexpected(header.error());
     const std::size_t count = header->hooks;
-    const std::size_t needed = sizeof(struct nodeinfo)
-        + count * sizeof(struct linkinfo);
+    const std::size_t needed = sizeof(struct nodeinfo) + count * sizeof(struct linkinfo);
     if (payload.size() < needed)
         return fail("netgraph hook list reply truncated");
     NetgraphHookList result;
@@ -307,8 +305,7 @@ Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(
     auto count = fromBytes<std::uint32_t>(payload, "type list");
     if (!count)
         return std::unexpected(count.error());
-    const std::size_t needed = sizeof(std::uint32_t)
-        + *count * sizeof(struct typeinfo);
+    const std::size_t needed = sizeof(std::uint32_t) + *count * sizeof(struct typeinfo);
     if (payload.size() < needed)
         return fail("netgraph type list reply truncated");
     std::vector<NetgraphTypeInfo> types;
@@ -368,8 +365,7 @@ Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(
         sin6.sin6_addr = v6;
         return toBytes(sin6);
     }
-    return fail("netgraph socket address is not a numeric IP address: "
-        + address.address);
+    return fail(std::format("netgraph socket address is not a numeric IP address: {}", address.address));
 }
 
 Result<NetgraphSocketAddress> decodeNetgraphSockaddr(
@@ -396,8 +392,7 @@ Result<NetgraphSocketAddress> decodeNetgraphSockaddr(
             return errnoFail("netgraph inet_ntop");
         return NetgraphSocketAddress { text, ntohs(sin6->sin6_port) };
     }
-    return fail("netgraph socket address family "
-        + std::to_string(sa->sa_family) + " is not IP");
+    return fail(std::format("netgraph socket address family {} is not IP", sa->sa_family));
 }
 
 Result<NetgraphSocket> NetgraphSocket::open()
@@ -415,7 +410,7 @@ Result<std::vector<std::uint8_t>> NetgraphSocket::sendMessage(
     // sockaddr_ng sg_data is 32 bytes (NG_NODESIZ) on FreeBSD 16:
     // a 31-character node name plus ':' exactly fills it.
     if (path.size() > sizeof(sockaddr_ng::sg_data))
-        return fail("netgraph path too long for sockaddr_ng: " + path);
+        return fail(std::format("netgraph path too long for sockaddr_ng: {}", path));
     const std::uint32_t token = ++m_token;
     std::vector<std::uint8_t> message(sizeof(struct ng_mesg) + payload.size());
     auto* mesg = reinterpret_cast<struct ng_mesg*>(message.data());
@@ -436,18 +431,17 @@ Result<std::vector<std::uint8_t>> NetgraphSocket::sendMessage(
     if (::sendto(m_fd.get(), message.data(), message.size(), 0,
             reinterpret_cast<struct sockaddr*>(&address), sizeof(address))
         < 0)
-        return errnoFail("netgraph message to " + path);
+        return errnoFail(std::format("netgraph message to {}", path));
     if (!expectReply)
         return std::vector<std::uint8_t> {};
 
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::milliseconds(m_timeoutMs);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_timeoutMs);
     std::vector<std::uint8_t> buffer(256 * 1024);
     while (true) {
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
         if (remaining.count() <= 0)
-            return fail("netgraph reply from " + path + " timed out");
+            return fail(std::format("netgraph reply from {} timed out", path));
         struct pollfd pfd { m_fd.get(), POLLIN, 0 };
         const int ready = ::poll(&pfd, 1, static_cast<int>(remaining.count()));
         if (ready < 0) {
@@ -456,7 +450,7 @@ Result<std::vector<std::uint8_t>> NetgraphSocket::sendMessage(
             return errnoFail("netgraph poll");
         }
         if (ready == 0)
-            return fail("netgraph reply from " + path + " timed out");
+            return fail(std::format("netgraph reply from {} timed out", path));
         const ssize_t received = ::recv(m_fd.get(), buffer.data(), buffer.size(), 0);
         if (received < 0) {
             if (errno == EINTR)
@@ -475,7 +469,7 @@ Result<std::vector<std::uint8_t>> NetgraphSocket::sendMessage(
         const std::size_t arglen = reply->header.arglen;
         if (sizeof(struct ng_mesg) + arglen
             > static_cast<std::size_t>(received))
-            return fail("netgraph reply from " + path + " truncated");
+            return fail(std::format("netgraph reply from {} truncated", path));
         return std::vector<std::uint8_t>(reply->data, reply->data + arglen);
     }
 }
@@ -613,7 +607,7 @@ Result<> etherMacMessage(NetgraphSocket& socket, const std::string& path,
 {
     auto address = parseMacAddress(mac);
     if (!address)
-        return fail("invalid MAC address: " + mac);
+        return fail(std::format("invalid MAC address: {}", mac));
     return noReply(socket.sendMessage(path, NGM_ETHER_COOKIE, command,
         std::span<const std::uint8_t>(address->data(), address->size()), false));
 }
@@ -838,7 +832,7 @@ Result<> NetgraphSocket::pppoeSetAddress(const std::string& path,
 {
     auto address = parseMacAddress(mac);
     if (!address)
-        return fail("invalid MAC address: " + mac);
+        return fail(std::format("invalid MAC address: {}", mac));
     return noReply(sendMessage(path, NGM_PPPOE_COOKIE, NGM_PPPOE_SETENADDR,
         std::span<const std::uint8_t>(address->data(), address->size()),
         false));
@@ -956,8 +950,7 @@ Result<NetgraphBpfProgram> NetgraphSocket::bpfGetProgram(
     struct ng_bpf_hookprog header {};
     std::memcpy(&header, reply->data(), sizeof(struct ng_bpf_hookprog));
     if (header.bpf_prog_len < 0
-        || reply->size() < sizeof(struct ng_bpf_hookprog)
-            + static_cast<std::size_t>(header.bpf_prog_len)
+        || reply->size() < sizeof(struct ng_bpf_hookprog) + static_cast<std::size_t>(header.bpf_prog_len)
                 * sizeof(struct bpf_insn))
         return fail("netgraph bpf program reply truncated");
     NetgraphBpfProgram program;
@@ -1172,11 +1165,9 @@ Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
 {
     struct ng_cisco_ipaddr raw {};
     if (::inet_pton(AF_INET, config.address.c_str(), &raw.ipaddr) != 1)
-        return fail("netgraph cisco address is not numeric IPv4: "
-            + config.address);
+        return fail(std::format("netgraph cisco address is not numeric IPv4: {}", config.address));
     if (::inet_pton(AF_INET, config.netmask.c_str(), &raw.netmask) != 1)
-        return fail("netgraph cisco netmask is not numeric IPv4: "
-            + config.netmask);
+        return fail(std::format("netgraph cisco netmask is not numeric IPv4: {}", config.netmask));
     return toBytes(raw);
 }
 
@@ -1222,7 +1213,7 @@ Result<> NetgraphSocket::eifaceSetAddress(const std::string& path,
 {
     auto address = parseMacAddress(mac);
     if (!address)
-        return fail("invalid MAC address: " + mac);
+        return fail(std::format("invalid MAC address: {}", mac));
     return noReply(sendMessage(path, NGM_EIFACE_COOKIE, NGM_EIFACE_SET,
         std::span<const std::uint8_t>(address->data(), address->size()),
         false));
@@ -1739,10 +1730,8 @@ Result<std::string> percentDecode(const std::string& value)
         }
         if (i + 2 >= value.size() || hex(value[i + 1]) < 0
             || hex(value[i + 2]) < 0)
-            return fail("ppp daemon reply: bad percent-encoding in '"
-                + value + "'");
-        result += static_cast<char>(hex(value[i + 1]) * 16
-            + hex(value[i + 2]));
+            return fail(std::format("ppp daemon reply: bad percent-encoding in '{}'", value));
+        result += static_cast<char>(hex(value[i + 1]) * 16 + hex(value[i + 2]));
         i += 2;
     }
     return result;
@@ -1762,9 +1751,9 @@ std::optional<std::string> PppDaemonReply::field(const std::string& key) const
 std::string encodePppDaemonRequest(const std::string& verb,
     const std::vector<PppDaemonField>& fields)
 {
-    std::string request = "STELLERI-PPP/1 " + verb + "\n";
+    std::string request = std::format("STELLERI-PPP/1 {}\n", verb);
     for (const auto& field : fields)
-        request += field.key + "=" + percentEncode(field.value) + "\n";
+        request.append(std::format("{}={}\n", field.key, percentEncode(field.value)));
     request += "END\n";
     return request;
 }
@@ -1802,14 +1791,13 @@ Result<PppDaemonReply> parsePppDaemonReply(const std::string& text)
                 }
                 continue;
             }
-            return fail("ppp daemon reply: expected OK or ERR, got '"
-                + line + "'");
+            return fail(std::format("ppp daemon reply: expected OK or ERR, got '{}'", line));
         }
         if (line == "END")
             break;
         const std::size_t eq = line.find('=');
         if (eq == std::string::npos || eq == 0)
-            return fail("ppp daemon reply: malformed line '" + line + "'");
+            return fail(std::format("ppp daemon reply: malformed line '{}'", line));
         auto value = percentDecode(line.substr(eq + 1));
         if (!value)
             return std::unexpected(value.error());
@@ -1825,8 +1813,7 @@ Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
 {
     if (socketPath.empty()
         || socketPath.size() >= sizeof(sockaddr_un::sun_path))
-        return fail("ppp daemon socket path '" + socketPath
-            + "' does not fit sun_path");
+        return fail(std::format("ppp daemon socket path '{}' does not fit sun_path", socketPath));
     UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
     if (!fd)
         return errnoFail("ppp daemon socket");
@@ -1836,10 +1823,9 @@ Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
     if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
             sizeof(address))
         < 0)
-        return fail("ppp bypass daemon at " + socketPath + ": "
-                + std::strerror(errno)
-                + " (the daemon owns PPP negotiation; stelleri does "
-                  "not fall back to a config file)",
+        return fail(std::format(
+                "ppp bypass daemon at {}: {} (the daemon owns PPP negotiation; stelleri does not fall back to a config file)",
+                socketPath, std::strerror(errno)),
             errno);
     const std::string request = encodePppDaemonRequest(verb, fields);
     std::size_t sent = 0;
@@ -1849,21 +1835,19 @@ Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
         if (written < 0) {
             if (errno == EINTR)
                 continue;
-            return errnoFail("ppp daemon write " + socketPath);
+            return errnoFail(std::format("ppp daemon write {}", socketPath));
         }
         sent += static_cast<std::size_t>(written);
     }
     ::shutdown(fd.get(), SHUT_WR);
     std::string text;
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (text.size() <= 65536) {
         const auto remaining = std::chrono::duration_cast<
             std::chrono::milliseconds>(deadline
             - std::chrono::steady_clock::now());
         if (remaining.count() <= 0)
-            return fail("ppp bypass daemon at " + socketPath
-                + ": reply timed out after 5s");
+            return fail(std::format("ppp bypass daemon at {}: reply timed out after 5s", socketPath));
         pollfd pfd {};
         pfd.fd = fd.get();
         pfd.events = POLLIN;
@@ -1872,31 +1856,29 @@ Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
-            return errnoFail("ppp daemon poll " + socketPath);
+            return errnoFail(std::format("ppp daemon poll {}", socketPath));
         }
         if (ready == 0)
-            return fail("ppp bypass daemon at " + socketPath
-                + ": reply timed out after 5s");
+            return fail(std::format("ppp bypass daemon at {}: reply timed out after 5s", socketPath));
         char buffer[4096];
         const ssize_t got = ::read(fd.get(), buffer, sizeof(buffer));
         if (got < 0) {
             if (errno == EINTR)
                 continue;
-            return errnoFail("ppp daemon read " + socketPath);
+            return errnoFail(std::format("ppp daemon read {}", socketPath));
         }
         if (got == 0)
             break;
         text.append(buffer, static_cast<std::size_t>(got));
     }
     if (text.size() > 65536)
-        return fail("ppp bypass daemon at " + socketPath
-            + ": reply exceeds 64KiB");
+        return fail(std::format("ppp bypass daemon at {}: reply exceeds 64KiB", socketPath));
     auto reply = parsePppDaemonReply(text);
     if (!reply)
         return std::unexpected(reply.error());
     if (!reply->ok)
-        return fail("ppp bypass daemon at " + socketPath + " refused "
-            + verb + ": " + reply->errorCode + " " + reply->errorMessage);
+        return fail(std::format("ppp bypass daemon at {} refused {}: {} {}",
+            socketPath, verb, reply->errorCode, reply->errorMessage));
     return reply;
 }
 

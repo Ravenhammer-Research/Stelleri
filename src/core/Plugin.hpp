@@ -5,6 +5,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 

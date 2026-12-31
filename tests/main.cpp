@@ -8,6 +8,7 @@
 
 #include <libyang/log.h>
 
+#include <format>
 #include <gtest/gtest.h>
 
 int main(int argc, char** argv)

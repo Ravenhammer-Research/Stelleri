@@ -21,6 +21,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <set>
 
 namespace stelleri::kernel {
@@ -28,7 +29,7 @@ namespace {
 
 Error errnoError(std::string_view what)
 {
-    return Error(std::string(what) + ": " + std::strerror(errno), errno);
+    return Error(std::format("{}: {}", what, std::strerror(errno)), errno);
 }
 
 /// One jail_get(2) call. The search key is exactly one of `name`
@@ -124,12 +125,10 @@ Result<> vnetIoctl(const std::string& interface, int jid, u_long request,
     const char* what)
 {
     if (interface.empty() || interface.size() >= IFNAMSIZ) {
-        return fail(std::string(what) + ": interface name '" + interface
-            + "' does not fit IFNAMSIZ");
+        return fail(std::format("{}: interface name '{}' does not fit IFNAMSIZ", what, interface));
     }
     if (jid <= 0) {
-        return fail(std::string(what) + ": invalid jail id "
-            + std::to_string(jid));
+        return fail(std::format("{}: invalid jail id {}", what, jid));
     }
     UniqueFd socket(::socket(AF_INET, SOCK_DGRAM, 0));
     if (!socket) {
@@ -139,8 +138,7 @@ Result<> vnetIoctl(const std::string& interface, int jid, u_long request,
     ::strlcpy(req.ifr_name, interface.c_str(), IFNAMSIZ);
     req.ifr_jid = jid;
     if (::ioctl(socket.get(), request, &req) != 0) {
-        return std::unexpected(errnoError(std::string(what) + " " + interface
-            + " jail " + std::to_string(jid)));
+        return std::unexpected(errnoError(std::format("{} {} jail {}", what, interface, jid)));
     }
     return {};
 }
@@ -154,7 +152,7 @@ Result<std::optional<JailInfo>> findJail(const std::string& name)
         if (errno == ENOENT) {
             return std::optional<JailInfo>{};
         }
-        return std::unexpected(errnoError("jail_get name=" + name));
+        return std::unexpected(errnoError(std::format("jail_get name={}", name)));
     }
     return info;
 }
@@ -169,8 +167,7 @@ Result<std::vector<JailInfo>> listJails()
             if (errno == ENOENT) {
                 return result;
             }
-            return std::unexpected(errnoError("jail_get lastjid="
-                + std::to_string(lastJid)));
+            return std::unexpected(errnoError(std::format("jail_get lastjid={}", std::to_string(lastJid))));
         }
         lastJid = info.jid;
         result.push_back(std::move(info));
@@ -196,8 +193,7 @@ Result<> reclaimInterfaceFromJail(const std::string& interface, int jid)
 Result<std::vector<std::string>> listJailInterfaces(int jid)
 {
     if (jid <= 0) {
-        return fail("listJailInterfaces: invalid jail id "
-            + std::to_string(jid));
+        return fail(std::format("listJailInterfaces: invalid jail id {}", std::to_string(jid)));
     }
     int pipeFds[2];
     if (::pipe(pipeFds) != 0) {
@@ -220,7 +216,7 @@ Result<std::vector<std::string>> listJailInterfaces(int jid)
         readEnd.reset();
         const int out = writeEnd.release();
         auto failChild = [out](int code) {
-            const std::string line = "errno " + std::to_string(errno) + "\n";
+            const std::string line = std::format("errno {}\n", errno);
             [[maybe_unused]] const auto written
                 = ::write(out, line.data(), line.size());
             ::_exit(code);
@@ -298,10 +294,9 @@ Result<std::vector<std::string>> listJailInterfaces(int jid)
         const char* what = WIFEXITED(status) && WEXITSTATUS(status) == 1
             ? "jail_attach"
             : "getifaddrs in jail";
-        return fail(std::string(what) + " for jail " + std::to_string(jid)
-                + (childErrno != 0
-                        ? ": " + std::string(std::strerror(childErrno))
-                        : " failed"),
+        return fail(std::format("{} for jail {}{}",
+                what, jid,
+                childErrno != 0 ? std::format(": {}", std::strerror(childErrno)) : " failed"),
             childErrno);
     }
     std::vector<std::string> result;
@@ -353,14 +348,14 @@ std::optional<std::pair<std::string, std::string>> epairEnds(
     if (!validEpairPairName(name)) {
         return std::nullopt;
     }
-    return std::pair{name + "a", name + "b"};
+    return std::pair{std::format("{}a", name), std::format("{}b", name)};
 }
 
 
 Result<> applyInJail(int jid, const JailNetworkOps& ops)
 {
     if (jid <= 0) {
-        return fail("applyInJail: invalid jail id " + std::to_string(jid));
+        return fail(std::format("applyInJail: invalid jail id {}", jid));
     }
     if (ops.empty()) {
         return {};
@@ -396,8 +391,8 @@ Result<> applyInJail(int jid, const JailNetworkOps& ops)
             ::_exit(code);
         };
         if (::jail_attach(jid) != 0) {
-            report("ERR jail_attach jail " + std::to_string(jid) + ": "
-                    + std::strerror(errno) + "\n",
+            report(std::format("ERR jail_attach jail {}: {}\n",
+                    jid, std::strerror(errno)),
                 1);
         }
         const auto ignored = [](const Result<>& res, int code) {
@@ -407,33 +402,31 @@ Result<> applyInJail(int jid, const JailNetworkOps& ops)
             auto res = Interface(interface).removeAddress(address);
             // EADDRNOTAVAIL: already gone, which is the goal.
             if (!ignored(res, EADDRNOTAVAIL)) {
-                report("ERR remove address from " + interface + " in jail "
-                        + std::to_string(jid) + ": " + res.error().message
-                        + "\n",
+                report(std::format("ERR remove address from {} in jail {}: {}\n",
+                        interface, jid, res.error().message),
                     2);
             }
         }
         if (!ops.removeRoutes.empty() || !ops.addRoutes.empty()) {
             auto socket = RouteSocket::open(0);
             if (!socket) {
-                report("ERR open route socket in jail "
-                        + std::to_string(jid) + ": " + socket.error().message
-                        + "\n",
+                report(std::format("ERR open route socket in jail {}: {}\n",
+                        jid, socket.error().message),
                     2);
             }
             for (const auto& route : ops.removeRoutes) {
                 auto res = socket->remove(route);
                 if (!ignored(res, ESRCH)) {
-                    report("ERR remove route in jail " + std::to_string(jid)
-                            + ": " + res.error().message + "\n",
+                    report(std::format("ERR remove route in jail {}: {}\n",
+                            jid, res.error().message),
                         2);
                 }
             }
             for (const auto& route : ops.addRoutes) {
                 auto res = socket->add(route);
                 if (!ignored(res, EEXIST)) {
-                    report("ERR add route in jail " + std::to_string(jid)
-                            + ": " + res.error().message + "\n",
+                    report(std::format("ERR add route in jail {}: {}\n",
+                            jid, res.error().message),
                         2);
                 }
             }
@@ -442,26 +435,23 @@ Result<> applyInJail(int jid, const JailNetworkOps& ops)
             Interface target(interface.name);
             if (interface.mtu) {
                 if (auto res = target.setMtu(*interface.mtu); !res) {
-                    report("ERR set mtu on " + interface.name + " in jail "
-                            + std::to_string(jid) + ": " + res.error().message
-                            + "\n",
+                    report(std::format("ERR set mtu on {} in jail {}: {}\n",
+                            interface.name, jid, res.error().message),
                         2);
                 }
             }
             for (const auto& address : interface.addresses) {
                 auto res = target.addAddress(address);
                 if (!ignored(res, EEXIST)) {
-                    report("ERR add address to " + interface.name
-                            + " in jail " + std::to_string(jid) + ": "
-                            + res.error().message + "\n",
+                    report(std::format("ERR add address to {} in jail {}: {}\n",
+                            interface.name, jid, res.error().message),
                         2);
                 }
             }
             if (interface.enabled) {
                 if (auto res = target.setEnabled(*interface.enabled); !res) {
-                    report("ERR set enabled on " + interface.name
-                            + " in jail " + std::to_string(jid) + ": "
-                            + res.error().message + "\n",
+                    report(std::format("ERR set enabled on {} in jail {}: {}\n",
+                            interface.name, jid, res.error().message),
                         2);
                 }
             }
@@ -513,9 +503,9 @@ Result<> applyInJail(int jid, const JailNetworkOps& ops)
         }
         return fail(message);
     }
-    return fail("in-jail apply for jail " + std::to_string(jid)
-        + " failed without a report (child status "
-        + std::to_string(status) + ")");
+    return fail(std::format(
+        "in-jail apply for jail {} failed without a report (child status {})",
+        jid, status));
 }
 
 } // namespace stelleri::kernel

@@ -9,8 +9,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
-#include <iterator>
 #include <cstring>
+#include <format>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -208,7 +209,7 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
     if (cpus.empty() && facts.cpuCount && *facts.cpuCount > 0) {
         for (int i = 0; i < *facts.cpuCount; ++i) {
             HardwareComponent cpu;
-            cpu.name = "cpu" + std::to_string(i);
+            cpu.name = std::format("cpu{}", i);
             cpu.hardwareClass = HardwareClass::Cpu;
             cpu.description = facts.cpuModel;
             cpus.push_back(std::move(cpu));
@@ -229,8 +230,7 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
         HardwareComponent memory;
         memory.name = "memory";
         memory.hardwareClass = HardwareClass::Memory;
-        memory.description = std::to_string(*facts.physicalMemoryBytes)
-            + " bytes of physical memory";
+        memory.description = std::format("{} bytes of physical memory", *facts.physicalMemoryBytes);
         rest.push_back(std::move(memory));
     }
 

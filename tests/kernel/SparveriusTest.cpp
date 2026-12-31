@@ -1,5 +1,6 @@
 #include "kernel/Sparverius.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 using namespace stelleri::kernel;
@@ -16,9 +17,7 @@ TEST(SparveriusIpc, EncodeRequestPercentEncodesValues)
     auto line = encodeSparveriusRequest(request);
     ASSERT_TRUE(line.has_value()) << line.error().message;
     EXPECT_EQ(*line,
-        "SPARVERIUS/2 JAIL_ENSURE source=stellerid name=web "
-        "path=/srv/jails/web exec-start.0=/bin/sh exec-start.1=-c "
-        "exec-start.2=echo%20hi%3B%20rm%20-rf%20/\n");
+        "SPARVERIUS/2 JAIL_ENSURE source=stellerid name=web " "path=/srv/jails/web exec-start.0=/bin/sh exec-start.1=-c " "exec-start.2=echo%20hi%3B%20rm%20-rf%20/\n");
 }
 
 TEST(SparveriusIpc, EncodeRejectsBadVerbAndKey)
@@ -39,10 +38,7 @@ TEST(SparveriusIpc, ParseOkAndStatusFields)
     EXPECT_TRUE(bare->fields.empty());
 
     auto status = parseSparveriusReply(
-        "OK supervisor=running pid=4242\n"
-        "FIELD console-device=/dev/nmdm0B error=\n"
-        "FIELD dataset.0.name=tank/jails/web dataset.0.present=true\n"
-        "END\n");
+        "OK supervisor=running pid=4242\n" "FIELD console-device=/dev/nmdm0B error=\n" "FIELD dataset.0.name=tank/jails/web dataset.0.present=true\n" "END\n");
     ASSERT_TRUE(status.has_value()) << status.error().message;
     EXPECT_EQ(status->field("supervisor"), "running");
     EXPECT_EQ(status->field("pid"), "4242");

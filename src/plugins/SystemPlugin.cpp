@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
 #include <set>
 #include <utility>
 
@@ -202,17 +203,14 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         // advertised, so the leaves are not in the schema); refuse
         // anyway rather than store user/password configuration nothing
         // applies.
-        return fail("ietf-system authentication/radius configuration is not supported: "
-                    "the authentication, local-users and radius features are not advertised "
-                    "(no password-database management from stellerid)");
+        return fail("ietf-system authentication/radius configuration is not supported: " "the authentication, local-users and radius features are not advertised " "(no password-database management from stellerid)");
     }
     if (settings.timezoneUtcOffsetPresent) {
-        return fail("ietf-system timezone-utc-offset is not supported: FreeBSD keeps the "
-                    "timezone as a TZif zone file, use clock/timezone-name");
+        return fail("ietf-system timezone-utc-offset is not supported: FreeBSD keeps the " "timezone as a TZif zone file, use clock/timezone-name");
     }
     if (settings.hostname
         && (settings.hostname->empty() || settings.hostname->size() > 255)) {
-        return fail("invalid hostname '" + *settings.hostname + "'");
+        return fail(std::format("invalid hostname '{}'", *settings.hostname));
     }
     if (settings.timezoneName) {
         if (auto valid = kernel::validateTimezone(m_paths, *settings.timezoneName); !valid) {
@@ -227,15 +225,12 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         // stelleri does not manage resolv.conf, so refuse plainly
         // instead of silently dropping them.
         if (!dns.search.empty() || dns.timeoutSeconds || dns.attempts) {
-            return fail("ietf-system dns-resolver search/options are not supported: they are "
-                        "stub-resolver (resolv.conf) settings, unbound forwarding has no "
-                        "equivalent, and stelleri does not manage resolv.conf; configure "
-                        "server addresses only");
+            return fail("ietf-system dns-resolver search/options are not supported: they are " "stub-resolver (resolv.conf) settings, unbound forwarding has no " "equivalent, and stelleri does not manage resolv.conf; configure " "server addresses only");
         }
         std::set<std::string> seen;
         for (const auto& server : dns.servers) {
             if (!seen.insert(server).second) {
-                return fail("dns-resolver server address '" + server + "' is listed twice");
+                return fail(std::format("dns-resolver server address '{}' is listed twice", server));
             }
         }
     }
@@ -246,20 +241,19 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         for (const auto& server : *settings.ntpServers) {
             if (server.address.empty()
                 || server.address.find_first_of(" \t\r\n#") != std::string::npos) {
-                return fail("invalid NTP server address '" + server.address + "'");
+                return fail(std::format("invalid NTP server address '{}'", server.address));
             }
             if (!seen.emplace(server.associationType, server.address).second) {
-                return fail("NTP " + server.associationType + " '" + server.address
-                    + "' is listed twice");
+                return fail(std::format("NTP {} '{}' is listed twice",
+                    server.associationType, server.address));
             }
             // chronyd cannot tell a pool member from a server, so
             // the same address as both is indistinguishable state.
             if (server.associationType != "peer"
                 && !serverOrPool.insert(server.address).second) {
-                return fail("NTP address '" + server.address
-                    + "' is listed as both server and pool; chronyd "
-                      "cannot distinguish pool members from servers, "
-                      "configure one association for it");
+                return fail(std::format(
+                    "NTP address '{}' is listed as both server and pool; chronyd cannot distinguish pool members from servers, configure one association for it",
+                    server.address));
             }
         }
     }
@@ -268,10 +262,10 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         for (const auto& device : *settings.gpsDevices) {
             if (device.empty()
                 || device.find_first_of(" \t\r\n") != std::string::npos) {
-                return fail("invalid gpsd device '" + device + "'");
+                return fail(std::format("invalid gpsd device '{}'", device));
             }
             if (!seen.insert(device).second) {
-                return fail("gps device '" + device + "' is listed twice");
+                return fail(std::format("gps device '{}' is listed twice", device));
             }
         }
     }
@@ -404,8 +398,8 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
         if (auto forwarders = m_daemons.readDnsForwarders();
             forwarders && !forwarders->empty()) {
             for (const auto& server : *forwarders) {
-                const std::string base = "dns-resolver/server[name='" + server + "']";
-                update(*system, base + "/udp-and-tcp/address", server);
+                const std::string base = std::format("dns-resolver/server[name='{}']", server);
+                update(*system, std::format("{}/udp-and-tcp/address", base), server);
             }
         }
 
@@ -420,20 +414,20 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
                 // Pool members are several chrony sources under
                 // one pool name; the ietf-system entry is the
                 // pool, reported once.
-                if (!reported.insert(source.associationType + ":" + source.name)
+                if (!reported.insert(std::format("{}:{}", source.associationType, source.name))
                          .second) {
                     continue;
                 }
                 any = true;
-                const std::string base = "ntp/server[name='" + source.associationType + ":"
-                    + source.name + "']";
-                update(*system, base + "/udp/address", source.name);
-                update(*system, base + "/association-type", source.associationType);
+                const std::string base = std::format("ntp/server[name='{}:{}']",
+                    source.associationType, source.name);
+                update(*system, std::format("{}/udp/address", base), source.name);
+                update(*system, std::format("{}/association-type", base), source.associationType);
                 if (source.prefer) {
-                    update(*system, base + "/prefer", "true");
+                    update(*system, std::format("{}/prefer", base), "true");
                 }
                 if (source.iburst) {
-                    update(*system, base + "/iburst",
+                    update(*system, std::format("{}/iburst", base),
                         *source.iburst ? "true" : "false");
                 }
             }
@@ -463,29 +457,29 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
         if (fix) {
             try {
                 const auto gps = "stelleri-system:gps";
-                update(*state, std::string(gps) + "/fix-mode", std::to_string(fix->mode));
+                update(*state, std::format("{}/fix-mode", gps), std::to_string(fix->mode));
                 if (fix->device) {
-                    update(*state, std::string(gps) + "/device", *fix->device);
+                    update(*state, std::format("{}/device", gps), *fix->device);
                 }
                 if (fix->time) {
-                    update(*state, std::string(gps) + "/timestamp", *fix->time);
+                    update(*state, std::format("{}/timestamp", gps), *fix->time);
                 }
                 if (fix->latitude) {
-                    update(*state, std::string(gps) + "/latitude",
+                    update(*state, std::format("{}/latitude", gps),
                         formatDecimal(*fix->latitude, 9));
                 }
                 if (fix->longitude) {
-                    update(*state, std::string(gps) + "/longitude",
+                    update(*state, std::format("{}/longitude", gps),
                         formatDecimal(*fix->longitude, 9));
                 }
                 if (fix->height) {
-                    update(*state, std::string(gps) + "/height", formatDecimal(*fix->height, 3));
+                    update(*state, std::format("{}/height", gps), formatDecimal(*fix->height, 3));
                 }
                 if (fix->speed) {
-                    update(*state, std::string(gps) + "/speed", formatDecimal(*fix->speed, 3));
+                    update(*state, std::format("{}/speed", gps), formatDecimal(*fix->speed, 3));
                 }
                 if (fix->track) {
-                    update(*state, std::string(gps) + "/track", formatDecimal(*fix->track, 3));
+                    update(*state, std::format("{}/track", gps), formatDecimal(*fix->track, 3));
                 }
             } catch (const std::exception&) {
                 // stelleri-system not implemented in this context yet.

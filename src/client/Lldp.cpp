@@ -23,7 +23,7 @@ Result<> requireLldpd()
     const std::string path(lldpcli::LldpCtl::get_default_transport());
     if (!std::filesystem::exists(path)) {
         return std::unexpected(
-            Error{"lldpd is not running (no control socket at " + path + ")"});
+            Error{std::format("lldpd is not running (no control socket at {})", path)});
     }
     return {};
 }
@@ -82,7 +82,7 @@ Result<std::vector<Instance>> discoverInstances()
         }
         return instances;
     } catch (const std::exception& exception) {
-        return std::unexpected(Error{"cannot query lldpd: " + std::string(exception.what())});
+        return std::unexpected(Error{std::format("cannot query lldpd: {}", exception.what())});
     }
 }
 

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -43,11 +44,11 @@ LY_ERR buildInlineExtData(const lysc_ext_instance* ext, lyd_node** out)
     lyd_node* mountData = nullptr;
     rc = lyd_new_path(nullptr, rawCtx, "/ietf-yang-schema-mount:schema-mounts", nullptr, 0, &mountData);
     if (rc == LY_SUCCESS) {
-        const std::string mountPoint = std::string("mount-point[module='")
-            + ext->module->name + "'][label='" + ext->argument + "']";
+        const std::string mountPoint = std::format("mount-point[module='{}'][label='{}']",
+            ext->module->name, ext->argument);
         rc = lyd_new_path(mountData, rawCtx, mountPoint.c_str(), nullptr, 0, nullptr);
         if (rc == LY_SUCCESS) {
-            rc = lyd_new_path(mountData, rawCtx, (mountPoint + "/inline").c_str(), nullptr, 0, nullptr);
+            rc = lyd_new_path(mountData, rawCtx, std::format("{}/inline", mountPoint).c_str(), nullptr, 0, nullptr);
         }
     }
     if (rc == LY_SUCCESS) {
@@ -201,8 +202,9 @@ Result<> createSharedMountContexts(libyang::Context& context,
 
         // Only create shared contexts for mount points explicitly configured
         // as shared-schema in operational data (sysrepo-style).
-        const std::string mpPath = std::string("/ietf-yang-schema-mount:schema-mounts"
-            "/mount-point[module='") + ext->module->name + "'][label='" + label + "']/shared-schema";
+        const std::string mpPath = std::format(
+            "/ietf-yang-schema-mount:schema-mounts/mount-point[module='{}'][label='{}']/shared-schema",
+            ext->module->name, label);
         if (lyd_find_path(getRawNode(*operational), mpPath.c_str(), 0, nullptr) != LY_SUCCESS) {
             return;
         }
@@ -221,8 +223,9 @@ Result<> createSharedMountContexts(libyang::Context& context,
             lyd_free_all(static_cast<lyd_node*>(extData));
         }
         if (rc != LY_SUCCESS && !failure) {
-            failure = Error("cannot create shared schema-mount context for '" + label
-                + "' (libyang error " + std::to_string(static_cast<int>(rc)) + ")");
+            failure = Error(std::format(
+                "cannot create shared schema-mount context for '{}' (libyang error {})",
+                label, static_cast<int>(rc)));
         }
     });
     if (failure) {

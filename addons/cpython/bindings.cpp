@@ -5,6 +5,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <format>
 #include <stdexcept>
 
 namespace py = pybind11;
@@ -25,8 +26,7 @@ std::vector<stelleri::client::SubtreeFilterNode> subtreeFilterFromList(
         } else {
             auto tuple = py::cast<py::tuple>(item);
             if (tuple.size() < 1 || tuple.size() > 2) {
-                throw std::runtime_error(std::string(name)
-                    + " entries must be (path[, value_or_None])");
+                throw std::runtime_error(std::format("{} entries must be (path[, value_or_None])", std::string(name)));
             }
             node.path = py::cast<std::string>(tuple[0]);
             if (tuple.size() == 2 && !tuple[1].is_none()) {
@@ -708,8 +708,7 @@ stelleri::client::AclEdit aclEditFromDict(const py::dict& dict)
             auto tuple = py::cast<py::tuple>(item);
             if (tuple.size() != 6 && tuple.size() != 10) {
                 throw std::runtime_error(
-                    "ace must be (name, family, protocol, source, destination, "
-                    "forwarding[, remove, nat_instance, pipe, queue])");
+                    "ace must be (name, family, protocol, source, destination, " "forwarding[, remove, nat_instance, pipe, queue])");
             }
             stelleri::client::AceEdit ace;
             ace.name = py::cast<std::string>(tuple[0]);
@@ -997,14 +996,7 @@ stelleri::client::EditBatch editBatchFromDict(const py::dict& dict)
                 batch.truststorePublicKeys.push_back(
                     truststorePublicKeyEditFromDict(editDict));
             } else {
-                throw std::runtime_error("unknown edit batch domain '" + domain
-                    + "' (want interfaces/addresses/neighbors/static_routes/"
-                      "network_instances/lldp/acls/acl_attachments/wireless/"
-                      "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/"
-                      "virtual_machines/zfs_pools/system/nacm/"
-                      "ipfw/symmetric_keys/asymmetric_keys/"
-                      "truststore_certificates/truststore_public_keys/"
-                      "leaf_edits)");
+                throw std::runtime_error(std::format("unknown edit batch domain '{}' (want interfaces/addresses/neighbors/static_routes/" "network_instances/lldp/acls/acl_attachments/wireless/" "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/" "virtual_machines/zfs_pools/system/nacm/" "ipfw/symmetric_keys/asymmetric_keys/" "truststore_certificates/truststore_public_keys/" "leaf_edits)", domain));
             }
         }
     }
@@ -1040,8 +1032,7 @@ PYBIND11_MODULE(stelleri, module)
         .def_readonly("management_addresses",
             &stelleri::client::Instance::managementAddresses)
         .def("__repr__", [](const stelleri::client::Instance& instance) {
-            return "Instance(name='" + instance.name + "', addresses="
-                + std::to_string(instance.managementAddresses.size()) + ")";
+            return std::format("Instance(name='{}', addresses={})", instance.name, instance.managementAddresses.size());
         });
 
     module.def("looks_like_stelleri", &stelleri::client::looksLikeStelleri,
@@ -1562,16 +1553,11 @@ PYBIND11_MODULE(stelleri, module)
 
     module.def("interface_clone_types",
         &stelleri::client::interfaceCloneTypes,
-        "Every FreeBSD clone driver stelleri can create, as "
-        "(clone-type, ietf-interfaces:type identity) pairs: vlan, "
-        "bridge, lagg, lo, epair, tap, tun, gif, gre, vxlan, wg, "
-        "stf, ovpn, me, carp, disc, enc, pflog, pfsync, faith, "
-        "ppp, sppp, wlan.");
+        "Every FreeBSD clone driver stelleri can create, as " "(clone-type, ietf-interfaces:type identity) pairs: vlan, " "bridge, lagg, lo, epair, tap, tun, gif, gre, vxlan, wg, " "stf, ovpn, me, carp, disc, enc, pflog, pfsync, faith, " "ppp, sppp, wlan.");
     module.def("clone_type_identity",
         &stelleri::client::cloneTypeIdentity,
         py::arg("clone_type"),
-        "The ietf-interfaces:type identity for a clone driver, or "
-        "None for a driver stelleri does not know.");
+        "The ietf-interfaces:type identity for a clone driver, or " "None for a driver stelleri does not know.");
 
     py::class_<stelleri::client::SystemConfig>(module, "SystemConfig")
         .def(py::init<>())
@@ -1732,8 +1718,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *store;
             },
-            "Keystore keys from the running configuration, masked "
-            "(names/formats/types only, never secret material).")
+            "Keystore keys from the running configuration, masked " "(names/formats/types only, never secret material).")
         .def("symmetric_keys",
             [](stelleri::client::NetconfSession& session) {
                 auto keys = session.symmetricKeys();
@@ -1809,8 +1794,7 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("name"), py::arg("description"),
             py::arg("management_interface") = std::string{},
-            "Advertise this instance through LLDP by writing LLDP "
-            "configuration over NETCONF.")
+            "Advertise this instance through LLDP by writing LLDP " "configuration over NETCONF.")
         .def("wireless_states",
             [](stelleri::client::NetconfSession& session) {
                 auto states = session.wirelessStates();
@@ -1848,8 +1832,7 @@ PYBIND11_MODULE(stelleri, module)
                 return *results;
             },
             py::arg("interface"),
-            "stelleri-wireless wireless-scan RPC: trigger a scan and "
-            "return the scan-cache snapshot.")
+            "stelleri-wireless wireless-scan RPC: trigger a scan and " "return the scan-cache snapshot.")
         .def("wps_push_button",
             [](stelleri::client::NetconfSession& session,
                 const std::string& interface,
@@ -1893,8 +1876,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *state;
             },
-            "Netgraph configured nodes/connections plus operational "
-            "topology (every kernel node and hook, installed types).")
+            "Netgraph configured nodes/connections plus operational " "topology (every kernel node and hook, installed types).")
         .def("vnet_jails",
             [](stelleri::client::NetconfSession& session) {
                 auto jails = session.vnetJails();
@@ -1921,8 +1903,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *jails;
             },
-            "Jails with supervisor/kernel state (operational). "
-            "Lifecycle is the server's commit through sparverius.")
+            "Jails with supervisor/kernel state (operational). " "Lifecycle is the server's commit through sparverius.")
         .def("virtual_machines",
             [](stelleri::client::NetconfSession& session) {
                 auto vms = session.virtualMachines();
@@ -1940,8 +1921,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *pools;
             },
-            "ZFS pools/datasets/snapshots with supervisor state "
-            "(operational).")
+            "ZFS pools/datasets/snapshots with supervisor state " "(operational).")
         .def("running_config",
             [](stelleri::client::NetconfSession& session) {
                 auto entries = session.runningConfig();
@@ -2065,9 +2045,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply a parent wireless radio edit (keyword arguments: "
-            "name, country, regdomain, tx_power_max, remove_fields, "
-            "remove).")
+            "Apply a parent wireless radio edit (keyword arguments: " "name, country, regdomain, tx_power_max, remove_fields, " "remove).")
         .def("apply_netgraph_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyNetgraphEdits(
@@ -2087,9 +2065,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply a vnet jail binding edit (keyword arguments: "
-            "name, enabled, interfaces, remove_interfaces, remove). "
-            "The jail definition itself is apply_jail_edit.")
+            "Apply a vnet jail binding edit (keyword arguments: " "name, enabled, interfaces, remove_interfaces, remove). " "The jail definition itself is apply_jail_edit.")
         .def("apply_epair_pair_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyVnetEdits({},
@@ -2099,8 +2075,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply an epair pair edit (keyword arguments: name, "
-            "a_jail, b_jail, remove_fields, remove).")
+            "Apply an epair pair edit (keyword arguments: name, " "a_jail, b_jail, remove_fields, remove).")
         .def("apply_jail_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyJailEdits(
@@ -2110,9 +2085,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply a jail edit (keyword arguments: name, "
-            "fields={relative leaf path: value}, "
-            "lists={leaf-list path: [values]}, remove_fields, remove).")
+            "Apply a jail edit (keyword arguments: name, " "fields={relative leaf path: value}, " "lists={leaf-list path: [values]}, remove_fields, remove).")
         .def("apply_vm_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyVmEdits(
@@ -2122,8 +2095,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply a virtual machine edit (same keyword shape as "
-            "apply_jail_edit).")
+            "Apply a virtual machine edit (same keyword shape as " "apply_jail_edit).")
         .def("apply_zfs_pool_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyZfsEdits(
@@ -2133,8 +2105,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Apply a ZFS pool edit (same keyword shape as "
-            "apply_jail_edit).")
+            "Apply a ZFS pool edit (same keyword shape as " "apply_jail_edit).")
         .def("apply_neighbor_edit",
             [](stelleri::client::NetconfSession& session, const std::string& interface,
                 const std::string& family, const std::string& ip,
@@ -2245,9 +2216,7 @@ PYBIND11_MODULE(stelleri, module)
             py::arg("name"), py::arg("type") = std::nullopt,
             py::arg("ipfw_set") = std::nullopt, py::arg("aces") = py::list{},
             py::arg("remove") = false,
-            "Apply and commit an ACL change. Each ACE is "
-            "(name, family, protocol, source_network, destination_network, forwarding"
-            "[, remove, nat_instance, pipe, queue]).")
+            "Apply and commit an ACL change. Each ACE is " "(name, family, protocol, source_network, destination_network, forwarding" "[, remove, nat_instance, pipe, queue]).")
         .def("establish_subscription",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto request = subscriptionRequestFromKwargs(kwargs);
@@ -2257,14 +2226,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
                 return *result;
             },
-            "Establish an RFC 8639 subscription. Keyword arguments: stream, "
-            "replay_start_time, stream_filter_name, stream_xpath_filter, "
-            "stream_subtree_filter ([(path, value_or_None)]), datastore, "
-            "selection_filter_ref, datastore_xpath_filter, "
-            "datastore_subtree_filter, trigger "
-            "(periodic/on-change), period_centiseconds, anchor_time, "
-            "dampening_period_centiseconds, sync_on_start, excluded_changes, "
-            "stop_time, encoding, dscp, weighting, dependency.")
+            "Establish an RFC 8639 subscription. Keyword arguments: stream, " "replay_start_time, stream_filter_name, stream_xpath_filter, " "stream_subtree_filter ([(path, value_or_None)]), datastore, " "selection_filter_ref, datastore_xpath_filter, " "datastore_subtree_filter, trigger " "(periodic/on-change), period_centiseconds, anchor_time, " "dampening_period_centiseconds, sync_on_start, excluded_changes, " "stop_time, encoding, dscp, weighting, dependency.")
         .def("modify_subscription",
             [](stelleri::client::NetconfSession& session, std::uint32_t id,
                 py::kwargs kwargs) {
@@ -2379,15 +2341,7 @@ PYBIND11_MODULE(stelleri, module)
                 }
             },
             py::arg("batch"), py::arg("commit") = true,
-            "Atomic multi-domain edit: one edit-config + one commit, "
-            "discard on failure. batch is {domain: [edit dicts]} with "
-            "domains interfaces/addresses/neighbors/static_routes/"
-            "network_instances/lldp/acls/acl_attachments/wireless/"
-            "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/"
-            "virtual_machines/zfs_pools/system/nacm/ipfw/symmetric_keys/asymmetric_keys/"
-            "truststore_certificates/truststore_public_keys, "
-            "plus leaf_edits=[(path, value_or_None[, operation])]. "
-            "Edit dict keys are the apply_* keyword names.")
+            "Atomic multi-domain edit: one edit-config + one commit, " "discard on failure. batch is {domain: [edit dicts]} with " "domains interfaces/addresses/neighbors/static_routes/" "network_instances/lldp/acls/acl_attachments/wireless/" "wireless_radios/netgraph/vnet_jails/epair_pairs/jails/" "virtual_machines/zfs_pools/system/nacm/ipfw/symmetric_keys/asymmetric_keys/" "truststore_certificates/truststore_public_keys, " "plus leaf_edits=[(path, value_or_None[, operation])]. " "Edit dict keys are the apply_* keyword names.")
         .def("edit_config",
             [](stelleri::client::NetconfSession& session, py::list edits) {
                 auto result = session.editConfig(leafEditsFromList(edits));
@@ -2458,10 +2412,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Create/update/delete a keystore symmetric key (keywords: "
-            "name, key_format, cleartext_key, hidden, encrypted_value, "
-            "encrypted_value_format, encrypted_by_symmetric_key_ref, "
-            "encrypted_by_asymmetric_key_ref, remove).")
+            "Create/update/delete a keystore symmetric key (keywords: " "name, key_format, cleartext_key, hidden, encrypted_value, " "encrypted_value_format, encrypted_by_symmetric_key_ref, " "encrypted_by_asymmetric_key_ref, remove).")
         .def("apply_asymmetric_key_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyAsymmetricKeyEdits(
@@ -2471,12 +2422,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Create/update/delete a keystore asymmetric key (keywords: "
-            "name, public_key_format, public_key, private_key_format, "
-            "cleartext_private_key, hidden_private_key, "
-            "encrypted_private_key, encrypted_value_format, "
-            "encrypted_by_*_ref, certificates=[{name, cert_data, "
-            "remove}], remove).")
+            "Create/update/delete a keystore asymmetric key (keywords: " "name, public_key_format, public_key, private_key_format, " "cleartext_private_key, hidden_private_key, " "encrypted_private_key, encrypted_value_format, " "encrypted_by_*_ref, certificates=[{name, cert_data, " "remove}], remove).")
         .def("apply_truststore_certificate_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyTruststoreCertificateEdits(
@@ -2486,8 +2432,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Create/update/delete a truststore certificate (keywords: "
-            "bag, bag_description, name, cert_data, remove, remove_bag).")
+            "Create/update/delete a truststore certificate (keywords: " "bag, bag_description, name, cert_data, remove, remove_bag).")
         .def("apply_truststore_public_key_edit",
             [](stelleri::client::NetconfSession& session, py::kwargs kwargs) {
                 auto result = session.applyTruststorePublicKeyEdits(
@@ -2497,9 +2442,7 @@ PYBIND11_MODULE(stelleri, module)
                     throw std::runtime_error(result.error().message);
                 }
             },
-            "Create/update/delete a truststore public key (keywords: "
-            "bag, bag_description, name, public_key_format, public_key, "
-            "remove, remove_bag).")
+            "Create/update/delete a truststore public key (keywords: " "bag, bag_description, name, public_key_format, public_key, " "remove, remove_bag).")
         .def("copy_config",
             [](stelleri::client::NetconfSession& session, const std::string& source,
                 const std::string& target) {

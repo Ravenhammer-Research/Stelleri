@@ -9,10 +9,11 @@
 
 #include <array>
 #include <bit>
-#include <fcntl.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
+#include <format>
 #include <mutex>
 #include <stdexcept>
 #include <unistd.h>
@@ -33,7 +34,7 @@ public:
     {
         m_previous = ::setfib(fib);
         if (m_previous < 0) {
-            throw std::runtime_error(std::string("setfib: ") + std::strerror(errno));
+            throw std::runtime_error(std::format("setfib: {}", std::strerror(errno)));
         }
     }
 
@@ -279,7 +280,7 @@ Result<> RouteSocket::send(int type, const Route& route)
         if (!route.interface.empty()) {
             hdr->rtm_index = ::if_nametoindex(route.interface.c_str());
             if (hdr->rtm_index == 0) {
-                return fail("unknown interface " + route.interface);
+                return fail(std::format("unknown interface {}", route.interface));
             }
         }
         hdr->rtm_seq = ++m_seq;
@@ -490,15 +491,11 @@ Result<std::string> readSysctlString(const char* name)
 {
     std::size_t needed = 0;
     if (::sysctlbyname(name, nullptr, &needed, nullptr, 0) < 0) {
-        return fail(std::string("sysctl ") + name + ": "
-                + std::strerror(errno),
-            errno);
+        return fail(std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
     }
     std::string value(needed, '\0');
     if (::sysctlbyname(name, value.data(), &needed, nullptr, 0) < 0) {
-        return fail(std::string("sysctl ") + name + ": "
-                + std::strerror(errno),
-            errno);
+        return fail(std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
     }
     value.resize(needed);
     while (!value.empty() && value.back() == '\0') {
@@ -574,15 +571,14 @@ Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name)
     // The kernel copies into char[32]; a longer name cannot be an
     // algorithm it knows.
     if (name.empty() || name.size() >= 32) {
-        return fail("invalid FIB lookup algorithm name '" + name + "'");
+        return fail(std::format("invalid FIB lookup algorithm name '{}'", name));
     }
     try {
         FibScope scope(fib);
         if (::sysctlbyname(sysctlName, nullptr, nullptr, name.c_str(),
                 name.size() + 1)
             < 0) {
-            return fail(std::string("sysctl ") + sysctlName + "=" + name
-                    + ": " + std::strerror(errno),
+            return fail(std::format("sysctl {}={}: {}", sysctlName, name, std::strerror(errno)),
                 errno);
         }
         auto actual = readSysctlString(sysctlName);
@@ -590,8 +586,8 @@ Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name)
             return std::unexpected(actual.error());
         }
         if (*actual != name) {
-            return fail(std::string("sysctl ") + sysctlName + " is '"
-                + *actual + "' after setting it to '" + name + "'");
+            return fail(std::format("sysctl {} is '{}' after setting it to '{}'",
+                sysctlName, *actual, name));
         }
         return {};
     } catch (const std::exception& e) {
@@ -605,8 +601,7 @@ Result<bool> routeMultipath()
     std::size_t length = sizeof(value);
     if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0)
         < 0) {
-        return fail(std::string("sysctl net.route.multipath: ")
-                + std::strerror(errno),
+        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno),
             errno);
     }
     if (length != sizeof(value)) {
@@ -621,8 +616,7 @@ Result<> setRouteMultipath(bool enabled)
     if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value,
             sizeof(value))
         < 0) {
-        return fail(std::string("sysctl net.route.multipath: ")
-                + std::strerror(errno),
+        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno),
             errno);
     }
     auto actual = routeMultipath();
@@ -630,9 +624,8 @@ Result<> setRouteMultipath(bool enabled)
         return std::unexpected(actual.error());
     }
     if (*actual != enabled) {
-        return fail(std::string("net.route.multipath is ")
-            + (*actual ? "1" : "0") + " after setting it to "
-            + (enabled ? "1" : "0"));
+        return fail(std::format("net.route.multipath is {} after setting it to {}",
+            *actual ? "1" : "0", enabled ? "1" : "0"));
     }
     return {};
 }

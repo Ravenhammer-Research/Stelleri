@@ -5,8 +5,9 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdio>
-#include <set>
 #include <cstdlib>
+#include <format>
+#include <set>
 
 namespace stelleri::client {
 namespace {
@@ -54,10 +55,7 @@ std::optional<libyang::DataNode> interfacesNode(
 /// XPath string literal for a list key value.
 std::string keyLiteral(const std::string& value)
 {
-    if (value.find('\'') == std::string::npos) {
-        return "'" + value + "'";
-    }
-    return "\"" + value + "\"";
+    return std::format("'{}'", value);
 }
 
 } // namespace
@@ -155,7 +153,7 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                             auto [it, inserted]
                                 = state.longTail.emplace(name, value);
                             if (!inserted) {
-                                it->second += "," + value;
+                                it->second = std::format("{},{}", it->second, value);
                             }
                             continue;
                         }
@@ -166,10 +164,8 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                         for (auto childNode :
                              node.immediateChildren()) {
                             if (childNode.isTerm()) {
-                                prefix = name + "["
-                                    + childNode.schema().name() + "='"
-                                    + childNode.asTerm().valueStr()
-                                    + "']";
+                                prefix = std::format("{}[{}='{}']",
+                                    name, childNode.schema().name(), childNode.asTerm().valueStr());
                                 break;
                             }
                         }
@@ -179,8 +175,7 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                         for (auto childNode :
                              node.immediateChildren()) {
                             if (childNode.isTerm()) {
-                                state.longTail[prefix + "/"
-                                    + childNode.schema().name()]
+                                state.longTail[std::format("{}/{}", prefix, childNode.schema().name())]
                                     = childNode.asTerm().valueStr();
                             }
                         }
@@ -193,8 +188,7 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
         }
         return result;
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read wireless state: ")
-            + exception.what());
+        return fail(std::string("cannot read wireless state: ") + exception.what());
     }
 }
 
@@ -250,8 +244,7 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
         }
         return result;
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read wireless networks: ")
-            + exception.what());
+        return fail(std::string("cannot read wireless networks: ") + exception.what());
     }
 }
 
@@ -317,211 +310,208 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
         if (edit.interface.empty()) {
             return fail("wireless edit requires an interface name");
         }
-        const std::string base = "/ietf-interfaces:interfaces/interface[name="
-            + keyLiteral(edit.interface) + "]";
-        const std::string wireless = base + "/stelleri-wireless:wireless";
+        const std::string base = std::format(
+            "/ietf-interfaces:interfaces/interface[name={}]", keyLiteral(edit.interface));
+        const std::string wireless = std::format("{}/stelleri-wireless:wireless", base);
         if (edit.remove && edit.ssid.empty()) {
             leafEdits.push_back(LeafEdit{wireless, std::nullopt, "delete"});
             continue;
         }
         // The augment only exists on ieee80211 entries.
-        set(base + "/type", "iana-if-type:ieee80211");
+        set(std::format("{}/type", base), "iana-if-type:ieee80211");
         if (edit.mode) {
-            set(wireless + "/mode", *edit.mode);
+            set(std::format("{}/mode", wireless), *edit.mode);
         }
         if (edit.parentDevice) {
-            set(wireless + "/parent-device", *edit.parentDevice);
+            set(std::format("{}/parent-device", wireless), *edit.parentDevice);
             // The parent-device leafref targets the radio list;
             // ensure the radio entry exists in configuration too
             // (require-instance is false, but an explicit entry is
             // where radio config leaves would go and keeps the
             // reference resolvable in the candidate).
-            set("/stelleri-wireless:wireless/radio[name="
-                    + keyLiteral(*edit.parentDevice) + "]/name",
+            set(std::format("/stelleri-wireless:wireless/radio[name={}]/name",
+                    keyLiteral(*edit.parentDevice)),
                 *edit.parentDevice);
         }
         if (edit.macAddress) {
-            set(wireless + "/mac-address", *edit.macAddress);
+            set(std::format("{}/mac-address", wireless), *edit.macAddress);
         }
         if (edit.uniqueBssid) {
-            set(wireless + "/unique-bssid",
+            set(std::format("{}/unique-bssid", wireless),
                 *edit.uniqueBssid ? "true" : "false");
         }
         if (edit.vapBssid) {
-            set(wireless + "/vap-bssid", *edit.vapBssid);
+            set(std::format("{}/vap-bssid", wireless), *edit.vapBssid);
         }
         if (edit.beacons) {
-            set(wireless + "/beacons", *edit.beacons ? "true" : "false");
+            set(std::format("{}/beacons", wireless), *edit.beacons ? "true" : "false");
         }
         if (edit.country) {
-            set(wireless + "/country", *edit.country);
+            set(std::format("{}/country", wireless), *edit.country);
         }
         if (edit.scanIntervalSeconds) {
-            set(wireless + "/scan-interval",
+            set(std::format("{}/scan-interval", wireless),
                 std::to_string(*edit.scanIntervalSeconds));
         }
         if (edit.bgscanThresholdDb) {
-            set(wireless + "/roam-thresholds/signal-threshold-db",
+            set(std::format("{}/roam-thresholds/signal-threshold-db", wireless),
                 std::to_string(*edit.bgscanThresholdDb));
         }
         if (edit.bgscanShortIntervalSeconds) {
-            set(wireless + "/roam-thresholds/short-interval",
+            set(std::format("{}/roam-thresholds/short-interval", wireless),
                 std::to_string(*edit.bgscanShortIntervalSeconds));
         }
         if (edit.bgscanLongIntervalSeconds) {
-            set(wireless + "/roam-thresholds/long-interval",
+            set(std::format("{}/roam-thresholds/long-interval", wireless),
                 std::to_string(*edit.bgscanLongIntervalSeconds));
         }
         if (edit.relativeRssi) {
-            set(wireless + "/roam-thresholds/relative-rssi",
+            set(std::format("{}/roam-thresholds/relative-rssi", wireless),
                 std::to_string(*edit.relativeRssi));
         }
         if (edit.roaming) {
-            set(wireless + "/roaming", *edit.roaming);
+            set(std::format("{}/roaming", wireless), *edit.roaming);
         }
         if (edit.powerSave) {
-            set(wireless + "/power-save", *edit.powerSave ? "true" : "false");
+            set(std::format("{}/power-save", wireless), *edit.powerSave ? "true" : "false");
         }
         if (edit.backgroundScan) {
-            set(wireless + "/background-scan",
+            set(std::format("{}/background-scan", wireless),
                 *edit.backgroundScan ? "true" : "false");
         }
-        const std::string longTail = wireless + "/long-tail";
+        const std::string longTail = std::format("{}/long-tail", wireless);
         for (const auto& [path, value] : edit.longTail) {
             if (!validLongTailPath(path)) {
-                return fail("invalid wireless long-tail leaf path '"
-                    + path + "'");
+                return fail(std::format("invalid wireless long-tail leaf path '{}'", path));
             }
-            set(longTail + "/" + path, value);
+            set(std::format("{}/{}", longTail, path), value);
         }
         for (const auto& [name, values] : edit.longTailLists) {
             if (name != "chan-list" && name != "mac-acl-entry") {
-                return fail("wireless long-tail leaf-list '" + name
-                    + "' is not chan-list or mac-acl-entry");
+                return fail(std::format(
+                    "wireless long-tail leaf-list '{}' is not chan-list or mac-acl-entry", name));
             }
             for (const auto& value : values) {
-                set(longTail + "/" + name, value);
+                set(std::format("{}/{}", longTail, name), value);
             }
         }
         for (const auto& path : edit.removeLongTailFields) {
             if (!validLongTailPath(path)) {
-                return fail("invalid wireless long-tail leaf path '"
-                    + path + "'");
+                return fail(std::format("invalid wireless long-tail leaf path '{}'", path));
             }
             leafEdits.push_back(
-                LeafEdit{longTail + "/" + path, std::nullopt, "delete"});
+                LeafEdit{std::format("{}/{}", longTail, path), std::nullopt, "delete"});
         }
         if (edit.ssid.empty()) {
             continue;
         }
-        const std::string network = wireless + "/network[ssid="
-            + keyLiteral(edit.ssid) + "]";
+        const std::string network = std::format("{}/network[ssid={}]", wireless, keyLiteral(edit.ssid));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{network, std::nullopt, "delete"});
             continue;
         }
         if (!edit.security) {
-            return fail("wireless network edit for '" + edit.ssid
-                + "' requires a security mode");
+            return fail(std::format(
+                "wireless network edit for '{}' requires a security mode", edit.ssid));
         }
-        set(network + "/ssid", edit.ssid);
-        set(network + "/security", *edit.security);
+        set(std::format("{}/ssid", network), edit.ssid);
+        set(std::format("{}/security", network), *edit.security);
         if (edit.enabled) {
-            set(network + "/enabled", *edit.enabled ? "true" : "false");
+            set(std::format("{}/enabled", network), *edit.enabled ? "true" : "false");
         }
         if (edit.priority) {
-            set(network + "/priority", std::to_string(*edit.priority));
+            set(std::format("{}/priority", network), std::to_string(*edit.priority));
         }
         if (edit.hidden) {
-            set(network + "/hidden", *edit.hidden ? "true" : "false");
+            set(std::format("{}/hidden", network), *edit.hidden ? "true" : "false");
         }
         if (edit.bssid) {
-            set(network + "/bssid", *edit.bssid);
+            set(std::format("{}/bssid", network), *edit.bssid);
         }
         for (const auto frequency : edit.frequencies) {
-            set(network + "/frequency", std::to_string(frequency));
+            set(std::format("{}/frequency", network), std::to_string(frequency));
         }
         if (edit.passphrase) {
-            set(network + "/passphrase", *edit.passphrase);
+            set(std::format("{}/passphrase", network), *edit.passphrase);
         }
         if (edit.passphraseKeystoreRef) {
-            set(network + "/passphrase-keystore-ref",
+            set(std::format("{}/passphrase-keystore-ref", network),
                 *edit.passphraseKeystoreRef);
         }
         if (edit.fastTransition) {
-            set(network + "/fast-transition",
+            set(std::format("{}/fast-transition", network),
                 *edit.fastTransition ? "true" : "false");
         }
         if (edit.proactiveKeyCaching) {
-            set(network + "/proactive-key-caching",
+            set(std::format("{}/proactive-key-caching", network),
                 *edit.proactiveKeyCaching ? "true" : "false");
         }
         if (edit.fils) {
-            set(network + "/fils", *edit.fils ? "true" : "false");
+            set(std::format("{}/fils", network), *edit.fils ? "true" : "false");
         }
         if (edit.wpsDisabled) {
-            set(network + "/wps-disabled",
+            set(std::format("{}/wps-disabled", network),
                 *edit.wpsDisabled ? "true" : "false");
         }
         if (edit.dppConnector) {
-            set(network + "/dpp-connector", *edit.dppConnector);
+            set(std::format("{}/dpp-connector", network), *edit.dppConnector);
         }
         if (edit.dppCsign) {
-            set(network + "/dpp-csign", *edit.dppCsign);
+            set(std::format("{}/dpp-csign", network), *edit.dppCsign);
         }
         if (edit.dppNetAccessKey) {
-            set(network + "/dpp-netaccesskey", *edit.dppNetAccessKey);
+            set(std::format("{}/dpp-netaccesskey", network), *edit.dppNetAccessKey);
         }
         if (edit.managementFrameProtection) {
-            set(network + "/management-frame-protection",
+            set(std::format("{}/management-frame-protection", network),
                 *edit.managementFrameProtection);
         }
-        const std::string eap = network + "/eap";
+        const std::string eap = std::format("{}/eap", network);
         if (edit.eapMethod) {
-            set(eap + "/method", *edit.eapMethod);
+            set(std::format("{}/method", eap), *edit.eapMethod);
         }
         if (edit.identity) {
-            set(eap + "/identity", *edit.identity);
+            set(std::format("{}/identity", eap), *edit.identity);
         }
         if (edit.anonymousIdentity) {
-            set(eap + "/anonymous-identity", *edit.anonymousIdentity);
+            set(std::format("{}/anonymous-identity", eap), *edit.anonymousIdentity);
         }
         if (edit.password) {
-            set(eap + "/password", *edit.password);
+            set(std::format("{}/password", eap), *edit.password);
         }
         if (edit.phase2) {
-            set(eap + "/phase2", *edit.phase2);
+            set(std::format("{}/phase2", eap), *edit.phase2);
         }
         if (edit.caCertificate) {
-            set(eap + "/ca-certificate", *edit.caCertificate);
+            set(std::format("{}/ca-certificate", eap), *edit.caCertificate);
         }
         if (edit.clientCertificate) {
-            set(eap + "/client-certificate", *edit.clientCertificate);
+            set(std::format("{}/client-certificate", eap), *edit.clientCertificate);
         }
         if (edit.privateKey) {
-            set(eap + "/private-key", *edit.privateKey);
+            set(std::format("{}/private-key", eap), *edit.privateKey);
         }
         if (edit.privateKeyPassphrase) {
-            set(eap + "/private-key-passphrase",
+            set(std::format("{}/private-key-passphrase", eap),
                 *edit.privateKeyPassphrase);
         }
         if (edit.domainSuffixMatch) {
-            set(eap + "/domain-suffix-match", *edit.domainSuffixMatch);
+            set(std::format("{}/domain-suffix-match", eap), *edit.domainSuffixMatch);
         }
         if (edit.passwordKeystoreRef) {
-            set(eap + "/password-keystore-ref", *edit.passwordKeystoreRef);
+            set(std::format("{}/password-keystore-ref", eap), *edit.passwordKeystoreRef);
         }
         if (edit.pin) {
-            set(eap + "/pin", *edit.pin);
+            set(std::format("{}/pin", eap), *edit.pin);
         }
         if (edit.phase1) {
-            set(eap + "/phase1", *edit.phase1);
+            set(std::format("{}/phase1", eap), *edit.phase1);
         }
         if (edit.pacFile) {
-            set(eap + "/pac-file", *edit.pacFile);
+            set(std::format("{}/pac-file", eap), *edit.pacFile);
         }
         if (edit.keyId) {
-            set(eap + "/key-id", *edit.keyId);
+            set(std::format("{}/key-id", eap), *edit.keyId);
         }
     }
     return leafEdits;
@@ -638,8 +628,7 @@ Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
         }
         return result;
     } catch (const std::exception& exception) {
-        return fail(std::string("cannot read wireless radios: ")
-            + exception.what());
+        return fail(std::string("cannot read wireless radios: ") + exception.what());
     }
 }
 
@@ -651,36 +640,36 @@ Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
         if (edit.name.empty()) {
             return fail("wireless radio edit requires a radio name");
         }
-        const std::string base = "/stelleri-wireless:wireless/radio[name="
-            + keyLiteral(edit.name) + "]";
+        const std::string base = std::format(
+            "/stelleri-wireless:wireless/radio[name={}]", keyLiteral(edit.name));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
             continue;
         }
-        leafEdits.push_back(LeafEdit{base + "/name", edit.name, "merge"});
+        leafEdits.push_back(LeafEdit{std::format("{}/name", base), edit.name, "merge"});
         if (edit.country) {
             leafEdits.push_back(
-                LeafEdit{base + "/country", *edit.country, "merge"});
+                LeafEdit{std::format("{}/country", base), *edit.country, "merge"});
         }
         if (edit.regdomain) {
             leafEdits.push_back(
-                LeafEdit{base + "/regdomain", *edit.regdomain, "merge"});
+                LeafEdit{std::format("{}/regdomain", base), *edit.regdomain, "merge"});
         }
         if (edit.txPowerMaxDb) {
             char buffer[32] = {};
             std::snprintf(buffer, sizeof(buffer), "%.1f",
                 *edit.txPowerMaxDb);
             leafEdits.push_back(
-                LeafEdit{base + "/tx-power-max", buffer, "merge"});
+                LeafEdit{std::format("{}/tx-power-max", base), buffer, "merge"});
         }
         for (const auto& field : edit.removeFields) {
             if (field != "country" && field != "regdomain"
                 && field != "tx-power-max") {
-                return fail("cannot delete wireless radio field '"
-                    + field + "' (want country/regdomain/tx-power-max)");
+                return fail(std::format(
+                    "cannot delete wireless radio field '{}' (want country/regdomain/tx-power-max)", field));
             }
             leafEdits.push_back(
-                LeafEdit{base + "/" + field, std::nullopt, "delete"});
+                LeafEdit{std::format("{}/{}", base, field), std::nullopt, "delete"});
         }
     }
     return leafEdits;

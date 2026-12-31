@@ -8,6 +8,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <optional>
 #include <sstream>
 
@@ -20,7 +21,7 @@ protected:
     void SetUp() override
     {
         dir = std::filesystem::temp_directory_path()
-            / ("stelleri-system-plugin-test-" + std::to_string(::getpid()));
+            / (std::format("stelleri-system-plugin-test-{}", std::to_string(::getpid())));
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir / "zoneinfo" / "America");
         std::filesystem::create_directories(dir / "db");

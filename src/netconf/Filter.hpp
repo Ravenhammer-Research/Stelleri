@@ -6,6 +6,7 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
 
+#include <format>
 #include <string>
 
 #include <optional>

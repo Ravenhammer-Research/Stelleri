@@ -1,5 +1,6 @@
 #include "client/Lldp.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 TEST(Lldp, RecognizesStelleriNeighbors)

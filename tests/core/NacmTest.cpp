@@ -6,6 +6,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,7 +48,7 @@ protected:
         std::vector<std::pair<std::string, std::string>> full;
         full.reserve(leaves.size());
         for (const auto& [path, value] : leaves) {
-            full.emplace_back("/ietf-netconf-acm:nacm/" + path, value);
+            full.emplace_back(std::format("/ietf-netconf-acm:nacm/{}", path), value);
         }
         auto root = build(full);
         if (!root) {
@@ -64,10 +65,10 @@ protected:
         const std::vector<std::pair<std::string, std::string>>& nacmLeaves = {})
     {
         std::vector<std::pair<std::string, std::string>> leaves = nacmLeaves;
-        const std::string list = "rule-list[name='" + listName + "']";
-        leaves.emplace_back(list + "/group", group);
+        const std::string list = std::format("rule-list[name='{}']", listName);
+        leaves.emplace_back(std::format("{}/group", list), group);
         for (const auto& [leaf, value] : ruleLeaves) {
-            leaves.emplace_back(list + "/rule[name='" + ruleName + "']/" + leaf, value);
+            leaves.emplace_back(std::format("{}/rule[name='{}']/{}", list, ruleName, leaf), value);
         }
         return nacmTree(leaves);
     }
@@ -93,16 +94,15 @@ protected:
     /// (ietf-keystore / ietf-crypto-types).
     std::optional<libyang::DataNode> keystoreTree()
     {
-        const std::string asym = "/ietf-keystore:keystore/asymmetric-keys"
-                                 "/asymmetric-key[name='dtls-key']";
+        const std::string asym = "/ietf-keystore:keystore/asymmetric-keys" "/asymmetric-key[name='dtls-key']";
         auto root = build({
-            {asym + "/name", "dtls-key"},
-            {asym + "/public-key-format",
+            {std::format("{}/name", asym), "dtls-key"},
+            {std::format("{}/public-key-format", asym),
                 "ietf-crypto-types:subject-public-key-info-format"},
-            {asym + "/public-key", "MAMCAQA="},
-            {asym + "/private-key-format",
+            {std::format("{}/public-key", asym), "MAMCAQA="},
+            {std::format("{}/private-key-format", asym),
                 "ietf-crypto-types:one-asymmetric-key-format"},
-            {asym + "/cleartext-private-key", "MAMCAQA="},
+            {std::format("{}/cleartext-private-key", asym), "MAMCAQA="},
         });
         if (!root) {
             return std::nullopt;
@@ -115,12 +115,11 @@ protected:
     /// nacm:default-deny-all (ietf-crypto-types).
     std::optional<libyang::DataNode> truststoreTree()
     {
-        const std::string bag = "/ietf-truststore:truststore/certificate-bags"
-                                "/certificate-bag[name='clients']";
+        const std::string bag = "/ietf-truststore:truststore/certificate-bags" "/certificate-bag[name='clients']";
         auto root = build({
-            {bag + "/name", "clients"},
-            {bag + "/certificate[name='ca']/name", "ca"},
-            {bag + "/certificate[name='ca']/cert-data", "MAUwAwIBAQ=="},
+            {std::format("{}/name", bag), "clients"},
+            {std::format("{}/certificate[name='ca']/name", bag), "ca"},
+            {std::format("{}/certificate[name='ca']/cert-data", bag), "MAUwAwIBAQ=="},
         });
         if (!root) {
             return std::nullopt;

@@ -1,5 +1,6 @@
 #include "kernel/Ipfw.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 #include <net/if.h>

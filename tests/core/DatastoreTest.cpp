@@ -15,6 +15,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -72,17 +73,17 @@ public:
 libyang::DataNode interfaceEdit(SchemaContext& schema, const std::string& name = "em0")
 {
     auto& ctx = schema.context();
-    const std::string base = "/ietf-interfaces:interfaces/interface[name='" + name + "']";
-    auto root = ctx.newPath(base + "/type", "iana-if-type:ethernetCsmacd");
-    root.newPath(base + "/enabled", "true", libyang::CreationOptions::Update);
-    root.newPath(base + "/description", "uplink", libyang::CreationOptions::Update);
+    const std::string base = std::format("/ietf-interfaces:interfaces/interface[name='{}']", name);
+    auto root = ctx.newPath(std::format("{}/type", base), "iana-if-type:ethernetCsmacd");
+    root.newPath(std::format("{}/enabled", base), "true", libyang::CreationOptions::Update);
+    root.newPath(std::format("{}/description", base), "uplink", libyang::CreationOptions::Update);
     return root.firstSibling();
 }
 
 libyang::DataNode interfaceTypeEdit(SchemaContext& schema, const std::string& name)
 {
     auto root = schema.context().newPath(
-        "/ietf-interfaces:interfaces/interface[name='" + name + "']/type",
+        std::format("/ietf-interfaces:interfaces/interface[name='{}']/type", name),
         "iana-if-type:ethernetCsmacd");
     return root.firstSibling();
 }
@@ -91,7 +92,7 @@ libyang::DataNode interfaceTypeEdit(SchemaContext& schema, const std::string& na
 libyang::DataNode interfaceKeyOnlyEdit(SchemaContext& schema, const std::string& name)
 {
     auto root = schema.context().newPath(
-        "/ietf-interfaces:interfaces/interface[name='" + name + "']");
+        std::format("/ietf-interfaces:interfaces/interface[name='{}']", name));
     return root.firstSibling();
 }
 
@@ -113,9 +114,9 @@ protected:
     DatastoreTest()
         : schema(STELLERI_YANG_DIR)
         , pluginList{&plugin}
-        , startupPath(std::filesystem::temp_directory_path() / ("stelleri-test-" + std::to_string(::getpid()) + ".json"))
+        , startupPath(std::filesystem::temp_directory_path() / std::format("stelleri-test-{}.json", ::getpid()))
         , operationalPath(std::filesystem::temp_directory_path()
-              / ("stelleri-test-" + std::to_string(::getpid()) + "-operational.json"))
+              / std::format("stelleri-test-{}-operational.json", ::getpid()))
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
         std::filesystem::remove(startupPath);
@@ -1041,7 +1042,7 @@ TEST_F(DatastoreTest, RollbackPluginFailureRetainsPendingAndAborts)
 TEST_F(DatastoreTest, CommitPersistFailureKeepsCandidateAndAborts)
 {
     const auto blocker = std::filesystem::temp_directory_path()
-        / ("stelleri-test-blocker-" + std::to_string(::getpid()));
+        / (std::format("stelleri-test-blocker-{}", std::to_string(::getpid())));
     std::filesystem::remove_all(blocker);
     {
         std::ofstream out(blocker);

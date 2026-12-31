@@ -8,6 +8,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -64,7 +65,7 @@ inline void flattenInto(const libyang::DataNode& node,
         if (name == "state" || name == "vnet-root") {
             continue;
         }
-        const std::string path = prefix.empty() ? name : prefix + "." + name;
+        const std::string path = prefix.empty() ? name : std::format("{}.{}", prefix, name);
         if (child.isTerm()) {
             // Leaf-list entries share the leaf name; index the
             // repeats so order survives (exec argv, devices).
@@ -73,7 +74,7 @@ inline void flattenInto(const libyang::DataNode& node,
                 == libyang::NodeType::Leaflist;
             if (leafList) {
                 const std::size_t index = counters[path]++;
-                fields.emplace_back(path + "." + std::to_string(index),
+                fields.emplace_back(std::format("{}.{}", path, index),
                     child.asTerm().valueStr());
             } else {
                 fields.emplace_back(path, child.asTerm().valueStr());
@@ -82,7 +83,7 @@ inline void flattenInto(const libyang::DataNode& node,
         }
         if (child.schema().nodeType() == libyang::NodeType::List) {
             const std::size_t index = counters[path]++;
-            flattenInto(child, path + "." + std::to_string(index), fields,
+            flattenInto(child, std::format("{}.{}", path, index), fields,
                 counters);
             continue;
         }
@@ -128,7 +129,7 @@ inline void fillState(libyang::DataNode& entry, const char* stateName,
 {
     for (const auto& leaf : leaves) {
         if (auto value = reply.field(leaf)) {
-            entry.newPath(std::string(stateName) + "/" + leaf, *value,
+            entry.newPath(std::format("{}/{}", stateName, leaf), *value,
                 libyang::CreationOptions::Update);
         }
     }
@@ -160,8 +161,7 @@ inline Result<> checkDependsAcyclic(
             return {};
         }
         if (mark[name] == 1) {
-            return fail(what + " '" + name
-                + "': depends cycle through '" + name + "'");
+            return fail(std::format("{} '{}': depends cycle through '{}'", what, name, name));
         }
         mark[name] = 1;
         const auto it = dependsOf.find(name);

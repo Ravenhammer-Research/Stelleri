@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <net/if.h>
 #include <net80211/ieee80211_ioctl.h>
 
@@ -32,7 +33,7 @@ namespace {
 
 Error errnoError(const std::string& what, int errorNumber = errno)
 {
-    return Error{what + ": " + std::strerror(errorNumber), errorNumber};
+    return Error{std::format("{}: {}", what, std::strerror(errorNumber)), errorNumber};
 }
 
 Result<ieee80211req> request(const std::string& interface, std::uint16_t type,
@@ -40,7 +41,7 @@ Result<ieee80211req> request(const std::string& interface, std::uint16_t type,
     std::uint16_t length = 0)
 {
     if (interface.empty() || interface.size() >= IFNAMSIZ) {
-        return fail("invalid interface name '" + interface + "'", EINVAL);
+        return fail(std::format("invalid interface name '{}'", interface), EINVAL);
     }
     UniqueFd socket(::socket(AF_LOCAL, SOCK_DGRAM, 0));
     if (!socket) {
@@ -53,9 +54,8 @@ Result<ieee80211req> request(const std::string& interface, std::uint16_t type,
     req.i_len = length;
     req.i_data = data;
     if (::ioctl(socket.get(), set ? SIOCS80211 : SIOCG80211, &req) != 0) {
-        return std::unexpected(errnoError(
-            std::string(set ? "SIOCS80211" : "SIOCG80211") + " type "
-            + std::to_string(type) + " on " + interface));
+        return std::unexpected(errnoError(std::format("{} type {} on {}",
+            set ? "SIOCS80211" : "SIOCG80211", type, interface)));
     }
     return req;
 }
@@ -96,9 +96,8 @@ Result<> rangeCheck(const std::optional<T>& value, T low, T high,
     const char* leaf)
 {
     if (value && (*value < low || *value > high)) {
-        return fail(std::string("wlan long-tail ") + leaf + " value "
-            + std::to_string(*value) + " is outside "
-            + std::to_string(low) + ".." + std::to_string(high));
+        return fail(std::format("wlan long-tail {} value {} is outside {}..{}",
+            leaf, *value, low, high));
     }
     return {};
 }
@@ -116,11 +115,12 @@ Result<> enumCheck(const std::optional<std::string>& value,
     }
     std::string list;
     for (const char* candidate : allowed) {
-        list += list.empty() ? "" : "/";
+        if (!list.empty()) {
+            list += '/';
+        }
         list += candidate;
     }
-    return fail(std::string("wlan long-tail ") + leaf + " '" + *value
-        + "' is not one of " + list);
+    return fail(std::format("wlan long-tail {} '{}' is not one of {}", leaf, *value, list));
 }
 
 } // namespace
@@ -208,8 +208,7 @@ Result<std::array<std::uint8_t, 32>> encodeChanList(
     std::array<std::uint8_t, 32> bits{};
     for (const std::uint32_t channel : channels) {
         if (channel < 1 || channel > 255) {
-            return fail("wlan long-tail chan-list channel "
-                + std::to_string(channel) + " is outside 1..255");
+            return fail(std::format("wlan long-tail chan-list channel {} is outside 1..255", channel));
         }
         // setbit(3) numbering, as ifconfig chanlist uses.
         bits[channel / 8] |= static_cast<std::uint8_t>(1u << (channel % 8));
@@ -232,20 +231,16 @@ std::vector<std::uint32_t> decodeChanList(
 Result<> validateWlanLongTail(const WlanLongTailConfig& config)
 {
     if (config.ampduTx.has_value() != config.ampduRx.has_value()) {
-        return fail("wlan long-tail ampdu-tx and ampdu-rx must be "
-                    "configured together (one ioctl carries both bits)");
+        return fail("wlan long-tail ampdu-tx and ampdu-rx must be " "configured together (one ioctl carries both bits)");
     }
     if (config.amsduTx.has_value() != config.amsduRx.has_value()) {
-        return fail("wlan long-tail amsdu-tx and amsdu-rx must be "
-                    "configured together (one ioctl carries both bits)");
+        return fail("wlan long-tail amsdu-tx and amsdu-rx must be " "configured together (one ioctl carries both bits)");
     }
     if (config.ampduDensityUs && !ampduDensityCode(*config.ampduDensityUs)) {
-        return fail("wlan long-tail ampdu-density must be one of "
-                    "0/0.25/0.5/1/2/4/8/16 microseconds");
+        return fail("wlan long-tail ampdu-density must be one of " "0/0.25/0.5/1/2/4/8/16 microseconds");
     }
     if (config.ampduLimitBytes && !ampduLimitCode(*config.ampduLimitBytes)) {
-        return fail("wlan long-tail ampdu-limit must be one of "
-                    "8192/16384/32768/65536 bytes");
+        return fail("wlan long-tail ampdu-limit must be one of " "8192/16384/32768/65536 bytes");
     }
     if (config.amsduLimitBytes && *config.amsduLimitBytes != 3839
         && *config.amsduLimitBytes != 7935) {
@@ -274,8 +269,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
     if (config.desiredChannel) {
         const auto& channel = *config.desiredChannel;
         if (channel.frequencyMhz == 0 && channel.channel == 0) {
-            return fail("wlan long-tail desired-channel needs a "
-                        "frequency or a channel number");
+            return fail("wlan long-tail desired-channel needs a " "frequency or a channel number");
         }
         if (channel.channel > 255) {
             return fail("wlan long-tail desired-channel channel exceeds 255");
@@ -285,8 +279,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
             widthOk = widthOk || channel.widthMhz == width;
         }
         if (!widthOk) {
-            return fail("wlan long-tail desired-channel width must be "
-                        "one of 5/10/20/40/80/160 MHz");
+            return fail("wlan long-tail desired-channel width must be " "one of 5/10/20/40/80/160 MHz");
         }
         if (!channel.mode.empty()) {
             if (auto res = enumCheck(channel.mode,
@@ -300,8 +293,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
     }
     if (config.chanList) {
         if (config.chanList->empty()) {
-            return fail("wlan long-tail chan-list must not be empty "
-                        "(it would disable scanning)");
+            return fail("wlan long-tail chan-list must not be empty " "(it would disable scanning)");
         }
         if (auto bits = encodeChanList(*config.chanList); !bits) {
             return std::unexpected(bits.error());
@@ -309,8 +301,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
         std::set<std::uint32_t> seen;
         for (const std::uint32_t channel : *config.chanList) {
             if (!seen.insert(channel).second) {
-                return fail("wlan long-tail chan-list repeats channel "
-                    + std::to_string(channel));
+                return fail(std::format("wlan long-tail chan-list repeats channel {}", std::to_string(channel)));
             }
         }
     }
@@ -356,26 +347,24 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
     std::set<std::string> modes;
     for (const auto& params : config.txParams) {
         if (wlanPhyModeIndex(params.mode) <= 0) {
-            return fail("wlan long-tail tx-params mode '" + params.mode
-                + "' is not a phy mode (11a/11b/11g/11na/11ng/turboA/"
-                  "turboG/sturbo/half/quarter/11acg/11ac)");
+            return fail(std::format(
+                "wlan long-tail tx-params mode '{}' is not a phy mode (11a/11b/11g/11na/11ng/turboA/turboG/sturbo/half/quarter/11acg/11ac)",
+                params.mode));
         }
         if (!modes.insert(params.mode).second) {
-            return fail("wlan long-tail tx-params repeats mode " + params.mode);
+            return fail(std::format("wlan long-tail tx-params repeats mode {}", params.mode));
         }
         for (const auto rate : {params.unicastRateMbps,
                  params.multicastRateMbps, params.managementRateMbps}) {
             if (rate && (!halfStep(*rate) || *rate < 0 || *rate > 127.5)) {
-                return fail("wlan long-tail tx-params rates must be "
-                            "0..127.5 Mb/s in 0.5 steps (0 = automatic)");
+                return fail("wlan long-tail tx-params rates must be " "0..127.5 Mb/s in 0.5 steps (0 = automatic)");
             }
         }
         if (params.unicastMcs && *params.unicastMcs > 127) {
             return fail("wlan long-tail tx-params unicast-mcs exceeds 127");
         }
         if (params.unicastRateMbps && params.unicastMcs) {
-            return fail("wlan long-tail tx-params mode " + params.mode
-                + " sets both unicast-rate and unicast-mcs");
+            return fail(std::format("wlan long-tail tx-params mode {} sets both unicast-rate and unicast-mcs", params.mode));
         }
         if (auto res = rangeCheck(params.maxRetry, 0u, 255u, "max-retry");
             !res) {
@@ -385,31 +374,26 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
     modes.clear();
     for (const auto& params : config.roamParams) {
         if (wlanPhyModeIndex(params.mode) <= 0) {
-            return fail("wlan long-tail roam-params mode '" + params.mode
-                + "' is not a phy mode");
+            return fail(std::format("wlan long-tail roam-params mode '{}' is not a phy mode", params.mode));
         }
         if (!modes.insert(params.mode).second) {
-            return fail("wlan long-tail roam-params repeats mode "
-                + params.mode);
+            return fail(std::format("wlan long-tail roam-params repeats mode {}", params.mode));
         }
         if (params.rssiDbm
             && (!halfStep(*params.rssiDbm) || *params.rssiDbm < -63.5
                 || *params.rssiDbm > 63.5)) {
-            return fail("wlan long-tail roam-params rssi must be "
-                        "-63.5..63.5 dBm in 0.5 steps");
+            return fail("wlan long-tail roam-params rssi must be " "-63.5..63.5 dBm in 0.5 steps");
         }
         if (params.rateMbps
             && (!halfStep(*params.rateMbps) || *params.rateMbps < 0
                 || *params.rateMbps > 127.5)) {
-            return fail("wlan long-tail roam-params rate must be "
-                        "0..127.5 Mb/s in 0.5 steps");
+            return fail("wlan long-tail roam-params rate must be " "0..127.5 Mb/s in 0.5 steps");
         }
         if (params.rateMcs && *params.rateMcs > 127) {
             return fail("wlan long-tail roam-params rate-mcs exceeds 127");
         }
         if (params.rateMbps && params.rateMcs) {
-            return fail("wlan long-tail roam-params mode " + params.mode
-                + " sets both rate and rate-mcs");
+            return fail(std::format("wlan long-tail roam-params mode {} sets both rate and rate-mcs", params.mode));
         }
     }
     std::set<std::uint32_t> keyIndexes;
@@ -418,22 +402,21 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
             return fail("wlan long-tail wep-key index must be 1..16");
         }
         if (!keyIndexes.insert(key.index).second) {
-            return fail("wlan long-tail wep-key repeats index "
-                + std::to_string(key.index));
+            return fail(std::format("wlan long-tail wep-key repeats index {}", key.index));
         }
         if (!key.key.empty() && key.key.size() != 5 && key.key.size() != 13) {
-            return fail("wlan long-tail wep-key " + std::to_string(key.index)
-                + " must be 5 or 13 bytes (40/104-bit), or empty to clear");
+            return fail(std::format(
+                "wlan long-tail wep-key {} must be 5 or 13 bytes (40/104-bit), or empty to clear",
+                key.index));
         }
     }
     std::set<std::string> acs;
     for (const auto& ac : config.wmeAcs) {
         if (wlanWmeAcIndex(ac.ac) < 0) {
-            return fail("wlan long-tail wme ac '" + ac.ac
-                + "' is not one of BE/BK/VI/VO");
+            return fail(std::format("wlan long-tail wme ac '{}' is not one of BE/BK/VI/VO", ac.ac));
         }
         if (!acs.insert(ac.ac).second) {
-            return fail("wlan long-tail wme repeats ac " + ac.ac);
+            return fail(std::format("wlan long-tail wme repeats ac {}", ac.ac));
         }
         for (auto res : {rangeCheck(ac.aifs, 0u, 255u, "wme aifs"),
                  rangeCheck(ac.cwMinLog2, 0u, 15u, "wme cwmin"),
@@ -449,8 +432,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
             }
         }
         if (ac.cwMinLog2 && ac.cwMaxLog2 && *ac.cwMinLog2 > *ac.cwMaxLog2) {
-            return fail("wlan long-tail wme ac " + ac.ac
-                + " cwmin exceeds cwmax");
+            return fail(std::format("wlan long-tail wme ac {} cwmin exceeds cwmax", ac.ac));
         }
     }
     if (config.macAclEntries) {
@@ -458,11 +440,10 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
         for (const std::string& entry : *config.macAclEntries) {
             std::array<std::uint8_t, 6> mac{};
             if (!parseMac(entry, mac)) {
-                return fail("wlan long-tail mac-acl entry '" + entry
-                    + "' is not a MAC address");
+                return fail(std::format("wlan long-tail mac-acl entry '{}' is not a MAC address", entry));
             }
             if (!seen.insert(entry).second) {
-                return fail("wlan long-tail mac-acl repeats entry " + entry);
+                return fail(std::format("wlan long-tail mac-acl repeats entry {}", entry));
             }
         }
     }
@@ -471,8 +452,7 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
     }
     for (const auto& proto : {config.meshMetric, config.meshPath}) {
         if (proto && (proto->empty() || proto->size() > 11)) {
-            return fail("wlan long-tail mesh protocol names are 1..11 "
-                        "characters (AIRTIME/HWMP)");
+            return fail("wlan long-tail mesh protocol names are 1..11 " "characters (AIRTIME/HWMP)");
         }
     }
     std::set<std::uint32_t> frameTypes;
@@ -481,12 +461,10 @@ Result<> validateWlanLongTail(const WlanLongTailConfig& config)
             return fail("wlan long-tail app-ie frame-type exceeds 255");
         }
         if (!frameTypes.insert(ie.frameType).second) {
-            return fail("wlan long-tail app-ie repeats frame-type "
-                + std::to_string(ie.frameType));
+            return fail(std::format("wlan long-tail app-ie repeats frame-type {}", std::to_string(ie.frameType)));
         }
         if (ie.data.size() > IEEE80211_MAX_APPIE) {
-            return fail("wlan long-tail app-ie data exceeds "
-                + std::to_string(IEEE80211_MAX_APPIE) + " bytes");
+            return fail(std::format("wlan long-tail app-ie data exceeds {} bytes", IEEE80211_MAX_APPIE));
         }
     }
     return {};
@@ -647,7 +625,7 @@ Result<std::vector<WlanIoctlOp>> planWlanLongTail(
         ops.push_back(WlanIoctlOp{IEEE80211_IOC_WEPKEY,
             static_cast<std::int16_t>(key.index - 1),
             static_cast<std::uint16_t>(key.key.size()), key.key,
-            "wep-key " + std::to_string(key.index)});
+            std::format("wep-key {}", key.index)});
     }
     if (config.wepTxKey) {
         scalar(IEEE80211_IOC_WEPTXKEY,
@@ -666,7 +644,7 @@ Result<std::vector<WlanIoctlOp>> planWlanLongTail(
                 static_cast<std::int16_t>(value),
                 static_cast<std::uint16_t>(
                     index | (bss ? IEEE80211_WMEPARAM_BSS : 0)),
-                {}, std::string("wme ") + ac.ac + " " + leaf});
+                {}, std::format("wme {} {}", ac.ac, leaf)});
         };
         if (ac.ackPolicy) {
             wmeOp(IEEE80211_IOC_WME_ACKPOLICY, *ac.ackPolicy ? 1 : 0, false,
@@ -759,7 +737,7 @@ Result<std::vector<WlanIoctlOp>> planWlanLongTail(
         ops.push_back(WlanIoctlOp{IEEE80211_IOC_APPIE,
             static_cast<std::int16_t>(ie.frameType),
             static_cast<std::uint16_t>(ie.data.size()), ie.data,
-            "app-ie frame-type " + std::to_string(ie.frameType)});
+            std::format("app-ie frame-type {}", ie.frameType)});
     }
     return ops;
 }
@@ -816,8 +794,7 @@ Result<> applyDesiredChannel(const std::string& interface,
     for (std::size_t i = 0; i < available; ++i) {
         ieee80211_channel channel{};
         std::memcpy(&channel,
-            buffer.data() + offsetof(ieee80211req_chaninfo, ic_chans)
-                + i * sizeof(channel),
+            buffer.data() + offsetof(ieee80211req_chaninfo, ic_chans) + i * sizeof(channel),
             sizeof(channel));
         const bool freqOk = desired.frequencyMhz == 0
             || channel.ic_freq == desired.frequencyMhz;
@@ -835,12 +812,9 @@ Result<> applyDesiredChannel(const std::string& interface,
             return {};
         }
     }
-    return fail("wlan long-tail desired-channel (frequency "
-        + std::to_string(desired.frequencyMhz) + " channel "
-        + std::to_string(desired.channel) + " width "
-        + std::to_string(desired.widthMhz) + " mode '" + desired.mode
-        + "') is not offered by " + interface
-        + "'s channel table; no nearest channel was substituted");
+    return fail(std::format(
+        "wlan long-tail desired-channel (frequency {} channel {} width {} mode '{}') is not offered by {}'s channel table; no nearest channel was substituted",
+        desired.frequencyMhz, desired.channel, desired.widthMhz, desired.mode, interface));
 }
 
 Result<> applyVht(const std::string& interface,
@@ -1023,23 +997,23 @@ Result<> applyWlanLongTail(const std::string& interface,
         if (auto res = request(interface, op.type, true, op.value, data,
                 op.length);
             !res) {
-            return fail("wlan long-tail " + op.description + " on "
-                + interface + ": " + res.error().message);
+            return fail(std::format("wlan long-tail {} on {}: {}",
+                op.description, interface, res.error().message));
         }
     }
     if (auto res = applyVht(interface, config); !res) {
-        return fail("wlan long-tail vht on " + interface + ": "
-            + res.error().message);
+        return fail(std::format("wlan long-tail vht on {}: {}",
+            interface, res.error().message));
     }
     if (auto res = applyTxRoam(interface, config); !res) {
-        return fail("wlan long-tail tx/roam-params on " + interface + ": "
-            + res.error().message);
+        return fail(std::format("wlan long-tail tx/roam-params on {}: {}",
+            interface, res.error().message));
     }
     if (config.macAclEntries) {
         if (auto res = reconcileMacAcl(interface, *config.macAclEntries);
             !res) {
-            return fail("wlan long-tail mac-acl on " + interface + ": "
-                + res.error().message);
+            return fail(std::format("wlan long-tail mac-acl on {}: {}",
+                interface, res.error().message));
         }
     }
     if (config.desiredChannel) {
@@ -1383,7 +1357,7 @@ Result<> kickWlanStation(const std::string& interface,
 {
     std::array<std::uint8_t, 6> mac{};
     if (!parseMac(macAddress, mac)) {
-        return fail("invalid MAC address '" + macAddress + "'");
+        return fail(std::format("invalid MAC address '{}'", macAddress));
     }
     ieee80211req_mlme mlme{};
     mlme.im_op = IEEE80211_MLME_DEAUTH;

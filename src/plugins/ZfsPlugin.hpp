@@ -4,6 +4,7 @@
 #include "plugins/SparveriusBackend.hpp"
 
 #include <optional>
+#include <format>
 #include <string>
 #include <vector>
 

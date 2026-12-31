@@ -17,14 +17,15 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
-#include <cmath>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -37,7 +38,7 @@ namespace {
 std::unexpected<Error> errnoFail(const std::string& what)
 {
     const int code = errno;
-    return fail(what + ": " + std::strerror(code), code);
+    return fail(std::format("{}: {}", what, std::strerror(code)), code);
 }
 
 std::string trim(std::string_view text)
@@ -92,10 +93,10 @@ Result<> fsyncDirectory(const std::filesystem::path& path)
                                                     : path.parent_path();
     UniqueFd dir(::open(parent.c_str(), O_RDONLY | O_DIRECTORY));
     if (!dir) {
-        return errnoFail("cannot open directory " + parent.string());
+        return errnoFail(std::format("cannot open directory {}", parent.string()));
     }
     if (::fsync(dir.get()) < 0) {
-        return errnoFail("cannot fsync directory " + parent.string());
+        return errnoFail(std::format("cannot fsync directory {}", parent.string()));
     }
     return {};
 }
@@ -104,7 +105,7 @@ std::filesystem::path tempPathFor(const std::filesystem::path& path)
 {
     const auto parent = path.parent_path().empty() ? std::filesystem::path(".")
                                                     : path.parent_path();
-    return parent / (path.filename().string() + ".stelleri-XXXXXX");
+    return parent / std::format("{}.stelleri-XXXXXX", path.filename().string());
 }
 
 bool isIpAddress(const std::string& text)
@@ -149,21 +150,21 @@ Result<std::optional<std::string>> readFileIfExists(const std::filesystem::path&
     std::error_code error;
     if (!std::filesystem::exists(path, error)) {
         if (error) {
-            return fail("cannot stat " + path.string() + ": " + error.message());
+            return fail(std::format("cannot stat {}: {}", path.string(), error.message()));
         }
         return std::nullopt;
     }
     if (std::filesystem::is_directory(path, error)) {
-        return fail(path.string() + " is a directory");
+        return fail(std::format("{} is a directory", path.string()));
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        return fail("cannot read " + path.string());
+        return fail(std::format("cannot read {}", path.string()));
     }
     std::ostringstream content;
     content << in.rdbuf();
     if (in.bad()) {
-        return fail("cannot read " + path.string());
+        return fail(std::format("cannot read {}", path.string()));
     }
     return content.str();
 }
@@ -174,7 +175,7 @@ Result<> writeFileAtomic(const std::filesystem::path& path, std::string_view con
     std::string tempName = temp.string();
     UniqueFd fd(::mkstemp(tempName.data()));
     if (!fd) {
-        return errnoFail("cannot create temporary file for " + path.string());
+        return errnoFail(std::format("cannot create temporary file for {}", path.string()));
     }
     const auto discard = [&tempName] { ::unlink(tempName.c_str()); };
 
@@ -186,18 +187,18 @@ Result<> writeFileAtomic(const std::filesystem::path& path, std::string_view con
                 continue;
             }
             discard();
-            return errnoFail("cannot write " + path.string());
+            return errnoFail(std::format("cannot write {}", path.string()));
         }
         written += static_cast<std::size_t>(result);
     }
     if (::fchmod(fd.get(), static_cast<mode_t>(mode)) < 0 || ::fsync(fd.get()) < 0) {
         discard();
-        return errnoFail("cannot finish writing " + path.string());
+        return errnoFail(std::format("cannot finish writing {}", path.string()));
     }
     fd.reset();
     if (::rename(tempName.c_str(), path.c_str()) < 0) {
         discard();
-        return errnoFail("cannot replace " + path.string());
+        return errnoFail(std::format("cannot replace {}", path.string()));
     }
     return fsyncDirectory(path);
 }
@@ -208,7 +209,7 @@ Result<> removeFileIfExists(const std::filesystem::path& path)
         if (errno == ENOENT) {
             return {};
         }
-        return errnoFail("cannot remove " + path.string());
+        return errnoFail(std::format("cannot remove {}", path.string()));
     }
     return fsyncDirectory(path);
 }
@@ -227,14 +228,14 @@ Result<> setHostname(std::string_view name)
 {
     if (name.empty() || name.size() > 255
         || name.find_first_of(" \t\r\n") != std::string_view::npos) {
-        return fail("invalid hostname '" + std::string(name) + "'");
+        return fail(std::format("invalid hostname '{}'", name));
     }
     auto current = hostname();
     if (current && *current == name) {
         return {};
     }
     if (::sethostname(name.data(), static_cast<int>(name.size())) < 0) {
-        return errnoFail("sethostname '" + std::string(name) + "'");
+        return errnoFail(std::format("sethostname '{}'", name));
     }
     return {};
 }
@@ -393,13 +394,14 @@ Result<ChronyReply> chronyExchange(const SystemPaths& paths,
     const std::vector<std::uint8_t>& request)
 {
     if (!chronyAvailable(paths)) {
-        return fail("chronyd command socket " + paths.chronySocket.string()
-            + " does not exist (chronyd is not running; the service manager owns it)");
+        return fail(std::format(
+            "chronyd command socket {} does not exist (chronyd is not running; the service manager owns it)",
+            paths.chronySocket.string()));
     }
     sockaddr_un server{};
     server.sun_family = AF_UNIX;
     if (paths.chronySocket.string().size() >= sizeof(server.sun_path)) {
-        return fail("chronyd command socket path is too long: " + paths.chronySocket.string());
+        return fail(std::format("chronyd command socket path is too long: {}", paths.chronySocket.string()));
     }
     std::strncpy(server.sun_path, paths.chronySocket.c_str(), sizeof(server.sun_path) - 1);
 
@@ -408,17 +410,17 @@ Result<ChronyReply> chronyExchange(const SystemPaths& paths,
         return errnoFail("socket for chronyd command connection");
     }
     const auto clientPath = paths.chronySocket.parent_path()
-        / ("stellerid-chrony-" + std::to_string(::getpid()) + "-"
-            + std::to_string(reinterpret_cast<std::uintptr_t>(&fd) & 0xffff) + ".sock");
+        / std::format("stellerid-chrony-{}-{}.sock",
+            ::getpid(), (reinterpret_cast<std::uintptr_t>(&fd) & 0xffff));
     sockaddr_un client{};
     client.sun_family = AF_UNIX;
     if (clientPath.string().size() >= sizeof(client.sun_path)) {
-        return fail("chronyd client socket path is too long: " + clientPath.string());
+        return fail(std::format("chronyd client socket path is too long: {}", clientPath.string()));
     }
     std::strncpy(client.sun_path, clientPath.c_str(), sizeof(client.sun_path) - 1);
     ::unlink(clientPath.c_str());
     if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&client), sizeof(client)) < 0) {
-        return errnoFail("bind chronyd client socket " + clientPath.string());
+        return errnoFail(std::format("bind chronyd client socket {}", clientPath.string()));
     }
     const auto cleanup = [&clientPath] { ::unlink(clientPath.c_str()); };
 
@@ -432,7 +434,7 @@ Result<ChronyReply> chronyExchange(const SystemPaths& paths,
             reinterpret_cast<sockaddr*>(&server), sizeof(server))
         != static_cast<ssize_t>(request.size())) {
         cleanup();
-        return errnoFail("send to chronyd command socket " + paths.chronySocket.string());
+        return errnoFail(std::format("send to chronyd command socket {}", paths.chronySocket.string()));
     }
     std::vector<std::uint8_t> packet(1024);
     const auto received = ::recv(fd.get(), packet.data(), packet.size(), 0);
@@ -470,7 +472,7 @@ Result<> chronyExpectOk(const ChronyReply& reply, const std::string& what,
     if (reply.status == kChronyStatusSuccess || reply.status == alsoOk) {
         return {};
     }
-    return fail(what + ": chronyd refused (" + chronyStatusText(reply.status) + ")");
+    return fail(std::format("{}: chronyd refused ({})", what, chronyStatusText(reply.status)));
 }
 
 // ---------------------------------------------------------------------
@@ -483,33 +485,34 @@ Result<UniqueFd> connectUnixStream(const std::filesystem::path& path,
     struct stat st {};
     if (::stat(path.c_str(), &st) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return fail(what + " socket " + path.string()
-                + " does not exist (the daemon is not running; the service manager owns it)");
+            return fail(std::format(
+                "{} socket {} does not exist (the daemon is not running; the service manager owns it)",
+                what, path.string()));
         }
-        return errnoFail("stat " + what + " socket " + path.string());
+        return errnoFail(std::format("stat {} socket {}", what, path.string()));
     }
     if (!S_ISSOCK(st.st_mode)) {
-        return fail(what + " socket " + path.string() + " is not a UNIX socket");
+        return fail(std::format("{} socket {} is not a UNIX socket", what, path.string()));
     }
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (path.string().size() >= sizeof(address.sun_path)) {
-        return fail(what + " socket path is too long: " + path.string());
+        return fail(std::format("{} socket path is too long: {}", what, path.string()));
     }
     std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
     UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
     if (!fd) {
-        return errnoFail("socket for " + what + " connection");
+        return errnoFail(std::format("socket for {} connection", what));
     }
     timeval timeout{};
     timeout.tv_sec = timeoutMs / 1000;
     timeout.tv_usec = (timeoutMs % 1000) * 1000;
     if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
         || ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
-        return errnoFail("setsockopt " + what + " socket");
+        return errnoFail(std::format("setsockopt {} socket", what));
     }
     if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
-        return errnoFail("connect to " + what + " socket " + path.string());
+        return errnoFail(std::format("connect to {} socket {}", what, path.string()));
     }
     return fd;
 }
@@ -527,7 +530,7 @@ Result<> sendAll(int fd, std::string_view data, const std::string& what)
             continue;
         }
         if (written <= 0) {
-            return errnoFail("send to " + what);
+            return errnoFail(std::format("send to {}", what));
         }
         sent += static_cast<std::size_t>(written);
     }
@@ -545,14 +548,14 @@ Result<std::string> recvToEof(int fd, const std::string& what)
             continue;
         }
         if (received < 0) {
-            return errnoFail("recv from " + what);
+            return errnoFail(std::format("recv from {}", what));
         }
         if (received == 0) {
             return reply;
         }
         reply.append(buffer.data(), static_cast<std::size_t>(received));
         if (reply.size() > 1024 * 1024) {
-            return fail("malformed reply from " + what + " (too long)");
+            return fail(std::format("malformed reply from {} (too long)", what));
         }
     }
 }
@@ -574,7 +577,7 @@ Result<std::string> unboundCommand(const SystemPaths& paths, const std::string& 
     }
     const auto text = trim(*reply);
     if (text.starts_with("error")) {
-        return fail("unbound refused '" + command + "': " + text);
+        return fail(std::format("unbound refused '{}': {}", command, text));
     }
     return reply;
 }
@@ -610,7 +613,7 @@ std::mutex& appliedChronyLock()
 }
 std::string appliedChronyKey(const SystemPaths& paths, const std::string& name)
 {
-    return paths.chronySocket.string() + "|" + name;
+    return std::format("{}|{}", paths.chronySocket.string(), name);
 }
 
 } // namespace
@@ -621,7 +624,7 @@ Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
 {
     const std::size_t length = chronyRequestLength(command);
     if (length == 0) {
-        return fail("unsupported chrony command " + std::to_string(command));
+        return fail(std::format("unsupported chrony command {}", command));
     }
     std::vector<std::uint8_t> packet(length, 0);
     packet[0] = 6; // PROTO_VERSION_NUMBER
@@ -640,8 +643,7 @@ Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
     case kChronyReqNtpSourceName:
     case kChronyReqDelSource:
         if (!putChronyIp(packet, data, deleteAddress)) {
-            return fail("chrony source address '" + std::string(deleteAddress)
-                + "' is not an IP address");
+            return fail(std::format("chrony source address '{}' is not an IP address", deleteAddress));
         }
         break;
     case kChronyReqAddSource2: {
@@ -657,11 +659,11 @@ Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
         } else if (server.associationType == "pool") {
             type = 3; // REQ_ADDSRC_POOL
         } else {
-            return fail("invalid NTP association type '" + server.associationType + "'");
+            return fail(std::format("invalid NTP association type '{}'", server.associationType));
         }
         if (server.address.empty() || server.address.size() >= 256
             || server.address.find_first_of(" \t\r\n") != std::string::npos) {
-            return fail("invalid NTP server address '" + server.address + "'");
+            return fail(std::format("invalid NTP server address '{}'", server.address));
         }
         // REQ_NTP_Source with chrony's own defaults (srcparams.h),
         // exactly what chronyc sends for `add <type> <name>` plus
@@ -707,7 +709,7 @@ Result<std::vector<std::uint8_t>> encodeChronyRequest(std::uint16_t command,
         break;
     }
     default:
-        return fail("unsupported chrony command " + std::to_string(command));
+        return fail(std::format("unsupported chrony command {}", command));
     }
     return packet;
 }
@@ -848,25 +850,24 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
             && tracked != applied.end()
             && tracked->second.iburst == desired->iburst
             && tracked->second.associationType == desired->associationType) {
-            keptNames.push_back(desired->address + "|" + desired->associationType);
+            keptNames.push_back(std::format("{}|{}", desired->address, desired->associationType));
             continue;
         }
         if (source.address.empty()) {
-            return fail("chronyd source '" + source.name
-                + "' has no resolved address to delete it by");
+            return fail(std::format("chronyd source '{}' has no resolved address to delete it by", source.name));
         }
         auto reply = chronyCommand(paths, kChronyReqDelSource, nullptr, 0, source.address);
         if (!reply) {
             return std::unexpected(reply.error());
         }
-        if (auto ok = chronyExpectOk(*reply, "delete chrony source " + source.name,
+        if (auto ok = chronyExpectOk(*reply, std::format("delete chrony source {}", source.name),
                 kChronyStatusNoSuchSource);
             !ok) {
             return ok;
         }
     }
     for (const auto& server : servers) {
-        if (contains(keptNames, server.address + "|" + server.associationType)) {
+        if (contains(keptNames, std::format("{}|{}", server.address, server.associationType))) {
             continue;
         }
         auto reply = chronyCommand(paths, kChronyReqAddSource2, &server);
@@ -877,7 +878,7 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
         // name chronyd already has one member of is already-known,
         // which is the desired end state.
         if (auto ok = chronyExpectOk(*reply,
-                "add chrony " + server.associationType + " " + server.address,
+                std::format("add chrony {} {}", server.associationType, server.address),
                 kChronyStatusSourceAlreadyKnown);
             !ok) {
             return ok;
@@ -888,7 +889,7 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
     // Forget tracked state for sources no longer desired, so a
     // later re-add is not mistaken for already-applied. Entries
     // for other sockets (tests) are left alone.
-    const std::string prefix = paths.chronySocket.string() + "|";
+    const std::string prefix = std::format("{}|", paths.chronySocket.string());
     for (auto it = applied.begin(); it != applied.end();) {
         if (!it->first.starts_with(prefix)) {
             ++it;
@@ -905,7 +906,7 @@ Result<> chronyReconcileSources(const SystemPaths& paths,
 
 std::string encodeUnboundCommand(std::string_view command)
 {
-    return "UBCT1 " + std::string(command) + "\n";
+    return std::format("UBCT1 {}\n", std::string(command));
 }
 
 Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
@@ -920,7 +921,7 @@ parseUnboundForwards(std::string_view reply)
         // "<zone> IN forward [+i] <addr>..." (daemon/remote.c
         // ssl_print_name_dp). Anything else is not a forward list.
         if (tokens.size() < 3 || tokens[1] != "IN" || tokens[2] != "forward") {
-            return fail("malformed unbound list_forwards reply line: " + line);
+            return fail(std::format("malformed unbound list_forwards reply line: {}", line));
         }
         std::vector<std::string> addresses;
         for (std::size_t i = 3; i < tokens.size(); ++i) {
@@ -962,7 +963,7 @@ Result<> unboundReconcileForwarders(const SystemPaths& paths,
 {
     for (const auto& server : servers) {
         if (!isIpAddress(server)) {
-            return fail("dns-resolver server address '" + server + "' is not an IP address");
+            return fail(std::format("dns-resolver server address '{}' is not an IP address", server));
         }
     }
     auto current = unboundRootForwarders(paths);
@@ -978,20 +979,20 @@ Result<> unboundReconcileForwarders(const SystemPaths& paths,
             return std::unexpected(reply.error());
         }
         if (trim(*reply) != "ok") {
-            return fail("unbound forward_remove did not confirm: " + trim(*reply));
+            return fail(std::format("unbound forward_remove did not confirm: {}", trim(*reply)));
         }
     }
     if (!servers.empty()) {
         std::string command = "forward_add .";
         for (const auto& server : servers) {
-            command += " " + server;
+            command += std::format(" {}", server);
         }
         auto reply = unboundCommand(paths, command);
         if (!reply) {
             return std::unexpected(reply.error());
         }
         if (trim(*reply) != "ok") {
-            return fail("unbound forward_add did not confirm: " + trim(*reply));
+            return fail(std::format("unbound forward_add did not confirm: {}", trim(*reply)));
         }
     }
     return {};
@@ -1004,7 +1005,8 @@ namespace {
 // general JSON parser and refuses nothing it does not need.
 std::optional<std::string_view> gpsdField(std::string_view line, std::string_view key)
 {
-    const std::string needle = "\"" + std::string(key) + "\":";
+    const auto q = '"';
+    const std::string needle = std::format("{}{}{}:", q, key, q);
     const auto at = line.find(needle);
     if (at == std::string_view::npos) {
         return std::nullopt;
@@ -1116,7 +1118,7 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
     const std::string port = std::to_string(paths.gpsdPort);
     if (::getaddrinfo(paths.gpsdHost.c_str(), port.c_str(), &hints, &resolved) != 0
         || !resolved) {
-        return fail("cannot resolve gpsd host '" + paths.gpsdHost + "'");
+        return fail(std::format("cannot resolve gpsd host '{}'", paths.gpsdHost));
     }
     UniqueFd fd(::socket(resolved->ai_family, resolved->ai_socktype, resolved->ai_protocol));
     if (!fd) {
@@ -1131,8 +1133,7 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
     const int connected = ::connect(fd.get(), resolved->ai_addr, resolved->ai_addrlen);
     ::freeaddrinfo(resolved);
     if (connected < 0) {
-        return errnoFail("connect to gpsd at " + paths.gpsdHost + ":" + port
-            + " (gpsd is not running; the service manager owns it)");
+        return errnoFail(std::format("connect to gpsd at {}:{} (gpsd is not running; the service manager owns it)", paths.gpsdHost, port));
     }
     // ?POLL answers with the fix gpsd already has, so the common
     // case does not wait out the receiver's report period; the
@@ -1145,8 +1146,7 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
     }
     // Total deadline, not a per-recv timeout: non-TPV reports
     // arriving steadily must not stretch the wait.
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::milliseconds(timeoutMs);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     std::string pending;
     std::array<char, 4096> buffer{};
     for (;;) {
@@ -1172,8 +1172,7 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
         if (remaining.count() <= 0) {
-            return fail("no TPV report from gpsd within "
-                + std::to_string(timeoutMs) + " ms");
+            return fail(std::format("no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
         }
         pollfd pfd {};
         pfd.fd = fd.get();
@@ -1186,8 +1185,7 @@ Result<GpsFix> gpsdPollFix(const SystemPaths& paths, int timeoutMs)
             return errnoFail("poll on gpsd client socket");
         }
         if (ready == 0) {
-            return fail("no TPV report from gpsd within "
-                + std::to_string(timeoutMs) + " ms");
+            return fail(std::format("no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
         }
         const auto received = ::recv(fd.get(), buffer.data(), buffer.size(), 0);
         if (received < 0 && errno == EINTR) {
@@ -1284,14 +1282,14 @@ Result<std::vector<std::string>> gpsdListDevices(const SystemPaths& paths)
         }
         start = newline + 1;
     }
-    return fail("gpsd ?devices reply had no OK terminator: " + trim(*reply));
+    return fail(std::format("gpsd ?devices reply had no OK terminator: {}", trim(*reply)));
 }
 
 Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add)
 {
     if (device.empty()
         || device.find_first_of(" \t\r\n") != std::string_view::npos) {
-        return fail("invalid gpsd device '" + std::string(device) + "'");
+        return fail(std::format("invalid gpsd device '{}'", std::string(device)));
     }
     // Idempotence: gpsd answers {"class":"ERROR"} for adding an
     // already-active device and for removing an absent one, with
@@ -1310,7 +1308,7 @@ Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool a
     if (present == add) {
         return {};
     }
-    const std::string command = std::string(add ? "+" : "-") + std::string(device) + "\n";
+    const std::string command = std::format("{}{}\n", add ? '+' : '-', device);
     auto reply = gpsdControlCommand(paths, command);
     if (!reply) {
         return std::unexpected(reply.error());
@@ -1321,8 +1319,7 @@ Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool a
     if (text == "{\"class\":\"ACK\"}") {
         return {};
     }
-    return fail("gpsd refused to " + std::string(add ? "add" : "remove") + " device '"
-        + std::string(device) + "': " + (text.empty() ? "no reply" : text));
+    return fail(std::format("gpsd refused to {} device '{}': {}", std::string(add ? "add" : "remove"), std::string(device), (text.empty() ? "no reply" : text)));
 }
 
 GpsdReconcilePlan gpsdReconcilePlan(
@@ -1469,7 +1466,7 @@ Result<TimezoneState> readTimezoneState(const SystemPaths& paths)
 Result<> validateTimezone(const SystemPaths& paths, std::string_view name)
 {
     if (!validTimezoneName(name)) {
-        return fail("invalid timezone name '" + std::string(name) + "'");
+        return fail(std::format("invalid timezone name '{}'", std::string(name)));
     }
     const auto zoneFile = paths.zoneinfoDir / std::string(name);
     auto content = readFileIfExists(zoneFile);
@@ -1477,12 +1474,10 @@ Result<> validateTimezone(const SystemPaths& paths, std::string_view name)
         return std::unexpected(content.error());
     }
     if (!*content) {
-        return fail("timezone '" + std::string(name) + "' does not exist below "
-            + paths.zoneinfoDir.string());
+        return fail(std::format("timezone '{}' does not exist below {}", std::string(name), paths.zoneinfoDir.string()));
     }
     if ((*content)->size() < 4 || (*content)->compare(0, 4, "TZif") != 0) {
-        return fail("'" + std::string(name) + "' below " + paths.zoneinfoDir.string()
-            + " is not a TZif zone file");
+        return fail(std::format("'{}' below {} is not a TZif zone file", std::string(name), paths.zoneinfoDir.string()));
     }
     return {};
 }
@@ -1494,7 +1489,7 @@ Result<> setTimezone(const SystemPaths& paths, std::string_view name)
     }
     auto zone = readFileIfExists(paths.zoneinfoDir / std::string(name));
     if (!zone || !*zone) {
-        return fail("cannot read zone file for '" + std::string(name) + "'");
+        return fail(std::format("cannot read zone file for '{}'", std::string(name)));
     }
     auto previous = readTimezoneState(paths);
     if (!previous) {
@@ -1507,12 +1502,11 @@ Result<> setTimezone(const SystemPaths& paths, std::string_view name)
     if (auto written = writeFileAtomic(paths.localtime, **zone, 0444); !written) {
         return written;
     }
-    if (auto written = writeFileAtomic(paths.zoneinfoDb, std::string(name) + "\n", 0644);
+    if (auto written = writeFileAtomic(paths.zoneinfoDb, std::format("{}\n", name), 0644);
         !written) {
         std::string message = written.error().message;
         if (auto restored = restoreTimezoneState(paths, *previous); !restored) {
-            message += "; restoring the previous timezone also failed: "
-                + restored.error().message;
+            message += std::format("; restoring the previous timezone also failed: {}", restored.error().message);
         }
         return fail(message);
     }
@@ -1526,11 +1520,11 @@ Result<> restoreTimezoneState(const SystemPaths& paths, const TimezoneState& sta
         std::string tempName = temp.string();
         ::unlink(tempName.c_str());
         if (::symlink(state.localtimeSymlink->c_str(), tempName.c_str()) < 0) {
-            return errnoFail("cannot recreate symlink " + paths.localtime.string());
+            return errnoFail(std::format("cannot recreate symlink {}", paths.localtime.string()));
         }
         if (::rename(tempName.c_str(), paths.localtime.c_str()) < 0) {
             ::unlink(tempName.c_str());
-            return errnoFail("cannot replace " + paths.localtime.string());
+            return errnoFail(std::format("cannot replace {}", paths.localtime.string()));
         }
         if (auto synced = fsyncDirectory(paths.localtime); !synced) {
             return synced;
@@ -1583,7 +1577,7 @@ std::string formatDateTime(std::time_t seconds)
 Result<std::timespec> parseDateTime(std::string_view text)
 {
     const auto invalid = [&text] {
-        return fail("invalid date-and-time '" + std::string(text) + "'");
+        return fail(std::format("invalid date-and-time '{}'", std::string(text)));
     };
     // YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)
     if (text.size() < 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T'
@@ -1662,8 +1656,7 @@ Result<std::timespec> parseDateTime(std::string_view text)
 
     const std::int64_t epoch = daysFromCivil(*year, static_cast<unsigned>(*month),
                                      static_cast<unsigned>(*day))
-            * 86400
-        + *hour * 3600 + *minute * 60 + *second - offsetSeconds;
+            * 86400 + *hour * 3600 + *minute * 60 + *second - offsetSeconds;
     return std::timespec{static_cast<std::time_t>(epoch), nanoseconds};
 }
 
@@ -1745,9 +1738,9 @@ std::string encodeSparveriusRequest(SystemPowerAction action,
     request += action == SystemPowerAction::Restart ? "RESTART" : "SHUTDOWN";
     request += " source=stellerid";
     if (!user.empty()) {
-        request += " user=" + percentEncode(user);
+        request += std::format(" user={}", percentEncode(user));
     }
-    request += " session=" + std::to_string(sessionId);
+    request += std::format(" session={}", std::to_string(sessionId));
     request += '\n';
     return request;
 }
@@ -1775,8 +1768,7 @@ Result<> parseSparveriusResponse(std::string_view line)
         const std::string message = split == std::string::npos
             ? std::string{}
             : printableOnly(trim(std::string_view(rest).substr(split + 1)));
-        return fail("sparverius refused the request (" + code + ")"
-            + (message.empty() ? std::string{} : ": " + message));
+        return fail(std::format("sparverius refused the request ({}){}", code, (message.empty() ? std::string{} : std::format(": {}", message))));
     }
     return fail("malformed reply from the sparverius control socket");
 }
@@ -1789,32 +1781,26 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
 {
     const std::string name = powerActionName(action);
     if (socketPath.empty()) {
-        return fail(name + " is not available: no sparverius control socket is configured "
-                           "(PID 1 owns shutdown sequencing)");
+        return fail(std::format("{} is not available: no sparverius control socket is configured " "(PID 1 owns shutdown sequencing)", name));
     }
     if (timeoutMs <= 0) {
-        return fail(name + ": invalid sparverius IPC timeout");
+        return fail(std::format("{}: invalid sparverius IPC timeout", name));
     }
     struct stat st {};
     if (::stat(socketPath.c_str(), &st) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return fail(name + " is not available: sparverius control socket "
-                + socketPath.string()
-                + " does not exist (PID 1 owns shutdown sequencing and no "
-                  "sparverius IPC is present)");
+            return fail(std::format("{} is not available: sparverius control socket {} does not exist (PID 1 owns shutdown sequencing and no " "sparverius IPC is present)", name, socketPath.string()));
         }
-        return errnoFail("stat sparverius control socket " + socketPath.string());
+        return errnoFail(std::format("stat sparverius control socket {}", socketPath.string()));
     }
     if (!S_ISSOCK(st.st_mode)) {
-        return fail(name + " is not available: " + socketPath.string()
-            + " is not a UNIX socket");
+        return fail(std::format("{} is not available: {} is not a UNIX socket", name, socketPath.string()));
     }
 
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (socketPath.string().size() >= sizeof(address.sun_path)) {
-        return fail(name + ": sparverius control socket path is too long: "
-            + socketPath.string());
+        return fail(std::format("{}: sparverius control socket path is too long: {}", name, socketPath.string()));
     }
     std::strncpy(address.sun_path, socketPath.c_str(), sizeof(address.sun_path) - 1);
 
@@ -1828,7 +1814,7 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
     }
     if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0
         && errno != EINPROGRESS) {
-        return errnoFail("connect to sparverius control socket " + socketPath.string());
+        return errnoFail(std::format("connect to sparverius control socket {}", socketPath.string()));
     }
     pollfd pfd{.fd = fd.get(), .events = POLLOUT, .revents = 0};
     int polled = 0;
@@ -1836,8 +1822,7 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
         polled = ::poll(&pfd, 1, timeoutMs);
     } while (polled < 0 && errno == EINTR);
     if (polled == 0) {
-        return fail(name + ": timed out connecting to the sparverius control socket "
-            + socketPath.string());
+        return fail(std::format("{}: timed out connecting to the sparverius control socket {}", name, socketPath.string()));
     }
     if (polled < 0) {
         return errnoFail("poll sparverius control socket");
@@ -1849,7 +1834,7 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
     }
     if (socketError != 0) {
         errno = socketError;
-        return errnoFail("connect to sparverius control socket " + socketPath.string());
+        return errnoFail(std::format("connect to sparverius control socket {}", socketPath.string()));
     }
     if (::fcntl(fd.get(), F_SETFL, flags) < 0) {
         return errnoFail("fcntl sparverius control socket");
@@ -1893,8 +1878,7 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
         }
         if (received < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                return fail(name + ": timed out waiting for sparverius to reply; "
-                                   "the request may already have been accepted");
+                return fail(std::format("{}: timed out waiting for sparverius to reply; the request may already have been accepted", name));
             }
             return errnoFail("recv from sparverius control socket");
         }
@@ -1907,8 +1891,7 @@ Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
         }
     }
     if (trim(reply).empty()) {
-        return fail(name + ": sparverius closed the control connection without "
-                           "replying; the request may already have been accepted");
+        return fail(std::format("{}: sparverius closed the control connection without replying; the request may already have been accepted", name));
     }
     return parseSparveriusResponse(reply.substr(0, reply.find('\n')));
 }

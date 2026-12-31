@@ -5,6 +5,7 @@
 #include "kernel/Route.hpp"
 
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>

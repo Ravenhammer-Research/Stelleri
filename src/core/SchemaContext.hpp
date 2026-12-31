@@ -5,6 +5,7 @@
 #include <libyang-cpp/Context.hpp>
 
 #include <filesystem>
+#include <format>
 #include <string>
 #include <vector>
 

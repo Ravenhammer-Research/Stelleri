@@ -11,8 +11,9 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
+#include <format>
 #include <set>
 
 namespace stelleri {
@@ -693,11 +694,10 @@ void fillLongTailState(libyang::DataNode node,
         return;
     }
     const auto& values = read->values;
-    const std::string base = std::string(kModule)
-        + ":wireless/long-tail/state/";
+    const std::string base = std::format("{}:wireless/long-tail/state/", kModule);
     const auto add = [&node, &base](const std::string& path,
                                      const std::string& value) {
-        node.newPath(base + path, value,
+        node.newPath(std::format("{}{}", base, path), value,
             libyang::CreationOptions::Update);
     };
     const auto addList = [&node, &base](const std::string& path,
@@ -860,7 +860,7 @@ void fillLongTailState(libyang::DataNode node,
             return std::nullopt;
         }
         return std::isdigit(static_cast<unsigned char>(mode.front()))
-            ? "ieee" + mode
+            ? std::format("ieee{}", mode)
             : mode;
     };
     for (const auto& params : values.txParams) {
@@ -868,26 +868,26 @@ void fillLongTailState(libyang::DataNode node,
         if (!mode) {
             continue;
         }
-        const std::string entry = "tx-params[mode='" + *mode + "']";
-        add(entry + "/mode", *mode);
+        const std::string entry = std::format("tx-params[mode='{}']", *mode);
+        add(std::format("{}/mode", entry), *mode);
         if (params.unicastRateMbps) {
-            add(entry + "/unicast-rate",
+            add(std::format("{}/unicast-rate", entry),
                 decimal(*params.unicastRateMbps, 1));
         }
         if (params.unicastMcs && *params.unicastMcs <= 127) {
-            add(entry + "/unicast-mcs",
+            add(std::format("{}/unicast-mcs", entry),
                 std::to_string(*params.unicastMcs));
         }
         if (params.multicastRateMbps) {
-            add(entry + "/multicast-rate",
+            add(std::format("{}/multicast-rate", entry),
                 decimal(*params.multicastRateMbps, 1));
         }
         if (params.managementRateMbps) {
-            add(entry + "/management-rate",
+            add(std::format("{}/management-rate", entry),
                 decimal(*params.managementRateMbps, 1));
         }
         if (params.maxRetry && *params.maxRetry <= 255) {
-            add(entry + "/max-retry", std::to_string(*params.maxRetry));
+            add(std::format("{}/max-retry", entry), std::to_string(*params.maxRetry));
         }
     }
     for (const auto& params : values.roamParams) {
@@ -895,25 +895,25 @@ void fillLongTailState(libyang::DataNode node,
         if (!mode) {
             continue;
         }
-        const std::string entry = "roam-params[mode='" + *mode + "']";
-        add(entry + "/mode", *mode);
+        const std::string entry = std::format("roam-params[mode='{}']", *mode);
+        add(std::format("{}/mode", entry), *mode);
         if (params.rssiDbm) {
-            add(entry + "/rssi", decimal(*params.rssiDbm, 1));
+            add(std::format("{}/rssi", entry), decimal(*params.rssiDbm, 1));
         }
         if (params.rateMbps) {
-            add(entry + "/rate", decimal(*params.rateMbps, 1));
+            add(std::format("{}/rate", entry), decimal(*params.rateMbps, 1));
         }
         if (params.rateMcs && *params.rateMcs <= 127) {
-            add(entry + "/rate-mcs", std::to_string(*params.rateMcs));
+            add(std::format("{}/rate-mcs", entry), std::to_string(*params.rateMcs));
         }
     }
     for (const auto& ac : values.wmeAcs) {
-        const std::string entry = "wme-ac[ac='" + ac.ac + "']";
-        add(entry + "/ac", ac.ac);
+        const std::string entry = std::format("wme-ac[ac='{}']", ac.ac);
+        add(std::format("{}/ac", entry), ac.ac);
         const auto acBool = [&add, &entry](const char* name,
                                             const std::optional<bool>& v) {
             if (v) {
-                add(entry + "/" + name, *v ? "true" : "false");
+                add(std::format("{}/", entry) + name, *v ? "true" : "false");
             }
         };
         const auto acU32 = [&add, &entry](
@@ -921,7 +921,7 @@ void fillLongTailState(libyang::DataNode node,
                                const std::optional<std::uint32_t>& v,
                                std::uint32_t high) {
             if (v && *v <= high) {
-                add(entry + "/" + name, std::to_string(*v));
+                add(std::format("{}/", entry) + name, std::to_string(*v));
             }
         };
         acBool("ack-policy", ac.ackPolicy);
@@ -940,15 +940,15 @@ void fillLongTailState(libyang::DataNode node,
     }
     for (const auto& route : read->meshRoutes) {
         const std::string entry
-            = "mesh-route[destination='" + route.destination + "']";
-        add(entry + "/destination", route.destination);
-        add(entry + "/next-hop", route.nextHop);
-        add(entry + "/hops", std::to_string(route.hops));
-        add(entry + "/metric", std::to_string(route.metric));
-        add(entry + "/lifetime", std::to_string(route.lifetimeSec));
-        add(entry + "/valid", route.valid ? "true" : "false");
-        add(entry + "/gate", route.gate ? "true" : "false");
-        add(entry + "/proxy", route.proxy ? "true" : "false");
+            = std::format("mesh-route[destination='{}']", route.destination);
+        add(std::format("{}/destination", entry), route.destination);
+        add(std::format("{}/next-hop", entry), route.nextHop);
+        add(std::format("{}/hops", entry), std::to_string(route.hops));
+        add(std::format("{}/metric", entry), std::to_string(route.metric));
+        add(std::format("{}/lifetime", entry), std::to_string(route.lifetimeSec));
+        add(std::format("{}/valid", entry), route.valid ? "true" : "false");
+        add(std::format("{}/gate", entry), route.gate ? "true" : "false");
+        add(std::format("{}/proxy", entry), route.proxy ? "true" : "false");
     }
 }
 
@@ -1068,12 +1068,9 @@ std::optional<std::string> conflictError(
     for (const auto& [name, config] : all) {
         auto [it, inserted] = seen.emplace(name, config);
         if (!inserted && !(it->second == config)) {
-            return std::string("conflicting wireless ") + kind + " '"
-                + name
-                + "' defined more than once (global and/or "
-                  "schema-mounted network instances) with "
-                  "different configuration; a physical "
-                + kind + " has one configuration";
+            return std::format(
+                "conflicting wireless {} '{}' defined more than once (global and/or schema-mounted network instances) with different configuration; a physical {} has one configuration",
+                kind, name, kind);
         }
     }
     return std::nullopt;
@@ -1288,8 +1285,7 @@ Result<> WirelessPlugin::provideOperational(
                                    const kernel::WirelessState& state) {
             const auto add = [&node](const std::string& path,
                                  const std::string& value) {
-                node.newPath(std::string(kModule) + ":wireless/state/"
-                        + path,
+                node.newPath(std::format("{}:wireless/state/", kModule) + path,
                     value, libyang::CreationOptions::Update);
             };
             add("wpa-supplicant-available",
@@ -1298,7 +1294,7 @@ Result<> WirelessPlugin::provideOperational(
                 state.hostapdAvailable ? "true" : "false");
             if (!state.clientState.empty()) {
                 add("client-state",
-                    "openconfig-wifi-types:" + state.clientState);
+                    std::format("openconfig-wifi-types:{}", state.clientState));
             }
             if (!state.wpaState.empty()) {
                 add("wpa-state", state.wpaState);
@@ -1317,7 +1313,7 @@ Result<> WirelessPlugin::provideOperational(
             }
             if (!state.operatingFrequency.empty()) {
                 add("operating-frequency",
-                    "openconfig-wifi-types:" + state.operatingFrequency);
+                    std::format("openconfig-wifi-types:{}", state.operatingFrequency));
             }
             if (state.channel != 0) {
                 add("channel", std::to_string(state.channel));
@@ -1360,49 +1356,46 @@ Result<> WirelessPlugin::provideOperational(
             }
             for (const auto& result : state.scanResults) {
                 const std::string scanBase
-                    = "scan-result[bssid='" + result.bssid + "']";
-                add(scanBase + "/bssid", result.bssid);
+                    = std::format("scan-result[bssid='{}']", result.bssid);
+                add(std::format("{}/bssid", scanBase), result.bssid);
                 if (result.ssid) {
-                    add(scanBase + "/ssid", *result.ssid);
+                    add(std::format("{}/ssid", scanBase), *result.ssid);
                 }
                 if (result.ssidOctets) {
-                    add(scanBase + "/ssid-octets",
+                    add(std::format("{}/ssid-octets", scanBase),
                         base64Encode(*result.ssidOctets));
                 }
                 if (result.frequency != 0) {
-                    add(scanBase + "/frequency",
+                    add(std::format("{}/frequency", scanBase),
                         std::to_string(result.frequency));
                 }
                 if (!result.operatingFrequency.empty()) {
-                    add(scanBase + "/operating-frequency",
-                        "openconfig-wifi-types:"
-                            + result.operatingFrequency);
+                    add(std::format("{}/operating-frequency", scanBase),
+                        std::format("openconfig-wifi-types:{}", result.operatingFrequency));
                 }
                 if (result.channel != 0) {
-                    add(scanBase + "/channel",
+                    add(std::format("{}/channel", scanBase),
                         std::to_string(result.channel));
                 }
                 if (result.signalDb) {
-                    add(scanBase + "/signal-db",
+                    add(std::format("{}/signal-db", scanBase),
                         std::to_string(*result.signalDb));
                 }
                 if (result.noiseDb) {
-                    add(scanBase + "/noise-db",
+                    add(std::format("{}/noise-db", scanBase),
                         std::to_string(*result.noiseDb));
                 }
                 if (!result.security.empty()) {
-                    add(scanBase + "/security", result.security);
+                    add(std::format("{}/security", scanBase), result.security);
                 }
                 for (const auto& akm : result.keyManagement) {
-                    node.newPath(std::string(kModule)
-                            + ":wireless/state/" + scanBase
-                            + "/key-management",
+                    node.newPath(std::format("{}:wireless/state/{}/key-management", kModule, scanBase),
                         akm);
                 }
-                add(scanBase + "/privacy",
+                add(std::format("{}/privacy", scanBase),
                     result.privacy ? "true" : "false");
                 if (result.beaconIntervalMs) {
-                    add(scanBase + "/beacon-interval-ms",
+                    add(std::format("{}/beacon-interval-ms", scanBase),
                         std::to_string(*result.beaconIntervalMs));
                 }
             }
@@ -1419,8 +1412,7 @@ Result<> WirelessPlugin::provideOperational(
             if (!state) {
                 continue; // best-effort operational data
             }
-            const std::string base = std::string(kInterfacesRoot)
-                + "/interface[name='" + iface.name + "']";
+            const std::string base = std::format("{}/interface[name='{}']", kInterfacesRoot, iface.name);
             // Ensure the entry exists with the ieee80211 type the
             // augment's `when` requires. InterfacesPlugin normally
             // created it already (it runs first); Update keeps its
@@ -1432,7 +1424,7 @@ Result<> WirelessPlugin::provideOperational(
                     continue; // configured as something else; not ours
                 }
             }
-            auto entry = root->newPath(base + "/type",
+            auto entry = root->newPath(std::format("{}/type", base),
                 "iana-if-type:ieee80211", libyang::CreationOptions::Update);
             if (!entry) {
                 continue;
@@ -1505,13 +1497,13 @@ Result<> WirelessPlugin::provideOperational(
                           const auto add = [&entry](
                                                const std::string& path,
                                                const std::string& value) {
-                              entry.newPath("state/" + path, value,
+                              entry.newPath(std::format("state/{}", path), value,
                                   libyang::CreationOptions::Update);
                           };
                           const auto addList = [&entry](
                                                    const std::string& path,
                                                    const std::string& value) {
-                              entry.newPath("state/" + path, value);
+                              entry.newPath(std::format("state/{}", path), value);
                           };
                           add("present",
                               state.present ? "true" : "false");
@@ -1526,7 +1518,7 @@ Result<> WirelessPlugin::provideOperational(
                           }
                           for (const auto& band : state.bands) {
                               addList("band",
-                                  "openconfig-wifi-types:" + band);
+                                  std::format("openconfig-wifi-types:{}", band));
                           }
                           for (const auto& cap : state.capabilities) {
                               addList("capability", cap);
@@ -1638,29 +1630,27 @@ Result<> WirelessPlugin::provideOperational(
                               add("channels-truncated", "true");
                           }
                           for (const auto& channel : state.channels) {
-                              const std::string base = "channel[frequency='"
-                                  + std::to_string(channel.frequency)
-                                  + "'][flags='"
-                                  + std::to_string(channel.flags) + "']";
-                              add(base + "/frequency",
+                              const std::string base = std::format(
+                                  "channel[frequency='{}'][flags='{}']",
+                                  channel.frequency, channel.flags);
+                              add(std::format("{}/frequency", base),
                                   std::to_string(channel.frequency));
-                              add(base + "/flags",
+                              add(std::format("{}/flags", base),
                                   std::to_string(channel.flags));
                               if (channel.channel != 0) {
-                                  add(base + "/channel",
+                                  add(std::format("{}/channel", base),
                                       std::to_string(channel.channel));
                               }
                               if (!channel.operatingFrequency.empty()) {
-                                  add(base + "/operating-frequency",
-                                      "openconfig-wifi-types:"
-                                          + channel.operatingFrequency);
+                                  add(std::format("{}/operating-frequency", base),
+                                      std::format("openconfig-wifi-types:{}", channel.operatingFrequency));
                               }
                               if (channel.widthMhz != 0) {
-                                  add(base + "/width",
+                                  add(std::format("{}/width", base),
                                       std::to_string(channel.widthMhz));
                               }
                               if (channel.maxTxPowerDb) {
-                                  add(base + "/max-tx-power",
+                                  add(std::format("{}/max-tx-power", base),
                                       decimal(*channel.maxTxPowerDb));
                               }
                           }
@@ -1681,12 +1671,11 @@ Result<> WirelessPlugin::provideOperational(
                         // Device names come from the kernel sysctl
                         // and contain no quote.
                         container->newPath(
-                            "radio[name='" + state.name + "']/name",
+                            std::format("radio[name='{}']/name", state.name),
                             state.name,
                             libyang::CreationOptions::Update);
                         auto created = yang::subtree(root,
-                            std::string(kWirelessRoot) + "/radio[name='"
-                                + state.name + "']");
+                            std::format("{}/radio[name='{}']", kWirelessRoot, state.name));
                         if (!created) {
                             continue;
                         }
@@ -1737,8 +1726,7 @@ Result<> WirelessPlugin::provideOperational(
                                 auto found = entries.find(state.name);
                                 if (found == entries.end()) {
                                     mounted->newPath(
-                                        "radio[name='" + state.name
-                                            + "']/name",
+                                        std::format("radio[name='{}']/name", state.name),
                                         state.name,
                                         libyang::CreationOptions::
                                             Update);

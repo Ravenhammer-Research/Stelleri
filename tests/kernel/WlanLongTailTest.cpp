@@ -1,5 +1,6 @@
 #include "kernel/WlanLongTail.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 #include <net/if.h>
 #include <net80211/ieee80211_ioctl.h>

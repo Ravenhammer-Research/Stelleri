@@ -5,6 +5,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdlib>
+#include <format>
 
 namespace stelleri::client {
 namespace {
@@ -52,9 +53,7 @@ std::optional<libyang::DataNode> netgraphNode(
 /// so quote defensively like the wireless code does).
 std::string keyLiteral(const std::string& value)
 {
-    if (value.find('\'') == std::string::npos)
-        return "'" + value + "'";
-    return "\"" + value + "\"";
+    return std::format("'{}'", value);
 }
 
 bool validToken(const std::string& value)
@@ -103,112 +102,110 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
             // Connection edit: create or delete the edge entry.
             if (!validToken(edit.name) || !validToken(edit.hook)
                 || !validToken(edit.peerNode) || !validToken(edit.peerHook))
-                return fail("netgraph connection " + edit.name + ":"
-                    + edit.hook + " <-> " + edit.peerNode + ":"
-                    + edit.peerHook + " has an invalid node or hook name");
-            const std::string path = std::string(kRoot) + "/connection[node="
-                + keyLiteral(edit.name) + "][hook=" + keyLiteral(edit.hook)
-                + "][peer-node=" + keyLiteral(edit.peerNode)
-                + "][peer-hook=" + keyLiteral(edit.peerHook) + "]";
+                return fail(std::format(
+                    "netgraph connection {}:{} <-> {}:{} has an invalid node or hook name",
+                    edit.name, edit.hook, edit.peerNode, edit.peerHook));
+            const std::string path = std::format(
+                "{}/connection[node={}][hook={}][peer-node={}][peer-hook={}]",
+                kRoot, keyLiteral(edit.name), keyLiteral(edit.hook),
+                keyLiteral(edit.peerNode), keyLiteral(edit.peerHook));
             leafEdits.push_back(
                 { path, std::nullopt, edit.remove ? "delete" : "merge" });
             continue;
         }
         if (!validToken(edit.name))
-            return fail("invalid netgraph node name '" + edit.name + "'");
+            return fail(std::format("invalid netgraph node name '{}'", edit.name));
         if (edit.type && !validToken(*edit.type))
-            return fail("invalid netgraph node type '" + *edit.type + "'");
-        const std::string base = std::string(kRoot) + "/node[name="
-            + keyLiteral(edit.name) + "]";
+            return fail(std::format("invalid netgraph node type '{}'", *edit.type));
+        const std::string base = std::format("{}/node[name={}]", kRoot, keyLiteral(edit.name));
         if (edit.remove) {
             leafEdits.push_back({ base, std::nullopt, "delete" });
             continue;
         }
-        setText(base + "/type", edit.type);
-        setBool(base + "/managed", edit.managed);
-        setBool(base + "/manage-hooks", edit.manageHooks);
-        setText(base + "/description", edit.description);
-        setText(base + "/interface", edit.interface);
+        setText(std::format("{}/type", base), edit.type);
+        setBool(std::format("{}/managed", base), edit.managed);
+        setBool(std::format("{}/manage-hooks", base), edit.manageHooks);
+        setText(std::format("{}/description", base), edit.description);
+        setText(std::format("{}/interface", base), edit.interface);
 
-        setBool(base + "/ether/promiscuous", edit.etherPromiscuous);
-        setBool(base + "/ether/auto-source", edit.etherAutoSource);
-        setText(base + "/ether/ethernet-address", edit.etherAddress);
+        setBool(std::format("{}/ether/promiscuous", base), edit.etherPromiscuous);
+        setBool(std::format("{}/ether/auto-source", base), edit.etherAutoSource);
+        setText(std::format("{}/ether/ethernet-address", base), edit.etherAddress);
         for (const auto& mac : edit.etherMulticast)
-            set(base + "/ether/multicast-address", mac);
-        setBool(base + "/iface/point-to-point", edit.ifacePointToPoint);
-        setNumber(base + "/bridge/debug-level", edit.bridgeDebugLevel);
-        setNumber(base + "/bridge/loop-timeout", edit.bridgeLoopTimeout);
-        setNumber(base + "/bridge/max-staleness", edit.bridgeMaxStaleness);
-        setNumber(base + "/bridge/min-stable-age", edit.bridgeMinStableAge);
-        setBool(base + "/bridge/persistent", edit.bridgePersistent);
-        setBool(base + "/vlan/encap-from-filter", edit.vlanEncapFromFilter);
-        setBool(base + "/vlan/encap-from-nomatch", edit.vlanEncapFromNomatch);
+            set(std::format("{}/ether/multicast-address", base), mac);
+        setBool(std::format("{}/iface/point-to-point", base), edit.ifacePointToPoint);
+        setNumber(std::format("{}/bridge/debug-level", base), edit.bridgeDebugLevel);
+        setNumber(std::format("{}/bridge/loop-timeout", base), edit.bridgeLoopTimeout);
+        setNumber(std::format("{}/bridge/max-staleness", base), edit.bridgeMaxStaleness);
+        setNumber(std::format("{}/bridge/min-stable-age", base), edit.bridgeMinStableAge);
+        setBool(std::format("{}/bridge/persistent", base), edit.bridgePersistent);
+        setBool(std::format("{}/vlan/encap-from-filter", base), edit.vlanEncapFromFilter);
+        setBool(std::format("{}/vlan/encap-from-nomatch", base), edit.vlanEncapFromNomatch);
         for (const auto& filter : edit.vlanFilters) {
-            const std::string path = base + "/vlan/filter[vid='"
-                + std::to_string(filter.vid) + "'][hook="
-                + keyLiteral(filter.hook) + "]";
+            const std::string path = std::format("{}/vlan/filter[vid='{}'][hook={}]",
+                base, filter.vid, keyLiteral(filter.hook));
             if (filter.remove) {
                 leafEdits.push_back({ path, std::nullopt, "delete" });
                 continue;
             }
             if (filter.pcp)
-                set(path + "/pcp", std::to_string(*filter.pcp));
+                set(std::format("{}/pcp", path), std::to_string(*filter.pcp));
             if (filter.cfi)
-                set(path + "/cfi", std::to_string(*filter.cfi));
+                set(std::format("{}/cfi", path), std::to_string(*filter.cfi));
             if (!filter.pcp && !filter.cfi)
                 leafEdits.push_back({ path, std::nullopt, "merge" });
         }
-        setText(base + "/pppoe/mode", edit.pppoeMode);
-        setText(base + "/pppoe/ethernet-address", edit.pppoeAddress);
+        setText(std::format("{}/pppoe/mode", base), edit.pppoeMode);
+        setText(std::format("{}/pppoe/ethernet-address", base), edit.pppoeAddress);
         for (const auto& session : edit.pppoeSessions) {
-            const std::string path = base + "/pppoe/session[hook="
-                + keyLiteral(session.hook) + "]";
+            const std::string path = std::format("{}/pppoe/session[hook={}]",
+                base, keyLiteral(session.hook));
             if (session.remove) {
                 leafEdits.push_back({ path, std::nullopt, "delete" });
                 continue;
             }
-            set(path + "/role", session.role);
-            setText(path + "/service-name", session.serviceName);
+            set(std::format("{}/role", path), session.role);
+            setText(std::format("{}/service-name", path), session.serviceName);
         }
-        setBool(base + "/socket/linger", edit.socketLinger);
-        setNumber(base + "/ksocket/family", edit.ksocketFamily);
-        setNumber(base + "/ksocket/socket-type", edit.ksocketType);
-        setNumber(base + "/ksocket/protocol", edit.ksocketProtocol);
-        setText(base + "/ksocket/bind-address", edit.ksocketBindAddress);
-        setNumber(base + "/ksocket/bind-port", edit.ksocketBindPort);
-        setText(base + "/ksocket/connect-address", edit.ksocketConnectAddress);
-        setNumber(base + "/ksocket/connect-port", edit.ksocketConnectPort);
-        setNumber(base + "/ksocket/listen-backlog", edit.ksocketListenBacklog);
+        setBool(std::format("{}/socket/linger", base), edit.socketLinger);
+        setNumber(std::format("{}/ksocket/family", base), edit.ksocketFamily);
+        setNumber(std::format("{}/ksocket/socket-type", base), edit.ksocketType);
+        setNumber(std::format("{}/ksocket/protocol", base), edit.ksocketProtocol);
+        setText(std::format("{}/ksocket/bind-address", base), edit.ksocketBindAddress);
+        setNumber(std::format("{}/ksocket/bind-port", base), edit.ksocketBindPort);
+        setText(std::format("{}/ksocket/connect-address", base), edit.ksocketConnectAddress);
+        setNumber(std::format("{}/ksocket/connect-port", base), edit.ksocketConnectPort);
+        setNumber(std::format("{}/ksocket/listen-backlog", base), edit.ksocketListenBacklog);
         for (const auto& program : edit.bpfPrograms) {
-            const std::string path = base + "/bpf/program[hook="
-                + keyLiteral(program.hook) + "]";
+            const std::string path = std::format("{}/bpf/program[hook={}]",
+                base, keyLiteral(program.hook));
             if (program.remove) {
                 leafEdits.push_back({ path, std::nullopt, "delete" });
                 continue;
             }
-            setText(path + "/match-hook", program.matchHook);
-            setText(path + "/not-match-hook", program.notMatchHook);
+            setText(std::format("{}/match-hook", path), program.matchHook);
+            setText(std::format("{}/not-match-hook", path), program.notMatchHook);
             for (const auto& instruction : program.instructions) {
-                const std::string insn = path + "/instruction[index='"
-                    + std::to_string(instruction.index) + "']";
-                set(insn + "/code", std::to_string(instruction.code));
+                const std::string insn = std::format("{}/instruction[index='{}']",
+                    path, instruction.index);
+                set(std::format("{}/code", insn), std::to_string(instruction.code));
                 if (instruction.jt)
-                    set(insn + "/jt", std::to_string(*instruction.jt));
+                    set(std::format("{}/jt", insn), std::to_string(*instruction.jt));
                 if (instruction.jf)
-                    set(insn + "/jf", std::to_string(*instruction.jf));
+                    set(std::format("{}/jf", insn), std::to_string(*instruction.jf));
                 if (instruction.k)
-                    set(insn + "/k", std::to_string(*instruction.k));
+                    set(std::format("{}/k", insn), std::to_string(*instruction.k));
             }
             if (!program.matchHook && !program.notMatchHook
                 && program.instructions.empty())
                 leafEdits.push_back({ path, std::nullopt, "merge" });
         }
-        setText(base + "/one2many/transmit-algorithm",
+        setText(std::format("{}/one2many/transmit-algorithm", base),
             edit.one2manyTransmitAlgorithm);
-        setText(base + "/one2many/failure-algorithm",
+        setText(std::format("{}/one2many/failure-algorithm", base),
             edit.one2manyFailureAlgorithm);
         for (const auto link : edit.one2manyEnabledLinks)
-            set(base + "/one2many/enabled-link", std::to_string(link));
+            set(std::format("{}/one2many/enabled-link", base), std::to_string(link));
 
         for (const auto& leafEdit : edit.leafEdits) {
             const std::string& path = leafEdit.path;
@@ -218,10 +215,10 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
                 && path.find(':') == std::string::npos
                 && path.find_first_of(" \t\n\"") == std::string::npos;
             if (!valid)
-                return fail("invalid netgraph leaf path '" + path
-                    + "' for node '" + edit.name + "'");
+                return fail(std::format("invalid netgraph leaf path '{}' for node '{}'",
+                    path, edit.name));
             leafEdits.push_back(
-                { base + "/" + path, leafEdit.value, "merge" });
+                { std::format("{}/{}", base, path), leafEdit.value, "merge" });
         }
         for (std::size_t i = 0; i < edit.removeFields.size(); ++i) {
             std::optional<std::string> value;
@@ -229,7 +226,7 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
                 && !edit.removeValues[i].empty())
                 value = edit.removeValues[i];
             leafEdits.push_back(
-                { base + "/" + edit.removeFields[i], value, "delete" });
+                { std::format("{}/{}", base, edit.removeFields[i]), value, "delete" });
         }
     }
     return leafEdits;

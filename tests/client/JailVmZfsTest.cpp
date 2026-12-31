@@ -5,6 +5,7 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <optional>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,8 +41,7 @@ TEST(JailVmZfsClient, JailEditExpandsToLeafEdits)
     EXPECT_TRUE(hasLeaf(*leaves,
         "/stelleri-jail:jails/jail[name='web']/path", "/srv/jails/web"));
     EXPECT_TRUE(hasLeaf(*leaves,
-        "/stelleri-jail:jails/jail[name='web']"
-        "/mount[destination='/dev']/source",
+        "/stelleri-jail:jails/jail[name='web']" "/mount[destination='/dev']/source",
         "/dev"));
     EXPECT_TRUE(hasLeaf(*leaves,
         "/stelleri-jail:jails/jail[name='web']/exec-start",
@@ -79,8 +79,7 @@ TEST(JailVmZfsClient, VmAndZfsEditsExpand)
     auto vmLeaves = client::vmLeafEdits({vm});
     ASSERT_TRUE(vmLeaves.has_value()) << vmLeaves.error().message;
     EXPECT_TRUE(hasLeaf(*vmLeaves,
-        "/stelleri-vm:virtual-machines/virtual-machine[name='web']"
-        "/disk[name='root']/dataset",
+        "/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/dataset",
         "tank/vm/web-disk0"));
 
     client::ZfsPoolEdit pool;
@@ -91,12 +90,10 @@ TEST(JailVmZfsClient, VmAndZfsEditsExpand)
     auto zfsLeaves = client::zfsLeafEdits({pool});
     ASSERT_TRUE(zfsLeaves.has_value()) << zfsLeaves.error().message;
     EXPECT_TRUE(hasLeaf(*zfsLeaves,
-        "/stelleri-zfs:zfs/pool[name='tank']"
-        "/dataset[name='tank/jails/web']/mountpoint",
+        "/stelleri-zfs:zfs/pool[name='tank']" "/dataset[name='tank/jails/web']/mountpoint",
         "/srv/jails/web"));
     EXPECT_TRUE(hasLeaf(*zfsLeaves,
-        "/stelleri-zfs:zfs/pool[name='tank']"
-        "/snapshot[name='tank/jails/web@old']",
+        "/stelleri-zfs:zfs/pool[name='tank']" "/snapshot[name='tank/jails/web@old']",
         std::nullopt, "delete"));
 }
 
@@ -110,17 +107,14 @@ TEST(JailVmZfsClient, ParseOperationalTrees)
         {"/stelleri-jail:jails/jail[name='web']/state/supervisor",
             "running"},
         {"/stelleri-jail:jails/jail[name='web']/state/jid", "7"},
-        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']"
-         "/memory-mib",
+        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']" "/memory-mib",
             "8192"},
-        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']"
-         "/state/supervisor",
+        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']" "/state/supervisor",
             "unavailable"},
         {"/stelleri-zfs:zfs/pool[name='tank']/state/supervisor",
             "imported"},
         {"/stelleri-zfs:zfs/pool[name='tank']/state/health", "online"},
-        {"/stelleri-zfs:zfs/pool[name='tank']"
-         "/dataset[name='tank/jails/web']/mountpoint",
+        {"/stelleri-zfs:zfs/pool[name='tank']" "/dataset[name='tank/jails/web']/mountpoint",
             "/srv/jails/web"},
     };
     for (const auto& [path, value] : leaves) {

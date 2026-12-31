@@ -3,6 +3,7 @@
 #include <libyang/libyang.h>
 
 #include <cstring>
+#include <format>
 #include <functional>
 #include <set>
 
@@ -19,7 +20,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
     // sysrepo appends the supported datastores; stelleri supports the same four.
     for (const char* datastore : {"ietf-datastores:running", "ietf-datastores:candidate",
              "ietf-datastores:startup", "ietf-datastores:operational"}) {
-        const std::string path = std::string("datastore[name='") + datastore + "']/schema";
+        const std::string path = std::format("datastore[name='{}']/schema", datastore);
         const char* value = "complete";
         if (lyd_new_path2(data, nullptr, path.c_str(), value, std::strlen(value) * 8,
                 0, 0, nullptr, nullptr)
@@ -32,8 +33,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
     // Every module entry needs a location to be valid yang-library data.
     ly_set* set = nullptr;
     if (lyd_find_xpath(data,
-            "/ietf-yang-library:yang-library/module-set/module[not(location)] | "
-            "/ietf-yang-library:yang-library/module-set/import-only-module[not(location)]",
+            "/ietf-yang-library:yang-library/module-set/module[not(location)] | " "/ietf-yang-library:yang-library/module-set/import-only-module[not(location)]",
             &set)
         == LY_SUCCESS) {
         for (uint32_t i = 0; i < set->count; ++i) {
@@ -60,7 +60,7 @@ Result<std::vector<std::string>> dependencyOrder(libyang::Context& context,
             return;
         }
         if (!visiting.insert(name).second) {
-            cycle = "dependency cycle involving module '" + name + "'";
+            cycle = std::format("dependency cycle involving module '{}'", name);
             return;
         }
         const lys_module* module = ly_ctx_get_module_latest(ctx, name.c_str());

@@ -7,6 +7,7 @@
 #include <libyang/libyang.h>
 
 #include <algorithm>
+#include <format>
 #include <string_view>
 #include <utility>
 
@@ -169,9 +170,9 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
         }
         std::size_t index = 0;
         for (const auto& change : changes) {
-            const auto editId = "edit-" + std::to_string(++index);
-            patchNode->newPath("edit[edit-id='" + editId + "']/operation", change.operation);
-            auto edit = patchNode->findPath("edit[edit-id='" + editId + "']");
+            const auto editId = std::format("edit-{}", ++index);
+            patchNode->newPath(std::format("edit[edit-id='{}']/operation", editId), change.operation);
+            auto edit = patchNode->findPath(std::format("edit[edit-id='{}']", editId));
             // "value" comes from the ietf-yang-patch grouping used by
             // ietf-yang-push, so its schema node is in the ietf-yang-push
             // module namespace.
@@ -202,7 +203,7 @@ std::optional<libyang::DataNode> subscriptionTerminated(libyang::Context& ctx,
     auto notification = makeNotification(ctx, "/ietf-subscribed-notifications:subscription-terminated");
     if (!notification
         || !setLeaf(*notification, "id", std::to_string(subscriptionId))
-        || !setLeaf(*notification, "reason", "ietf-subscribed-notifications:" + reason)) {
+        || !setLeaf(*notification, "reason", std::format("ietf-subscribed-notifications:{}", reason))) {
         return std::nullopt;
     }
     return notification;

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <optional>
 #include <utility>
+#include <format>
 #include <vector>
 
 using namespace stelleri;
@@ -130,27 +131,27 @@ TEST(InterfacesApply, RejectsUnsupportedConfig)
     };
     const std::string base = "/ietf-interfaces:interfaces/interface[name='lo0']";
     // Invalid/unsupported value: rejected at schema build or by apply().
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/link-up-down-trap-enable", "true"}}).has_value());
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/ietf-ip:ipv4/enabled", "false"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:softwareLoopback"},
+        {std::format("{}/link-up-down-trap-enable", base), "true"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:softwareLoopback"},
+        {std::format("{}/ietf-ip:ipv4/enabled", base), "false"}}).has_value());
     if (auto global = kernel::globalIpForwarding(); global && !global->ipv4) {
         // Differs from net.inet.ip.forwarding: no per-interface
         // switch exists, so this is refused naming the sysctl.
-        auto rejected = apply({{base + "/type",
+        auto rejected = apply({{std::format("{}/type", base),
                                     "iana-if-type:softwareLoopback"},
-            {base + "/ietf-ip:ipv4/forwarding", "true"}});
+            {std::format("{}/ietf-ip:ipv4/forwarding", base), "true"}});
         ASSERT_FALSE(rejected.has_value());
         EXPECT_NE(rejected.error().message.find("net.inet.ip.forwarding"),
             std::string::npos);
     }
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/ietf-ip:ipv6/dup-addr-detect-transmits", "3"}}).has_value());
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/ietf-ip:ipv6/autoconf/create-temporary-addresses", "true"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:softwareLoopback"},
+        {std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits", base), "3"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:softwareLoopback"},
+        {std::format("{}/ietf-ip:ipv6/autoconf/create-temporary-addresses", base), "true"}}).has_value());
     // Type/clone-type conflict and unknown clone driver.
-    EXPECT_FALSE(apply({{base + "/type", "iana-if-type:ethernetCsmacd"},
-        {base + "/stelleri-interfaces:clone-type", "bridge"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:ethernetCsmacd"},
+        {std::format("{}/stelleri-interfaces:clone-type", base), "bridge"}}).has_value());
     EXPECT_FALSE(apply({{"/ietf-interfaces:interfaces/interface[name='nosuch0']/type",
             "iana-if-type:other"},
         {"/ietf-interfaces:interfaces/interface[name='nosuch0']/stelleri-interfaces:clone-type",
@@ -163,34 +164,27 @@ TEST(InterfacesConfig, ParsesPerTypeParameters)
     const std::string bridge =
         "/ietf-interfaces:interfaces/interface[name='bridge0']";
     auto parsed = build(schema, {
-        {bridge + "/type", "iana-if-type:bridge"},
-        {bridge + "/stelleri-interfaces:clone-type", "bridge"},
-        {bridge + "/stelleri-interfaces:bridge/maxaddr", "4000"},
-        {bridge + "/stelleri-interfaces:bridge/protocol", "rstp"},
-        {bridge + "/stelleri-interfaces:bridge/vlanfilter", "true"},
-        {bridge + "/stelleri-interfaces:bridge/member[name='epair0a']/untagged",
+        {std::format("{}/type", bridge), "iana-if-type:bridge"},
+        {std::format("{}/stelleri-interfaces:clone-type", bridge), "bridge"},
+        {std::format("{}/stelleri-interfaces:bridge/maxaddr", bridge), "4000"},
+        {std::format("{}/stelleri-interfaces:bridge/protocol", bridge), "rstp"},
+        {std::format("{}/stelleri-interfaces:bridge/vlanfilter", bridge), "true"},
+        {std::format("{}/stelleri-interfaces:bridge/member[name='epair0a']/untagged", bridge),
             "10"},
-        {bridge + "/stelleri-interfaces:bridge/member[name='epair0a']/learn",
+        {std::format("{}/stelleri-interfaces:bridge/member[name='epair0a']/learn", bridge),
             "false"},
         {"/ietf-interfaces:interfaces/interface[name='lagg0']/type",
             "iana-if-type:ieee8023adLag"},
-        {"/ietf-interfaces:interfaces/interface[name='lagg0']"
-         "/stelleri-interfaces:lagg-protocol", "lacp"},
-        {"/ietf-interfaces:interfaces/interface[name='lagg0']"
-         "/stelleri-interfaces:lagg/hash", "l2"},
+        {"/ietf-interfaces:interfaces/interface[name='lagg0']" "/stelleri-interfaces:lagg-protocol", "lacp"},
+        {"/ietf-interfaces:interfaces/interface[name='lagg0']" "/stelleri-interfaces:lagg/hash", "l2"},
         {"/ietf-interfaces:interfaces/interface[name='vxlan0']/type",
             "stelleri-if-type:vxlan"},
-        {"/ietf-interfaces:interfaces/interface[name='vxlan0']"
-         "/stelleri-interfaces:vxlan/vni", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='vxlan0']" "/stelleri-interfaces:vxlan/vni", "100"},
         {"/ietf-interfaces:interfaces/interface[name='em0']/type",
             "iana-if-type:ethernetCsmacd"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/advskew", "100"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/ietf-ip:ipv4/address[ip='192.0.2.1']/prefix-length", "24"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/ietf-ip:ipv4/address[ip='192.0.2.1']"
-         "/stelleri-interfaces:vhid", "1"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/advskew", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/ietf-ip:ipv4/address[ip='192.0.2.1']/prefix-length", "24"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/ietf-ip:ipv4/address[ip='192.0.2.1']" "/stelleri-interfaces:vhid", "1"},
     });
     ASSERT_TRUE(parsed.has_value());
     auto iface = parsed->findPath(bridge);
@@ -212,31 +206,29 @@ TEST(InterfacesApply, RejectsWrongTypeParameters)
     };
     const std::string lo = "/ietf-interfaces:interfaces/interface[name='lo0']";
     // Parameter containers on the wrong driver are rejected.
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:bridge/maxaddr", "10"}}).has_value());
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:vxlan/vni", "1"}}).has_value());
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:lagg-protocol", "lacp"}}).has_value());
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:tunnel-source", "192.0.2.1"},
-        {lo + "/stelleri-interfaces:tunnel-destination", "192.0.2.2"}})
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:bridge/maxaddr", lo), "10"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:vxlan/vni", lo), "1"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:lagg-protocol", lo), "lacp"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:tunnel-source", lo), "192.0.2.1"},
+        {std::format("{}/stelleri-interfaces:tunnel-destination", lo), "192.0.2.2"}})
         .has_value());
     // bind-tunnel-ni-name (tunnelfib) is gif/gre/vxlan/wg only.
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:bind-tunnel-ni-name", "red"}})
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:bind-tunnel-ni-name", lo), "red"}})
         .has_value());
     // carp and wlan are not clone types here.
     EXPECT_FALSE(apply(
         {{"/ietf-interfaces:interfaces/interface[name='carp0']/type",
              "iana-if-type:other"},
-         {"/ietf-interfaces:interfaces/interface[name='carp0']"
-          "/stelleri-interfaces:clone-type", "carp"}}).has_value());
+         {"/ietf-interfaces:interfaces/interface[name='carp0']" "/stelleri-interfaces:clone-type", "carp"}}).has_value());
     EXPECT_FALSE(apply(
         {{"/ietf-interfaces:interfaces/interface[name='wlan0']/type",
              "iana-if-type:ieee80211"},
-         {"/ietf-interfaces:interfaces/interface[name='wlan0']"
-          "/stelleri-interfaces:clone-type", "wlan"}}).has_value());
+         {"/ietf-interfaces:interfaces/interface[name='wlan0']" "/stelleri-interfaces:clone-type", "wlan"}}).has_value());
 }
 
 TEST(InterfacesConfig, ParsesBindTunnelNiName)
@@ -247,10 +239,10 @@ TEST(InterfacesConfig, ParsesBindTunnelNiName)
     const std::string gif =
         "/ietf-interfaces:interfaces/interface[name='gif0']";
     auto parsed = build(schema, {
-        {ni + "/stelleri-network-instance:fib", "3"},
-        {gif + "/type", "stelleri-if-type:gif"},
-        {gif + "/stelleri-interfaces:clone-type", "gif"},
-        {gif + "/stelleri-interfaces:bind-tunnel-ni-name", "red"},
+        {std::format("{}/stelleri-network-instance:fib", ni), "3"},
+        {std::format("{}/type", gif), "stelleri-if-type:gif"},
+        {std::format("{}/stelleri-interfaces:clone-type", gif), "gif"},
+        {std::format("{}/stelleri-interfaces:bind-tunnel-ni-name", gif), "red"},
     });
     ASSERT_TRUE(parsed.has_value());
     auto iface = parsed->findPath(gif);
@@ -266,25 +258,22 @@ TEST(InterfacesConfig, ParsesGeneveAndAddressOptions)
     const std::string base =
         "/ietf-interfaces:interfaces/interface[name='geneve0']";
     auto parsed = build(schema, {
-        {base + "/type", "stelleri-if-type:geneve"},
-        {base + "/stelleri-interfaces:clone-type", "geneve"},
-        {base + "/stelleri-interfaces:geneve/mode", "l3"},
-        {base + "/stelleri-interfaces:geneve/vni", "100"},
-        {base + "/stelleri-interfaces:geneve/local", "192.0.2.1"},
-        {base + "/stelleri-interfaces:geneve/remote", "192.0.2.2"},
-        {base + "/stelleri-interfaces:geneve/df", "inherit"},
-        {base + "/stelleri-interfaces:geneve/ttl-inherit", "true"},
-        {base + "/stelleri-interfaces:geneve/learn", "false"},
-        {base + "/stelleri-interfaces:promisc", "true"},
-        {base + "/stelleri-interfaces:media-instance", "2"},
-        {base + "/ietf-ip:ipv6/address[ip='2001:db8::']/prefix-length",
+        {std::format("{}/type", base), "stelleri-if-type:geneve"},
+        {std::format("{}/stelleri-interfaces:clone-type", base), "geneve"},
+        {std::format("{}/stelleri-interfaces:geneve/mode", base), "l3"},
+        {std::format("{}/stelleri-interfaces:geneve/vni", base), "100"},
+        {std::format("{}/stelleri-interfaces:geneve/local", base), "192.0.2.1"},
+        {std::format("{}/stelleri-interfaces:geneve/remote", base), "192.0.2.2"},
+        {std::format("{}/stelleri-interfaces:geneve/df", base), "inherit"},
+        {std::format("{}/stelleri-interfaces:geneve/ttl-inherit", base), "true"},
+        {std::format("{}/stelleri-interfaces:geneve/learn", base), "false"},
+        {std::format("{}/stelleri-interfaces:promisc", base), "true"},
+        {std::format("{}/stelleri-interfaces:media-instance", base), "2"},
+        {std::format("{}/ietf-ip:ipv6/address[ip='2001:db8::']/prefix-length", base),
             "64"},
-        {base + "/ietf-ip:ipv6/address[ip='2001:db8::']"
-                "/stelleri-interfaces:anycast", "true"},
-        {base + "/ietf-ip:ipv6/address[ip='2001:db8::']"
-                "/stelleri-interfaces:prefer-source", "true"},
-        {base + "/ietf-ip:ipv6/address[ip='2001:db8::']"
-                "/stelleri-interfaces:eui64", "true"},
+        {std::format("{}/ietf-ip:ipv6/address[ip='2001:db8::']/stelleri-interfaces:anycast", base), "true"},
+        {std::format("{}/ietf-ip:ipv6/address[ip='2001:db8::']/stelleri-interfaces:prefer-source", base), "true"},
+        {std::format("{}/ietf-ip:ipv6/address[ip='2001:db8::']/stelleri-interfaces:eui64", base), "true"},
     });
     ASSERT_TRUE(parsed.has_value());
     auto iface = parsed->findPath(
@@ -305,8 +294,8 @@ TEST(InterfacesApply, RejectsGeneveContainerOnWrongDriver)
     InterfacesPlugin plugin;
     const std::string base = "/ietf-interfaces:interfaces/interface[name='lo0']";
     auto tree = build(schema, {
-        {base + "/type", "iana-if-type:softwareLoopback"},
-        {base + "/stelleri-interfaces:geneve/vni", "100"},
+        {std::format("{}/type", base), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:geneve/vni", base), "100"},
     });
     ASSERT_TRUE(tree.has_value());
     EXPECT_FALSE(plugin.apply(tree, std::nullopt).has_value());
@@ -320,53 +309,32 @@ TEST(InterfacesConfig, ParsesWgCarpPfsyncOvpnMaclabelRename)
     auto parsed = build(schema, {
         {"/ietf-interfaces:interfaces/interface[name='wg0']/type",
             "stelleri-if-type:wg"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:clone-type", "wg"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/private-key", zeroKey},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/listen-port", "51820"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/fwmark", "3"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
-         "/endpoint-address", "192.0.2.1"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
-         "/endpoint-port", "51820"},
-        {"/ietf-interfaces:interfaces/interface[name='wg0']"
-         "/stelleri-interfaces:wg/peer[public-key='" + zeroKey + "']"
-         "/allowed-ips", "10.0.0.0/24"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']" "/stelleri-interfaces:clone-type", "wg"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']" "/stelleri-interfaces:wg/private-key", zeroKey},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']" "/stelleri-interfaces:wg/listen-port", "51820"},
+        {"/ietf-interfaces:interfaces/interface[name='wg0']" "/stelleri-interfaces:wg/fwmark", "3"},
+        {std::format("/ietf-interfaces:interfaces/interface[name='wg0']/stelleri-interfaces:wg/peer[public-key='{}']/endpoint-address", zeroKey), "192.0.2.1"},
+        {std::format("/ietf-interfaces:interfaces/interface[name='wg0']/stelleri-interfaces:wg/peer[public-key='{}']/endpoint-port", zeroKey), "51820"},
+        {std::format("/ietf-interfaces:interfaces/interface[name='wg0']/stelleri-interfaces:wg/peer[public-key='{}']/allowed-ips", zeroKey), "10.0.0.0/24"},
         {"/ietf-interfaces:interfaces/interface[name='em0']/type",
             "iana-if-type:ethernetCsmacd"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/peer", "192.0.2.2"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/peer6", "2001:db8::2"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/version", "vrrpv3"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/vrrp-priority", "100"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:carp[vhid='1']/vrrp-interval", "100"},
-        {"/ietf-interfaces:interfaces/interface[name='em0']"
-         "/stelleri-interfaces:maclabel", "mls/2"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/peer", "192.0.2.2"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/peer6", "2001:db8::2"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/version", "vrrpv3"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/vrrp-priority", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:carp[vhid='1']/vrrp-interval", "100"},
+        {"/ietf-interfaces:interfaces/interface[name='em0']" "/stelleri-interfaces:maclabel", "mls/2"},
         {"/ietf-interfaces:interfaces/interface[name='pfsync0']/type",
             "stelleri-if-type:pfsync"},
-        {"/ietf-interfaces:interfaces/interface[name='pfsync0']"
-         "/stelleri-interfaces:pfsync/sync-peer", "ff12::f0"},
-        {"/ietf-interfaces:interfaces/interface[name='pfsync0']"
-         "/stelleri-interfaces:pfsync/version", "1400"},
+        {"/ietf-interfaces:interfaces/interface[name='pfsync0']" "/stelleri-interfaces:pfsync/sync-peer", "ff12::f0"},
+        {"/ietf-interfaces:interfaces/interface[name='pfsync0']" "/stelleri-interfaces:pfsync/version", "1400"},
         {"/ietf-interfaces:interfaces/interface[name='ovpn0']/type",
             "stelleri-if-type:ovpn"},
-        {"/ietf-interfaces:interfaces/interface[name='ovpn0']"
-         "/stelleri-interfaces:ovpn/ifmode", "pointopoint"},
+        {"/ietf-interfaces:interfaces/interface[name='ovpn0']" "/stelleri-interfaces:ovpn/ifmode", "pointopoint"},
         {"/ietf-interfaces:interfaces/interface[name='vpn0']/type",
             "stelleri-if-type:wg"},
-        {"/ietf-interfaces:interfaces/interface[name='vpn0']"
-         "/stelleri-interfaces:clone-type", "wg"},
-        {"/ietf-interfaces:interfaces/interface[name='vpn0']"
-         "/stelleri-interfaces:rename-from", "wg9"},
+        {"/ietf-interfaces:interfaces/interface[name='vpn0']" "/stelleri-interfaces:clone-type", "wg"},
+        {"/ietf-interfaces:interfaces/interface[name='vpn0']" "/stelleri-interfaces:rename-from", "wg9"},
     });
     ASSERT_TRUE(parsed.has_value());
     auto wgIface = parsed->findPath(
@@ -408,31 +376,29 @@ TEST(InterfacesApply, RejectsWgOvpnPppAndBadCarp)
     };
     const std::string lo = "/ietf-interfaces:interfaces/interface[name='lo0']";
     // wg/ovpn containers on the wrong driver.
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:wg/listen-port", "51820"}}).has_value());
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:ovpn/ifmode", "broadcast"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:wg/listen-port", lo), "51820"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:ovpn/ifmode", lo), "broadcast"}}).has_value());
     // ppp/sppp/pppoe are netgraph, not clone types.
     for (const char* clone : {"ppp", "sppp", "pppoe"}) {
         const std::string base =
             "/ietf-interfaces:interfaces/interface[name='ppp0']";
-        EXPECT_FALSE(apply({{base + "/type", "iana-if-type:ppp"},
-            {base + "/stelleri-interfaces:clone-type", clone}}).has_value())
+        EXPECT_FALSE(apply({{std::format("{}/type", base), "iana-if-type:ppp"},
+            {std::format("{}/stelleri-interfaces:clone-type", base), clone}}).has_value())
             << clone;
     }
     // rename-from naming itself.
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:rename-from", "lo0"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:rename-from", lo), "lo0"}}).has_value());
     // VRRP leaves without version vrrpv3.
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:carp[vhid='1']/vrrp-priority", "100"}})
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:carp[vhid='1']/vrrp-priority", lo), "100"}})
         .has_value());
     // wg peer endpoint without port (fails before kernel writes:
     // lo0 is not a wg interface, so requireDriver rejects first).
-    EXPECT_FALSE(apply({{lo + "/type", "iana-if-type:softwareLoopback"},
-        {lo + "/stelleri-interfaces:wg/peer[public-key="
-              "'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']"
-              "/endpoint-address", "192.0.2.1"}}).has_value());
+    EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
+        {std::format("{}/stelleri-interfaces:wg/peer[public-key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']/endpoint-address", lo), "192.0.2.1"}}).has_value());
 }
 
 TEST(InterfacesOperational, WgStateBinaryKeyPredicate)
@@ -462,21 +428,20 @@ TEST(InterfacesOperational, WgStateBinaryKeyPredicate)
     ASSERT_NE(key.find('/'), std::string::npos) << key;
     ASSERT_EQ(key.back(), '=') << key;
 
-    const std::string peer = "wg-state/peer[public-key='" + key + "']";
-    bool added = localyang::add(*iface, peer + "/rx-bytes", "1234", true);
+    const std::string peer = std::format("wg-state/peer[public-key='{}']", key);
+    bool added = localyang::add(*iface, std::format("{}/rx-bytes", peer), "1234", true);
     if (!added) {
         // Same fallback the plugin uses: create the entry through
         // its key leaf, then address it by predicate.
         ASSERT_TRUE(localyang::add(*iface, "wg-state/peer/public-key",
             key, true));
-        added = localyang::add(*iface, peer + "/rx-bytes", "1234", true);
+        added = localyang::add(*iface, std::format("{}/rx-bytes", peer), "1234", true);
     }
     ASSERT_TRUE(added);
-    ASSERT_TRUE(localyang::add(*iface, peer + "/tx-bytes", "5678", true));
+    ASSERT_TRUE(localyang::add(*iface, std::format("{}/tx-bytes", peer), "5678", true));
 
     auto found = iface->findPath(
-        "stelleri-interfaces:wg-state/peer[public-key='" + key
-        + "']/rx-bytes");
+        std::format("stelleri-interfaces:wg-state/peer[public-key='{}']/rx-bytes", key));
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(found->asTerm().valueStr(), "1234");
 }

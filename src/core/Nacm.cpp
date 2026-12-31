@@ -15,6 +15,7 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include <format>
 #include <functional>
 #include <set>
 #include <sstream>
@@ -320,7 +321,7 @@ bool NacmEvaluator::check(NacmOperation operation,
             } else if (auto rulePath = yang::value(rule, "path", "ietf-netconf-acm")) {
                 bool applies = false;
                 for (const auto& selected : selectedPaths(*rulePath)) {
-                    if (path == selected || path.starts_with(selected + "/")) {
+                    if (path == selected || path.starts_with(std::format("{}/", selected))) {
                         applies = true;
                         break;
                     }
@@ -469,7 +470,7 @@ Result<> Nacm::checkWritable(const libyang::DataNode& edit,
     NacmEvaluator evaluator(nacm, subject, edit);
     std::function<Result<>(libyang::DataNode)> walk = [&](libyang::DataNode node) -> Result<> {
         if (!evaluator.check(operationFor(node), node)) {
-            return fail("NACM denies write access to " + node.path());
+            return fail(std::format("NACM denies write access to {}", node.path()));
         }
         for (auto child : node.immediateChildren()) {
             auto res = walk(child);

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <format>
 #include <string>
 
 using namespace stelleri;

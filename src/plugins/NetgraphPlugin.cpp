@@ -7,6 +7,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <set>
 #include <utility>
@@ -56,7 +57,7 @@ public:
         if (auto result = m_socket.mkpeer(".:", type, tempHook, creationHook);
             !result)
             return result;
-        const std::string path = ".:" + tempHook;
+        const std::string path = std::format(".:{}", tempHook);
         if (auto result = m_socket.name(path, name); !result) {
             // Unnamed and hooked only to us: shutting it down through
             // the temporary hook is the cleanup.
@@ -529,9 +530,7 @@ struct DesiredNode {
     {
         if (!ksocketFamily || !ksocketType || !ksocketProtocol)
             return std::nullopt;
-        return std::to_string(*ksocketFamily) + "/"
-            + std::to_string(*ksocketType) + "/"
-            + std::to_string(*ksocketProtocol);
+        return std::format("{}/{}/{}", std::to_string(*ksocketFamily), std::to_string(*ksocketType), std::to_string(*ksocketProtocol));
     }
 };
 
@@ -548,7 +547,7 @@ struct DesiredConnection {
     }
     std::string describe() const
     {
-        return node + ":" + hook + " <-> " + peerNode + ":" + peerHook;
+        return std::format("{}:{} <-> {}:{}", node, hook, peerNode, peerHook);
     }
 };
 
@@ -704,19 +703,14 @@ Result<DesiredNode::PppSessionDesired> parsePppSession(
                 kModule)) {
             auto found = secrets.find(*ref);
             if (found == secrets.end())
-                return fail("netgraph ppp node '" + node.name
-                    + "': password-keystore-ref '" + *ref
-                    + "' does not resolve to a cleartext octet-string "
-                      "symmetric key in ietf-keystore");
+                return fail(std::format("netgraph ppp node '{}': password-keystore-ref '{}' does not resolve to a cleartext octet-string " "symmetric key in ietf-keystore", node.name, *ref));
             secret = found->second;
         }
         if (secret)
             add("auth_secret", *secret);
         if (authProtocol != "none" && authProtocol != "eap" && !secret
             && (role == "client" || requirePeer))
-            return fail("netgraph ppp node '" + node.name
-                + "': auth protocol " + authProtocol
-                + " needs password or password-keystore-ref");
+            return fail(std::format("netgraph ppp node '{}': auth protocol {} needs password or password-keystore-ref", node.name, authProtocol));
     } else {
         add("auth_protocol", "none");
         add("auth_require_peer", "false");
@@ -1115,9 +1109,7 @@ Result<DesiredGraph> parseGraph(const std::optional<libyang::DataNode>& root)
         }
         const std::string nodeName = node.name;
         if (!graph.nodes.emplace(nodeName, std::move(node)).second)
-            return fail("netgraph node '" + nodeName
-                + "' is configured more than once (top-level and/or "
-                  "schema-mounted); kernel node names are global");
+            return fail(std::format("netgraph node '{}' is configured more than once (top-level and/or schema-mounted); kernel node names are global", nodeName));
     }
     for (auto entry : yang::children(container, "connection", kModule)) {
         DesiredConnection connection {
@@ -1153,7 +1145,7 @@ struct Journal {
             if (auto result = it->second(); !result) {
                 if (!failures.empty())
                     failures += "; ";
-                failures += it->first + ": " + result.error().message;
+                failures += std::format("{}: {}", it->first, result.error().message);
             }
         }
         inverses.clear();
@@ -1251,23 +1243,18 @@ struct Reconciler {
                 || !kernel::validNetgraphName(connection.peerNode)
                 || !kernel::validNetgraphHook(connection.hook)
                 || !kernel::validNetgraphHook(connection.peerHook))
-                return fail("netgraph connection " + connection.describe()
-                    + " has an invalid node or hook name");
+                return fail(std::format("netgraph connection {} has an invalid node or hook name", connection.describe()));
             if (seen.contains(connection) || seen.contains(connection.reversed()))
-                return fail("netgraph connection " + connection.describe()
-                    + " is a duplicate (the reverse direction is the same edge)");
+                return fail(std::format("netgraph connection {} is a duplicate (the reverse direction is the same edge)", connection.describe()));
             seen.insert(connection);
             for (const auto& endpoint : { std::pair { connection.node,
                                               connection.hook },
                      std::pair { connection.peerNode, connection.peerHook } }) {
                 if (!usedHooks.insert(endpoint).second)
-                    return fail("netgraph hook " + endpoint.first + ":"
-                        + endpoint.second + " is used by two connections");
+                    return fail(std::format("netgraph hook {}:{} is used by two connections", endpoint.first, endpoint.second));
                 if (!desired.nodes.contains(endpoint.first)
                     && !kernel.contains(endpoint.first))
-                    return fail("netgraph connection " + connection.describe()
-                        + ": node '" + endpoint.first
-                        + "' has no node entry and does not exist in the kernel");
+                    return fail(std::format("netgraph connection {}: node '{}' has no node entry and does not exist in the kernel", connection.describe(), endpoint.first));
             }
             // A ksocket's single hook is named by its socket
             // parameters; a connection using any other hook name can
@@ -1280,28 +1267,20 @@ struct Reconciler {
                     continue;
                 if (auto hook = node->second.ksocketHook();
                     hook && *hook != endpoint.second)
-                    return fail("netgraph ksocket node '" + endpoint.first
-                        + "' has the single hook '" + *hook
-                        + "' (family/type/protocol), not '" + endpoint.second
-                        + "'");
+                    return fail(std::format("netgraph ksocket node '{}' has the single hook '{}' (family/type/protocol), not '{}'", endpoint.first, *hook, endpoint.second));
             }
         }
         for (const auto& [name, node] : desired.nodes) {
             if (!kernel::validNetgraphName(name)
                 || !kernel::validNetgraphType(node.type))
-                return fail("netgraph node '" + name + "' has an invalid name "
-                    "or type '" + node.type + "'");
+                return fail(std::format("netgraph node '{}' has an invalid name " "or type '{}'", name, node.type));
             auto existing = kernel.find(name);
             const DesiredNode* previous = runningNode(name);
             if (!node.managed) {
                 if (existing == kernel.end())
-                    return fail("netgraph node '" + name + "' is unmanaged but "
-                        "does not exist in the kernel; unmanaged nodes are "
-                        "never created");
+                    return fail(std::format("netgraph node '{}' is unmanaged but does not exist in the kernel; unmanaged nodes are never created", name));
                 if (existing->second.type != node.type)
-                    return fail("netgraph node '" + name + "' is unmanaged and "
-                        "its kernel type is '" + existing->second.type
-                        + "', not '" + node.type + "'");
+                    return fail(std::format("netgraph node '{}' is unmanaged and " "its kernel type is '{}', not '{}'", name, existing->second.type, node.type));
                 // etf filters cannot be deleted and hub persistent
                 // cannot be unset; on an unmanaged node there is no
                 // recreate escape, so refuse rather than claim it.
@@ -1310,39 +1289,25 @@ struct Reconciler {
                         if (std::find(node.etfFilters.begin(),
                                 node.etfFilters.end(), filter)
                             == node.etfFilters.end())
-                            return fail("netgraph etf node '" + name
-                                + "': removing/changing a filter needs "
-                                  "node recreation (the kernel has no "
-                                  "delete), but the node is unmanaged");
+                            return fail(std::format("netgraph etf node '{}': removing/changing a filter needs " "node recreation (the kernel has no " "delete), but the node is unmanaged", name));
                     }
                 }
                 if (previous && node.type == "hub" && previous->hubPersistent
                     && *previous->hubPersistent && node.hubPersistent
                     && !*node.hubPersistent)
-                    return fail("netgraph hub node '" + name
-                        + "': persistent cannot be unset on a live "
-                          "unmanaged node (no kernel unset operation)");
+                    return fail(std::format("netgraph hub node '{}': persistent cannot be unset on a live " "unmanaged node (no kernel unset operation)", name));
                 continue;
             }
             if (!kernel::netgraphCreatable(node.type)
                 && existing == kernel.end())
-                return fail("netgraph node '" + name + "' of type '" + node.type
-                    + "' cannot be created on demand (ether nodes are "
-                      "created by the kernel per interface, socket nodes by "
-                      "the process holding the socket); set managed false "
-                      "and name an existing node");
+                return fail(std::format("netgraph node '{}' of type '{}' cannot be created on demand (ether nodes are created by the kernel per interface, socket nodes by the process holding the socket); set managed false and name an existing node", name, node.type));
             if (existing != kernel.end() && existing->second.type != node.type
                 && !(previous && previous->managed
                     && previous->type == existing->second.type))
-                return fail("netgraph node name '" + name
-                    + "' is taken by an existing '" + existing->second.type
-                    + "' node that stelleri does not manage; refusing to "
-                      "shut it down to make a '" + node.type + "' node");
+                return fail(std::format("netgraph node name '{}' is taken by an existing '{}' node that stelleri does not manage; refusing to shut it down to make a '{}' node", name, existing->second.type, node.type));
             if (node.type == "ksocket" && existing == kernel.end()
                 && !node.ksocketHook())
-                return fail("netgraph ksocket node '" + name
-                    + "' to be created needs family, socket-type and "
-                      "protocol: they name its single hook");
+                return fail(std::format("netgraph ksocket node '{}' to be created needs family, socket-type and " "protocol: they name its single hook", name));
         }
         // Session/typed-parameter validation that needs the whole
         // desired graph (hook wiring, previous entries).
@@ -1354,11 +1319,7 @@ struct Reconciler {
                 // would be disconnected as undesired, so the graph
                 // must state it.
                 if (!desiredHookConnected(name, "bypass"))
-                    return fail("netgraph ppp node '" + name
-                        + "' has a session but no connection on its "
-                          "bypass hook; connect bypass to the daemon's "
-                          "socket node (unmanaged) so negotiation has "
-                          "a path");
+                    return fail(std::format("netgraph ppp node '{}' has a session but no connection on its bypass hook; connect bypass to the daemon's socket node (unmanaged) so negotiation has a path", name));
                 const auto field = [&](const char* key) {
                     for (const auto& entry : node.pppSession->fields)
                         if (entry.key == key)
@@ -1369,32 +1330,24 @@ struct Reconciler {
                 const auto maxLinks = field("multilink_max_links");
                 if (!minLinks.empty() && !maxLinks.empty()
                     && std::stoul(minLinks) > std::stoul(maxLinks))
-                    return fail("netgraph ppp node '" + name
-                        + "': multilink min-links exceeds max-links");
+                    return fail(std::format("netgraph ppp node '{}': multilink min-links exceeds max-links", name));
                 if (field("ccp_required") == "true"
                     && field("ccp_enabled") != "true")
-                    return fail("netgraph ppp node '" + name
-                        + "': ccp required needs ccp enabled");
+                    return fail(std::format("netgraph ppp node '{}': ccp required needs ccp enabled", name));
             }
             std::set<std::pair<std::uint16_t, std::uint16_t>> vccs;
             for (const auto& hook : node.tcpmssHooks) {
                 if (hook.inHook == hook.outHook)
-                    return fail("netgraph tcpmss node '" + name
-                        + "': in-hook and out-hook are the same hook '"
-                        + hook.inHook + "'");
+                    return fail(std::format("netgraph tcpmss node '{}': in-hook and out-hook are the same hook '{}'", name, hook.inHook));
                 if (!desiredHookConnected(name, hook.inHook)
                     || !desiredHookConnected(name, hook.outHook))
-                    return fail("netgraph tcpmss node '" + name
-                        + "': hooks '" + hook.inHook + "'/'" + hook.outHook
-                        + "' must both be connected before config");
+                    return fail(std::format("netgraph tcpmss node '{}': hooks '{}'/'{}' must both be connected before config", name, hook.inHook, hook.outHook));
             }
             if (node.l2tpInitialSeq
                 && (node.l2tpInitialSeq->xack != node.l2tpInitialSeq->nr
                     || node.l2tpInitialSeq->ns
                         != node.l2tpInitialSeq->rack))
-                return fail("netgraph l2tp node '" + name
-                    + "': initial-sequence needs xack = nr and "
-                      "ns = rack (ng_l2tp(4))");
+                return fail(std::format("netgraph l2tp node '{}': initial-sequence needs xack = nr and " "ns = rack (ng_l2tp(4))", name));
             if (!previous)
                 continue;
             // Session removal with the hook kept: pppoe/tcpmss
@@ -1408,11 +1361,7 @@ struct Reconciler {
                         return candidate.hook == entry.hook;
                     });
                 if (!kept && desiredHookConnected(name, entry.hook))
-                    return fail("netgraph pppoe node '" + name
-                        + "': removing session hook '" + entry.hook
-                        + "' while keeping its connection cannot end "
-                          "the kernel session; remove the connection "
-                          "too");
+                    return fail(std::format("netgraph pppoe node '{}': removing session hook '{}' while keeping its connection cannot end the kernel session; remove the connection too", name, entry.hook));
             }
             for (const auto& entry : previous->tcpmssHooks) {
                 const bool kept = std::any_of(node.tcpmssHooks.begin(),
@@ -1422,11 +1371,7 @@ struct Reconciler {
                     });
                 if (!kept && desiredHookConnected(name, entry.inHook)
                     && desiredHookConnected(name, entry.outHook))
-                    return fail("netgraph tcpmss node '" + name
-                        + "': removing hook '" + entry.inHook
-                        + "' config while both hooks stay connected "
-                          "cannot unconfigure it in the kernel; "
-                          "disconnect a hook or recreate the node");
+                    return fail(std::format("netgraph tcpmss node '{}': removing hook '{}' config while both hooks stay connected cannot unconfigure it in the kernel; disconnect a hook or recreate the node", name, entry.inHook));
             }
         }
         return {};
@@ -1472,7 +1417,7 @@ struct Reconciler {
                     == previous.pppSession->socketPath;
             if (kept)
                 continue;
-            journal.record("restore ppp session on '" + name + "'",
+            journal.record(std::format("restore ppp session on '{}'", name),
                 [this, old = *previous.pppSession] {
                     auto reply = daemonRequest(old, "UPSERT");
                     if (!reply)
@@ -1506,7 +1451,7 @@ struct Reconciler {
             if (previous && previous->pppSession
                 && previous->pppSession->socketPath
                     == node.pppSession->socketPath) {
-                journal.record("restore ppp session on '" + name + "'",
+                journal.record(std::format("restore ppp session on '{}'", name),
                     [this, old = *previous->pppSession] {
                         auto reply = daemonRequest(old, "UPSERT");
                         if (!reply)
@@ -1515,7 +1460,7 @@ struct Reconciler {
                         return Result<>();
                     });
             } else {
-                journal.record("delete ppp session on '" + name + "'",
+                journal.record(std::format("delete ppp session on '{}'", name),
                     [this, current = *node.pppSession] {
                         auto reply = daemonRequest(current, "DELETE");
                         if (!reply)
@@ -1562,8 +1507,7 @@ struct Reconciler {
                 disabled.enabled = false;
                 if (disabled == *current)
                     continue;
-                journal.record("restore pptpgre session "
-                        + std::to_string(entry.cid) + " on '" + name + "'",
+                journal.record(std::format("restore pptpgre session {} on '{}'", entry.cid, name),
                     [this, name, old = *current] {
                         return session.pptpgreSetConfig(name, old);
                     });
@@ -1590,9 +1534,7 @@ struct Reconciler {
                 zeroed.includeLength = false;
                 if (zeroed == *current)
                     continue;
-                journal.record("restore l2tp session "
-                        + std::to_string(entry.sessionId) + " on '" + name
-                        + "'",
+                journal.record(std::format("restore l2tp session {} on '{}'", entry.sessionId, name),
                     [this, name, old = *current] {
                         return session.l2tpSetSessionConfig(name, old);
                     });
@@ -1622,17 +1564,14 @@ struct Reconciler {
         }
         return [this, name, previous, edges]() -> Result<> {
             if (!previous)
-                return fail("no previous configuration to recreate '" + name
-                    + "' from");
+                return fail(std::format(", entry.sessionId, name)no previous configuration to recreate '{}' from", name));
             auto creationHook = kernel::netgraphCreationHook(previous->type);
             if (previous->type == "ksocket")
                 creationHook = previous->ksocketHook();
             if (!creationHook && !edges.empty())
                 creationHook = edges.front().hook;
             if (!creationHook)
-                return fail("cannot recreate netgraph node '" + name
-                    + "': no known creation hook for type '" + previous->type
-                    + "'");
+                return fail(std::format("cannot recreate netgraph node '{}': no known creation hook for type '{}'", name, previous->type));
             if (auto result = session.createNode(name, previous->type,
                     *creationHook);
                 !result)
@@ -1669,8 +1608,7 @@ struct Reconciler {
     {
         if (!kernel.contains(name))
             return {};
-        journal.record(std::string("recreate netgraph node '") + name + "' ("
-                + why + ")",
+        journal.record(std::format("{}{}' ({})", std::string("recreate netgraph node '"), name, why),
             recreateInverse(name));
         if (auto result = session.shutdownNode(name); !result)
             return result;
@@ -1744,16 +1682,13 @@ struct Reconciler {
         for (const auto& [name, node] : desired.nodes) {
             if (!node.managed || kernel.contains(name))
                 continue;
-            journal.record("shut down created netgraph node '" + name + "'",
+            journal.record(std::format("shut down created netgraph node '{}'", name),
                 [this, name] { return session.shutdownNode(name); });
             if (auto result = session.createNode(name, node.type,
                     creationHookFor(node));
                 !result)
-                return fail("cannot create netgraph node '" + name
-                    + "' of type '" + node.type + "': "
-                    + result.error().message
-                    + " (an unloaded node-type module or an unknown "
-                      "creation hook for the type both fail this way)",
+                return fail(std::format("cannot create netgraph node '{}' of type '{}': {} (an unloaded node-type module or an unknown creation hook for the type both fail this way)",
+                    name, node.type, result.error().message),
                     result.error().code);
             created.insert(name);
             kernel.emplace(name, NetgraphNodeInfo { name, node.type, 0, 0 });
@@ -1797,8 +1732,7 @@ struct Reconciler {
                     continue;
                 if (hook.peer.name.empty() && !manageHooks)
                     continue;
-                journal.record("reconnect netgraph hook " + name + ":"
-                        + hook.hook,
+                journal.record(std::format("reconnect netgraph hook {}:{}", name, hook.hook),
                     [this, name, hook] {
                         return session.connect(name, hook.hook, hook.peer.name,
                             hook.peerHook);
@@ -1834,16 +1768,14 @@ struct Reconciler {
             if (present.contains(connection)
                 || present.contains(connection.reversed()))
                 continue;
-            journal.record("disconnect netgraph connection "
-                    + connection.describe(),
+            journal.record(std::format("disconnect netgraph connection {}", connection.describe()),
                 [this, connection] {
                     return session.disconnect(connection.node, connection.hook);
                 });
             if (auto result = session.connect(connection.node, connection.hook,
                     connection.peerNode, connection.peerHook);
                 !result)
-                return fail("cannot connect netgraph " + connection.describe()
-                        + ": " + result.error().message,
+                return fail(std::format("cannot connect netgraph {}: {}", connection.describe(), result.error().message),
                     result.error().code);
         }
         return {};
@@ -1867,7 +1799,7 @@ struct Reconciler {
                 return std::unexpected(state.error());
             if (node.etherPromiscuous
                 && *node.etherPromiscuous != state->promiscuous) {
-                record("restore ether promiscuous on '" + name + "'",
+                record(std::format("restore ether promiscuous on '{}'", name),
                     [this, name, old = state->promiscuous] {
                         return session.etherSetPromiscuous(name, old);
                     });
@@ -1878,7 +1810,7 @@ struct Reconciler {
             }
             if (node.etherAutoSource
                 && *node.etherAutoSource != state->autoSource) {
-                record("restore ether auto-source on '" + name + "'",
+                record(std::format("restore ether auto-source on '{}'", name),
                     [this, name, old = state->autoSource] {
                         return session.etherSetAutoSource(name, old);
                     });
@@ -1889,7 +1821,7 @@ struct Reconciler {
             }
             if (node.etherAddress
                 && *node.etherAddress != state->ethernetAddress) {
-                record("restore ether address on '" + name + "'",
+                record(std::format("restore ether address on '{}'", name),
                     [this, name, old = state->ethernetAddress] {
                         return session.etherSetAddress(name, old);
                     });
@@ -1906,7 +1838,7 @@ struct Reconciler {
             for (const auto& mac : node.etherMulticast) {
                 if (std::find(before.begin(), before.end(), mac) != before.end())
                     continue;
-                record("leave multicast " + mac + " on '" + name + "'",
+                record(std::format("leave multicast {} on '{}'", mac, name),
                     [this, name, mac] {
                         return session.etherDeleteMulticast(name, mac);
                     });
@@ -1918,7 +1850,7 @@ struct Reconciler {
                         node.etherMulticast.end(), mac)
                     != node.etherMulticast.end())
                     continue;
-                record("rejoin multicast " + mac + " on '" + name + "'",
+                record(std::format("rejoin multicast {} on '{}'", mac, name),
                     [this, name, mac] {
                         return session.etherAddMulticast(name, mac);
                     });
@@ -1951,7 +1883,7 @@ struct Reconciler {
             if (node.bridgeMinStableAge)
                 wanted.minStableAge = *node.bridgeMinStableAge;
             if (!(wanted == *current)) {
-                record("restore bridge config on '" + name + "'",
+                record(std::format("restore bridge config on '{}'", name),
                     [this, name, old = *current] {
                         return session.bridgeSetConfig(name, old);
                     });
@@ -1981,7 +1913,7 @@ struct Reconciler {
                 wanted = *node.vlanEncapFromNomatch ? wanted | 0x2
                                                      : wanted & ~0x2u;
             if (wanted != *encap) {
-                record("restore vlan encap flags on '" + name + "'",
+                record(std::format("restore vlan encap flags on '{}'", name),
                     [this, name, old = *encap] {
                         return session.vlanSetEncap(name, old);
                     });
@@ -1996,7 +1928,7 @@ struct Reconciler {
                 if (!mode)
                     return std::unexpected(mode.error());
                 if (pppoeYangMode(*mode) != *node.pppoeMode) {
-                    record("restore pppoe mode on '" + name + "'",
+                    record(std::format("restore pppoe mode on '{}'", name),
                         [this, name, old = *mode] {
                             return session.pppoeSetMode(name, old);
                         });
@@ -2081,7 +2013,7 @@ struct Reconciler {
                     wanted.enabledLinks[link] = true;
             }
             if (!(wanted == *current)) {
-                record("restore one2many config on '" + name + "'",
+                record(std::format("restore one2many config on '{}'", name),
                     [this, name, old = *current] {
                         return session.one2manySetConfig(name, old);
                     });
@@ -2147,8 +2079,7 @@ struct Reconciler {
                 wanted.bundle.enableVjDecompression = *d.vjDecompression;
             for (const auto& link : d.links) {
                 if (link.index >= wanted.links.size())
-                    return fail("netgraph ppp node '" + name + "' link index "
-                        + std::to_string(link.index) + " out of range");
+                    return fail(std::format("netgraph ppp node '{}' link index {} out of range", name, std::to_string(link.index)));
                 auto& target = wanted.links[link.index];
                 if (link.enabled)
                     target.enableLink = *link.enabled;
@@ -2164,7 +2095,7 @@ struct Reconciler {
                     target.bandwidth = *link.bandwidth;
             }
             if (!(wanted == *current)) {
-                record("restore ppp config on '" + name + "'",
+                record(std::format("restore ppp config on '{}'", name),
                     [this, name, old = *current] {
                         return session.pppSetConfig(name, old);
                     });
@@ -2197,8 +2128,7 @@ struct Reconciler {
                 if (current && wanted == *current && !isFresh)
                     continue;
                 if (current) {
-                    record("restore pptpgre session " + std::to_string(cid)
-                            + " on '" + name + "'",
+                    record(std::format("restore pptpgre session {} on '{}'", cid, name),
                         [this, name, old = *current] {
                             return session.pptpgreSetConfig(name, old);
                         });
@@ -2232,7 +2162,7 @@ struct Reconciler {
                 wanted.rexmitMaxToSec =
                     static_cast<std::uint16_t>(*node.l2tpRexmitMaxTo);
             if (!(wanted == *current)) {
-                record("restore l2tp config on '" + name + "'",
+                record(std::format(", cid, name)restore l2tp config on '{}'", name),
                     [this, name, old = *current] {
                         return session.l2tpSetConfig(name, old);
                     });
@@ -2250,7 +2180,7 @@ struct Reconciler {
             if (node.ciscoNetmask)
                 wanted.netmask = *node.ciscoNetmask;
             if (!(wanted == *current)) {
-                record("restore cisco ipaddr on '" + name + "'",
+                record(std::format("restore cisco ipaddr on '{}'", name),
                     [this, name, old = *current] {
                         return session.ciscoSetConfig(name, old);
                     });
@@ -2268,10 +2198,7 @@ struct Reconciler {
             // handoff state the kernel does not have.
             auto current = session.l2tpGetConfig(name);
             if (current && current->enabled && !isFresh)
-                return fail("netgraph l2tp node '" + name
-                    + "': initial-sequence changed on an enabled "
-                      "tunnel; disable the tunnel (or recreate a "
-                      "managed node) before setting sequence numbers");
+                return fail(std::format("netgraph l2tp node '{}': initial-sequence changed on an enabled tunnel; disable the tunnel (or recreate a managed node) before setting sequence numbers", name));
             if (auto result = session.l2tpSetSeq(name,
                     *node.l2tpInitialSeq);
                 !result)
@@ -2318,7 +2245,7 @@ struct Reconciler {
             mergeHook(d.downstream, wanted.downstream);
             mergeHook(d.upstream, wanted.upstream);
             if (!(wanted == *current)) {
-                record("restore pipe config on '" + name + "'",
+                record(std::format("restore pipe config on '{}'", name),
                     [this, name, old = *current] {
                         return session.pipeSetConfig(name, old);
                     });
@@ -2367,8 +2294,7 @@ struct Reconciler {
                 if (current && wanted == *current && !fresh(name))
                     continue;
                 if (current) {
-                    record("restore l2tp session " + std::to_string(sessionId)
-                            + " on '" + name + "'",
+                    record(std::format("restore l2tp session {} on '{}'", sessionId, name),
                         [this, name, old = *current] {
                             return session.l2tpSetSessionConfig(name, old);
                         });
@@ -2431,8 +2357,7 @@ struct Reconciler {
             if (std::find(table->begin(), table->end(), filter)
                 != table->end())
                 continue;
-            record("delete vlan filter " + std::to_string(filter.vid)
-                    + " on '" + name + "'",
+            record(std::format("delete vlan filter {} on '{}'", filter.vid, name),
                 [this, name, filter] {
                     return session.vlanDeleteFilter(name, filter);
                 });
@@ -2444,8 +2369,7 @@ struct Reconciler {
                     filter)
                 != node.vlanFilters.end())
                 continue;
-            record("restore vlan filter " + std::to_string(filter.vid)
-                    + " on '" + name + "'",
+            record(std::format("delete vlan filter {} on '{}'", filter.vid, name),
                 [this, name, filter] {
                     return session.vlanAddFilter(name, filter);
                 });
@@ -2465,8 +2389,7 @@ struct Reconciler {
             if (current && *current == program)
                 continue;
             if (recordJournal && current) {
-                journal.record("restore bpf program on '" + node.name + ":"
-                        + program.hook + "'",
+                journal.record(std::format(", filter.vid, name)restore bpf program on '{}:{}'", node.name, program.hook),
                     [this, name = node.name, old = *current] {
                         return session.bpfSetProgram(name, old);
                     });
@@ -2553,8 +2476,7 @@ struct Reconciler {
         if (!result) {
             const std::string rollbackFailures = journal.rollback();
             if (!rollbackFailures.empty())
-                return fail(result.error().message
-                        + " (rollback incomplete: " + rollbackFailures + ")",
+                return fail(std::format("{} (rollback incomplete: {})", result.error().message, rollbackFailures),
                     result.error().code);
             return result;
         }
@@ -3047,28 +2969,26 @@ Result<> NetgraphPlugin::provideOperational(
         unlinkChildren(container, "state");
         if (!unavailable) {
             for (const auto& node : nodes) {
-                const std::string base = "state/node[id='"
-                    + std::to_string(node.id) + "']";
-                update(container, base + "/name", node.name);
-                update(container, base + "/type", node.type);
-                update(container, base + "/hook-count",
+                const std::string base = std::format("state/node[id='{}']", node.id);
+                update(container,std::format("{}/name", base), node.name);
+                update(container,std::format("{}/type", base), node.type);
+                update(container,std::format("{}/hook-count", base),
                     std::to_string(node.hooks));
                 auto hooks = hooksById.find(node.id);
                 if (hooks == hooksById.end())
                     continue;
                 for (const auto& hook : hooks->second) {
-                    const std::string hookBase = base + "/hook[name='"
-                        + hook.hook + "']";
-                    update(container, hookBase + "/peer-node", hook.peer.name);
-                    update(container, hookBase + "/peer-hook", hook.peerHook);
-                    update(container, hookBase + "/peer-id",
+                    const std::string hookBase = std::format("{}/hook[name='{}']", base, hook.hook);
+                    update(container,std::format("{}/peer-node", hookBase), hook.peer.name);
+                    update(container,std::format("{}/peer-hook", hookBase), hook.peerHook);
+                    update(container,std::format("{}/peer-id", hookBase),
                         std::to_string(hook.peer.id));
-                    update(container, hookBase + "/peer-type", hook.peer.type);
+                    update(container,std::format("{}/peer-type", hookBase), hook.peer.type);
                 }
             }
             for (const auto& type : types) {
-                const std::string base = "state/type[name='" + type.name + "']";
-                update(container, base + "/hook-count",
+                const std::string base = std::format("state/type[name='{}']", type.name);
+                update(container,std::format("{}/hook-count", base),
                     std::to_string(type.hooks));
             }
         }
@@ -3137,11 +3057,10 @@ Result<> NetgraphPlugin::provideOperational(
                 }
                 if (auto table = graph.bridgeGetTable(name)) {
                     for (const auto& host : *table) {
-                        const std::string base = "bridge/host[address='"
-                            + host.address + "']";
-                        update(entry, base + "/hook", host.hook);
-                        update(entry, base + "/age", std::to_string(host.age));
-                        update(entry, base + "/staleness",
+                        const std::string base = std::format("bridge/host[address='{}']", host.address);
+                        update(entry,std::format("{}/hook", base), host.hook);
+                        update(entry,std::format("{}/age", base), std::to_string(host.age));
+                        update(entry,std::format("{}/staleness", base),
                             std::to_string(host.staleness));
                     }
                 }
@@ -3152,8 +3071,7 @@ Result<> NetgraphPlugin::provideOperational(
                     auto stats = graph.bridgeGetLinkStats(name, *link);
                     if (!stats)
                         continue;
-                    const std::string base = "bridge/link-statistics[hook='"
-                        + hook.hook + "']";
+                    const std::string base = std::format("bridge/link-statistics[hook='{}']", hook.hook);
                     const std::pair<const char*, std::uint64_t> leaves[] = {
                         { "recv-octets", stats->recvOctets },
                         { "recv-packets", stats->recvPackets },
@@ -3171,7 +3089,7 @@ Result<> NetgraphPlugin::provideOperational(
                         { "memory-failures", stats->memoryFailures },
                     };
                     for (const auto& [leaf, value] : leaves)
-                        update(entry, base + "/" + leaf, std::to_string(value));
+                        update(entry, std::format("{}/{}", base, leaf), std::to_string(value));
                 }
             } else if (type == "pppoe") {
                 if (auto status = graph.pppoeGetStatus(name)) {
@@ -3187,8 +3105,7 @@ Result<> NetgraphPlugin::provideOperational(
                     auto address = graph.ksocketGetName(name, peer);
                     if (!address || !*address)
                         continue;
-                    const std::string text = (*address)->address + ":"
-                        + std::to_string((*address)->port);
+                    const std::string text = std::format("{}:{}", (*address)->address, (*address)->port);
                     entry.newPath(peer ? "ksocket/peer-address"
                                        : "ksocket/local-address",
                         text, libyang::CreationOptions::Update);
@@ -3200,19 +3117,18 @@ Result<> NetgraphPlugin::provideOperational(
                     auto stats = graph.bpfGetStats(name, hook.hook);
                     if (!stats)
                         continue;
-                    const std::string base = "bpf/hook-statistics[hook='"
-                        + hook.hook + "']";
-                    update(entry, base + "/recv-frames",
+                    const std::string base = std::format("bpf/hook-statistics[hook='{}']", hook.hook);
+                    update(entry,std::format("{}/recv-frames", base),
                         std::to_string(stats->recvFrames));
-                    update(entry, base + "/recv-octets",
+                    update(entry,std::format("{}/recv-octets", base),
                         std::to_string(stats->recvOctets));
-                    update(entry, base + "/recv-match-frames",
+                    update(entry,std::format("{}/recv-match-frames", base),
                         std::to_string(stats->recvMatchFrames));
-                    update(entry, base + "/recv-match-octets",
+                    update(entry,std::format("{}/recv-match-octets", base),
                         std::to_string(stats->recvMatchOctets));
-                    update(entry, base + "/xmit-frames",
+                    update(entry,std::format("{}/xmit-frames", base),
                         std::to_string(stats->xmitFrames));
-                    update(entry, base + "/xmit-octets",
+                    update(entry,std::format("{}/xmit-octets", base),
                         std::to_string(stats->xmitOctets));
                 }
             } else if (type == "one2many") {
@@ -3225,17 +3141,16 @@ Result<> NetgraphPlugin::provideOperational(
                     auto stats = graph.one2manyGetLinkStats(name, *link);
                     if (!stats)
                         continue;
-                    const std::string base = "one2many/link-statistics[link='"
-                        + std::to_string(*link) + "']";
-                    update(entry, base + "/recv-octets",
+                    const std::string base = std::format("one2many/link-statistics[link='{}']", *link);
+                    update(entry,std::format("{}/recv-octets", base),
                         std::to_string(stats->recvOctets));
-                    update(entry, base + "/recv-packets",
+                    update(entry,std::format("{}/recv-packets", base),
                         std::to_string(stats->recvPackets));
-                    update(entry, base + "/xmit-octets",
+                    update(entry,std::format("{}/xmit-octets", base),
                         std::to_string(stats->xmitOctets));
-                    update(entry, base + "/xmit-packets",
+                    update(entry,std::format("{}/xmit-packets", base),
                         std::to_string(stats->xmitPackets));
-                    update(entry, base + "/memory-failures",
+                    update(entry,std::format("{}/memory-failures", base),
                         std::to_string(stats->memoryFailures));
                 }
             } else if (type == "tee") {
@@ -3252,15 +3167,14 @@ Result<> NetgraphPlugin::provideOperational(
                         };
                     for (const auto& [hook, hookStats] : perHook) {
                         const std::string base = std::string(
-                                                     "tee/hook-statistics[hook='")
-                            + hook + "']";
-                        update(entry, base + "/in-octets",
+                                                     std::format("tee/hook-statistics[hook='{}']", hook));
+                        update(entry,std::format("{}/in-octets", base),
                             std::to_string(hookStats.inOctets));
-                        update(entry, base + "/in-frames",
+                        update(entry,std::format("{}/in-frames", base),
                             std::to_string(hookStats.inFrames));
-                        update(entry, base + "/out-octets",
+                        update(entry,std::format("{}/out-octets", base),
                             std::to_string(hookStats.outOctets));
-                        update(entry, base + "/out-frames",
+                        update(entry,std::format("{}/out-frames", base),
                             std::to_string(hookStats.outFrames));
                     }
                 }
@@ -3276,20 +3190,20 @@ Result<> NetgraphPlugin::provideOperational(
             } else if (type == "ppp") {
                 const auto fillStats = [&entry](const std::string& base,
                                            const kernel::NetgraphPppLinkStats& st) {
-                    update(entry, base + "/xmit-frames",
+                    update(entry,std::format("{}/xmit-frames", base),
                         std::to_string(st.xmitFrames));
-                    update(entry, base + "/xmit-octets",
+                    update(entry,std::format("{}/xmit-octets", base),
                         std::to_string(st.xmitOctets));
-                    update(entry, base + "/recv-frames",
+                    update(entry,std::format("{}/recv-frames", base),
                         std::to_string(st.recvFrames));
-                    update(entry, base + "/recv-octets",
+                    update(entry,std::format("{}/recv-octets", base),
                         std::to_string(st.recvOctets));
-                    update(entry, base + "/bad-protocols",
+                    update(entry,std::format("{}/bad-protocols", base),
                         std::to_string(st.badProtos));
-                    update(entry, base + "/runts", std::to_string(st.runts));
-                    update(entry, base + "/duplicate-fragments",
+                    update(entry,std::format("{}/runts", base), std::to_string(st.runts));
+                    update(entry,std::format("{}/duplicate-fragments", base),
                         std::to_string(st.dupFragments));
-                    update(entry, base + "/dropped-fragments",
+                    update(entry,std::format("{}/dropped-fragments", base),
                         std::to_string(st.dropFragments));
                 };
                 if (auto stats = graph.pppGetLinkStats(name, 0xffff))
@@ -3302,8 +3216,7 @@ Result<> NetgraphPlugin::provideOperational(
                                                .value_or(0);
                         if (auto stats = graph.pppGetLinkStats(name,
                                 static_cast<std::uint16_t>(index)))
-                            fillStats("ppp/link[index='"
-                                    + std::to_string(index) + "']",
+                            fillStats(std::format("ppp/link[index='{}']", index),
                                 *stats);
                     }
                     // Every connected link<N>, configured or not:
@@ -3326,8 +3239,7 @@ Result<> NetgraphPlugin::provideOperational(
                         }
                         if (auto stats = graph.pppGetLinkStats(name,
                                 static_cast<std::uint16_t>(index)))
-                            fillStats("ppp/link-statistics[index='"
-                                    + std::to_string(index) + "']",
+                            fillStats(std::format("ppp/link-statistics[index='{}']", index),
                                 *stats);
                     }
                     if (auto sessionNode = ppp ? yang::child(*ppp, "session",
@@ -3384,8 +3296,7 @@ Result<> NetgraphPlugin::provideOperational(
                             for (const auto& [field, leaf] : stateLeaves) {
                                 if (auto value = reply->field(field))
                                     update(entry,
-                                        std::string("ppp/session/state/")
-                                            + leaf,
+                                        std::string("ppp/session/state/") + leaf,
                                         *value);
                             }
                         }
@@ -3458,15 +3369,14 @@ Result<> NetgraphPlugin::provideOperational(
                             static_cast<std::uint16_t>(sid));
                         if (!stats)
                             continue;
-                        const std::string base = "l2tp/session[session-id='"
-                            + std::to_string(sid) + "']";
-                        update(entry, base + "/xmit-packets",
+                        const std::string base = std::format("l2tp/session[session-id='{}']", sid);
+                        update(entry,std::format("{}/xmit-packets", base),
                             std::to_string(stats->xmitPackets));
-                        update(entry, base + "/xmit-octets",
+                        update(entry,std::format("{}/xmit-octets", base),
                             std::to_string(stats->xmitOctets));
-                        update(entry, base + "/recv-packets",
+                        update(entry,std::format("{}/recv-packets", base),
                             std::to_string(stats->recvPackets));
-                        update(entry, base + "/recv-octets",
+                        update(entry,std::format("{}/recv-octets", base),
                             std::to_string(stats->recvOctets));
                     }
                 }
@@ -3492,15 +3402,14 @@ Result<> NetgraphPlugin::provideOperational(
                         static_cast<std::uint16_t>(sid));
                     if (!stats)
                         continue;
-                    const std::string base = "l2tp/session-statistics[session-id='"
-                        + std::to_string(sid) + "']";
-                    update(entry, base + "/xmit-packets",
+                    const std::string base = std::format("l2tp/session-statistics[session-id='{}']", sid);
+                    update(entry,std::format("{}/xmit-packets", base),
                         std::to_string(stats->xmitPackets));
-                    update(entry, base + "/xmit-octets",
+                    update(entry,std::format("{}/xmit-octets", base),
                         std::to_string(stats->xmitOctets));
-                    update(entry, base + "/recv-packets",
+                    update(entry,std::format("{}/recv-packets", base),
                         std::to_string(stats->recvPackets));
-                    update(entry, base + "/recv-octets",
+                    update(entry,std::format("{}/recv-octets", base),
                         std::to_string(stats->recvOctets));
                 }
             } else if (type == "cisco") {
@@ -3524,11 +3433,10 @@ Result<> NetgraphPlugin::provideOperational(
                     auto stats = graph.holeGetStats(name, hook.hook);
                     if (!stats)
                         continue;
-                    const std::string base = "hole/hook-statistics[hook='"
-                        + hook.hook + "']";
-                    update(entry, base + "/frames",
+                    const std::string base = std::format("hole/hook-statistics[hook='{}']", hook.hook);
+                    update(entry,std::format("{}/frames", base),
                         std::to_string(stats->frames));
-                    update(entry, base + "/octets",
+                    update(entry,std::format("{}/octets", base),
                         std::to_string(stats->octets));
                 }
             } else if (type == "pipe") {
@@ -3542,19 +3450,18 @@ Result<> NetgraphPlugin::provideOperational(
                     for (const auto& [direction, hookStats] :
                          perDirection) {
                         const std::string base = std::string(
-                                                     "pipe/statistics/")
-                            + direction;
-                        update(entry, base + "/fwd-octets",
+                                                     "pipe/statistics/") + direction;
+                        update(entry,std::format("{}/fwd-octets", base),
                             std::to_string(hookStats.fwdOctets));
-                        update(entry, base + "/fwd-frames",
+                        update(entry,std::format("{}/fwd-frames", base),
                             std::to_string(hookStats.fwdFrames));
-                        update(entry, base + "/in-disc-octets",
+                        update(entry,std::format("{}/in-disc-octets", base),
                             std::to_string(hookStats.inDiscOctets));
-                        update(entry, base + "/in-disc-frames",
+                        update(entry,std::format("{}/in-disc-frames", base),
                             std::to_string(hookStats.inDiscFrames));
-                        update(entry, base + "/out-disc-octets",
+                        update(entry,std::format("{}/out-disc-octets", base),
                             std::to_string(hookStats.outDiscOctets));
-                        update(entry, base + "/out-disc-frames",
+                        update(entry,std::format("{}/out-disc-frames", base),
                             std::to_string(hookStats.outDiscFrames));
                     }
                 }
@@ -3568,17 +3475,16 @@ Result<> NetgraphPlugin::provideOperational(
                         auto stats = graph.tcpmssGetStats(name, inHook);
                         if (!stats)
                             continue;
-                        const std::string base = "tcpmss/hook[in-hook='"
-                            + inHook + "']";
-                        update(entry, base + "/octets",
+                        const std::string base = std::format("tcpmss/hook[in-hook='{}']", inHook);
+                        update(entry,std::format("{}/octets", base),
                             std::to_string(stats->octets));
-                        update(entry, base + "/packets",
+                        update(entry,std::format("{}/packets", base),
                             std::to_string(stats->packets));
-                        update(entry, base + "/syn-packets",
+                        update(entry,std::format("{}/syn-packets", base),
                             std::to_string(stats->synPackets));
-                        update(entry, base + "/fixed-packets",
+                        update(entry,std::format("{}/fixed-packets", base),
                             std::to_string(stats->fixedPackets));
-                        update(entry, base + "/max-mss-state",
+                        update(entry,std::format("{}/max-mss-state", base),
                             std::to_string(stats->maxMss));
                     }
                 }
@@ -3589,8 +3495,7 @@ Result<> NetgraphPlugin::provideOperational(
             populate(each);
         return {};
     } catch (const std::exception& e) {
-        return fail(std::string("cannot add stelleri-netgraph state: ")
-            + e.what());
+        return fail(std::string("cannot add stelleri-netgraph state: ") + e.what());
     }
 }
 

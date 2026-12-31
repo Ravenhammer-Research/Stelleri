@@ -15,6 +15,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <format>
 
 namespace stelleri::kernel {
 namespace {
@@ -25,7 +26,7 @@ constexpr std::size_t kMaxReply = 1024 * 1024;
 std::unexpected<Error> errnoFail(const std::string& what)
 {
     const int code = errno;
-    return fail(what + ": " + std::strerror(code), code);
+    return fail(std::format("{}: {}", what, std::strerror(code)), code);
 }
 
 bool plainValueChar(unsigned char c)
@@ -137,19 +138,19 @@ std::optional<std::string> sparveriusDecodeValue(std::string_view value)
 Result<std::string> encodeSparveriusRequest(const SparveriusRequest& request)
 {
     if (!validVerb(request.verb)) {
-        return fail("invalid sparverius IPC verb '" + request.verb + "'");
+        return fail(std::format("invalid sparverius IPC verb '{}'", request.verb));
     }
-    std::string line = "SPARVERIUS/2 " + request.verb + " source=stellerid";
+    std::string line = std::format("SPARVERIUS/2 {} source=stellerid", request.verb);
     for (const auto& [key, value] : request.fields) {
         if (!validKey(key)) {
-            return fail("invalid sparverius IPC field key '" + key + "'");
+            return fail(std::format("invalid sparverius IPC field key '{}'", key));
         }
-        line += " " + key + "=" + sparveriusEncodeValue(value);
+        line.append(std::format(" {}={}", key, sparveriusEncodeValue(value)));
     }
     line += '\n';
     if (line.size() > kMaxLine) {
-        return fail("sparverius IPC request for " + request.verb
-            + " is too long (" + std::to_string(line.size()) + " bytes)");
+        return fail(std::format("sparverius IPC request for {} is too long ({} bytes)",
+            request.verb, line.size()));
     }
     return line;
 }
@@ -178,8 +179,7 @@ Result<SparveriusReply> parseSparveriusReply(std::string_view text)
         start = newline + 1;
     }
     if (lines.empty()) {
-        return fail("malformed reply from the sparverius control socket "
-                    "(empty)");
+        return fail("malformed reply from the sparverius control socket " "(empty)");
     }
     const std::string_view first = lines.front();
     if (first == "ERR" || first.starts_with("ERR ")) {
@@ -196,8 +196,8 @@ Result<SparveriusReply> parseSparveriusReply(std::string_view text)
         const std::string message = split == std::string_view::npos
             ? std::string{}
             : printableOnly(rest.substr(split + 1));
-        return fail("sparverius refused the request (" + code + ")"
-            + (message.empty() ? std::string{} : ": " + message));
+        return fail(std::format("sparverius refused the request ({}){}",
+            code, message.empty() ? std::string{} : std::format(": {}", message)));
     }
     if (first != "OK" && !first.starts_with("OK ")) {
         return fail("malformed reply from the sparverius control socket");
@@ -216,14 +216,11 @@ Result<SparveriusReply> parseSparveriusReply(std::string_view text)
             const auto equals = token.find('=');
             if (equals == std::string_view::npos
                 || !validKey(token.substr(0, equals))) {
-                return fail("malformed field in sparverius reply: "
-                    + printableOnly(token));
+                return fail(std::format("malformed field in sparverius reply: {}", printableOnly(token)));
             }
             auto value = sparveriusDecodeValue(token.substr(equals + 1));
             if (!value) {
-                return fail("malformed percent-encoding in sparverius "
-                            "reply field "
-                    + std::string(token.substr(0, equals)));
+                return fail(std::format("malformed percent-encoding in sparverius reply field {}", std::string(token.substr(0, equals))));
             }
             const std::string key(token.substr(0, equals));
             reply.repeated.emplace_back(key, *value);
@@ -240,8 +237,7 @@ Result<SparveriusReply> parseSparveriusReply(std::string_view text)
         const std::string_view line = lines[i];
         if (line == "END") {
             if (i + 1 != lines.size()) {
-                return fail("malformed reply from the sparverius control "
-                            "socket (data after END)");
+                return fail("malformed reply from the sparverius control " "socket (data after END)");
             }
             break;
         }
@@ -270,13 +266,12 @@ Result<SparveriusReply> sparveriusRequest(
     const SparveriusRequest& request, int timeoutSeconds)
 {
     if (!socketPath || socketPath->empty()) {
-        return fail(request.verb
-            + " is not available: no sparverius control socket is "
-              "configured (sparverius supervises jails, VMs and ZFS; "
-              "stelleri does not emulate it locally)");
+        return fail(std::format(
+            "{} is not available: no sparverius control socket is configured (sparverius supervises jails, VMs and ZFS; stelleri does not emulate it locally)",
+            request.verb));
     }
     if (timeoutSeconds <= 0) {
-        return fail(request.verb + ": invalid sparverius IPC timeout");
+        return fail(std::format("{}: invalid sparverius IPC timeout", request.verb));
     }
     auto encoded = encodeSparveriusRequest(request);
     if (!encoded) {
@@ -285,26 +280,22 @@ Result<SparveriusReply> sparveriusRequest(
     struct stat st {};
     if (::stat(socketPath->c_str(), &st) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
-            return fail(request.verb
-                + " is not available: sparverius control socket "
-                + socketPath->string()
-                + " does not exist (sparverius supervises jails, VMs "
-                  "and ZFS and no sparverius IPC is present)");
+            return fail(std::format(
+                "{} is not available: sparverius control socket {} does not exist (sparverius supervises jails, VMs and ZFS and no sparverius IPC is present)",
+                request.verb, socketPath->string()));
         }
-        return errnoFail("stat sparverius control socket "
-            + socketPath->string());
+        return errnoFail(std::format("stat sparverius control socket {}", socketPath->string()));
     }
     if (!S_ISSOCK(st.st_mode)) {
-        return fail(request.verb + " is not available: "
-            + socketPath->string() + " is not a UNIX socket");
+        return fail(std::format("{} is not available: {} is not a UNIX socket",
+            request.verb, socketPath->string()));
     }
 
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (socketPath->string().size() >= sizeof(address.sun_path)) {
-        return fail(request.verb
-            + ": sparverius control socket path is too long: "
-            + socketPath->string());
+        return fail(std::format("{}: sparverius control socket path is too long: {}",
+            request.verb, socketPath->string()));
     }
     std::strncpy(address.sun_path, socketPath->c_str(),
         sizeof(address.sun_path) - 1);
@@ -321,8 +312,8 @@ Result<SparveriusReply> sparveriusRequest(
             sizeof(address))
             < 0
         && errno != EINPROGRESS) {
-        return errnoFail("connect to sparverius control socket "
-            + socketPath->string());
+        return errnoFail(std::format("connect to sparverius control socket {}",
+            socketPath->string()));
     }
     pollfd pfd{.fd = fd.get(), .events = POLLOUT, .revents = 0};
     int polled = 0;
@@ -330,9 +321,9 @@ Result<SparveriusReply> sparveriusRequest(
         polled = ::poll(&pfd, 1, timeoutSeconds * 1000);
     } while (polled < 0 && errno == EINTR);
     if (polled == 0) {
-        return fail(request.verb
-            + ": timed out connecting to the sparverius control socket "
-            + socketPath->string());
+        return fail(std::format(
+            "{}: timed out connecting to the sparverius control socket {}",
+            request.verb, socketPath->string()));
     }
     if (polled < 0) {
         return errnoFail("poll sparverius control socket");
@@ -346,8 +337,7 @@ Result<SparveriusReply> sparveriusRequest(
     }
     if (socketError != 0) {
         errno = socketError;
-        return errnoFail("connect to sparverius control socket "
-            + socketPath->string());
+        return errnoFail(std::format("connect to sparverius control socket {}", socketPath->string()));
     }
     if (::fcntl(fd.get(), F_SETFL, flags) < 0) {
         return errnoFail("fcntl sparverius control socket");
@@ -391,9 +381,9 @@ Result<SparveriusReply> sparveriusRequest(
         }
         if (received < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                return fail(request.verb
-                    + ": timed out waiting for sparverius to reply; the "
-                      "request may already have been accepted");
+                return fail(std::format(
+                    "{}: timed out waiting for sparverius to reply; the request may already have been accepted",
+                    request.verb));
             }
             return errnoFail("recv from sparverius control socket");
         }
@@ -402,17 +392,16 @@ Result<SparveriusReply> sparveriusRequest(
         }
         reply.append(buffer.data(), static_cast<std::size_t>(received));
         if (reply.size() > kMaxReply) {
-            return fail("malformed reply from the sparverius control "
-                        "socket (too long)");
+            return fail("malformed reply from the sparverius control " "socket (too long)");
         }
         if (reply.ends_with("\nEND\n") || reply == "END\n") {
             break;
         }
     }
     if (reply.empty()) {
-        return fail(request.verb
-            + ": sparverius closed the control connection without "
-              "replying; the request may already have been accepted");
+        return fail(std::format(
+            "{}: sparverius closed the control connection without replying; the request may already have been accepted",
+            request.verb));
     }
     return parseSparveriusReply(reply);
 }

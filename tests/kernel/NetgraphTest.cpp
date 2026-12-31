@@ -1,5 +1,6 @@
 #include "kernel/Netgraph.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -372,11 +373,7 @@ TEST(PppDaemonProtocol, RequestEncodingAndReplyParsing)
             { "auth_secret", "p@ss word/%" },
             { "auth_local_name", "paige@example" } });
     EXPECT_EQ(request,
-        "STELLERI-PPP/1 UPSERT\n"
-        "node=ppp0\n"
-        "auth_secret=p%40ss%20word%2F%25\n"
-        "auth_local_name=paige%40example\n"
-        "END\n");
+        "STELLERI-PPP/1 UPSERT\n" "node=ppp0\n" "auth_secret=p%40ss%20word%2F%25\n" "auth_local_name=paige%40example\n" "END\n");
 
     auto reply = parsePppDaemonReply(
         "OK\nphase=open\nlocal_address=192.0.2.2\nEND\n");

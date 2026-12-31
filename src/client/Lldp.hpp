@@ -2,6 +2,7 @@
 
 #include "core/Error.hpp"
 
+#include <format>
 #include <string>
 #include <vector>
 

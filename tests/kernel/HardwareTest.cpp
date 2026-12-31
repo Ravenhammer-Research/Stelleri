@@ -1,5 +1,6 @@
 #include "kernel/Hardware.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 using namespace stelleri::kernel;

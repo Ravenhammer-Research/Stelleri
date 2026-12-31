@@ -1,5 +1,6 @@
 #include "kernel/Jail.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 using namespace stelleri;

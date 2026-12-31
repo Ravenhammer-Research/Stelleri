@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <format>
 #include <string>
 #include <thread>
 #include <utility>
@@ -50,13 +51,9 @@ std::string interfaceEdit(libyang::Context& ctx)
 
 std::string mountedEdit(libyang::Context& ctx)
 {
-    const std::string base = "/ietf-network-instance:network-instances"
-        "/network-instance[name='red']";
-    auto root = ctx.newPath(base + "/stelleri-network-instance:fib", "10");
-    const std::string route = base + "/vrf-root/ietf-routing:routing"
-        "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']"
-        "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4"
-        "/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address";
+    const std::string base = "/ietf-network-instance:network-instances" "/network-instance[name='red']";
+    auto root = ctx.newPath(std::format("{}/stelleri-network-instance:fib", base), "10");
+const std::string route = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address", base);
     root.newPath(route, "192.0.2.1", libyang::CreationOptions::Update);
     return serialize(root.firstSibling());
 }
@@ -91,33 +88,33 @@ void commitNacmRule(libyang::Context& ctx,
             "commitNacmRule needs exactly one of path/notificationName");
     }
     const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
-    const std::string rule = list + "/rule[name='" + ruleName + "']";
+    const std::string rule = std::format("{}/rule[name='{}']", list, ruleName);
     // /ietf-netconf-acm:nacm is nacm:default-deny-all: once NACM
     // is configured, editing it needs an explicit permit rule in
     // the same first commit, or later commitNacmRule calls (and
     // any /nacm edit) are denied.
-    const std::string permit = list + "/rule[name='permit-nacm']";
+const std::string permit = std::format("{}/rule[name='permit-nacm']", list);
     auto root = ctx.newPath("/ietf-netconf-acm:nacm/read-default", "permit");
     const std::vector<std::pair<std::string, std::string>> leaves{
         {"/ietf-netconf-acm:nacm/write-default", "permit"},
         {"/ietf-netconf-acm:nacm/exec-default", "permit"},
-        {list + "/group", "*"},
-        {rule + "/module-name", moduleName},
-        {rule + "/access-operations", accessOperations},
-        {rule + "/action", "deny"},
-        {permit + "/module-name", "ietf-netconf-acm"},
-        {permit + "/path", "/ietf-netconf-acm:nacm"},
-        {permit + "/access-operations", "create update delete read"},
-        {permit + "/action", "permit"},
+        {std::format("{}/group", list), "*"},
+        {std::format("{}/module-name", rule), moduleName},
+        {std::format("{}/access-operations", rule), accessOperations},
+        {std::format("{}/action", rule), "deny"},
+        {std::format("{}/module-name", permit), "ietf-netconf-acm"},
+        {std::format("{}/path", permit), "/ietf-netconf-acm:nacm"},
+        {std::format("{}/access-operations", permit), "create update delete read"},
+        {std::format("{}/action", permit), "permit"},
     };
     for (const auto& [leafPath, value] : leaves) {
         root.newPath(leafPath, value, libyang::CreationOptions::Update);
     }
     if (path) {
-        root.newPath(rule + "/path", *path,
+        root.newPath(std::format("{}/path", rule), *path,
             libyang::CreationOptions::Update);
     } else {
-        root.newPath(rule + "/notification-name", *notificationName,
+        root.newPath(std::format("{}/notification-name", rule), *notificationName,
             libyang::CreationOptions::Update);
     }
     session.editConfig(libnetconf::Datastore::Candidate,
@@ -159,11 +156,11 @@ protected:
     NetconfE2ETest()
         : schema(STELLERI_YANG_DIR)
         , socketPath(std::filesystem::temp_directory_path()
-              / ("stelleri-e2e-" + std::to_string(::getpid()) + ".sock"))
+              / std::format("stelleri-e2e-{}.sock", ::getpid()))
         , startupPath(std::filesystem::temp_directory_path()
-              / ("stelleri-e2e-" + std::to_string(::getpid()) + ".json"))
+              / std::format("stelleri-e2e-{}.json", ::getpid()))
         , operationalPath(std::filesystem::temp_directory_path()
-              / ("stelleri-e2e-" + std::to_string(::getpid()) + "-operational.json"))
+              / std::format("stelleri-e2e-{}-operational.json", ::getpid()))
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
@@ -1142,10 +1139,10 @@ TEST_F(NetconfE2ETest, DeleteConfigNacmDefaultDenyAll)
     // permit.
     const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
     editAndCommit(*session, leafEdit(schema.context(), {
-        {list + "/group", "*"},
-        {list + "/rule[name='deny-read']/module-name", "ietf-interfaces"},
-        {list + "/rule[name='deny-read']/access-operations", "read"},
-        {list + "/rule[name='deny-read']/action", "deny"},
+        {std::format("{}/group", list), "*"},
+        {std::format("{}/rule[name='deny-read']/module-name", list), "ietf-interfaces"},
+        {std::format("{}/rule[name='deny-read']/access-operations", list), "read"},
+        {std::format("{}/rule[name='deny-read']/action", list), "deny"},
     }));
 
     EXPECT_FALSE(client->deleteConfig("startup").has_value());
@@ -1168,14 +1165,14 @@ TEST_F(NetconfE2ETest, DeleteConfigNacmExplicitPermit)
     // and delete for the data being deleted.
     const std::string list = "/ietf-netconf-acm:nacm/rule-list[name='r1']";
     editAndCommit(*session, leafEdit(schema.context(), {
-        {list + "/group", "*"},
-        {list + "/rule[name='allow-delete-config']/module-name", "ietf-netconf"},
-        {list + "/rule[name='allow-delete-config']/rpc-name", "delete-config"},
-        {list + "/rule[name='allow-delete-config']/access-operations", "exec"},
-        {list + "/rule[name='allow-delete-config']/action", "permit"},
-        {list + "/rule[name='allow-interface-delete']/module-name", "*"},
-        {list + "/rule[name='allow-interface-delete']/access-operations", "delete"},
-        {list + "/rule[name='allow-interface-delete']/action", "permit"},
+        {std::format("{}/group", list), "*"},
+        {std::format("{}/rule[name='allow-delete-config']/module-name", list), "ietf-netconf"},
+        {std::format("{}/rule[name='allow-delete-config']/rpc-name", list), "delete-config"},
+        {std::format("{}/rule[name='allow-delete-config']/access-operations", list), "exec"},
+        {std::format("{}/rule[name='allow-delete-config']/action", list), "permit"},
+        {std::format("{}/rule[name='allow-interface-delete']/module-name", list), "*"},
+        {std::format("{}/rule[name='allow-interface-delete']/access-operations", list), "delete"},
+        {std::format("{}/rule[name='allow-interface-delete']/action", list), "permit"},
     }));
 
     ASSERT_TRUE(client->deleteConfig("startup").has_value());
@@ -1207,10 +1204,10 @@ TEST_F(NetconfE2ETest, WirelessRpcsFailOnNonWirelessInterface)
     auto wirelessRpc = [this](const std::string& name,
                            const std::optional<std::string>& extraLeaf = std::nullopt,
                            const std::optional<std::string>& extraValue = std::nullopt) {
-        const std::string base = "/stelleri-wireless:" + name;
-        auto rpc = schema.context().newPath(base + "/interface", "em0");
+        const std::string base = std::format("/stelleri-wireless:{}", name);
+        auto rpc = schema.context().newPath(std::format("{}/interface", base), "em0");
         if (extraLeaf && extraValue) {
-            rpc.newPath(base + "/" + *extraLeaf, *extraValue,
+            rpc.newPath(std::format("{}/{}", base, *extraLeaf), *extraValue,
                 libyang::CreationOptions::Update);
         }
         return serialize(rpc.firstSibling());
