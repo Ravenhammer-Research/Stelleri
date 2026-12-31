@@ -501,6 +501,10 @@ struct FakeChronyd {
     void join()
     {
         stop = true;
+        if (listener) {
+            ::shutdown(listener.get(), SHUT_RDWR);
+            listener.reset();
+        }
         if (worker.joinable()) {
             worker.join();
         }
@@ -587,6 +591,10 @@ struct FakeUnbound {
     void join()
     {
         stop = true;
+        if (listener) {
+            ::shutdown(listener.get(), SHUT_RDWR);
+            listener.reset();
+        }
         if (worker.joinable()) {
             worker.join();
         }

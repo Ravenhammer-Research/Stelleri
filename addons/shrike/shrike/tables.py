@@ -25,24 +25,6 @@ CLONE_TYPES = {"vlan", "bridge", "lagg", "lo", "epair", "tap", "tun", "gif",
                "enc", "pflog", "pfsync", "faith", "ppp", "sppp", "wlan"}
 
 
-# Single-value interface leaves settable in config-if mode, in the
-# create one-liner and through set/delete forms.
-INTERFACE_LEAVES = {
-    "enabled", "mtu", "media", "managed", "network-instance",
-    "clone-type", "parent-interface", "vlan-id", "type",
-    "link-up-down-trap-enable", "lagg-protocol", "tunnel-source",
-    "tunnel-destination", "tunnel-network-instance", "ipv4-enabled", "ipv4-forwarding",
-    "ipv6-enabled", "ipv6-forwarding", "ipv6-mtu",
-    "ipv4-network-instance", "ipv6-network-instance",
-    "dup-addr-detect-transmits", "autoconf-create-global-addresses",
-    "autoconf-create-temporary-addresses", "temporary-valid-lifetime",
-    "temporary-preferred-lifetime",
-}
-
-
-INTERFACE_LEAVES |= set(INTERFACE_LOCAL_LEAVES)
-
-
 # stelleri-interfaces top-level leaves beyond the typed client fields,
 # carried as local_leaves: leaf -> (kind, delete placeholder).
 # Kinds: bool, int, ip, mac, or an enum tuple.
@@ -60,6 +42,24 @@ INTERFACE_LOCAL_LEAVES = {
     "vlan-protocol": (("802.1q", "802.1ad"), "802.1q"),
     "media-instance": ("instance", "0"),
 }
+
+
+# Single-value interface leaves settable in config-if mode, in the
+# create one-liner and through set/delete forms.
+INTERFACE_LEAVES = {
+    "enabled", "mtu", "media", "managed", "network-instance",
+    "clone-type", "parent-interface", "vlan-id", "type",
+    "link-up-down-trap-enable", "lagg-protocol", "tunnel-source",
+    "tunnel-destination", "tunnel-network-instance", "ipv4-enabled", "ipv4-forwarding",
+    "ipv6-enabled", "ipv6-forwarding", "ipv6-mtu",
+    "ipv4-network-instance", "ipv6-network-instance",
+    "dup-addr-detect-transmits", "autoconf-create-global-addresses",
+    "autoconf-create-temporary-addresses", "temporary-valid-lifetime",
+    "temporary-preferred-lifetime",
+}
+
+
+INTERFACE_LEAVES |= set(INTERFACE_LOCAL_LEAVES)
 
 
 # Per-type container leaves: container -> leaf -> (kind, placeholder).
