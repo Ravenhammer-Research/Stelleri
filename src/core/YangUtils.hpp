@@ -20,7 +20,9 @@ inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
     std::optional<std::string_view> module = std::nullopt)
 {
     for (auto node : parent.immediateChildren()) {
-        if (node.schema().name() != name) {
+        // Opaque nodes (modules/features the parsing context does
+        // not implement) have no schema; they never match.
+        if (node.isOpaque() || node.schema().name() != name) {
             continue;
         }
         if (module && node.schema().module().name() != *module) {
@@ -37,7 +39,9 @@ inline std::vector<libyang::DataNode> children(const libyang::DataNode& parent,
 {
     std::vector<libyang::DataNode> result;
     for (auto node : parent.immediateChildren()) {
-        if (node.schema().name() != name) {
+        // Opaque nodes (modules/features the parsing context does
+        // not implement) have no schema; they never match.
+        if (node.isOpaque() || node.schema().name() != name) {
             continue;
         }
         if (module && node.schema().module().name() != *module) {

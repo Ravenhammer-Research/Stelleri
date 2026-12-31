@@ -226,7 +226,7 @@ std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
     std::string_view name, std::string_view module)
 {
     for (auto sibling : start.siblings()) {
-        if (sibling.schema().name() == name && sibling.schema().module().name() == module) {
+        if (!sibling.isOpaque() && sibling.schema().name() == name && sibling.schema().module().name() == module) {
             return sibling;
         }
     }
@@ -295,6 +295,9 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             {"ietf-netconf-acm", {}},
             {"ietf-netconf-monitoring", {}},
             {"ietf-netconf-notifications", {}},
+            {"iana-if-type", {}},
+            {"iana-routing-types", {}},
+            {"ietf-routing-types", {}},
             {"ietf-interfaces", {"if-mib"}},
             {"ietf-ip", {}},
             {"ietf-routing", {"multiple-ribs"}},
@@ -310,6 +313,8 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             {"ietf-system", {"timezone-name", "ntp"}},
             {"ietf-hardware", {}},
             {"iana-hardware", {}},
+            {"openconfig-interfaces", {}},
+            {"openconfig-lldp-types", {}},
             {"openconfig-lldp", {}},
             {"ietf-subscribed-notifications", {"encode-xml", "replay", "subtree", "xpath"}},
             {"ietf-yang-push", {"on-change"}},
@@ -453,12 +458,12 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
     // /ietf-network-instance:network-instances/network-instance/<root>.
     for (auto top : data.siblings()) {
         for (auto node : top.childrenDfs()) {
-            if (node.schema().name() != "rib"
+            if (node.isOpaque() || node.schema().name() != "rib"
                 || node.schema().module().name() != "ietf-routing") {
                 continue;
             }
             auto parent = node.parent();
-            if (!parent || parent->schema().name() != "ribs") {
+            if (!parent || parent->isOpaque() || parent->schema().name() != "ribs") {
                 continue;
             }
             std::string instanceName;
@@ -593,7 +598,7 @@ std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data
         }
         for (const auto* root : {"vrf-root", "vsi-root", "vv-root"}) {
             for (auto child : node.immediateChildren()) {
-                if (child.schema().name() == root) {
+                if (!child.isOpaque() && child.schema().name() == root) {
                     instance.rootType = root;
                 }
             }
