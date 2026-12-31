@@ -262,6 +262,15 @@ Datastore::Datastore(SchemaContext& schema,
               : std::move(operationalPath))
     , m_persistOnCommit(persistOnCommit)
 {
+    // libnetconf2 parses payloads on worker threads with no
+    // OperationalScope; the ext-data callback reaches the
+    // operational datastore through this registration.
+    setGlobalOperational(&m_operational);
+}
+
+Datastore::~Datastore()
+{
+    setGlobalOperational(nullptr);
 }
 
 std::size_t Datastore::index(DatastoreType type) const
@@ -1186,14 +1195,19 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
             libyang::validateAll(target, validationOptions);
         } else {
             // Operational edits are sparse (pieces arrive from plugins/pushes);
-            // validate only present modules, with operational semantics
-            // (RFC 8342 section 5.3): mandatory/semantic violations in
-            // unrelated state (e.g. the deprecated modules-state
-            // module-set-id next to a mounted yang-library) are warnings,
-            // while schema-invalid edits are still rejected.
-            libyang::validateAll(target,
-                libyang::ValidationOptions::Present
-                    | libyang::ValidationOptions::Operational);
+            // validate only present modules so unrelated mandatory state (e.g.
+            // yang-library content-id) is not required, while still rejecting
+            // schema-invalid edits within the pushed data. Provision
+            // the server-generated schema-mount/yang-library data
+            // first: ietf-yang-library is a present module whenever
+            // a mounted yang-library exists, and its mandatory
+            // content-id/module-set-id must not fail the edit.
+            if (auto provisioned = provisionSchemaMountOperational(
+                    m_schema.context(), target);
+                !provisioned) {
+                return std::unexpected(provisioned.error());
+            }
+            libyang::validateAll(target, libyang::ValidationOptions::Present);
         }
     }
     return {};
@@ -1999,7 +2013,7 @@ Result<> Datastore::validate(DatastoreType type)
         if (t) {
             OperationalScope scope(m_operational);
             libyang::validateAll(t, type == DatastoreType::Operational
-                    ? libyang::ValidationOptions::Operational
+                    ? static_cast<libyang::ValidationOptions>(0)
                     : libyang::ValidationOptions::NoState);
         }
         return {};
@@ -2039,7 +2053,7 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
             if (next) {
                 OperationalScope scope(to == DatastoreType::Operational ? next : m_operational);
                 libyang::validateAll(next, to == DatastoreType::Operational
-                        ? libyang::ValidationOptions::Operational
+                        ? static_cast<libyang::ValidationOptions>(0)
                         : libyang::ValidationOptions::NoState);
             }
         } catch (const std::exception& e) {

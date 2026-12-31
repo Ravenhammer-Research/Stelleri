@@ -7,6 +7,7 @@
 #include <libyang/libyang.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <format>
 #include <string>
@@ -17,6 +18,7 @@ namespace stelleri {
 namespace {
 
 thread_local const std::optional<libyang::DataNode>* g_operational = nullptr;
+std::atomic<const std::optional<libyang::DataNode>*> g_globalOperational{nullptr};
 thread_local bool inCallback = false;
 thread_local const char* g_extDataStage = "";
 /// Mount instances whose yang-library was auto-provisioned in an ext-data
@@ -267,7 +269,8 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, 
     if (!point) {
         return LY_EINVAL;
     }
-    if (!g_operational || !*g_operational) {
+    const auto* operational = g_operational ? g_operational : g_globalOperational.load();
+    if (!operational || !*operational) {
         // No operational data in scope: absent schema-mount
         // operational data is a hard parse failure. There is no
         // inline fallback; provisioning happens in the Datastore
@@ -287,9 +290,29 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, 
     for (int attempt = 0; attempt < 2; ++attempt) {
         result = nullptr;
         g_extDataStage = "dup";
-        rc = lyd_dup_siblings(getRawNode(**g_operational), nullptr,
+        rc = lyd_dup_siblings(getRawNode(**operational), nullptr,
             LYD_DUP_RECURSIVE, &result);
         if (rc == LY_SUCCESS) {
+            // The top-level yang-library/modules-state are the
+            // parent context's RFC 8525 state, not mount data.
+            // Leaving them in the ext-data copy makes the plugin
+            // treat the top-level yang-library as a mounted
+            // instance's schema and cache pointers into this copy,
+            // which it then frees (poisoned parent on the next
+            // parse below a mount point). Strip them from the copy;
+            // the operational datastore itself keeps them.
+            for (lyd_node* node = result; node;) {
+                lyd_node* next = node->next;
+                if (std::strcmp(LYD_NAME(node), "yang-library") == 0
+                    || std::strcmp(LYD_NAME(node), "modules-state") == 0) {
+                    lyd_unlink_tree(node);
+                    lyd_free_tree(node);
+                    if (result == node) {
+                        result = next;
+                    }
+                }
+                node = next;
+            }
             g_extDataStage = "provision";
             rc = provisionMissingInstance(&result, *point, parent, ext->module->ctx);
         }
@@ -420,6 +443,11 @@ OperationalScope::~OperationalScope()
     g_operational = m_previous;
 }
 
+void setGlobalOperational(const std::optional<libyang::DataNode>* data)
+{
+    g_globalOperational.store(data);
+}
+
 void installSchemaMountCallback(libyang::Context& context)
 {
     ly_ctx_set_ext_data_clb(retrieveContext(context), schemaMountExtData, nullptr);
@@ -524,6 +552,52 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
                     libyang::DuplicationOptions::Recursive));
                 changed = true;
             }
+        }
+
+        // Top-level yang-library, complete with content-id: the
+        // container is non-presence, so validation materializes it
+        // implicitly and then requires the mandatory content-id.
+        // It is also the server's RFC 8525 yang-library, which
+        // operational reads serve.
+        if (!operational->findPath(
+                "/ietf-yang-library:yang-library/content-id")) {
+            if (!yangLibrary) {
+                yangLibrary = generateYangLibrary(context);
+                if (!yangLibrary) {
+                    return fail("cannot generate yang-library for schema-mount provisioning");
+                }
+            }
+            operational->mergeWithSiblings(yangLibrary->duplicate(
+                libyang::DuplicationOptions::Recursive));
+            operational = operational->firstSibling();
+            changed = true;
+        }
+
+        // modules-state/module-set-id is mandatory in
+        // ietf-yang-library (deprecated, but still mandatory):
+        // any operational tree carrying a yang-library (top-level
+        // or mounted) fails Present/full validation without it.
+        // Provision it with the yang-library content-id, which
+        // changes exactly when the module set changes.
+        if (!operational->findPath(
+                "/ietf-yang-library:modules-state/module-set-id")) {
+            if (!yangLibrary) {
+                yangLibrary = generateYangLibrary(context);
+                if (!yangLibrary) {
+                    return fail("cannot generate yang-library for schema-mount provisioning");
+                }
+            }
+            std::string contentId;
+            for (auto child : yangLibrary->immediateChildren()) {
+                if (child.schema().name() == "content-id" && child.isTerm()) {
+                    contentId = child.asTerm().valueStr();
+                }
+            }
+            if (contentId.empty()) {
+                return fail("generated yang-library has no content-id");
+            }
+            ensurePath("/ietf-yang-library:modules-state/module-set-id",
+                contentId);
         }
         return changed;
     } catch (const std::exception& e) {

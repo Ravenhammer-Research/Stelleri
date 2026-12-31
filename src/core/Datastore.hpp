@@ -74,6 +74,8 @@ public:
         bool persistOnCommit = true,
         std::filesystem::path operationalPath = {});
 
+    ~Datastore();
+
     Datastore(const Datastore&) = delete;
     Datastore& operator=(const Datastore&) = delete;
 

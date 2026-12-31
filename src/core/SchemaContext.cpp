@@ -269,6 +269,21 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     }
     // Subscription/SCTP modules likewise: their notifications, RPCs
     // and operational trees must exist before any data trees do.
+    // libnetconf2-netconf-server implemented here, not in
+    // NetconfServer::start(): implementing a module after a
+    // yang-library was generated changes the module set (and its
+    // content-id), and a seeded/persisted yang-library would then
+    // mismatch the provisioned one at shared-schema mount time.
+    // loadModule with the feature, not setImplemented: the module
+    // is already implemented by nc_server_config_load_modules(),
+    // and setImplemented() on an implemented module does not
+    // enable features.
+    m_context.loadModule("libnetconf2-netconf-server", std::nullopt,
+        std::vector<std::string>{"unix-socket-path"});
+    if (auto module = m_context.getModuleLatest("libnetconf2-netconf-server");
+        module && !module->implemented()) {
+        module->setImplemented({"unix-socket-path"});
+    }
     for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-patch",
              "ietf-yang-push",
              "ietf-system-capabilities", "ietf-notification-capabilities",

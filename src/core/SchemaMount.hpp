@@ -25,6 +25,15 @@ namespace stelleri {
 /// exactly as a sysrepo application populates it before use.
 void installSchemaMountCallback(libyang::Context& context);
 
+/// Register the process-wide operational datastore the ext-data
+/// callback serves when no OperationalScope is active on the calling
+/// thread. libnetconf2 parses edit-config/get-data payloads on its
+/// own worker threads, where no scope can be installed; like
+/// sysrepo, the callback must still reach the consolidated
+/// operational data. The pointer must stay valid until unregistered
+/// (pass nullptr).
+void setGlobalOperational(const std::optional<libyang::DataNode>* data);
+
 /// Makes operational data visible to the ext-data callback on this thread for
 /// the lifetime of the object.
 class OperationalScope {
