@@ -126,9 +126,13 @@ std::optional<std::string> moduleSetContentId(const libyang::DataNode& yangLibra
 {
     std::vector<std::string> entries;
     try {
+        // Relative to the yang-library node: below a schema-mount
+        // point the tree root is the parent data (network-instances,
+        // jails), so an absolute path would match nothing and every
+        // mounted yang-library would fail validation.
         for (auto node : yangLibrary.findXPath(
-                 "/ietf-yang-library:yang-library/module-set/module | "
-                 "/ietf-yang-library:yang-library/module-set/import-only-module")) {
+                 "ietf-yang-library:module-set/ietf-yang-library:module | "
+                 "ietf-yang-library:module-set/ietf-yang-library:import-only-module")) {
             std::string entry = node.schema().name();
             for (const char* leaf : {"name", "revision", "namespace"}) {
                 entry += '\n';
