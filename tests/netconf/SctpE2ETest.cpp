@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <netinet/in.h>
 #include <netinet/sctp.h>
@@ -176,6 +177,22 @@ std::string sctpEndpoint(const std::string& name)
     return std::format("/ietf-netconf-server:netconf-server/listen/endpoints/endpoint[name='{}']/stelleri-sctp-server:sctp", name);
 }
 
+/// PEM body (base64 DER) of a tests/data/dtls fixture: Keystore
+/// parses material with OpenSSL, so inline leaves carry real
+/// certificates/keys.
+std::string pemBody(const char* file)
+{
+    std::ifstream in(std::filesystem::path(STELLERI_TEST_DATA_DIR)
+        / "dtls" / file);
+    std::string body;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.starts_with("-----")) {
+            body += line;
+        }
+    }
+    return body;
+}
+
 /// Inline server identity + pinned EE client certificate leaves for
 /// one endpoint; certData varies the resolved material digest.
 std::vector<std::pair<std::string, std::string>> inlineTlsLeaves(
@@ -185,15 +202,16 @@ std::vector<std::pair<std::string, std::string>> inlineTlsLeaves(
     return {
         {std::format("{}/public-key-format", identity),
             "ietf-crypto-types:subject-public-key-info-format"},
-        {std::format("{}/public-key", identity), "MAMCAQA="},
+        {std::format("{}/public-key", identity), pemBody("server-rsa.key")},
         {std::format("{}/private-key-format", identity),
             "ietf-crypto-types:rsa-private-key-format"},
-        {std::format("{}/cleartext-private-key", identity), "MAMCAQA="},
+        {std::format("{}/cleartext-private-key", identity),
+            pemBody("server-rsa.key")},
         {std::format("{}/cert-data", identity), certData},
         {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/name", sctp),
             "pinned"},
         {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/cert-data", sctp),
-            "MAUwAwIBAQ=="},
+            pemBody("client.crt")},
     };
 }
 
@@ -237,7 +255,7 @@ TEST(DtlsEndpointValidation, MissingLocalBindRejected)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string sctp = sctpEndpoint("dtls1");
-    auto leaves = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    auto leaves = inlineTlsLeaves(sctp, pemBody("server.crt"));
     leaves.insert(leaves.begin(),
         {"/ietf-netconf-server:netconf-server/listen/endpoints" "/endpoint[name='dtls1']/name",
             "dtls1"});
@@ -305,7 +323,7 @@ TEST(DtlsEndpointValidation, InlineTlsParametersAccepted)
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string sctp = sctpEndpoint("dtls1");
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
-    auto tls = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    auto tls = inlineTlsLeaves(sctp, pemBody("server.crt"));
     leaves.insert(leaves.end(), tls.begin(), tls.end());
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
@@ -334,11 +352,11 @@ TEST(DtlsEndpointValidation, DifferingMaterialAccepted)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
-    auto tls1 = inlineTlsLeaves(sctpEndpoint("dtls1"), "MAUwAwIBAQ==");
+    auto tls1 = inlineTlsLeaves(sctpEndpoint("dtls1"), pemBody("server.crt"));
     leaves.insert(leaves.end(), tls1.begin(), tls1.end());
     auto second = bindLeaves("dtls2", "127.0.0.2");
     leaves.insert(leaves.end(), second.begin(), second.end());
-    auto tls2 = inlineTlsLeaves(sctpEndpoint("dtls2"), "MAUwAwIBAg==");
+    auto tls2 = inlineTlsLeaves(sctpEndpoint("dtls2"), pemBody("ca.crt"));
     leaves.insert(leaves.end(), tls2.begin(), tls2.end());
     auto config = buildForest(schema, leaves);
     ASSERT_TRUE(config.has_value());
@@ -355,7 +373,7 @@ TEST(DtlsEndpointValidation, CertToNameEntriesValidated)
     const std::string sctp = sctpEndpoint("dtls1");
 const std::string map = std::format("{}/netconf-server-parameters/client-identity-mappings/cert-to-name[id='1']", sctp);
     auto leaves = bindLeaves("dtls1", "127.0.0.1");
-    auto tls = inlineTlsLeaves(sctp, "MAUwAwIBAQ==");
+    auto tls = inlineTlsLeaves(sctp, pemBody("server.crt"));
     leaves.insert(leaves.end(), tls.begin(), tls.end());
     leaves.emplace_back(std::format("{}/id", map), "1");
     leaves.emplace_back(std::format("{}/map-type", map),

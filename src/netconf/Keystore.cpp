@@ -7,14 +7,23 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <array>
+#include <openssl/bio.h>
+#include <openssl/cms.h>
+#include <openssl/crypto.h>
+#include <openssl/ec.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/objects.h>
+#include <openssl/pem.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
+
 #include <cctype>
 #include <cerrno>
-#include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <system_error>
 #include <vector>
@@ -39,170 +48,122 @@ std::optional<std::string> leaf(const libyang::DataNode& parent,
     return yang::value(parent, name);
 }
 
+// All cryptographic encoding/parsing goes through OpenSSL:
+// base64 (BIO), PEM/DER certificates and keys (X509/EVP_PKEY),
+// CMS degenerate SignedData cert-data (CMS_ContentInfo), and the
+// material change digest (SHA-256 via EVP).
+
+template <typename T, auto Free>
+using Unique = std::unique_ptr<T, decltype([](T* ptr) { Free(ptr); })>;
+
+std::string openSslError(const char* what)
+{
+    const unsigned long error = ERR_get_error();
+    if (error == 0) {
+        return what;
+    }
+    char buffer[256] = {};
+    ERR_error_string_n(error, buffer, sizeof(buffer));
+    return std::format("{}: {}", what, buffer);
+}
+
 std::optional<std::string> base64Decode(const std::string& text)
 {
-    static constexpr char table[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    int value = 0;
-    int bits = -8;
+    // Whitespace is not significant in the YANG binary encoding.
+    std::string compact;
     for (const char ch : text) {
-        if (ch == '=') {
-            break;
+        if (ch != '\n' && ch != ' ' && ch != '\t' && ch != '\r') {
+            compact.push_back(ch);
         }
-        const char* pos = std::strchr(table, ch);
-        if (pos == nullptr) {
-            if (ch == '\n' || ch == ' ' || ch == '\t' || ch == '\r') {
-                continue;
-            }
-            return std::nullopt;
-        }
-        value = (value << 6) | static_cast<int>(pos - table);
-        bits += 6;
-        if (bits >= 0) {
-            out.push_back(static_cast<char>((value >> bits) & 0xff));
-            bits -= 8;
-        }
+    }
+    if (compact.empty() || compact.size() % 4 != 0) {
+        return std::nullopt;
+    }
+    Unique<BIO, BIO_free_all> bio(BIO_new_mem_buf(compact.data(),
+        static_cast<int>(compact.size())));
+    Unique<BIO, BIO_free> b64(BIO_new(BIO_f_base64()));
+    if (!bio || !b64) {
+        return std::nullopt;
+    }
+    BIO_set_flags(b64.get(), BIO_FLAGS_BASE64_NO_NL);
+    BIO_push(b64.get(), bio.release());
+    std::string out(compact.size() / 4 * 3, '\0');
+    const int decoded = BIO_read(b64.get(), out.data(),
+        static_cast<int>(out.size()));
+    if (decoded <= 0) {
+        ERR_clear_error();
+        return std::nullopt;
+    }
+    out.resize(static_cast<std::size_t>(decoded));
+    // BIO_read stops at the first invalid character without
+    // reporting it; re-encoding must reproduce the input exactly
+    // or the input was not valid base64.
+    Unique<BIO, BIO_free_all> mem(BIO_new(BIO_s_mem()));
+    Unique<BIO, BIO_free> enc(BIO_new(BIO_f_base64()));
+    if (!mem || !enc) {
+        return std::nullopt;
+    }
+    BIO_set_flags(enc.get(), BIO_FLAGS_BASE64_NO_NL);
+    BIO_push(enc.get(), mem.release());
+    if (BIO_write(enc.get(), out.data(), static_cast<int>(out.size())) <= 0
+        || BIO_flush(enc.get()) != 1) {
+        ERR_clear_error();
+        return std::nullopt;
+    }
+    char* encoded = nullptr;
+    const long encodedSize = BIO_get_mem_data(enc.get(), &encoded);
+    if (encodedSize < 0
+        || compact != std::string(encoded, static_cast<std::size_t>(encodedSize))) {
+        ERR_clear_error();
+        return std::nullopt;
     }
     return out;
 }
 
-std::string base64Encode(const std::string& data)
+Result<std::string> pemOfX509(X509* cert)
 {
-    static constexpr char table[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    std::size_t i = 0;
-    while (i + 3 <= data.size()) {
-        const auto n = (static_cast<std::uint32_t>(
-                            static_cast<unsigned char>(data[i]))
-                           << 16)
-            | (static_cast<std::uint32_t>(
-                   static_cast<unsigned char>(data[i + 1]))
-                << 8)
-            | static_cast<std::uint32_t>(
-                  static_cast<unsigned char>(data[i + 2]));
-        out.push_back(table[(n >> 18) & 0x3f]);
-        out.push_back(table[(n >> 12) & 0x3f]);
-        out.push_back(table[(n >> 6) & 0x3f]);
-        out.push_back(table[n & 0x3f]);
-        i += 3;
+    Unique<BIO, BIO_free_all> bio(BIO_new(BIO_s_mem()));
+    if (!bio || PEM_write_bio_X509(bio.get(), cert) != 1) {
+        return fail(openSslError("cannot PEM-encode certificate"));
     }
-    if (i < data.size()) {
-        std::uint32_t n = static_cast<std::uint32_t>(
-                              static_cast<unsigned char>(data[i]))
-            << 16;
-        if (i + 1 < data.size()) {
-            n |= static_cast<std::uint32_t>(
-                     static_cast<unsigned char>(data[i + 1]))
-                << 8;
-        }
-        out.push_back(table[(n >> 18) & 0x3f]);
-        out.push_back(table[(n >> 12) & 0x3f]);
-        out.push_back(i + 1 < data.size() ? table[(n >> 6) & 0x3f] : '=');
-        out.push_back('=');
+    char* data = nullptr;
+    const long size = BIO_get_mem_data(bio.get(), &data);
+    if (size <= 0) {
+        return fail("cannot PEM-encode certificate");
     }
-    return out;
-}
-
-std::string pemEncode(const char* label, const std::string& der)
-{
-    const std::string body = base64Encode(der);
-    std::string out = "-----BEGIN ";
-    out += label;
-    out += "-----\n";
-    for (std::size_t i = 0; i < body.size(); i += 64) {
-        out += body.substr(i, 64);
-        out += '\n';
-    }
-    out += "-----END ";
-    out += label;
-    out += "-----\n";
-    return out;
-}
-
-// Minimal DER TLV walker: enough to find the certificates inside
-// a CMS degenerate SignedData (RFC 5652 Section 5.2) without
-// linking OpenSSL into stelleri-netconf for this alone. Only
-// single-byte tags occur in ContentInfo/SignedData/Certificate.
-struct Tlv {
-    std::uint8_t tag = 0;
-    std::size_t headerSize = 0;
-    std::size_t length = 0; // content length
-    std::size_t total() const { return headerSize + length; }
-};
-
-std::optional<Tlv> parseTlv(const std::string& der, std::size_t offset)
-{
-    if (offset + 2 > der.size()) {
-        return std::nullopt;
-    }
-    Tlv tlv;
-    tlv.tag = static_cast<std::uint8_t>(der[offset]);
-    if ((tlv.tag & 0x1f) == 0x1f) {
-        return std::nullopt; // multi-byte tag: not in these structures
-    }
-    const auto firstLength = static_cast<std::uint8_t>(der[offset + 1]);
-    if (firstLength < 0x80) {
-        tlv.headerSize = 2;
-        tlv.length = firstLength;
-    } else {
-        const std::size_t lengthBytes = firstLength & 0x7f;
-        if (lengthBytes == 0 || lengthBytes > 4
-            || offset + 2 + lengthBytes > der.size()) {
-            return std::nullopt; // indefinite form is not DER
-        }
-        tlv.headerSize = 2 + lengthBytes;
-        tlv.length = 0;
-        for (std::size_t i = 0; i < lengthBytes; ++i) {
-            tlv.length = (tlv.length << 8)
-                | static_cast<std::uint8_t>(der[offset + 2 + i]);
-        }
-    }
-    if (offset + tlv.total() > der.size()) {
-        return std::nullopt;
-    }
-    return tlv;
-}
-
-/// Children TLV offsets inside a constructed value's content.
-std::optional<std::vector<std::size_t>> childOffsets(
-    const std::string& der, std::size_t offset, const Tlv& parent)
-{
-    std::vector<std::size_t> offsets;
-    std::size_t pos = offset + parent.headerSize;
-    const std::size_t end = offset + parent.total();
-    while (pos < end) {
-        auto childTlv = parseTlv(der, pos);
-        if (!childTlv || pos + childTlv->total() > end) {
-            return std::nullopt;
-        }
-        offsets.push_back(pos);
-        pos += childTlv->total();
-    }
-    if (pos != end) {
-        return std::nullopt;
-    }
-    return offsets;
+    return std::string(data, static_cast<std::size_t>(size));
 }
 
 std::string digestOf(const std::string& a, const std::string& b,
     const std::string& c)
 {
-    // FNV-1a; change detection only, not a security boundary.
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (const auto* part : {&a, &b, &c}) {
-        for (const char ch : *part) {
-            hash ^= static_cast<unsigned char>(ch);
-            hash *= 1099511628211ULL;
-        }
-        hash ^= 0xff;
-        hash *= 1099511628211ULL;
+    // SHA-256 over the resolved material; change detection for
+    // endpoint rotation, not a stored credential.
+    Unique<EVP_MD_CTX, EVP_MD_CTX_free> ctx(EVP_MD_CTX_new());
+    unsigned char digest[EVP_MAX_MD_SIZE] = {};
+    unsigned int digestSize = 0;
+    if (!ctx
+        || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
+        ERR_clear_error();
+        return {};
     }
-    char buffer[32] = {};
-    std::snprintf(buffer, sizeof(buffer), "%016llx",
-        static_cast<unsigned long long>(hash));
-    return buffer;
+    for (const auto* part : {&a, &b, &c}) {
+        const unsigned char separator = 0xff;
+        if (EVP_DigestUpdate(ctx.get(), part->data(), part->size()) != 1
+            || EVP_DigestUpdate(ctx.get(), &separator, 1) != 1) {
+            ERR_clear_error();
+            return {};
+        }
+    }
+    if (EVP_DigestFinal_ex(ctx.get(), digest, &digestSize) != 1) {
+        ERR_clear_error();
+        return {};
+    }
+    std::string out;
+    for (unsigned int i = 0; i < digestSize; ++i) {
+        out += std::format("{:02x}", digest[i]);
+    }
+    return out;
 }
 
 std::string fileStem(const std::string& endpointName)
@@ -408,77 +369,44 @@ Result<std::string> clientCertsPem(
 
 Result<std::string> certificatePemFromCertData(const std::string& der)
 {
-    auto outer = parseTlv(der, 0);
-    if (!outer || outer->tag != 0x30 || outer->total() != der.size()) {
-        return fail("cert-data is not a single DER SEQUENCE");
+    const auto* bytes = reinterpret_cast<const unsigned char*>(der.data());
+    const auto size = static_cast<long>(der.size());
+
+    // Bare X.509 certificate (RFC 5280).
+    {
+        const unsigned char* cursor = bytes;
+        Unique<X509, X509_free> cert(d2i_X509(nullptr, &cursor, size));
+        if (cert && cursor == bytes + der.size()) {
+            return pemOfX509(cert.get());
+        }
+        ERR_clear_error();
     }
-    auto children = childOffsets(der, 0, *outer);
-    if (!children || children->empty()) {
-        return fail("cert-data DER does not parse");
+
+    // CMS degenerate SignedData (RFC 5652 Section 5.2): the
+    // ietf-crypto-types cert-data encoding for certificate chains.
+    const unsigned char* cursor = bytes;
+    Unique<CMS_ContentInfo, CMS_ContentInfo_free> cms(
+        d2i_CMS_ContentInfo(nullptr, &cursor, size));
+    if (!cms || cursor != bytes + der.size()) {
+        return fail(openSslError(
+            "cert-data is neither an X.509 certificate nor CMS SignedData"));
     }
-    const std::size_t first = (*children)[0];
-    auto firstTlv = parseTlv(der, first);
-    if (!firstTlv || firstTlv->tag != 0x06) {
-        // Bare X.509 certificate: SEQUENCE { tbsCertificate SEQUENCE, ... }.
-        return pemEncode("CERTIFICATE", der);
-    }
-    // ContentInfo: SEQUENCE { contentType OID, [0] EXPLICIT content }.
-    static constexpr std::array<std::uint8_t, 9> kSignedDataOid{
-        0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02};
-    const std::string oid = der.substr(first + firstTlv->headerSize,
-        firstTlv->length);
-    if (oid.size() != kSignedDataOid.size()
-        || std::memcmp(oid.data(), kSignedDataOid.data(), oid.size()) != 0) {
+    if (OBJ_obj2nid(CMS_get0_type(cms.get())) != NID_pkcs7_signed) {
         return fail("cert-data CMS content type is not signedData");
     }
-    if (children->size() != 2) {
-        return fail("cert-data CMS ContentInfo is malformed");
-    }
-    const std::size_t explicitOffset = (*children)[1];
-    auto explicitTlv = parseTlv(der, explicitOffset);
-    if (!explicitTlv || explicitTlv->tag != 0xa0) {
-        return fail("cert-data CMS content is not [0] EXPLICIT");
-    }
-    auto signedDataOffsets = childOffsets(der, explicitOffset, *explicitTlv);
-    if (!signedDataOffsets || signedDataOffsets->size() != 1) {
-        return fail("cert-data CMS SignedData is malformed");
-    }
-    const std::size_t signedDataOffset = (*signedDataOffsets)[0];
-    auto signedData = parseTlv(der, signedDataOffset);
-    if (!signedData || signedData->tag != 0x30) {
-        return fail("cert-data CMS SignedData is not a SEQUENCE");
-    }
-    auto parts = childOffsets(der, signedDataOffset, *signedData);
-    if (!parts) {
-        return fail("cert-data CMS SignedData does not parse");
-    }
-    // SignedData ::= SEQUENCE { version, digestAlgorithms SET,
-    //   encapContentInfo, certificates [0] IMPLICIT OPTIONAL,
-    //   crls [1] IMPLICIT OPTIONAL, signerInfos SET }
-    std::string pem;
-    for (const std::size_t partOffset : *parts) {
-        auto part = parseTlv(der, partOffset);
-        if (!part || part->tag != 0xa0) {
-            continue;
-        }
-        auto certOffsets = childOffsets(der, partOffset, *part);
-        if (!certOffsets) {
-            return fail("cert-data CMS certificate set does not parse");
-        }
-        for (const std::size_t certOffset : *certOffsets) {
-            auto cert = parseTlv(der, certOffset);
-            if (!cert) {
-                return fail("cert-data CMS certificate does not parse");
-            }
-            if (cert->tag != 0x30) {
-                continue; // attribute certificate choice; not an X.509 cert
-            }
-            pem += pemEncode("CERTIFICATE",
-                der.substr(certOffset, cert->total()));
-        }
-    }
-    if (pem.empty()) {
+    const std::unique_ptr<STACK_OF(X509), decltype([](STACK_OF(X509)* stack) {
+        sk_X509_pop_free(stack, X509_free);
+    })> certs(CMS_get1_certs(cms.get()));
+    if (!certs || sk_X509_num(certs.get()) == 0) {
         return fail("cert-data CMS SignedData holds no certificates");
+    }
+    std::string pem;
+    for (int i = 0; i < sk_X509_num(certs.get()); ++i) {
+        auto one = pemOfX509(sk_X509_value(certs.get(), i));
+        if (!one) {
+            return std::unexpected(one.error());
+        }
+        pem.append(*one);
     }
     return pem;
 }
@@ -487,21 +415,55 @@ Result<std::string> privateKeyPem(const std::string& der,
     const std::string& formatIdentity)
 {
     const std::string format = yang::identitySuffix(formatIdentity);
-    const char* label = nullptr;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(der.data());
+    const auto size = static_cast<long>(der.size());
+    const unsigned char* cursor = bytes;
+
+    Unique<BIO, BIO_free_all> bio(BIO_new(BIO_s_mem()));
+    if (!bio) {
+        return fail(openSslError("cannot PEM-encode private key"));
+    }
+    int written = 0;
     if (format == "rsa-private-key-format") {
-        label = "RSA PRIVATE KEY";
+        // PKCS#1 RSAPrivateKey.
+        Unique<RSA, RSA_free> rsa(d2i_RSAPrivateKey(nullptr, &cursor, size));
+        if (!rsa || cursor != bytes + der.size()) {
+            return fail(openSslError(
+                "cleartext-private-key is not a PKCS#1 RSA private key"));
+        }
+        written = PEM_write_bio_RSAPrivateKey(bio.get(), rsa.get(),
+            nullptr, nullptr, 0, nullptr, nullptr);
     } else if (format == "ec-private-key-format") {
-        label = "EC PRIVATE KEY";
+        // SEC 1 ECPrivateKey.
+        Unique<EC_KEY, EC_KEY_free> ec(d2i_ECPrivateKey(nullptr, &cursor, size));
+        if (!ec || cursor != bytes + der.size()) {
+            return fail(openSslError(
+                "cleartext-private-key is not a SEC 1 EC private key"));
+        }
+        written = PEM_write_bio_ECPrivateKey(bio.get(), ec.get(),
+            nullptr, nullptr, 0, nullptr, nullptr);
     } else if (format == "one-asymmetric-key-format") {
-        label = "PRIVATE KEY"; // PKCS#8 OneAsymmetricKey
+        // PKCS#8 OneAsymmetricKey.
+        Unique<EVP_PKEY, EVP_PKEY_free> key(
+            d2i_PrivateKey(EVP_PKEY_NONE, nullptr, &cursor, size));
+        if (!key || cursor != bytes + der.size()) {
+            return fail(openSslError(
+                "cleartext-private-key is not a PKCS#8 private key"));
+        }
+        written = PEM_write_bio_PrivateKey(bio.get(), key.get(),
+            nullptr, nullptr, 0, nullptr, nullptr);
     } else {
         return fail(std::format("unsupported private-key-format '{}'", formatIdentity));
     }
-    auto outer = parseTlv(der, 0);
-    if (!outer || outer->tag != 0x30 || outer->total() != der.size()) {
-        return fail("cleartext-private-key is not a single DER SEQUENCE");
+    if (written != 1) {
+        return fail(openSslError("cannot PEM-encode private key"));
     }
-    return pemEncode(label, der);
+    char* data = nullptr;
+    const long pemSize = BIO_get_mem_data(bio.get(), &data);
+    if (pemSize <= 0) {
+        return fail("cannot PEM-encode private key");
+    }
+    return std::string(data, static_cast<std::size_t>(pemSize));
 }
 
 namespace {

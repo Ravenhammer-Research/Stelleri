@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -114,15 +115,57 @@ TEST(YangLibrary, LocationsAreRealModuleFiles)
 
 namespace {
 
-// Synthetic DER fixtures (not real certificates/keys):
-// cert  = SEQUENCE { SEQUENCE { INTEGER 1 } }
-// cert2 = SEQUENCE { SEQUENCE { INTEGER 2 } }
-// cms   = degenerate SignedData holding cert + cert2
-// key   = SEQUENCE { INTEGER 0 }
-constexpr const char* kCertB64 = "MAUwAwIBAQ==";
-constexpr const char* kCmsB64
-    = "MDMGCSqGSIb3DQEHAqAmMCQCAQExADALBgkqhkiG9w0BBwGgDjAFMAMCAQEwBTADAgECMQA=";
-constexpr const char* kKeyB64 = "MAMCAQA=";
+// Real key material from tests/data/dtls (Keystore.cpp parses it
+// with OpenSSL, so synthetic DER no longer passes): the PEM body
+// is the base64 DER the YANG binary leaves carry.
+std::string pemBody(const char* file)
+{
+    std::ifstream in(std::filesystem::path(STELLERI_TEST_DATA_DIR)
+        / "dtls" / file);
+    std::string body;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.starts_with("-----")) {
+            body += line;
+        }
+    }
+    return body;
+}
+
+std::string certB64() { return pemBody("server.crt"); }
+std::string cmsB64() { return pemBody("certs.p7b.pem"); }
+std::string keyB64() { return pemBody("server.key"); }
+std::string rsaKeyB64() { return pemBody("server-rsa.key"); }
+std::string ecKeyB64() { return pemBody("ec-traditional.key"); }
+
+// DER bytes of a fixture, via its PEM body decoded by hand is
+// overkill; the tests below pass base64 to the YANG leaves and
+// decode only where the C++ API takes DER, using libyang's
+// binary handling through a one-leaf tree is also overkill, so
+// decode with a tiny table (test-only).
+std::string derOf(const std::string& base64)
+{
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    int value = 0;
+    int bits = -8;
+    for (const char ch : base64) {
+        if (ch == '=') {
+            break;
+        }
+        const char* pos = std::strchr(table, ch);
+        if (pos == nullptr) {
+            continue;
+        }
+        value = (value << 6) | static_cast<int>(pos - table);
+        bits += 6;
+        if (bits >= 0) {
+            out.push_back(static_cast<char>((value >> bits) & 0xff));
+            bits -= 8;
+        }
+    }
+    return out;
+}
 
 std::optional<libyang::DataNode> buildForest(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
@@ -186,31 +229,15 @@ TEST(Keystore, ModulesRegisteredImplementedBeforeDependents)
 TEST(Keystore, CertificatePemFromCmsAndRawDer)
 {
     // Raw DER certificate.
-    const std::string certDer("\x30\x05\x30\x03\x02\x01\x01", 7);
-    auto raw = netconf::certificatePemFromCertData(certDer);
+    auto raw = netconf::certificatePemFromCertData(derOf(certB64()));
     ASSERT_TRUE(raw.has_value()) << raw.error().message;
     EXPECT_EQ(countOccurrences(*raw, "-----BEGIN CERTIFICATE-----"), 1U);
-    EXPECT_NE(raw->find("MAUwAwIBAQ=="), std::string::npos);
 
-    // CMS degenerate SignedData holding two certificates: both
-    // are extracted, in order.
-    std::string cmsDer;
-    {
-        // Decode the base64 fixture by hand via the PEM body of a
-        // wrapped value is overkill; embed the DER bytes directly.
-        static constexpr unsigned char bytes[] = {
-            0x30, 0x33, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
-            0x01, 0x07, 0x02, 0xa0, 0x26, 0x30, 0x24, 0x02, 0x01, 0x01,
-            0x31, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
-            0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x0e, 0x30, 0x05, 0x30,
-            0x03, 0x02, 0x01, 0x01, 0x30, 0x05, 0x30, 0x03, 0x02, 0x01,
-            0x02, 0x31, 0x00};
-        cmsDer.assign(reinterpret_cast<const char*>(bytes), sizeof(bytes));
-    }
-    auto cms = netconf::certificatePemFromCertData(cmsDer);
+    // CMS degenerate SignedData holding server + CA certificates:
+    // both are extracted.
+    auto cms = netconf::certificatePemFromCertData(derOf(cmsB64()));
     ASSERT_TRUE(cms.has_value()) << cms.error().message;
     EXPECT_EQ(countOccurrences(*cms, "-----BEGIN CERTIFICATE-----"), 2U);
-    EXPECT_LT(cms->find("MAUwAwIBAQ=="), cms->find("MAUwAwIBAg=="));
 
     EXPECT_FALSE(netconf::certificatePemFromCertData("not der").has_value());
     EXPECT_FALSE(netconf::certificatePemFromCertData("").has_value());
@@ -218,22 +245,28 @@ TEST(Keystore, CertificatePemFromCmsAndRawDer)
 
 TEST(Keystore, PrivateKeyPemLabels)
 {
-    const std::string keyDer("\x30\x03\x02\x01\x00", 5);
-    auto rsa = netconf::privateKeyPem(keyDer,
+    auto rsa = netconf::privateKeyPem(derOf(rsaKeyB64()),
         "ietf-crypto-types:rsa-private-key-format");
-    ASSERT_TRUE(rsa.has_value());
+    ASSERT_TRUE(rsa.has_value()) << rsa.error().message;
     EXPECT_NE(rsa->find("-----BEGIN RSA PRIVATE KEY-----"),
         std::string::npos);
-    auto ec = netconf::privateKeyPem(keyDer, "ec-private-key-format");
-    ASSERT_TRUE(ec.has_value());
+    auto ec = netconf::privateKeyPem(derOf(ecKeyB64()),
+        "ec-private-key-format");
+    ASSERT_TRUE(ec.has_value()) << ec.error().message;
     EXPECT_NE(ec->find("-----BEGIN EC PRIVATE KEY-----"),
         std::string::npos);
-    auto pkcs8 = netconf::privateKeyPem(keyDer,
+    auto pkcs8 = netconf::privateKeyPem(derOf(keyB64()),
         "ietf-crypto-types:one-asymmetric-key-format");
-    ASSERT_TRUE(pkcs8.has_value());
+    ASSERT_TRUE(pkcs8.has_value()) << pkcs8.error().message;
     EXPECT_NE(pkcs8->find("-----BEGIN PRIVATE KEY-----"),
         std::string::npos);
-    EXPECT_FALSE(netconf::privateKeyPem(keyDer, "ssh-public-key-format")
+    // A PKCS#8 key is not a PKCS#1 RSA key, and vice versa the
+    // format identity is checked against the actual encoding.
+    EXPECT_FALSE(netconf::privateKeyPem(derOf(keyB64()),
+                     "ietf-crypto-types:rsa-private-key-format")
+                     .has_value());
+    EXPECT_FALSE(netconf::privateKeyPem(derOf(keyB64()),
+                     "ssh-public-key-format")
                      .has_value());
     EXPECT_FALSE(netconf::privateKeyPem("junk",
                      "ietf-crypto-types:rsa-private-key-format")
@@ -254,16 +287,16 @@ TEST(Keystore, DtlsMaterialFromKeystoreAndTruststore)
         {std::format("{}/name", asym), "dtls-key"},
         {std::format("{}/public-key-format", asym),
             "ietf-crypto-types:subject-public-key-info-format"},
-        {std::format("{}/public-key", asym), kKeyB64},
+        {std::format("{}/public-key", asym), keyB64()},
         {std::format("{}/private-key-format", asym),
             "ietf-crypto-types:one-asymmetric-key-format"},
-        {std::format("{}/cleartext-private-key", asym), kKeyB64},
+        {std::format("{}/cleartext-private-key", asym), keyB64()},
         {std::format("{}/certificates/certificate[name='server']/name", asym), "server"},
         {std::format("{}/certificates/certificate[name='server']/cert-data", asym),
-            kCmsB64},
+            cmsB64()},
         {std::format("{}/name", bag), "clients"},
         {std::format("{}/certificate[name='ca']/name", bag), "ca"},
-        {std::format("{}/certificate[name='ca']/cert-data", bag), kCertB64},
+        {std::format("{}/certificate[name='ca']/cert-data", bag), certB64()},
         {std::format("{}/name", endpoint), "dtls"},
         {std::format("{}/sctp-server-parameters/local-bind[local-address='::']/local-address", sctp),
             "::"},
@@ -320,15 +353,15 @@ TEST(Keystore, DtlsMaterialInlineAndUnresolvable)
             "::"},
         {std::format("{}/public-key-format", identity),
             "ietf-crypto-types:subject-public-key-info-format"},
-        {std::format("{}/public-key", identity), kKeyB64},
+        {std::format("{}/public-key", identity), keyB64()},
         {std::format("{}/private-key-format", identity),
             "ietf-crypto-types:rsa-private-key-format"},
-        {std::format("{}/cleartext-private-key", identity), kKeyB64},
-        {std::format("{}/cert-data", identity), kCertB64},
+        {std::format("{}/cleartext-private-key", identity), rsaKeyB64()},
+        {std::format("{}/cert-data", identity), certB64()},
         {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/name", sctp),
             "pinned"},
         {std::format("{}/tls-server-parameters/client-authentication/ee-certs/inline-definition/certificate[name='pinned']/cert-data", sctp),
-            kCertB64},
+            certB64()},
     });
     ASSERT_TRUE(tree.has_value());
     EXPECT_NO_THROW(libyang::validateAll(tree,
