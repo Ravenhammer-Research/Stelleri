@@ -615,9 +615,30 @@ resolve_sources_timeout(void *arg)
 
 /* ================================================== */
 
+static int
+has_online_unresolved_source(void)
+{
+  SourceRecord *record;
+  unsigned int i;
+
+  for (i = 0; i < ARR_GetSize(records); i++) {
+    record = get_record(i);
+    if (!record->remote_addr || UTI_IsIPReal(&record->remote_addr->ip_addr))
+      continue;
+
+    if (NCR_GetConnectivity(record->data) == SRC_ONLINE)
+      return 1;
+  }
+
+  return 0;
+}
+
+/* ================================================== */
+
 static void
 name_resolve_handler(DNS_Status status, int n_addrs, IPAddr *ip_addrs, void *anything)
 {
+  static int any_resolved_sources = 0;
   struct UnresolvedSource *us, *next;
 
   us = (struct UnresolvedSource *)anything;
@@ -632,6 +653,7 @@ name_resolve_handler(DNS_Status status, int n_addrs, IPAddr *ip_addrs, void *any
       break;
     case DNS_Success:
       process_resolved_name(us, ip_addrs, n_addrs);
+      any_resolved_sources = 1;
       break;
     case DNS_Failure:
       LOG(LOGS_WARN, "Invalid host %s", us->name);
@@ -671,6 +693,10 @@ name_resolve_handler(DNS_Status status, int n_addrs, IPAddr *ip_addrs, void *any
                                  MAX_RESOLVE_INTERVAL);
       resolving_id = SCH_AddTimeoutByDelay(RESOLVE_INTERVAL_UNIT * (1 << resolving_interval),
                                            resolve_sources_timeout, NULL);
+
+      if (!any_resolved_sources && resolving_interval == MAX_RESOLVE_INTERVAL &&
+          has_online_unresolved_source())
+        LOG_ONCE(LOGS_WARN, "Could not resolve any hostnames yet (misconfigured DNS?)");
     } else {
       resolving_interval = 0;
     }
@@ -1523,20 +1549,17 @@ NSR_InitiateSampleBurst(int n_good_samples, int n_total_samples,
 }
 
 /* ================================================== */
-/* The ip address is assumed to be completed on input, that is how we
-   identify the source record. */
 
-void
-NSR_ReportSource(RPT_SourceReport *report, struct timespec *now)
+int
+NSR_ReportSource(IPAddr *ip_addr, RPT_SourceReport *report)
 {
   int slot;
 
-  if (find_slot(&report->ip_addr, &slot)) {
-    NCR_ReportSource(get_record(slot)->data, report, now);
-  } else {
-    report->poll = 0;
-    report->latest_meas_ago = 0;
-  }
+  if (!find_slot(ip_addr, &slot))
+    return 0;
+
+  NCR_ReportSource(get_record(slot)->data, report);
+  return 1;
 }
 
 /* ================================================== */

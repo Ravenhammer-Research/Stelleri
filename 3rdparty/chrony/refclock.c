@@ -49,6 +49,7 @@ extern RefclockDriver RCL_SOCK_driver;
 extern RefclockDriver RCL_PPS_driver;
 extern RefclockDriver RCL_PHC_driver;
 extern RefclockDriver RCL_RTC_driver;
+extern RefclockDriver RCL_SENSOR_driver;
 
 struct FilterSample {
   double offset;
@@ -151,7 +152,6 @@ RCL_AddRefclock(RefclockParameters *params)
   RCL_Instance inst;
 
   inst = MallocNew(struct RCL_Instance_Record);
-  *(RCL_Instance *)ARR_GetNewElement(refclocks) = inst;
 
   if (strcmp(params->driver_name, "SHM") == 0) {
     inst->driver = &RCL_SHM_driver;
@@ -163,6 +163,8 @@ RCL_AddRefclock(RefclockParameters *params)
     inst->driver = &RCL_PHC_driver;
   } else if (strcmp(params->driver_name, "RTC") == 0) {
     inst->driver = &RCL_RTC_driver;
+  } else if (strcmp(params->driver_name, "SENSOR") == 0) {
+    inst->driver = &RCL_SENSOR_driver;
   } else {
     LOG_FATAL("unknown refclock driver %s", params->driver_name);
   }
@@ -213,7 +215,7 @@ RCL_AddRefclock(RefclockParameters *params)
     inst->ref_id = params->ref_id;
   else {
     unsigned char ref[5] = { 0, 0, 0, 0, 0 };
-    unsigned int index = ARR_GetSize(refclocks) - 1;
+    unsigned int index = ARR_GetSize(refclocks);
 
     snprintf((char *)ref, sizeof (ref), "%3.3s", params->driver_name);
     ref[3] = index % 10 + '0';
@@ -235,8 +237,13 @@ RCL_AddRefclock(RefclockParameters *params)
       inst->driver_poll = inst->poll;
   }
 
-  if (inst->driver->init && !inst->driver->init(inst))
-    LOG_FATAL("refclock %s initialisation failed", params->driver_name);
+  if (inst->driver->init && !inst->driver->init(inst)) {
+    LOG(params->optional ? LOGS_ERR : LOGS_FATAL, "Could not initialise refclock %s %s",
+        params->driver_name, params->driver_parameter);
+    Free(inst->driver_parameter);
+    Free(inst);
+    return 0;
+  }
 
   /* Don't require more than one sample per poll and combine 60% of the
      samples closest to the median offset */
@@ -249,6 +256,8 @@ RCL_AddRefclock(RefclockParameters *params)
   DEBUG_LOG("refclock %s refid=%s poll=%d dpoll=%d filter=%d",
       params->driver_name, UTI_RefidToString(inst->ref_id),
       inst->poll, inst->driver_poll, params->filter_length);
+
+  *(RCL_Instance *)ARR_GetNewElement(refclocks) = inst;
 
   return 1;
 }
@@ -294,23 +303,21 @@ RCL_StartRefclocks(void)
   }
 }
 
-void
-RCL_ReportSource(RPT_SourceReport *report, struct timespec *now)
+int
+RCL_ReportSource(uint32_t ref_id, RPT_SourceReport *report)
 {
   unsigned int i;
-  uint32_t ref_id;
-
-  assert(report->ip_addr.family == IPADDR_INET4);
-  ref_id = report->ip_addr.addr.in4;
 
   for (i = 0; i < ARR_GetSize(refclocks); i++) {
     RCL_Instance inst = get_refclock(i);
     if (inst->ref_id == ref_id) {
       report->poll = inst->poll;
       report->mode = RPT_LOCAL_REFERENCE;
-      break;
+      return 1;
     }
   }
+
+  return 0;
 }
 
 int

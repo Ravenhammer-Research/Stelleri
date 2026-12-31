@@ -127,7 +127,6 @@ For better control, use the options below.
   --without-seccomp      Don't use seccomp even if it is available
   --disable-forcednsretry Don't retry on permanent DNS error
   --without-aes-gcm-siv  Don't use AES-GCM-SIV for NTS even if it is available
-  --without-clock-gettime Don't use clock_gettime() even if it is available
   --disable-timestamping Disable support for SW/HW timestamping
   --enable-ntp-signd     Enable support for MS-SNTP authentication in Samba
   --with-ntp-era=SECONDS Specify earliest assumed NTP time in seconds
@@ -234,6 +233,8 @@ try_libcap=-1
 try_clockctl=0
 feat_scfilter=0
 try_seccomp=-1
+try_pledge=0
+try_sensors=0
 priv_ops=""
 feat_ipv6=1
 feat_phc=1
@@ -243,7 +244,6 @@ try_setsched=0
 try_lockmem=0
 feat_forcednsretry=1
 try_aes_gcm_siv=1
-try_clock_gettime=1
 try_arc4random=1
 try_recvmmsg=1
 feat_timestamping=1
@@ -340,9 +340,6 @@ do
     ;;
     --without-aes-gcm-siv)
       try_aes_gcm_siv=0
-    ;;
-    --without-clock-gettime)
-      try_clock_gettime=0
     ;;
     --disable-timestamping)
       feat_timestamping=0
@@ -447,6 +444,19 @@ case $OPERATINGSYSTEM in
         add_def NETBSD
         echo "Configuring for $SYSTEM"
     ;;
+    OpenBSD)
+        EXTRA_OBJECTS="sys_generic.o sys_openbsd.o sys_posix.o"
+        try_setsched=1
+        try_lockmem=1
+        try_pledge=1
+        try_sensors=1
+        add_def OPENBSD
+        if [ $feat_droproot = "1" ]; then
+          add_def FEAT_PRIVDROP
+          priv_ops="ADJUSTTIME ADJUSTFREQ SETTIME BINDSOCKET"
+        fi
+        echo "Configuring for $SYSTEM"
+    ;;
     Darwin)
         EXTRA_OBJECTS="sys_macosx.o"
         LIBS="$LIBS -lresolv"
@@ -506,7 +516,7 @@ fi
 if [ $feat_refclock = "1" ]; then
   add_def FEAT_REFCLOCK
   EXTRA_OBJECTS="$EXTRA_OBJECTS refclock.o refclock_phc.o refclock_pps.o \
-    refclock_rtc.o refclock_shm.o refclock_sock.o"
+    refclock_rtc.o refclock_sensor.o refclock_shm.o refclock_sock.o"
 fi
 
 MYCC="$CC"
@@ -560,7 +570,7 @@ else
 fi
 
 if [ "x$MYCC" = "xgcc" ] || [ "x$MYCC" = "xclang" ]; then
-  MYCFLAGS="$MYCFLAGS -Wmissing-prototypes -Wall"
+  MYCFLAGS="$MYCFLAGS -Wmissing-prototypes -Wshadow -Wall"
 fi
 
 if [ "x$PKG_CONFIG" = "x" ]; then
@@ -665,20 +675,18 @@ then
   fi
 fi
 
-if [ $try_clock_gettime = "1" ]; then
-  if test_code 'clock_gettime()' 'time.h' '' '' '
+if ! test_code 'clock_gettime()' 'time.h' '' '' '
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);'
+then
+  if test_code 'clock_gettime() in -lrt' 'time.h' '' '-lrt' '
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);'
   then
-    add_def HAVE_CLOCK_GETTIME
+    EXTRA_LIBS="$EXTRA_LIBS -lrt"
   else
-    if test_code 'clock_gettime() in -lrt' 'time.h' '' '-lrt' '
-      struct timespec ts;
-      clock_gettime(CLOCK_REALTIME, &ts);'
-    then
-      add_def HAVE_CLOCK_GETTIME
-      EXTRA_LIBS="$EXTRA_LIBS -lrt"
-    fi
+    echo "error: clock_gettime() not found"
+    exit 1
   fi
 fi
 
@@ -748,9 +756,10 @@ then
     struct scm_ts_pktinfo pktinfo;
     pktinfo.if_index = pktinfo.pkt_length = 0;
     return pktinfo.if_index + pktinfo.pkt_length + HWTSTAMP_FILTER_NTP_ALL +
-           SCM_TIMESTAMPING_PKTINFO +
+           SCM_TIMESTAMPING_PKTINFO + SOF_TIMESTAMPING_OPT_ID +
            SOF_TIMESTAMPING_OPT_PKTINFO + SOF_TIMESTAMPING_OPT_TX_SWHW;'; then
     add_def HAVE_LINUX_TIMESTAMPING_RXFILTER_NTP 1
+    add_def HAVE_LINUX_TIMESTAMPING_OPT_ID 1
     add_def HAVE_LINUX_TIMESTAMPING_OPT_PKTINFO 1
     add_def HAVE_LINUX_TIMESTAMPING_OPT_TX_SWHW 1
   fi
@@ -778,6 +787,18 @@ if [ "x$timepps_h" != "x" ] && \
     return time_pps_fetch(h, PPS_TSFMT_TSPEC, &i, &ts);'
 then
   add_def FEAT_PPS
+fi
+
+if [ $feat_refclock = "1" ] && [ $try_sensors = "1" ] && \
+  test_code 'OpenBSD sensors' 'sys/types.h sys/time.h sys/sysctl.h sys/sensors.h' '' '' '
+    struct sensordev sd;
+    struct sensor s;
+    int mib[5] = { CTL_HW, HW_SENSORS, 0, SENSOR_TIMEDELTA, 0 };
+    size_t len = sizeof (s);
+    return sysctl(mib, 5, &s, &len, NULL, 0) + sizeof (sd.xname) +
+           SENSOR_S_OK + SENSOR_FINVALID;'
+then
+  add_def FEAT_SENSOR
 fi
 
 if [ $feat_droproot = "1" ] && [ $try_libcap = "1" ] && \
@@ -808,6 +829,13 @@ then
   # a time and the async resolver would block the main thread
   priv_ops="NAME2IPADDRESS RELOADDNS"
   EXTRA_LIBS="$EXTRA_LIBS -lseccomp"
+  EXTRA_OBJECTS="$EXTRA_OBJECTS sys_linux_scmp.o"
+fi
+
+if [ $feat_scfilter = "1" ] && [ $try_pledge = "1" ] && \
+  test_code 'pledge()' 'unistd.h' '' '' 'pledge("stdio", NULL);'
+then
+  add_def FEAT_SCFILTER
 fi
 
 if [ "x$priv_ops" != "x" ]; then
@@ -827,7 +855,6 @@ then
 fi
 
 if [ $feat_refclock = "1" ] && [ $feat_phc = "1" ] && [ $try_phc = "1" ] && \
-  grep '#define HAVE_CLOCK_GETTIME' config.h > /dev/null && \
   test_code '<linux/ptp_clock.h>' 'sys/ioctl.h linux/ptp_clock.h' '' '' \
     'ioctl(1, PTP_CLOCK_GETCAPS + PTP_SYS_OFFSET, 0);'
 then
@@ -891,7 +918,7 @@ HASH_LINK=""
 if [ $feat_sechash = "1" ] && [ "x$HASH_LINK" = "x" ]  && [ $try_nettle = "1" ]; then
   test_cflags="`pkg_config --cflags nettle`"
   test_link="`pkg_config --libs nettle`"
-  if test_code 'nettle' 'nettle/nettle-meta.h nettle/sha2.h' \
+  if test_code 'nettle' 'nettle/nettle-meta.h nettle/sha2.h nettle/version.h' \
     "$test_cflags" "$test_link" \
     'return nettle_hashes[0]->context_size;'
   then

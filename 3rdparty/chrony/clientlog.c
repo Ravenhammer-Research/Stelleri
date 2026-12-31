@@ -61,7 +61,7 @@ typedef struct {
 /* Hash table of records, there is a fixed number of records per slot */
 static ARR_Instance records;
 
-#define SLOT_BITS 4
+#define SLOT_BITS 3
 
 /* Number of records in one slot of the hash table */
 #define SLOT_SIZE (1U << SLOT_BITS)
@@ -214,6 +214,24 @@ compare_total_hits(Record *x, Record *y)
 
 /* ================================================== */
 
+static int
+is_ip_equal(const IPAddr *a, const IPAddr *b)
+{
+  if (a->family != b->family)
+    return 0;
+
+  switch (a->family) {
+    case IPADDR_INET4:
+      return a->addr.in4 == b->addr.in4;
+    case IPADDR_INET6:
+      return memcmp(a->addr.in6, b->addr.in6, sizeof (a->addr.in6)) == 0;
+  }
+
+  return 0;
+}
+
+/* ================================================== */
+
 static Record *
 get_record(IPAddr *ip)
 {
@@ -231,14 +249,15 @@ get_record(IPAddr *ip)
     for (i = 0, oldest_record = NULL; i < SLOT_SIZE; i++) {
       record = ARR_GetElement(records, first + i);
 
-      if (!UTI_CompareIPs(ip, &record->ip_addr, NULL))
+      if (is_ip_equal(ip, &record->ip_addr))
         return record;
 
       if (record->ip_addr.family == IPADDR_UNSPEC)
         break;
 
-      for (j = 0; j < MAX_SERVICES; j++) {
-        if (j == 0 || compare_ts(last_hit, record->last_hit[j]) < 0)
+      last_hit = record->last_hit[0];
+      for (j = 1; j < MAX_SERVICES; j++) {
+        if (compare_ts(last_hit, record->last_hit[j]) < 0)
           last_hit = record->last_hit[j];
       }
 
@@ -265,13 +284,16 @@ get_record(IPAddr *ip)
   }
 
   record->ip_addr = *ip;
-  for (i = 0; i < MAX_SERVICES; i++) {
+  for (i = 0; i < MAX_SERVICES; i++)
     record->last_hit[i] = INVALID_TS;
+  for (i = 0; i < MAX_SERVICES; i++)
     record->hits[i] = 0;
+  for (i = 0; i < MAX_SERVICES; i++)
     record->drops[i] = 0;
+  for (i = 0; i < MAX_SERVICES; i++)
     record->tokens[i] = max_tokens[i];
+  for (i = 0; i < MAX_SERVICES; i++)
     record->rate[i] = INVALID_RATE;
-  }
   record->ntp_timeout_rate = INVALID_RATE;
   record->drop_flags = 0;
 
@@ -328,30 +350,28 @@ expand_hashtable(void)
 /* ================================================== */
 
 static void
-set_bucket_params(int interval, int burst, uint16_t *max_tokens,
-                  uint16_t *tokens_per_packet, int *token_shift)
+set_bucket_params(int interval, int burst, uint16_t *mtokens, uint16_t *tphit, int *tshift)
 {
   interval = CLAMP(MIN_LIMIT_INTERVAL, interval, MAX_LIMIT_INTERVAL);
   burst = CLAMP(MIN_LIMIT_BURST, burst, MAX_LIMIT_BURST);
 
   if (interval >= -TS_FRAC) {
     /* Find the smallest shift with which the maximum number fits in 16 bits */
-    for (*token_shift = 0; *token_shift < interval + TS_FRAC; (*token_shift)++) {
-      if (burst << (TS_FRAC + interval - *token_shift) < 1U << 16)
+    for (*tshift = 0; *tshift < interval + TS_FRAC; (*tshift)++) {
+      if (burst << (TS_FRAC + interval - *tshift) < 1U << 16)
         break;
     }
   } else {
     /* Coarse rate limiting */
-    *token_shift = interval + TS_FRAC;
-    *tokens_per_packet = 1;
-    burst = MAX(1U << -*token_shift, burst);
+    *tshift = interval + TS_FRAC;
+    *tphit = 1;
+    burst = MAX(1U << -*tshift, burst);
   }
 
-  *tokens_per_packet = 1U << (TS_FRAC + interval - *token_shift);
-  *max_tokens = *tokens_per_packet * burst;
+  *tphit = 1U << (TS_FRAC + interval - *tshift);
+  *mtokens = *tphit * burst;
 
-  DEBUG_LOG("Tokens max %d packet %d shift %d",
-            *max_tokens, *tokens_per_packet, *token_shift);
+  DEBUG_LOG("Tokens max %d packet %d shift %d", *mtokens, *tphit, *tshift);
 }
 
 /* ================================================== */
