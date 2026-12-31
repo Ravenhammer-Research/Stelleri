@@ -265,7 +265,9 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         append(words, insn);
     }
 
-    if (rule.natInstance) {
+    const bool hasNat = rule.natInstance.has_value();
+    const bool hasDummynet = rule.pipe.has_value() || rule.queue.has_value();
+    if (hasNat) {
         ipfw_insn_nat insn{};
         insn.o.opcode = O_NAT;
         insn.o.len = F_INSN_SIZE(ipfw_insn_nat);
@@ -273,7 +275,7 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         insn.nat = nullptr; // kernel resolves the instance by arg1
         append(words, insn);
     }
-    if (rule.pipe || rule.queue) {
+    if (hasDummynet) {
         ipfw_insn insn{};
         insn.opcode = rule.pipe ? O_PIPE : O_QUEUE;
         insn.len = F_INSN_SIZE(ipfw_insn);
@@ -281,23 +283,27 @@ Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
         append(words, insn);
     }
 
-    ipfw_insn action{};
-    action.len = F_INSN_SIZE(ipfw_insn);
-    switch (rule.action) {
-    case IpfwAction::Accept:
-        action.opcode = O_ACCEPT;
-        break;
-    case IpfwAction::Deny:
-        action.opcode = O_DENY;
-        break;
-    case IpfwAction::Reject:
-        action.opcode = O_REJECT;
-        break;
-    case IpfwAction::Count:
-        action.opcode = O_COUNT;
-        break;
+    // nat/pipe/queue are terminal actions in ipfw; do not also emit a
+    // forwarding action (e.g. accept+nat would be invalid).
+    if (!hasNat && !hasDummynet) {
+        ipfw_insn action{};
+        action.len = F_INSN_SIZE(ipfw_insn);
+        switch (rule.action) {
+        case IpfwAction::Accept:
+            action.opcode = O_ACCEPT;
+            break;
+        case IpfwAction::Deny:
+            action.opcode = O_DENY;
+            break;
+        case IpfwAction::Reject:
+            action.opcode = O_REJECT;
+            break;
+        case IpfwAction::Count:
+            action.opcode = O_COUNT;
+            break;
+        }
+        append(words, action);
     }
-    append(words, action);
 
     return encoded;
 }

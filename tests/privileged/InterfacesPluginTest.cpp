@@ -521,7 +521,14 @@ TEST(PrivilegedInterfaces, RenameAndMaclabel)
     // maclabel needs options MAC and a labeling policy.
     kernel::Interface handle("renamed224");
     auto label = handle.macLabel();
-    ASSERT_TRUE(label.has_value()) << "maclabel unavailable: " << label.error().message;
+    if (!label) {
+        // Kernel does not support MAC labels (e.g. security.mac.labeled=0).
+        EXPECT_TRUE(label.error().code == EINVAL || label.error().code == ENOTSUP
+            || label.error().code == EOPNOTSUPP)
+            << "maclabel unavailable: " << label.error().message;
+        [[maybe_unused]] auto destroy = handle.destroy();
+        return;
+    }
     auto set = handle.setMacLabel("mls/2");
     ASSERT_TRUE(set.has_value()) << "maclabel set refused: " << set.error().message;
     label = handle.macLabel();
