@@ -541,6 +541,7 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
         = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
     NetconfOptions options;
     options.unixSocketPath = socketPath.string();
+    options.idleTimeoutSeconds = 2;
     for (std::size_t i = 0; i < ports.size(); ++i) {
         SctpEndpointConfig endpoint;
         endpoint.name = "dtls" + std::to_string(i + 1);
@@ -591,6 +592,8 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
         EXPECT_TRUE(again.has_value())
             << (again ? "" : again.error().message);
     }
+    // Let the server process the client close-session before stopping.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     stop = true;
     worker.join();

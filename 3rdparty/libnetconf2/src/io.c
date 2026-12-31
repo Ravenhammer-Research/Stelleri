@@ -474,7 +474,8 @@ nc_read_poll(struct nc_session *session, int io_timeout)
         break;
     case NC_TI_TLS:
     case NC_TI_SCTP_DTLS:
-        ret = nc_tls_get_num_pending_bytes_wrap(session->ti.tls.session);
+        ret = nc_tls_get_num_pending_bytes_wrap(
+                (session->ti_type == NC_TI_SCTP_DTLS) ? session->ti.dtls.session : session->ti.tls.session);
         if (ret) {
             /* some buffered TLS data available */
             ret = 1;
@@ -489,9 +490,10 @@ nc_read_poll(struct nc_session *session, int io_timeout)
     case NC_TI_UNIX:
         if (session->ti_type == NC_TI_FD) {
             fds.fd = session->ti.fd.in;
-        } else {
+        } else if (session->ti_type == NC_TI_UNIX) {
             fds.fd = session->ti.unixsock.sock;
         }
+        /* TLS/DTLS: fd was set above by nc_tls_get_fd_wrap(). */
 
         fds.events = POLLIN;
         fds.revents = 0;

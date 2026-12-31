@@ -201,7 +201,15 @@ same at the point of decision.
 - Byte-at-a-time preamble reads leave any pipelined `<hello>` bytes in
   OpenSSL's pending buffer; the poll path must check
   `SSL_pending()` (via `nc_tls_get_num_pending_bytes_wrap()`), not only
-  the fd, or a pipelined hello stalls until more data arrives.
+  the fd, or a pipelined hello stalls until more data arrives. For
+  DTLS that pending-bytes check must read `session->ti.dtls.session`
+  (not `ti.tls.session`), and the poll branch must not fall through
+  into the FD/UNIX fd-selection `else` (which would overwrite the fd
+  from `nc_tls_get_fd_wrap()` with `ti.unixsock.sock` garbage and make
+  the server poll the wrong fd, timing out on `<hello>`).
+- The DTLS accept fail path must not do a blocking
+  `SSL_shutdown`/close_notify on the server thread; destroy the session
+  instead. Normal session teardown still sends close_notify.
 - Test certificates must name their users/hosts: a client cert for
   user `tester` needs SAN/CN `tester`, and a server cert reached as
   `127.0.0.1` needs an iPAddress SAN for `127.0.0.1` (a CN of
