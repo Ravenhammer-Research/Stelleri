@@ -1,0 +1,3 @@
+[Unit]
+Description=Network configured (sync point; provided by stellerid by default)
+Documentation=man:sparvd.unit(5)

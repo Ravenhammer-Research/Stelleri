@@ -1,0 +1,9 @@
+# bhyve VM parameters. The bhyve process is supervised by sparvd and cleaned
+# up with bhyvectl --destroy when it exits.
+[VM]
+Name=db
+Memory=4G
+VCPUs=2
+Disk=/dev/zvol/zroot/vm/db
+# Firmware=/usr/local/share/uefi-firmware/BHYVE_UEFI.fd
+# Console=/dev/nmdm0A

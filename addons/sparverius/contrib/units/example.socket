@@ -1,0 +1,6 @@
+# Socket activation example.
+# A connection on this socket starts example.service (same basename) and the
+# listening fd is passed to it as fd 3 (LISTEN_FDS / LISTEN_PID).
+[Socket]
+ListenStream=/var/run/example.sock
+SocketMode=0660

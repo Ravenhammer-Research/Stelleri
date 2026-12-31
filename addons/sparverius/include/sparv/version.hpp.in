@@ -1,0 +1,8 @@
+#pragma once
+
+#include <string_view>
+
+namespace sparv {
+inline constexpr std::string_view project_name = "Sparverius";
+inline constexpr std::string_view project_version = "@PROJECT_VERSION@";
+}  // namespace sparv

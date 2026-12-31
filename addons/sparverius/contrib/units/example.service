@@ -1,0 +1,14 @@
+[Unit]
+Description=Example service
+
+[Service]
+Type=simple
+# Replace with your daemon. Type=simple means it must not fork.
+ExecStart=/usr/bin/sleep 3600
+Restart=on-failure
+RestartSec=2s
+TimeoutStartSec=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

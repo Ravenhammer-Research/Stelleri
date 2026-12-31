@@ -1,0 +1,22 @@
+# Stelleri network configuration daemon (example).
+#
+# Stelleri owns all network state (interfaces, addresses, routes, firewall,
+# LLDP) through its YANG datastore; Sparverius only supervises the daemon.
+# Ordering: stellerid finishes startup (including applying the startup
+# datastore to the kernel) before network.target is considered reached.
+[Unit]
+Description=Stelleri network configuration daemon
+Documentation=man:stellerid(8) https://github.com/.../stelleri
+Before=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/stellerid
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

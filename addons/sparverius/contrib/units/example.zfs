@@ -1,0 +1,11 @@
+# ZFS dataset unit example.
+#
+# While the unit is active the dataset is mounted (and created first when
+# Create=yes). Stopping the unit unmounts it.
+[Unit]
+Description=Example ZFS dataset
+
+[Dataset]
+Dataset=zroot/sparverius-example
+Create=yes
+Mount=yes

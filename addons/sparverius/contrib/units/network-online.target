@@ -1,0 +1,5 @@
+[Unit]
+Description=Network online (sync point; reached only when a wait-online
+  unit completes successfully — nothing pulls this in by default, services
+  that need connectivity Wants=+After= it)
+Documentation=man:sparvd.unit(5)

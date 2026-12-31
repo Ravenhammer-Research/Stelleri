@@ -1,0 +1,8 @@
+# Jail parameters are libjail names. path= is required; name defaults to the
+# unit basename ("www"). persist defaults to 1 so the jail survives without
+# processes. exec.* keys are not supported yet: run commands with a service
+# that sets Jail=www.jail instead.
+[Jail]
+path=/usr/jails/www
+host.hostname=www.example.com
+# allow.raw_sockets=1

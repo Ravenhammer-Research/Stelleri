@@ -1,0 +1,14 @@
+# Device unit example.
+#
+# A .device unit is passive: sparvd listens to devd(8) events and activates it
+# when every Match= pattern matches. Matching events also start the units in
+# da0.device.wants/ - enable a service into it with WantedBy=da0.device.
+[Unit]
+Description=Example iSCSI disk da0
+
+[Device]
+Match=system=DEVFS
+Match=subsystem=CDEV
+Match=cdev=da0
+# Stop the wanted units when the device detaches:
+# StopOnDetach=yes
