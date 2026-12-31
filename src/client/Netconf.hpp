@@ -1,11 +1,14 @@
 #pragma once
 
-#include "client/JailVmZfs.hpp"
+#include "client/Jail.hpp"
+#include "client/Vm.hpp"
+#include "client/Zfs.hpp"
 #include "client/Lldp.hpp"
 #include "client/Netgraph.hpp"
 #include "client/Vnet.hpp"
 #include "client/Wireless.hpp"
 #include "core/Error.hpp"
+#include "core/SchemaMount.hpp"
 
 #include <libyang-cpp/Context.hpp>
 
@@ -105,10 +108,10 @@ struct Route {
 /// (/ietf-network-instance:network-instances/network-instance).
 struct NetworkInstance {
     std::string name;
-    std::uint32_t fib{0}; // stelleri-network-instance:fib
+    std::uint32_t fib{0}; // stelleri-fib:fib
     bool enabled{true};
     std::string description;
-    std::string rootType; // fib-root/vrf-root/vsi-root/vv-root, when present
+    std::string rootType; // vrf-root/vsi-root/vv-root, when present
     std::optional<std::uint16_t> firewallSet; // stelleri-ipfw:firewall-set
 };
 
@@ -433,16 +436,16 @@ struct StaticRouteEdit {
     std::vector<std::pair<std::optional<std::string>, std::optional<std::string>>> nextHops;
 };
 
-/// A change to one network instance. `rootType` is one of
-/// "fib-root", "vrf-root", "vsi-root", or "vv-root" (only consulted when
-/// creating a new entry; creating an empty vrf/vsi/vv mount point is
-/// currently rejected by server validation).
+/// A change to one network instance. `rootType` is one of the
+/// ietf-network-instance root types "vrf-root", "vsi-root", or
+/// "vv-root" (only consulted when creating a new entry). The FIB
+/// number is the stelleri-fib:fib leaf, not a root type.
 struct NetworkInstanceEdit {
     std::string name;
     std::optional<std::uint32_t> fib;
     std::optional<std::uint16_t> firewallSet;
     std::optional<bool> enabled;
-    std::string rootType{"fib-root"};
+    std::string rootType{"vrf-root"};
     // Leaf names to delete instead of set: fib, firewall-set, enabled,
     // description.
     std::vector<std::string> removeFields;
@@ -1270,7 +1273,26 @@ public:
 private:
     explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
         std::optional<libyang::Context> context = std::nullopt,
-        nc_session* rawSession = nullptr);
+        nc_session* rawSession = nullptr,
+        std::optional<libyang::DataNode> mountOperational = std::nullopt);
+
+    /// RAII OperationalScope over the provisioned schema-mount
+    /// data, held while building or parsing mounted data. The
+    /// client has no operational datastore to persist
+    /// auto-provisioned yang-library into (the server provisions
+    /// its own), so provisioned-instance records are discarded.
+    struct MountScope {
+        explicit MountScope(const std::optional<libyang::DataNode>& operational)
+            : scope(operational)
+        {
+        }
+        ~MountScope()
+        {
+            [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
+        }
+        OperationalScope scope;
+    };
+    MountScope mountScope() const;
 
     /// Sends one generic RPC data tree and returns the reply output tree
     /// (empty when the reply carries no output). libnetconf2-cpp binds
@@ -1292,6 +1314,7 @@ private:
     // Declared before the session so it is destroyed after it: the session
     // keeps a raw ly_ctx pointer into this context.
     std::optional<libyang::Context> context_;
+    std::optional<libyang::DataNode> mountOperational_;
     std::unique_ptr<libnetconf::client::Session> session_;
     // Non-owning: session_ owns the nc_session. Kept for the generic-RPC
     // and notification C-API wrapper above.

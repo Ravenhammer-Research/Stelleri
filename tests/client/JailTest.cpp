@@ -29,7 +29,7 @@ bool hasLeaf(const std::vector<client::LeafEdit>& leaves,
 
 } // namespace
 
-TEST(JailVmZfsClient, JailEditExpandsToLeafEdits)
+TEST(JailClient, JailEditExpandsToLeafEdits)
 {
     client::JailEdit edit;
     edit.name = "web";
@@ -50,7 +50,7 @@ TEST(JailVmZfsClient, JailEditExpandsToLeafEdits)
         "/stelleri-jail:jails/jail[name='web']/exec-start", "-D"));
 }
 
-TEST(JailVmZfsClient, UnknownFieldRejected)
+TEST(JailClient, UnknownFieldRejected)
 {
     client::JailEdit edit;
     edit.name = "web";
@@ -68,36 +68,7 @@ TEST(JailVmZfsClient, UnknownFieldRejected)
     EXPECT_FALSE(client::zfsLeafEdits({pool}).has_value());
 }
 
-TEST(JailVmZfsClient, VmAndZfsEditsExpand)
-{
-    client::VmEdit vm;
-    vm.name = "web";
-    vm.fields = {{"memory-mib", "4096"},
-        {"disk[name='root']/source", "zvol"},
-        {"disk[name='root']/dataset", "tank/vm/web-disk0"},
-        {"network[name='net0']/host-interface", "tap0"}};
-    auto vmLeaves = client::vmLeafEdits({vm});
-    ASSERT_TRUE(vmLeaves.has_value()) << vmLeaves.error().message;
-    EXPECT_TRUE(hasLeaf(*vmLeaves,
-        "/stelleri-vm:virtual-machines/virtual-machine[name='web']" "/disk[name='root']/dataset",
-        "tank/vm/web-disk0"));
-
-    client::ZfsPoolEdit pool;
-    pool.name = "tank";
-    pool.fields = {{"dataset[name='tank/jails/web']/mountpoint",
-        "/srv/jails/web"}};
-    pool.removeFields = {"snapshot[name='tank/jails/web@old']"};
-    auto zfsLeaves = client::zfsLeafEdits({pool});
-    ASSERT_TRUE(zfsLeaves.has_value()) << zfsLeaves.error().message;
-    EXPECT_TRUE(hasLeaf(*zfsLeaves,
-        "/stelleri-zfs:zfs/pool[name='tank']" "/dataset[name='tank/jails/web']/mountpoint",
-        "/srv/jails/web"));
-    EXPECT_TRUE(hasLeaf(*zfsLeaves,
-        "/stelleri-zfs:zfs/pool[name='tank']" "/snapshot[name='tank/jails/web@old']",
-        std::nullopt, "delete"));
-}
-
-TEST(JailVmZfsClient, ParseOperationalTrees)
+TEST(JailClient, ParseOperationalTree)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
     std::optional<libyang::DataNode> root;
@@ -107,15 +78,6 @@ TEST(JailVmZfsClient, ParseOperationalTrees)
         {"/stelleri-jail:jails/jail[name='web']/state/supervisor",
             "running"},
         {"/stelleri-jail:jails/jail[name='web']/state/jid", "7"},
-        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']" "/memory-mib",
-            "8192"},
-        {"/stelleri-vm:virtual-machines/virtual-machine[name='db']" "/state/supervisor",
-            "unavailable"},
-        {"/stelleri-zfs:zfs/pool[name='tank']/state/supervisor",
-            "imported"},
-        {"/stelleri-zfs:zfs/pool[name='tank']/state/health", "online"},
-        {"/stelleri-zfs:zfs/pool[name='tank']" "/dataset[name='tank/jails/web']/mountpoint",
-            "/srv/jails/web"},
     };
     for (const auto& [path, value] : leaves) {
         if (!root) {
@@ -131,15 +93,4 @@ TEST(JailVmZfsClient, ParseOperationalTrees)
     EXPECT_EQ(jails[0].name, "web");
     EXPECT_EQ(jails[0].supervisor, "running");
     EXPECT_EQ(jails[0].jid, 7);
-
-    auto vms = client::parseVirtualMachines(*root);
-    ASSERT_EQ(vms.size(), 1u);
-    EXPECT_EQ(vms[0].memoryMib, 8192u);
-    EXPECT_EQ(vms[0].supervisor, "unavailable");
-
-    auto pools = client::parseZfsPools(*root);
-    ASSERT_EQ(pools.size(), 1u);
-    EXPECT_EQ(pools[0].health, "online");
-    ASSERT_EQ(pools[0].datasets.size(), 1u);
-    EXPECT_EQ(pools[0].datasets[0].mountpoint, "/srv/jails/web");
 }

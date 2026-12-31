@@ -11,7 +11,9 @@ add_executable(stelleri-tests
     client/LldpTest.cpp
     client/NetgraphTest.cpp
     client/NetconfClientTest.cpp
-    client/JailVmZfsTest.cpp
+    client/JailTest.cpp
+    client/VmTest.cpp
+    client/ZfsTest.cpp
     client/VnetTest.cpp
     core/DatastoreTest.cpp
     core/ModInfoTest.cpp
@@ -37,7 +39,9 @@ add_executable(stelleri-tests
     netconf/NotificationsTest.cpp
     netconf/SctpE2ETest.cpp
     plugins/HardwarePluginTest.cpp
-    plugins/JailVmZfsPluginTest.cpp
+    plugins/JailPluginTest.cpp
+    plugins/VmPluginTest.cpp
+    plugins/ZfsPluginTest.cpp
     plugins/InterfacesPluginTest.cpp
     plugins/LldpPluginTest.cpp
     plugins/NetgraphPluginTest.cpp
@@ -48,7 +52,7 @@ add_executable(stelleri-tests
     plugins/WirelessPluginTest.cpp
 )
 target_link_libraries(stelleri-tests PRIVATE stelleri-plugins stelleri-netconf stelleri-client GTest::gtest)
-target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES})
+target_include_directories(stelleri-tests PRIVATE ${STELLERI_LIBNETCONF2_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
     STELLERI_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data"

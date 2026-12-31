@@ -97,7 +97,10 @@ target_link_libraries(stelleri-netconf PUBLIC stelleri-core stelleri-kernel PRIV
 target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-client STATIC
-    client/JailVmZfs.cpp
+    client/DomainEdit.cpp
+    client/Jail.cpp
+    client/Vm.cpp
+    client/Zfs.cpp
     client/Lldp.cpp
     client/Netgraph.cpp
     client/Netconf.cpp
