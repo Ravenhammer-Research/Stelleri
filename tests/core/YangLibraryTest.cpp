@@ -84,15 +84,22 @@ TEST(YangLibrary, LocationsAreRealModuleFiles)
     // its real file; the canonical ietf/ copy wins for modules
     // duplicated in libyang/ or libnetconf2/.
     auto locationOf = [&yangLibrary](const char* module) {
-        auto entry = yangLibrary->findPath(
-            std::string("/ietf-yang-library:yang-library/module-set/module[name='")
-            + module + "']/location");
-        if (!entry) {
-            entry = yangLibrary->findPath(
-                std::string("/ietf-yang-library:yang-library/module-set/import-only-module[name='")
-                + module + "']/location");
+        // location is a leaf-list: findPath would demand a
+        // predicate, so walk the entry's children instead.
+        for (const char* list : {"module", "import-only-module"}) {
+            auto entry = yangLibrary->findPath(
+                std::string("/ietf-yang-library:yang-library/module-set[name='complete']/")
+                + list + "[name='" + module + "']");
+            if (!entry) {
+                continue;
+            }
+            for (auto child : entry->immediateChildren()) {
+                if (child.schema().name() == "location" && child.isTerm()) {
+                    return child.asTerm().valueStr();
+                }
+            }
         }
-        return entry && entry->isTerm() ? entry->asTerm().valueStr() : std::string{};
+        return std::string{};
     };
     const auto networkInstance = locationOf("ietf-network-instance");
     EXPECT_NE(networkInstance.find("file://"), std::string::npos);

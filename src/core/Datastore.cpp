@@ -7,6 +7,7 @@
 #include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/Module.hpp>
 #include <libyang-cpp/Utils.hpp>
+#include <libyang/libyang.h>
 
 #include <algorithm>
 #include <format>
@@ -28,7 +29,32 @@ std::optional<libyang::DataNode> findSubtree(const std::optional<libyang::DataNo
     if (xpath.empty() || xpath == "/") {
         return forest;
     }
-    return forest->findPath(xpath);
+    try {
+        return forest->findPath(xpath);
+    } catch (const std::exception&) {
+        // Paths below a mount point, and paths ending at a
+        // leaf-list without a predicate, are not valid
+        // lyd_find_path input even when the node exists.
+        // Match by canonical data path instead.
+        for (auto root : forest->siblings()) {
+            if (root.path() == xpath) {
+                return root;
+            }
+            for (auto node : root.childrenDfs()) {
+                const std::string path = node.path();
+                // Leaf-list entries carry a [='value'] predicate in
+                // their canonical path; a predicate-less query
+                // selects the first entry.
+                if (path == xpath
+                    || (path.starts_with(xpath)
+                        && path.size() > xpath.size()
+                        && path[xpath.size()] == '[')) {
+                    return node;
+                }
+            }
+        }
+        return std::nullopt;
+    }
 }
 
 std::optional<libyang::DataNode> duplicateTree(const std::optional<libyang::DataNode>& tree)
@@ -40,25 +66,56 @@ std::optional<libyang::DataNode> duplicateTree(const std::optional<libyang::Data
 
 /// Build a detached tree containing only `node`, its keys and its ancestors.
 /// Selecting a node with lyd_find_path would otherwise drag in every sibling
-/// when the reply is printed.
-std::optional<libyang::DataNode> selectWithAncestors(libyang::Context& ctx, const libyang::DataNode& node)
+/// when the reply is printed. Built by duplicating the node's root and
+/// pruning everything off the ancestor chain: recreating the chain with
+/// newPath mixes parent and mounted contexts (identityref predicates,
+/// grafted children) and aborts or fails in libyang.
+std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
+    const libyang::DataNode& node)
 {
     try {
-        libyang::DataNode skeleton = node.isTerm()
-            ? ctx.newPath(node.path(), node.asTerm().valueStr())
-            : ctx.newPath(node.path());
-        if (!node.isTerm()) {
-            // lyd_merge() only merges top-level subtrees, so copy the children
-            // into the matching node of the fresh ancestor chain.
-            auto target = skeleton.findPath(node.path());
-            if (!target) {
+        std::vector<libyang::DataNode> chain;
+        for (std::optional<libyang::DataNode> current = node; current;
+             current = current->parent()) {
+            chain.push_back(*current);
+        }
+        std::reverse(chain.begin(), chain.end());
+        libyang::DataNode duplicate = chain.front().duplicate(
+            libyang::DuplicationOptions::Recursive);
+        libyang::DataNode level = duplicate;
+        for (std::size_t i = 1; i < chain.size(); ++i) {
+            std::size_t index = 0;
+            bool found = false;
+            for (auto sibling : chain[i - 1].immediateChildren()) {
+                if (sibling.path() == chain[i].path()) {
+                    found = true;
+                    break;
+                }
+                ++index;
+            }
+            if (!found) {
                 return std::nullopt;
             }
-            for (auto child : node.immediateChildren()) {
-                target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+            std::vector<libyang::DataNode> children;
+            for (auto child : level.immediateChildren()) {
+                children.push_back(child);
             }
+            if (index >= children.size()) {
+                return std::nullopt;
+            }
+            for (std::size_t j = 0; j < children.size(); ++j) {
+                if (j == index) {
+                    continue;
+                }
+                if (children[j].isTerm()
+                    && children[j].schema().asLeaf().isKey()) {
+                    continue;
+                }
+                children[j].unlink();
+            }
+            level = children[index];
         }
-        return skeleton.firstSibling();
+        return duplicate.firstSibling();
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -330,7 +387,19 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                         instancePath));
                 }
             }
-            parent->insertChild(existing->duplicate(libyang::DuplicationOptions::Recursive));
+            // lyd_dup_single, not insertChild(duplicate): the
+            // generated yang-library is a parent-context node and
+            // insertChild rejects it below a mount root whose
+            // mounted schema expects its own yang-library node.
+            lyd_node* inserted = nullptr;
+            if (lyd_dup_single(libyang::getRawNode(*existing), libyang::getRawNode(*parent),
+                    LYD_DUP_RECURSIVE, &inserted)
+                != LY_SUCCESS) {
+                recordProvisionedMountInstances(instances);
+                return fail(std::format(
+                    "cannot insert yang-library below mount instance {}",
+                    instancePath));
+            }
             applied.push_back(instancePath);
         }
         return applied;
@@ -374,7 +443,6 @@ Result<> Datastore::provisionMountOperationalLocked()
     if (!m_mountProvisioned) {
         if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
             !created) {
-            destroySharedMountContexts(m_schema.context());
             m_operational = std::move(before);
             splitOperationalModules();
             return created;
@@ -521,10 +589,12 @@ Result<> Datastore::loadOperational()
     const auto previousModules = m_operationalModules;
     const bool previousProvisioned = m_mountProvisioned;
     auto restorePrevious = [this, &previousOperational, &previousModules,
-                               previousProvisioned](const Error& cause) {
-        // Restore the previous operational data and its contexts; a
-        // half-created context set must not serve later parses.
-        destroySharedMountContexts(m_schema.context());
+                               previousProvisioned](const Error& cause) -> Result<> {
+        // Restore the previous operational data. Shared mount
+        // contexts are never destroyed while mounted data exists
+        // (that is a use-after-free in the data trees); libyang
+        // keys them by content-id, so contexts created for the
+        // rejected data simply go unused.
         // Instances recorded while parsing the rejected data must
         // not leak into a later operation's persistence.
         [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
@@ -634,12 +704,13 @@ Result<> Datastore::loadOperational()
         m_operationalModules = std::move(modules);
         m_operational = std::move(operational);
         splitOperationalModules();
-        // Recreate the shared contexts from the real operational
-        // data: the bootstrap contexts above only served parsing the
-        // instance files, and a persisted yang-library that does not
-        // describe a loadable schema must fail the load here, not
-        // at the first mounted edit.
-        destroySharedMountContexts(m_schema.context());
+        // Create shared contexts from the real operational data
+        // too: a persisted yang-library whose content-id differs
+        // from the bootstrap one gets its own context here, and
+        // one that does not describe a loadable schema fails the
+        // load here, not at the first mounted edit. Existing
+        // contexts are kept: mounted data parsed with them is
+        // still alive, and libyang keys contexts by content-id.
         if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
             !created) {
             return restorePrevious(created.error());
@@ -881,6 +952,10 @@ Result<Datastore::PreparedChange> Datastore::prepareChangeChecked(DatastoreType 
     const std::optional<libyang::DataNode>& next) const
 {
     ModInfo info(type);
+    // Consolidation rebuilds per-module handles, creating mounted
+    // nodes again; that needs schema-mount operational data in
+    // scope, like every other mounted-data creation.
+    OperationalScope scope(m_operational);
     info.data() = duplicateTree(next);
     if (auto diffs = info.createDiffs(before); !diffs) {
         return std::unexpected(diffs.error());
@@ -1317,10 +1392,8 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
                 return {};
             }
             if (mountDataChanged) {
-                destroySharedMountContexts(m_schema.context());
                 if (auto rebuilt = createSharedMountContexts(m_schema.context(), next); !rebuilt) {
                     restoreBefore();
-                    destroySharedMountContexts(m_schema.context());
                     if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
                         !recreated) {
                         m_pendingMigration = captureMigrationLocked();
@@ -1335,7 +1408,6 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
                 splitOperationalModules();
                 if (auto saved = saveOperationalLocked(); !saved) {
                     restoreBefore();
-                    destroySharedMountContexts(m_schema.context());
                     if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
                         !recreated) {
                         m_pendingMigration = captureMigrationLocked();
@@ -1767,7 +1839,6 @@ Result<> Datastore::migratePendingLocked()
     m_startup.reset();
     m_pendingCommit.reset();
 
-    destroySharedMountContexts(m_schema.context());
 
     try {
         // Rebuild operational data first, exactly like a restart:
@@ -1781,7 +1852,6 @@ Result<> Datastore::migratePendingLocked()
             return failMigration(provisioned.error().message);
         }
         if (auto created = createSharedMountContexts(m_schema.context(), mountData); !created) {
-            destroySharedMountContexts(m_schema.context());
             return failMigration(created.error().message);
         }
         if (!pending.operational.empty()) {
@@ -1798,9 +1868,7 @@ Result<> Datastore::migratePendingLocked()
         // Shared contexts from the real operational data, as in
         // loadOperational: a yang-library that does not describe a
         // loadable schema fails the migration, pending retained.
-        destroySharedMountContexts(m_schema.context());
         if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
-            destroySharedMountContexts(m_schema.context());
             return failMigration(created.error().message);
         }
         m_mountProvisioned = true;
@@ -2039,11 +2107,9 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
                         || hasMountedData(m_candidate) || hasMountedData(m_startup)) {
                         m_pendingMigration = captureMigrationLocked();
                     } else {
-                        destroySharedMountContexts(m_schema.context());
                         if (auto created = createSharedMountContexts(
                                 m_schema.context(), m_operational);
                             !created) {
-                            destroySharedMountContexts(m_schema.context());
                             m_pendingMigration = captureMigrationLocked();
                             m_migrationFailed = true;
                             return fail(created.error().message

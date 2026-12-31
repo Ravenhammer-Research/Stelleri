@@ -178,7 +178,9 @@ TEST(IpfwEncoder, NatPipeQueueCountReject)
     ASSERT_TRUE(decoded.has_value());
     EXPECT_EQ(decoded->natInstance, 7);
     EXPECT_EQ(decoded->pipe, 3);
-    EXPECT_EQ(decoded->action, IpfwAction::Accept);
+    // nat/pipe are the rule's action opcodes; the encoder does not
+    // also emit O_ACCEPT, so no forwarding action round-trips.
+    EXPECT_EQ(decoded->action, std::nullopt);
 
     rule.pipe.reset();
     rule.queue = 9;

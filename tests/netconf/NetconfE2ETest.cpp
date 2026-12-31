@@ -59,7 +59,12 @@ std::string mountedEdit(libyang::Context& ctx,
     const std::string base = "/ietf-network-instance:network-instances" "/network-instance[name='red']";
     auto root = ctx.newPath(std::format("{}/stelleri-fib:fib", base), "10");
     const std::string route = std::format("{}/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='203.0.113.0/24']/next-hop/next-hop-address", base);
-    root.newPath(route, "192.0.2.1", libyang::CreationOptions::Update);
+    {
+        std::optional<libyang::DataNode> tree = root;
+        createPathAcrossMount(ctx, tree, route, "192.0.2.1",
+            libyang::CreationOptions::Update);
+        root = *tree;
+    }
     return serialize(root.firstSibling());
 }
 

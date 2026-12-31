@@ -48,7 +48,9 @@ libyang::DataNode sharedConfig(SchemaContext& schema,
     const std::string route = std::format(
         "/ietf-network-instance:network-instances/network-instance[name='{}']/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-{}']/static-routes/ietf-ipv4-unicast-routing:ipv4/route[destination-prefix='{}']/next-hop/next-hop-address",
         name, name, prefix);
-    return schema.context().newPath(route, "192.0.2.1").firstSibling();
+    std::optional<libyang::DataNode> tree;
+    createPathAcrossMount(schema.context(), tree, route, "192.0.2.1");
+    return *tree;
 }
 
 /// A schema-mount operational change: the vsi-root entry is
@@ -98,7 +100,7 @@ void writeSeed(const std::filesystem::path& directory, SchemaContext& schema,
         "/ietf-yang-schema-mount:schema-mounts"
         "/mount-point[module='ietf-network-instance'][label='vrf-root']"
         "/shared-schema/parent-reference",
-        "/ni:network-instances/ni:network-instance");
+        "/ni:network-instances/ni:network-instance/ni:name");
     mounts.newPath("/ietf-yang-schema-mount:schema-mounts"
                    "/namespace[prefix='ni']/uri",
         "urn:ietf:params:xml:ns:yang:ietf-network-instance",
@@ -483,8 +485,12 @@ TEST(SchemaMountOperational, IdenticalContentIdAcrossInstances)
         if (!node) {
             return std::string{};
         }
-        auto leaf = node->findPath("ietf-yang-library:content-id");
-        return leaf && leaf->isTerm() ? leaf->asTerm().valueStr() : std::string{};
+        for (auto child : node->childrenDfs()) {
+            if (child.schema().name() == "content-id" && child.isTerm()) {
+                return child.asTerm().valueStr();
+            }
+        }
+        return std::string{};
     };
     const auto red = contentId("red");
     const auto blue = contentId("blue");

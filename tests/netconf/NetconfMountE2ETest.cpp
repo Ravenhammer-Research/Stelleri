@@ -38,8 +38,9 @@ std::string sharedConfig(libyang::Context& ctx,
 {
     OperationalScope scope(operational);
     const std::string route = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root/ietf-routing:routing" "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']" "[name='static-red']/static-routes/ietf-ipv4-unicast-routing:ipv4" "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
-    auto root = ctx.newPath(route, "192.0.2.1");
-    return root.firstSibling()
+    std::optional<libyang::DataNode> root;
+    createPathAcrossMount(ctx, root, route, "192.0.2.1");
+    return root->firstSibling()
         .printStr(libyang::DataFormat::XML, libyang::PrintFlags::Siblings)
         .value_or(std::string{});
 }
@@ -143,7 +144,7 @@ protected:
             "/ietf-yang-schema-mount:schema-mounts"
             "/mount-point[module='ietf-network-instance'][label='vrf-root']"
             "/shared-schema/parent-reference",
-            "/ni:network-instances/ni:network-instance");
+            "/ni:network-instances/ni:network-instance/ni:name");
         mounts.newPath("/ietf-yang-schema-mount:schema-mounts"
                        "/namespace[prefix='ni']/uri",
             "urn:ietf:params:xml:ns:yang:ietf-network-instance",

@@ -24,8 +24,8 @@ std::optional<libyang::DataNode> buildWithMount(SchemaContext& schema,
     // fallback schema.
     OperationalScope scope(operational);
     const std::string route = "/ietf-network-instance:network-instances" "/network-instance[name='red']/vrf-root/ietf-routing:routing" "/control-plane-protocols/control-plane-protocol[type='ietf-routing:static']" "[name='static']/static-routes/ietf-ipv4-unicast-routing:ipv4" "/route[destination-prefix='198.51.100.0/24']/next-hop/next-hop-address";
-    std::optional<libyang::DataNode> parsed
-        = schema.context().newPath(route, "192.0.2.1").firstSibling();
+    std::optional<libyang::DataNode> parsed;
+    createPathAcrossMount(schema.context(), parsed, route, "192.0.2.1");
     libyang::validateAll(parsed, libyang::ValidationOptions::NoState);
 
     auto vrf = parsed->findPath("/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root");

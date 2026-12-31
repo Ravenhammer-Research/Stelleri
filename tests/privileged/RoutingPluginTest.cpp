@@ -79,9 +79,9 @@ const std::string route = std::format("{}/static-routes/ietf-ipv4-unicast-routin
     ASSERT_NO_THROW(candidate = schema.context().newPath(
         std::format("{}/stelleri-fib:fib", base), "10"));
     ASSERT_TRUE(candidate.has_value());
-    ASSERT_TRUE(candidate->newPath(
-std::format("{}/next-hop/ietf-ipv4-unicast-routing:next-hop-address", route),
-        "198.51.100.2", libyang::CreationOptions::Update).has_value());
+    ASSERT_NO_THROW(createPathAcrossMount(schema.context(), candidate,
+        std::format("{}/next-hop/ietf-ipv4-unicast-routing:next-hop-address", route),
+        "198.51.100.2", libyang::CreationOptions::Update));
     while (auto parent = candidate->parent()) {
         candidate = *parent;
     }

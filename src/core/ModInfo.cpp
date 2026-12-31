@@ -1,5 +1,7 @@
 #include "core/ModInfo.hpp"
 
+#include "core/SchemaMount.hpp"
+
 #include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/Enum.hpp>
 #include <libyang-cpp/Module.hpp>
@@ -98,22 +100,59 @@ bool moduleImports(const lys_module* module, const lys_module* imported)
 
 /// Detached tree containing only `node`, its keys and its ancestors, so a
 /// per-module handle for an augmenting module keeps the path to its nodes.
-std::optional<libyang::DataNode> selectWithAncestors(libyang::Context& ctx,
+/// Built by duplicating the node's root and pruning everything off the
+/// ancestor chain: recreating the chain with newPath would create mounted
+/// nodes in whichever mounted context the ext-data callback resolves now,
+/// and grafting the original children into it then mixes contexts
+/// (lyd_insert_child LY_EINVAL). The duplicate stays in the original
+/// contexts throughout.
+std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
     const libyang::DataNode& node)
 {
-    libyang::DataNode skeleton = node.isTerm()
-        ? ctx.newPath(node.path(), node.asTerm().valueStr())
-        : ctx.newPath(node.path());
-    if (!node.isTerm()) {
-        auto target = skeleton.findPath(node.path());
-        if (!target) {
+    std::vector<libyang::DataNode> chain;
+    for (std::optional<libyang::DataNode> current = node; current;
+         current = current->parent()) {
+        chain.push_back(*current);
+    }
+    std::reverse(chain.begin(), chain.end());
+
+    libyang::DataNode duplicate = chain.front().duplicate(
+        libyang::DuplicationOptions::Recursive);
+    libyang::DataNode level = duplicate;
+    for (std::size_t i = 1; i < chain.size(); ++i) {
+        // Index of the next ancestor among its siblings in the original.
+        std::size_t index = 0;
+        bool found = false;
+        for (auto sibling : chain[i - 1].immediateChildren()) {
+            if (sibling.path() == chain[i].path()) {
+                found = true;
+                break;
+            }
+            ++index;
+        }
+        if (!found) {
             return std::nullopt;
         }
-        for (auto child : node.immediateChildren()) {
-            target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+        std::vector<libyang::DataNode> children;
+        for (auto child : level.immediateChildren()) {
+            children.push_back(child);
         }
+        if (index >= children.size()) {
+            return std::nullopt;
+        }
+        for (std::size_t j = 0; j < children.size(); ++j) {
+            if (j == index) {
+                continue;
+            }
+            // Keep list keys: the entry is meaningless without them.
+            if (children[j].isTerm() && children[j].schema().asLeaf().isKey()) {
+                continue;
+            }
+            children[j].unlink();
+        }
+        level = children[index];
     }
-    return skeleton.firstSibling();
+    return duplicate.firstSibling();
 }
 
 } // namespace
@@ -375,7 +414,14 @@ Result<> ModInfo::populateDataHandles(libyang::Context& ctx)
                 if (!handle) {
                     handle = std::move(piece);
                 } else {
-                    handle->mergeWithSiblings(std::move(*piece));
+                    try {
+                        handle->mergeWithSiblings(std::move(*piece));
+                    } catch (const std::exception& e) {
+                        throw std::runtime_error(std::format(
+                            "merge module {} node {} handle {} piece {}: {}",
+                            mod.module, node.path(), handle->path(),
+                            piece->path(), e.what()));
+                    }
                 }
             }
         }

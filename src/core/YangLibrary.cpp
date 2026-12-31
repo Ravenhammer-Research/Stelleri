@@ -79,7 +79,11 @@ bool setRealLocations(ly_ctx* ctx, lyd_node* data)
     }
     bool ok = true;
     for (uint32_t i = 0; ok && i < set->count; ++i) {
-        auto entry = libyang::wrapRawNode(set->dnodes[i]);
+        // wrapRawNode() takes ownership: wrapping a node that is
+        // part of the yang-library tree would free it when the
+        // wrapper dies, corrupting the tree and this set. Read
+        // through an unmanaged wrapper, mutate through the C API.
+        const auto entry = libyang::wrapUnmanagedRawNode(set->dnodes[i]);
         const auto name = childValue(entry, "name");
         const auto revision = childValue(entry, "revision");
         if (!name) {
@@ -93,14 +97,16 @@ bool setRealLocations(ly_ctx* ctx, lyd_node* data)
             : "file://@internal";
         // Replace whatever location list generation produced with the
         // single real location.
-        std::vector<libyang::DataNode> stale;
-        for (auto child : entry.immediateChildren()) {
-            if (child.schema().name() == "location") {
+        std::vector<lyd_node*> stale;
+        for (lyd_node* child = lyd_child(set->dnodes[i]); child;
+             child = child->next) {
+            if (std::strcmp(LYD_NAME(child), "location") == 0) {
                 stale.push_back(child);
             }
         }
-        for (auto& child : stale) {
-            child.unlink();
+        for (lyd_node* child : stale) {
+            lyd_unlink_tree(child);
+            lyd_free_tree(child);
         }
         ok = lyd_new_term(set->dnodes[i], nullptr, "location",
                  location.c_str(), 0, nullptr)
@@ -185,6 +191,45 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
         return std::nullopt;
     }
 
+    // Mounted-only deviations (yang/stelleri-mounted-deviations):
+    // listed in the module-set so libyang loads them when building
+    // a mounted context, never loaded in the parent context. The
+    // location is the bundled yang directory, derived from a
+    // stelleri module the parent context did load from there.
+    {
+        const lys_module* fib = ly_ctx_get_module_latest(ctx, "stelleri-fib");
+        std::string location = "file://@internal";
+        if (fib && fib->filepath) {
+            const std::string fibPath = fib->filepath;
+            const auto slash = fibPath.rfind('/');
+            if (slash != std::string::npos) {
+                location = "file://" + fibPath.substr(0, slash)
+                    + "/stelleri-mounted-deviations@2026-12-31.yang";
+            }
+        }
+        const std::string entry =
+            "module-set[name='complete']"
+            "/module[name='stelleri-mounted-deviations']";
+        const struct {
+            const char* leaf;
+            std::string value;
+        } leaves[] = {
+            {"revision", "2026-12-31"},
+            {"namespace",
+                "urn:stelleri:params:xml:ns:yang:stelleri-mounted-deviations"},
+            {"location", location},
+        };
+        for (const auto& [leaf, value] : leaves) {
+            const std::string path = entry + "/" + leaf;
+            if (lyd_new_path2(data, nullptr, path.c_str(), value.c_str(),
+                    value.size() * 8, 0, 0, nullptr, nullptr)
+                != LY_SUCCESS) {
+                lyd_free_all(data);
+                return std::nullopt;
+            }
+        }
+    }
+
     auto yangLibrary = libyang::wrapRawNode(data);
     const auto contentId = moduleSetContentId(yangLibrary);
     auto contentIdNode = yangLibrary.findPath("/ietf-yang-library:yang-library/content-id");
@@ -197,6 +242,20 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
         return std::nullopt;
     }
     return yangLibrary;
+}
+
+bool yangLibraryContentIdMatches(const libyang::DataNode& yangLibrary)
+{
+    const auto computed = moduleSetContentId(yangLibrary);
+    if (!computed) {
+        return false;
+    }
+    for (auto child : yangLibrary.immediateChildren()) {
+        if (child.schema().name() == "content-id" && child.isTerm()) {
+            return child.asTerm().valueStr() == *computed;
+        }
+    }
+    return false;
 }
 
 Result<std::vector<std::string>> dependencyOrder(libyang::Context& context,

@@ -1,5 +1,6 @@
 #include "SchemaMountSupport.hpp"
 #include "core/SchemaContext.hpp"
+#include "core/SchemaMount.hpp"
 #include "plugins/LocalYang.hpp"
 #include "plugins/NetworkInstance.hpp"
 
@@ -19,14 +20,14 @@ namespace {
 std::optional<libyang::DataNode> build(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
 {
+    test::MountedScope scope(schema);
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
-        if (!root) {
-            root = schema.context().newPath(path, value);
-            if (!root) {
-                return std::nullopt;
-            }
-        } else if (!root->newPath(path, value, libyang::CreationOptions::Update)) {
+        auto created = createPathAcrossMount(schema.context(), root, path,
+            value.empty() ? std::nullopt
+                          : std::optional<std::string>(value),
+            libyang::CreationOptions::Update);
+        if (!created) {
             return std::nullopt;
         }
     }
@@ -43,12 +44,12 @@ TEST(NetworkInstance, FibMapping)
     // point; the FIB number is the stelleri-fib:fib leaf.
     auto tree = build(schema, {
         {"/ietf-network-instance:network-instances/network-instance[name='red']/enabled", "true"},
-        {"/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='red']/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-red']/type", "ietf-routing:static"},
         {"/ietf-network-instance:network-instances/network-instance[name='red']/stelleri-fib:fib", "10"},
         {"/ietf-network-instance:network-instances/network-instance[name='blue']/enabled", "true"},
-        {"/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='blue']/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-blue']/type", "ietf-routing:static"},
         {"/ietf-network-instance:network-instances/network-instance[name='off']/enabled", "false"},
-        {"/ietf-network-instance:network-instances/network-instance[name='off']/vrf-root", ""},
+        {"/ietf-network-instance:network-instances/network-instance[name='off']/vrf-root/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='static-off']/type", "ietf-routing:static"},
         {"/ietf-network-instance:network-instances/network-instance[name='off']/stelleri-fib:fib", "11"},
     });
     ASSERT_TRUE(tree.has_value());

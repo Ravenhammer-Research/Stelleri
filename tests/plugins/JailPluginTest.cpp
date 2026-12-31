@@ -1,4 +1,6 @@
 #include "core/SchemaContext.hpp"
+#include "core/SchemaMount.hpp"
+#include "SchemaMountSupport.hpp"
 #include "plugins/JailPlugin.hpp"
 #include "plugins/VmPlugin.hpp"
 #include "plugins/VnetPlugin.hpp"
@@ -73,13 +75,11 @@ struct FakeSparverius {
 std::optional<libyang::DataNode> buildTree(SchemaContext& schema,
     const std::vector<std::pair<std::string, std::string>>& leaves)
 {
+    test::MountedScope scope(schema);
     std::optional<libyang::DataNode> root;
     for (const auto& [path, value] : leaves) {
-        if (!root) {
-            root = schema.context().newPath(path, value);
-        } else {
-            root->newPath(path, value, libyang::CreationOptions::Update);
-        }
+        createPathAcrossMount(schema.context(), root, path, value,
+            libyang::CreationOptions::Update);
     }
     return root;
 }

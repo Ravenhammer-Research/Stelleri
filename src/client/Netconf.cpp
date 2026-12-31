@@ -111,14 +111,17 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
         for (auto& tree : trees) {
             if (topLevelOf(tree.path()) == top) {
                 existingTree = &tree;
-                node = tree.newPath(path, value, libyang::CreationOptions::Update);
+                std::optional<libyang::DataNode> optionalTree = tree;
+                node = createPathAcrossMount(ctx, optionalTree, path, value,
+                    libyang::CreationOptions::Update);
+                tree = *optionalTree;
                 break;
             }
         }
         if (!existingTree) {
-            auto created = ctx.newPath(path, value);
-            trees.push_back(treeRoot(created));
-            node = created;
+            std::optional<libyang::DataNode> optionalTree;
+            node = createPathAcrossMount(ctx, optionalTree, path, value);
+            trees.push_back(treeRoot(*optionalTree));
         }
         // With Update, newPath() returns nullopt when the node already
         // exists with the same value (no change); that is not a missing
@@ -168,18 +171,20 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
                 // container, list entry) is created without validating an
                 // empty value against the leaf type: Opaque falls back to
                 // an opaque node when the last node's value is invalid.
-                node = value ? tree.newPath(path, *value, libyang::CreationOptions::Update)
-                             : tree.newPath(path, std::nullopt,
-                                   libyang::CreationOptions::Opaque);
+                std::optional<libyang::DataNode> optionalTree = tree;
+                node = createPathAcrossMount(ctx, optionalTree, path, value,
+                    value ? libyang::CreationOptions::Update
+                          : libyang::CreationOptions::Opaque);
+                tree = *optionalTree;
                 break;
             }
         }
         if (!existingTree) {
-            auto created = value ? ctx.newPath(path, *value)
-                                 : ctx.newPath(path, std::nullopt,
-                                       libyang::CreationOptions::Opaque);
-            trees.push_back(treeRoot(created));
-            node = created;
+            std::optional<libyang::DataNode> optionalTree;
+            node = createPathAcrossMount(ctx, optionalTree, path, value,
+                value ? std::nullopt
+                      : std::make_optional(libyang::CreationOptions::Opaque));
+            trees.push_back(treeRoot(*optionalTree));
         }
         if (operation == "merge") {
             return {};
@@ -250,22 +255,28 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
         }
         // Same search-directory order as SchemaContext: ietf/ and
         // iana/ copies are canonical for modules duplicated in
-        // libnetconf2/ or libyang/, which comes last.
-        const auto ietfModules = directory / "ietf";
-        context.emplace(
-            std::filesystem::exists(ietfModules)
-                ? std::make_optional(ietfModules)
-                : std::nullopt,
-            libyang::ContextOptions::DisableSearchCwd);
-        for (const auto* subdirectory : {"iana", "libnetconf2", "openconfig"}) {
-            if (std::filesystem::exists(directory / subdirectory)) {
-                context->setSearchDir(directory / subdirectory);
+        // libnetconf2/ or libyang/, which comes last. All of them
+        // go in the creation search path (a ':'-separated list):
+        // ly_ctx_new() loads libyang's internal modules
+        // (ietf-yang-semver, ...) from that path only, so adding
+        // directories afterwards is too late for them.
+        std::string searchPath;
+        for (const auto* subdirectory :
+            {"ietf", "iana", "libnetconf2", "openconfig", "", "libyang"}) {
+            const auto candidate = directory / subdirectory;
+            if (!std::filesystem::exists(candidate)) {
+                continue;
             }
+            if (!searchPath.empty()) {
+                searchPath += ':';
+            }
+            searchPath += candidate.string();
         }
-        context->setSearchDir(directory);
-        if (std::filesystem::exists(directory / "libyang")) {
-            context->setSearchDir(directory / "libyang");
-        }
+        context.emplace(
+            searchPath.empty()
+                ? std::nullopt
+                : std::make_optional(std::filesystem::path(searchPath)),
+            libyang::ContextOptions::DisableSearchCwd);
         // Preload the modules the client builds RPC/edit trees for, with
         // the features it uses, before any data tree exists (implementing
         // a module afterwards invalidates schema pointers). Best-effort:

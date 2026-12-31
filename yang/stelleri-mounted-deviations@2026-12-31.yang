@@ -1,0 +1,39 @@
+module stelleri-mounted-deviations {
+  yang-version 1.1;
+  namespace "urn:stelleri:params:xml:ns:yang:stelleri-mounted-deviations";
+  prefix st-mdev;
+
+  import ietf-network-instance {
+    prefix ni;
+  }
+
+  organization "stelleri";
+  description
+    "Deviations applied only inside schema-mount (mounted)
+     contexts, never in the parent context. This module is
+     listed in the generated yang-library module-set
+     (src/core/YangLibrary.cpp) so libyang loads it when it
+     builds a mounted context; the parent context does not
+     load it and keeps enforcing the undeviated schema.
+
+     The parent-reference for the network-instance mount
+     points references only the instance name leaf, so the
+     accessible tree libyang duplicates into the mounted
+     context holds a network-instance entry with a name and
+     an empty mount root. The mandatory root-type choice of
+     ietf-network-instance would fail validation of that
+     partial copy, so it is deviated to optional here. Real
+     configuration is still validated against the mandatory
+     choice in the parent context.";
+
+  revision 2026-12-31 {
+    description
+      "Initial revision.";
+  }
+
+  deviation "/ni:network-instances/ni:network-instance/ni:root-type" {
+    deviate replace {
+      mandatory false;
+    }
+  }
+}

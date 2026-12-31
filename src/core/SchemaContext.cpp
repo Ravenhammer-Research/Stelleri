@@ -17,6 +17,25 @@ namespace stelleri {
 
 namespace {
 
+// ly_ctx_new() loads libyang's internal modules (ietf-yang-semver,
+// ietf-yang-library-semver, ...) from the search path given at
+// creation time only; directories added afterwards with
+// ly_ctx_set_searchdir() are too late for them. The creation
+// search path is a PATH_SEPARATOR (':') separated list, so pass
+// every bundled directory up front, in canonical order.
+std::filesystem::path yangSearchPath(const std::filesystem::path& yangDir)
+{
+    std::string path;
+    for (const auto* subdirectory :
+        {"ietf", "iana", "libnetconf2", "openconfig", "", "libyang"}) {
+        if (!path.empty()) {
+            path += ':';
+        }
+        path += (yangDir / subdirectory).string();
+    }
+    return path;
+}
+
 constexpr std::array kModules{
     "ietf-yang-types",
     "ietf-inet-types",
@@ -202,7 +221,7 @@ std::vector<std::string> featuresFor(std::string_view module)
 } // namespace
 
 SchemaContext::SchemaContext(std::filesystem::path yangDir)
-    : m_context(yangDir / "ietf",
+    : m_context(yangSearchPath(yangDir),
           libyang::ContextOptions::DisableSearchCwd)
 {
     // Search-directory order is the duplicate-module resolution rule:
@@ -213,14 +232,9 @@ SchemaContext::SchemaContext(std::filesystem::path yangDir)
     // libnetconf2/; iana-crypt-hash in iana/ and libnetconf2/).
     // The ietf/ and iana/ copies are canonical (yang/README.md), so
     // they come first and libyang/ -- only needed for libyang's own
-    // modules -- comes last. The yang-library locations generated
-    // from this context then name the canonical files, and the
-    // mounted-schema context loads exactly those.
-    m_context.setSearchDir(yangDir / "iana");
-    m_context.setSearchDir(yangDir / "libnetconf2");
-    m_context.setSearchDir(yangDir / "openconfig");
-    m_context.setSearchDir(yangDir);
-    m_context.setSearchDir(yangDir / "libyang");
+    // modules -- comes last (yangSearchPath above). The yang-library
+    // locations generated from this context then name the canonical
+    // files, and the mounted-schema context loads exactly those.
     installSchemaMountCallback(m_context);
 
     // libnetconf2's server-configuration module set loads first, before

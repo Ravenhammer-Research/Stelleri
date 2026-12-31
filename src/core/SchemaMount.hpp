@@ -4,6 +4,7 @@
 
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
+#include <libyang-cpp/Enum.hpp>
 
 #include <optional>
 #include <format>
@@ -72,9 +73,12 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
 /// data. Must run before configuration below a shared mount point is
 /// parsed. Absent operational data, or operational data without
 /// schema-mounts, is an error: there is no fallback schema.
-/// Ext-data and context-creation failures are propagated; on failure
-/// some mount points may already have contexts, so the caller must
-/// call destroySharedMountContexts() before retrying.
+/// Ext-data and context-creation failures are propagated. Shared
+/// contexts are keyed by content-id inside libyang and live as
+/// long as the parent context: creating again is a no-op for a
+/// known content-id, and destroying them while mounted data
+/// exists is a use-after-free, so callers never destroy them
+/// outside parent-context teardown.
 Result<> createSharedMountContexts(libyang::Context& context,
     const std::optional<libyang::DataNode>& operational);
 
@@ -87,8 +91,30 @@ std::vector<std::string> takeProvisionedMountInstances();
 /// and a later operation should retry.
 void recordProvisionedMountInstances(const std::vector<std::string>& instances);
 
-/// Destroy all shared mount contexts. Only safe when no data parsed with them
-/// exists anymore.
+/// Destroy all shared mount contexts. Only safe at parent-context
+/// teardown, when no data parsed with them exists anymore.
 void destroySharedMountContexts(libyang::Context& context);
+
+/// Create `path` (with `value`) in `tree`, creating the tree when
+/// empty, and return the created node (nullopt when the node
+/// already existed unchanged under CreationOptions::Update).
+/// `tree` is updated to the tree root.
+///
+/// Paths crossing a schema-mount point are built in two steps:
+/// down to the first mounted node from the parent context, then
+/// the remainder relative to that node. A single lyd_new_path
+/// from the parent context compiles identityref list-key
+/// predicates below the mount point against the parent context
+/// while the key schema belongs to the mounted context, which
+/// aborts in libyang's identityref validation
+/// (base->module->ctx == der->module->ctx). Building the
+/// remainder from the mounted node compiles it with the mounted
+/// context, as the data parser does.
+std::optional<libyang::DataNode> createPathAcrossMount(
+    libyang::Context& context,
+    std::optional<libyang::DataNode>& tree,
+    const std::string& path,
+    const std::optional<std::string>& value,
+    std::optional<libyang::CreationOptions> options = std::nullopt);
 
 } // namespace stelleri
