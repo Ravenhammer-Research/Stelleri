@@ -7,13 +7,18 @@
 #include <libyang-cpp/DataNode.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 #include <format>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <sys/param.h>
+#include <sys/jail.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 using namespace stelleri;
@@ -44,12 +49,12 @@ std::optional<libyang::DataNode> build(SchemaContext& schema,
 
 } // namespace
 
-// Binds to a jail that already exists: stelleri never creates or
-// removes jails (sparverius supervises them), and neither does
-// this test. The operator/sparverius creates a vnet=new jail and
-// names it in STELLERI_TEST_VNET_JAIL; the test loans an epair
-// end into it, verifies host absence and in-jail presence, then
-// reclaims and destroys the pair. The jail is left running.
+// stelleri never creates or removes jails (sparverius supervises
+// them); this test harness creates its own persist vnet=new jail
+// via jail_set when STELLERI_TEST_VNET_JAIL does not already name
+// an existing one, and removes it afterwards. The test loans an
+// epair end into it, verifies host absence and in-jail presence,
+// then reclaims and destroys the pair.
 TEST(PrivilegedVnet, EpairLoanAndReclaim)
 {
     const char* jailName = std::getenv("STELLERI_TEST_VNET_JAIL");
@@ -58,6 +63,38 @@ TEST(PrivilegedVnet, EpairLoanAndReclaim)
     }
     auto jail = kernel::findJail(jailName);
     ASSERT_TRUE(jail.has_value()) << jail.error().message;
+    int createdJid = -1;
+    if (!jail->has_value()) {
+        // Harness-owned jail: persist, own vnet, root path /.
+        // No process runs in it; it exists only to receive the
+        // loaned epair end.
+        char nameBuf[64];
+        std::snprintf(nameBuf, sizeof(nameBuf), "%s", jailName);
+        char pathBuf[] = "/";
+        int vnetNew = 1; // jail vnet param: 0=disable, 1=new, 2=inherit
+        struct iovec params[] = {
+            {const_cast<char*>("name"), sizeof("name")},
+            {nameBuf, std::strlen(nameBuf) + 1},
+            {const_cast<char*>("path"), sizeof("path")},
+            {pathBuf, sizeof(pathBuf)},
+            {const_cast<char*>("persist"), sizeof("persist")},
+            {nullptr, 0},
+            {const_cast<char*>("vnet"), sizeof("vnet")},
+            {&vnetNew, sizeof(vnetNew)},
+        };
+        createdJid = ::jail_set(params, 8, JAIL_CREATE);
+        ASSERT_GE(createdJid, 0) << "jail_set: " << std::strerror(errno);
+        jail = kernel::findJail(jailName);
+        ASSERT_TRUE(jail.has_value()) << jail.error().message;
+    }
+    struct JailCleanup {
+        int jid;
+        ~JailCleanup() {
+            if (jid >= 0) {
+                ::jail_remove(jid);
+            }
+        }
+    } jailCleanup{createdJid};
     ASSERT_TRUE(jail->has_value())
         << "jail " << jailName << " does not exist";
     ASSERT_TRUE((*jail)->vnet) << "jail " << jailName << " has no vnet";

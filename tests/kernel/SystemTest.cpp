@@ -586,6 +586,9 @@ struct RealUnbound {
 
 TEST_F(SystemTest, ChronyReconcileDeletesUndesiredAddsDesired)
 {
+    if (std::string(STELLERI_CHRONYD_PATH).empty()) {
+        GTEST_SKIP() << "chronyd not built (enable -DSTELLERI_SERVICE_CHRONY=ON)";
+    }
     RealChronyd chronyd;
     chronyd.start(dir, paths.chronySocket, "192.0.2.10");
     auto listed = chronyListSources(paths);
@@ -608,6 +611,9 @@ TEST_F(SystemTest, ChronyReconcileDeletesUndesiredAddsDesired)
 
 TEST_F(SystemTest, UnboundReconcileForwarders)
 {
+    if (std::string(STELLERI_UNBOUND_PATH).empty()) {
+        GTEST_SKIP() << "unbound not built (enable -DSTELLERI_SERVICE_UNBOUND=ON)";
+    }
     RealUnbound unbound;
     unbound.start(dir, paths.unboundSocket, "192.0.2.1");
     auto current = unboundRootForwarders(paths);

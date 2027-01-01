@@ -62,6 +62,45 @@ int countSetRules(kernel::IpfwSocket& socket, int set)
         }));
 }
 
+bool guardPresent(kernel::IpfwSocket& socket)
+{
+    auto rules = socket.listRules();
+    if (!rules) {
+        return false;
+    }
+    return std::any_of(rules->begin(), rules->end(),
+        [](const kernel::IpfwRuleState& rule) {
+            return rule.set == kernel::kIpfwGuardSet
+                && rule.number == kernel::kIpfwGuardRuleNumber;
+        });
+}
+
+TEST(PrivilegedFirewall, AllowGuardInstallAndRemove)
+{
+    auto socket = kernel::IpfwSocket::open();
+    ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    auto guard = kernel::IpfwAllowGuard::install(*socket);
+    if (!guard && guard.error().code == ENOPROTOOPT) {
+        FAIL() << "ipfw kernel module is not loaded";
+    }
+    ASSERT_TRUE(guard.has_value()) << guard.error().message;
+    auto defaultAccept = kernel::ipfwDefaultToAccept();
+    ASSERT_TRUE(defaultAccept.has_value()) << defaultAccept.error().message;
+    if (*defaultAccept) {
+        // Default rule accepts: no guard rule is installed.
+        EXPECT_FALSE(guard->active());
+        EXPECT_FALSE(guardPresent(*socket));
+    } else {
+        EXPECT_TRUE(guard->active());
+        EXPECT_TRUE(guardPresent(*socket));
+    }
+    ASSERT_TRUE(guard->remove().has_value());
+    EXPECT_FALSE(guard->active());
+    EXPECT_FALSE(guardPresent(*socket));
+    // Removing again is a no-op.
+    EXPECT_TRUE(guard->remove().has_value());
+}
+
 TEST(PrivilegedFirewall, AppliesMountedAcl)
 {
     SchemaContext schema(STELLERI_YANG_DIR);
@@ -87,7 +126,10 @@ TEST(PrivilegedFirewall, AppliesMountedAcl)
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
     // One ACE compiles to a count rule plus its action rule.
     EXPECT_EQ(countSetRules(*socket, 29), 2);
-    EXPECT_TRUE(socket->deleteSet(29).has_value());
+    EXPECT_FALSE(guardPresent(*socket));
+    EXPECT_TRUE(plugin.apply(std::nullopt, candidate).has_value());
+    EXPECT_EQ(countSetRules(*socket, 29), 0);
+    EXPECT_FALSE(guardPresent(*socket));
 }
 
 TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
@@ -100,10 +142,10 @@ TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
     };
     auto candidate = build(schema, {
         {std::format("{}/stelleri-ipfw:firewall-set", base), "25"},
-        {std::format("{}one", aclPath("one")), "ietf-access-control-list:ipv4-acl-type"},
-        {std::format("{}one", aclPath("one")), "ietf-access-control-list:accept"},
-        {std::format("{}two", aclPath("two")), "ietf-access-control-list:ipv4-acl-type"},
-        {std::format("{}two", aclPath("two")), "ietf-access-control-list:drop"},
+        {std::format("{}/type", aclPath("one")), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}/aces/ace[name='a']/actions/forwarding", aclPath("one")), "ietf-access-control-list:accept"},
+        {std::format("{}/type", aclPath("two")), "ietf-access-control-list:ipv4-acl-type"},
+        {std::format("{}/aces/ace[name='a']/actions/forwarding", aclPath("two")), "ietf-access-control-list:drop"},
     });
     ASSERT_TRUE(candidate.has_value());
 
@@ -118,8 +160,10 @@ TEST(PrivilegedFirewall, TwoMountedAclsAllocateDistinctSets)
     ASSERT_TRUE(socket.has_value());
     EXPECT_EQ(countSetRules(*socket, 25), 2);
     EXPECT_EQ(countSetRules(*socket, 26), 2);
-    EXPECT_TRUE(socket->deleteSet(25).has_value());
-    EXPECT_TRUE(socket->deleteSet(26).has_value());
+    EXPECT_TRUE(plugin.apply(std::nullopt, candidate).has_value());
+    EXPECT_EQ(countSetRules(*socket, 25), 0);
+    EXPECT_EQ(countSetRules(*socket, 26), 0);
+    EXPECT_FALSE(guardPresent(*socket));
 }
 
 TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
@@ -185,7 +229,9 @@ TEST(PrivilegedFirewall, AppliesAttachmentPointDirection)
         // interface-stats feature not enabled in schema
     }
 
-    EXPECT_TRUE(socket->deleteSet(28).has_value());
+    EXPECT_TRUE(plugin.apply(std::nullopt, candidate).has_value());
+    EXPECT_EQ(countSetRules(*socket, 28), 0);
+    EXPECT_FALSE(guardPresent(*socket));
 }
 
 TEST(PrivilegedFirewall, NatAndDummynetActions)
@@ -269,7 +315,9 @@ const std::string acl = std::format("{}/vrf-root/ietf-access-control-list:acls/a
     ASSERT_TRUE(socket.has_value());
     EXPECT_EQ(countSetRules(*socket, 24), 0);
     EXPECT_EQ(countSetRules(*socket, 23), 2);
-    EXPECT_TRUE(socket->deleteSet(23).has_value());
+    EXPECT_TRUE(plugin.apply(std::nullopt, after).has_value());
+    EXPECT_EQ(countSetRules(*socket, 23), 0);
+    EXPECT_FALSE(guardPresent(*socket));
 }
 
 
@@ -394,15 +442,24 @@ TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
     ASSERT_TRUE(candidate.has_value())
         << "candidate did not build (eth features advertised?)";
 
+    auto etherBefore = kernel::etherIpfw();
+    ASSERT_TRUE(etherBefore.has_value()) << etherBefore.error().message;
+
     FirewallPlugin plugin;
     auto applied = plugin.apply(candidate, std::nullopt);
     if (!applied && applied.error().code == ENOPROTOOPT) {
         FAIL() << "ipfw kernel module is not loaded";
     }
     ASSERT_TRUE(applied.has_value()) << applied.error().message;
+    // Layer-2 evaluation is on, and the accept-all guard that
+    // covered the enable/rebuild window is already removed.
+    auto etherDuring = kernel::etherIpfw();
+    ASSERT_TRUE(etherDuring.has_value());
+    EXPECT_NE(*etherDuring, 0);
 
     auto socket = kernel::IpfwSocket::open();
     ASSERT_TRUE(socket.has_value()) << socket.error().message;
+    EXPECT_FALSE(guardPresent(*socket));
     // Two ACEs per ACL, count + action rule each.
     EXPECT_EQ(countSetRules(*socket, 21), 4);
     EXPECT_EQ(countSetRules(*socket, 20), 4);
@@ -422,8 +479,17 @@ TEST(PrivilegedFirewall, AppliesEthAndMixedAcls)
     }
     EXPECT_TRUE(sawArp);
     EXPECT_TRUE(sawLldp);
-    EXPECT_TRUE(socket->deleteSet(21).has_value());
-    EXPECT_TRUE(socket->deleteSet(20).has_value());
+    // Cleanup goes through the plugin, never raw deleteSet: the
+    // plugin restores net.link.ether.ipfw under the guard.
+    // Deleting the sets directly would leave ether ipfw enabled
+    // with no allow rules -- a default-deny cut of all traffic.
+    EXPECT_TRUE(plugin.apply(std::nullopt, candidate).has_value());
+    EXPECT_EQ(countSetRules(*socket, 21), 0);
+    EXPECT_EQ(countSetRules(*socket, 20), 0);
+    EXPECT_FALSE(guardPresent(*socket));
+    auto etherAfter = kernel::etherIpfw();
+    ASSERT_TRUE(etherAfter.has_value());
+    EXPECT_EQ(*etherAfter, *etherBefore);
 }
 
 } // namespace

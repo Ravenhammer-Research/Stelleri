@@ -678,7 +678,15 @@ TEST_F(NetconfE2ETest, KillSession)
     ASSERT_TRUE(admin);
     ASSERT_EQ(server->sessionCount(), 1u);
 
-    nc_session* victim = nc_connect_unix(socketPath.string().c_str(), retrieveContext(schema.context()));
+    // A raw client gets its own schema context: libnetconf2's
+    // client connect recompiles the context it is given
+    // (nc_ctx_check_and_fill), which frees compiled schema nodes
+    // the server's datastore trees still reference when the
+    // server context is shared (heap-use-after-free in
+    // Datastore teardown, ASan-verified).
+    SchemaContext victimSchema(STELLERI_YANG_DIR);
+    nc_session* victim = nc_connect_unix(socketPath.string().c_str(),
+        retrieveContext(victimSchema.context()));
     ASSERT_NE(victim, nullptr);
     for (int i = 0; i < 200 && server->sessionCount() < 2; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -724,7 +732,12 @@ TEST_F(NetconfE2ETest, EnforcesMaxSessions)
     auto first = connect();
     ASSERT_TRUE(first);
 
-    nc_session* second = nc_connect_unix(socketPath.string().c_str(), retrieveContext(schema.context()));
+    // Own context for the raw client, as in KillSession: sharing
+    // the server context lets the client connect recompile it
+    // and free schema nodes under the datastore's trees.
+    SchemaContext secondSchema(STELLERI_YANG_DIR);
+    nc_session* second = nc_connect_unix(socketPath.string().c_str(),
+        retrieveContext(secondSchema.context()));
     if (second) {
         nc_session_free(second, nullptr);
     }

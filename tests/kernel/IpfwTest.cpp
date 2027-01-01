@@ -51,6 +51,23 @@ std::vector<std::uint8_t> opcodes(const EncodedRule& rule)
 
 } // namespace
 
+TEST(IpfwEncoder, GuardRuleIsUnconditionalAccept)
+{
+    // The IpfwAllowGuard rule: no matches at all, so it accepts on
+    // both the layer-3 and the Ethernet invocation, at the
+    // earliest slot of the reserved set.
+    IpfwRule rule;
+    rule.number = kIpfwGuardRuleNumber;
+    rule.set = kIpfwGuardSet;
+    rule.action = IpfwAction::Accept;
+    auto encoded = encodeIpfwRule(rule);
+    ASSERT_TRUE(encoded.has_value()) << encoded.error().message;
+    EXPECT_EQ(opcodes(*encoded), std::vector<std::uint8_t>{O_ACCEPT});
+    EXPECT_EQ(encoded->actionOffset, 0);
+    EXPECT_EQ(kIpfwGuardSet, 31);
+    EXPECT_EQ(kIpfwGuardRuleNumber, 1u);
+}
+
 TEST(IpfwEncoder, BasicTcpRule)
 {
     IpfwRule rule;

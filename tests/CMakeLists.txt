@@ -57,18 +57,20 @@ target_compile_definitions(stelleri-tests PRIVATE
     STELLERI_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
     STELLERI_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
+# The real-daemon reconcile tests spawn the vendored chronyd/
+# unbound, which only exist when their service is enabled
+# (services are on demand, never built by default). Without the
+# target the path is empty and the tests skip, naming the option.
 if(TARGET chronyd)
     target_compile_definitions(stelleri-tests PRIVATE STELLERI_CHRONYD_PATH="$<TARGET_FILE:chronyd>")
+    add_dependencies(stelleri-tests chronyd)
 else()
-    target_compile_definitions(stelleri-tests PRIVATE STELLERI_CHRONYD_PATH="chronyd")
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_CHRONYD_PATH="")
 endif()
 if(TARGET unbound)
     target_compile_definitions(stelleri-tests PRIVATE STELLERI_UNBOUND_PATH="$<TARGET_FILE:unbound>")
 else()
-    target_compile_definitions(stelleri-tests PRIVATE STELLERI_UNBOUND_PATH="unbound")
-endif()
-if(STELLERI_BUILD_CHRONY)
-    add_dependencies(stelleri-tests chronyd)
+    target_compile_definitions(stelleri-tests PRIVATE STELLERI_UNBOUND_PATH="")
 endif()
 if(TARGET unbound)
     add_dependencies(stelleri-tests unbound)

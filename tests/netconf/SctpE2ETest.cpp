@@ -3,6 +3,7 @@
 #include "core/Plugin.hpp"
 #include "core/SchemaContext.hpp"
 #include "daemon/Options.hpp"
+#include "kernel/Module.hpp"
 #include "netconf/Keystore.hpp"
 #include "netconf/Server.hpp"
 
@@ -51,7 +52,12 @@ protected:
         , pluginList{&plugin}
         , datastore(schema, pluginList, startupPath, false, operationalPath)
     {
-        // Skip (via `available`) when the SCTP kernel module is not loaded.
+        // Load the SCTP kernel module on demand (server does the
+        // same); no skipping when it was merely unloaded.
+        auto sctpLoaded = kernel::ensureModule("sctp");
+        if (!sctpLoaded) {
+            throw std::runtime_error(sctpLoaded.error().message);
+        }
         const int probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
         available = probe >= 0;
         if (probe >= 0) {
@@ -232,7 +238,7 @@ std::vector<std::pair<std::string, std::string>> bindLeaves(
 TEST_F(SctpDtlsTest, ConnectsOverDtls)
 {
     if (!available) {
-        GTEST_SKIP() << "SCTP kernel module not loaded";
+        ASSERT_TRUE(available) << "SCTP socket unavailable after ensureModule";
     }
     const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
     auto client = stelleri::client::NetconfSession::connectSctpDtls(
@@ -405,7 +411,7 @@ const std::string map = std::format("{}/netconf-server-parameters/client-identit
 TEST_F(SctpDtlsPamTest, WrongPasswordIsRejected)
 {
     if (!available) {
-        GTEST_SKIP() << "SCTP kernel module not loaded";
+        ASSERT_TRUE(available) << "SCTP socket unavailable after ensureModule";
     }
     const std::filesystem::path dir = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
     auto client = stelleri::client::NetconfSession::connectSctpDtls(
@@ -472,7 +478,7 @@ TEST(DaemonOptions, RejectsBadSctpTargets)
 TEST_F(SctpDtlsTest, CertificateMustNameUsername)
 {
     if (!available) {
-        GTEST_SKIP() << "SCTP kernel module not loaded";
+        ASSERT_TRUE(available) << "SCTP socket unavailable after ensureModule";
     }
     // The test client certificate names "tester" (CN/SAN); claiming
     // another username inside the tunnel is rejected.
@@ -494,10 +500,9 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
     // bind-registry entry it accepted from to
     // nc_accept_dtls_session_ex(); with the legacy global
     // parameter set both listeners would behave the same.
+    ASSERT_TRUE(kernel::ensureModule("sctp").has_value());
     const int probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
-    if (probe < 0) {
-        GTEST_SKIP() << "SCTP kernel module not loaded";
-    }
+    ASSERT_GE(probe, 0) << "SCTP socket unavailable after ensureModule";
     ::close(probe);
 
     // Two distinct free ports, probed while both sockets are held.

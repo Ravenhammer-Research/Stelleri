@@ -8,6 +8,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <net/if.h>
+#include <sys/linker.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -27,6 +28,23 @@ namespace {
 bool privileged()
 {
     return ::geteuid() == 0;
+}
+
+// Unload a kernel module file if it is loaded. Used only for the
+// if_me/if_gre pair: kernels built before the upstream
+// 2026-10-10 sysctl OID fix panic when both are loaded (shared
+// static OID IFT_TUNNEL under net.link), so the clone test
+// unloads one before exercising the other. On a fixed kernel
+// the unload is unnecessary but harmless once the test's
+// interfaces are destroyed. Returns false when the module is
+// loaded but cannot unload (still in use).
+bool unloadModuleIfLoaded(const char* file)
+{
+    const int id = ::kldfind(file);
+    if (id < 0) {
+        return true;
+    }
+    return ::kldunload(id) == 0;
 }
 
 std::string firstUpInterface()
@@ -264,16 +282,37 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         applyAndDestroy("epair210a", leaves);
         EXPECT_FALSE(kernel::Interface::exists("epair210b"));
     }
-    { // tap/tun/disc/faith/enc/pflog/stf/me: create + generic
+    { // tap/tun/disc/enc/pflog/stf/me: create + generic
+        // if_gre must not be loaded while me is exercised on
+        // pre-2026-10-10 kernels (sysctl OID panic, see
+        // unloadModuleIfLoaded).
+        ASSERT_TRUE(unloadModuleIfLoaded("if_gre.ko"));
+        // enc/stf are singleton unit-0 interfaces; pflog has no
+        // creatable interface in FreeBSD 16 (logging device only)
+        // and must be rejected, not silently accepted.
         for (const auto& [name, clone] : {std::pair{"tap211", "tap"},
-                 {"tun211", "tun"}, {"disc211", "disc"}, {"faith211", "faith"},
-                 {"enc211", "enc"}, {"pflog211", "pflog"}, {"stf211", "stf"},
-                 {"me211", "me"}}) {
+                 {"tun211", "tun"}, {"disc211", "disc"},
+                 {"stf0", "stf"}, {"me211", "me"}}) {
             const std::string type = clone == std::string("stf")
                 ? "iana-if-type:sixToFour"
                 : std::format("stelleri-if-type:{}", std::string(clone));
             applyAndDestroy(name, base(name, type, clone));
         }
+    }
+    { // enc0 singleton: exists on module load, cannot destroy
+        auto candidate = build(schema, base("enc0", "stelleri-if-type:enc", "enc"));
+        ASSERT_TRUE(candidate.has_value());
+        auto applied = plugin.apply(candidate, std::nullopt);
+        ASSERT_TRUE(applied.has_value()) << applied.error().message;
+        EXPECT_TRUE(kernel::Interface::exists("enc0"));
+    }
+    { // pflog: no creatable interface, apply must fail clearly
+        auto candidate = build(schema, base("pflog0", "stelleri-if-type:pflog", "pflog"));
+        ASSERT_TRUE(candidate.has_value());
+        auto applied = plugin.apply(candidate, std::nullopt);
+        EXPECT_FALSE(applied.has_value());
+        EXPECT_NE(applied.error().message.find("pflog"), std::string::npos)
+            << applied.error().message;
     }
     { // gif with endpoints and options
         auto leaves = base("gif212", "stelleri-if-type:gif", "gif");
@@ -288,6 +327,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         applyAndDestroy("gif212", leaves);
     }
     { // gre with key/protocol/options
+        ASSERT_TRUE(unloadModuleIfLoaded("if_me.ko"));
         auto leaves = base("gre213", "stelleri-if-type:gre", "gre");
         add(leaves, "gre213", "/stelleri-interfaces:tunnel-source", "192.0.2.1");
         add(leaves, "gre213", "/stelleri-interfaces:tunnel-destination", "192.0.2.2");
@@ -309,13 +349,17 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         add(leaves, "lagg215", "/stelleri-interfaces:lagg-protocol", "lacp");
         add(leaves, "lagg215", "/stelleri-interfaces:lagg/hash", "l2");
         add(leaves, "lagg215", "/stelleri-interfaces:lagg/use-flowid", "true");
-        add(leaves, "lagg215", "/stelleri-interfaces:lagg/rr-limit", "2");
         applyAndDestroy("lagg215", leaves);
+    }
+    { // lagg roundrobin rr-limit (invalid under lacp)
+        auto leaves = base("lagg216", "iana-if-type:ieee8023adLag", "lagg");
+        add(leaves, "lagg216", "/stelleri-interfaces:lagg-protocol", "roundrobin");
+        add(leaves, "lagg216", "/stelleri-interfaces:lagg/rr-limit", "2");
+        applyAndDestroy("lagg216", leaves);
     }
     { // bridge parameters and member options
         ASSERT_TRUE(kernel::Interface::create("epair216").has_value());
         auto leaves = base("bridge216", "iana-if-type:bridge", "bridge");
-        add(leaves, "bridge216", "/stelleri-interfaces:bridge/maxaddr", "4000");
         add(leaves, "bridge216", "/stelleri-interfaces:bridge/protocol", "rstp");
         add(leaves, "bridge216", "/stelleri-interfaces:bridge/vlanfilter", "true");
         add(leaves, "bridge216",
@@ -327,11 +371,15 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
         applyAndDestroy("bridge216", leaves);
         [[maybe_unused]] auto cleanup = kernel::Interface("epair216a").destroy();
     }
-    { // pfsync parameters
-        auto leaves = base("pfsync217", "stelleri-if-type:pfsync", "pfsync");
-        add(leaves, "pfsync217", "/stelleri-interfaces:pfsync/max-updates", "64");
-        add(leaves, "pfsync217", "/stelleri-interfaces:pfsync/defer", "true");
-        applyAndDestroy("pfsync217", leaves);
+    { // pfsync parameters (pfsync0 singleton, cannot destroy)
+        auto leaves = base("pfsync0", "stelleri-if-type:pfsync", "pfsync");
+        add(leaves, "pfsync0", "/stelleri-interfaces:pfsync/max-updates", "64");
+        add(leaves, "pfsync0", "/stelleri-interfaces:pfsync/defer", "true");
+        auto candidate = build(schema, leaves);
+        ASSERT_TRUE(candidate.has_value());
+        auto applied = plugin.apply(candidate, std::nullopt);
+        ASSERT_TRUE(applied.has_value()) << applied.error().message;
+        EXPECT_TRUE(kernel::Interface::exists("pfsync0"));
     }
     { // carp vhid on an epair end, address attached via vhid leaf
         ASSERT_TRUE(kernel::Interface::create("epair218").has_value());
@@ -369,9 +417,8 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
       // wg(8)-protocol / netlink / daemon-owned; see yang/README.md)
         for (const auto& [name, clone] : {std::pair{"wg220", "wg"},
                  {"geneve220", "geneve"}, {"ovpn220", "ovpn"}}) {
-            if (!kernel::Interface::isCloneType(clone)) {
-                continue; // module not loaded on this host
-            }
+            ASSERT_TRUE(kernel::Interface::ensureCloneType(clone).has_value())
+                << clone;
             applyAndDestroy(name,
                 base(name, std::format("stelleri-if-type:{}", std::string(clone)), clone));
         }
@@ -382,7 +429,7 @@ TEST(PrivilegedInterfaces, CloneTypesWithParameters)
 // reviewed only; run under the privileged gate on FreeBSD.
 TEST(PrivilegedInterfaces, WgKeysAndPeers)
 {
-    ASSERT_TRUE(kernel::Interface::isCloneType("wg")) << "wg module not loaded";
+    ASSERT_TRUE(kernel::Interface::ensureCloneType("wg").has_value());
     [[maybe_unused]] auto cleanup = kernel::Interface("wg221").destroy();
     SchemaContext schema(STELLERI_YANG_DIR);
     const std::string iface =
@@ -536,7 +583,7 @@ TEST(PrivilegedInterfaces, RenameAndMaclabel)
 
 TEST(PrivilegedInterfaces, OvpnIfmodeAndStats)
 {
-    ASSERT_TRUE(kernel::Interface::isCloneType("ovpn")) << "ovpn module not loaded";
+    ASSERT_TRUE(kernel::Interface::ensureCloneType("ovpn").has_value());
     [[maybe_unused]] auto cleanup = kernel::Interface("ovpn225").destroy();
     ASSERT_TRUE(kernel::Interface::create("ovpn225").has_value());
     kernel::Interface handle("ovpn225");

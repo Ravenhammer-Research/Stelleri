@@ -170,7 +170,7 @@ TEST(InterfacesConfig, ParsesPerTypeParameters)
     auto parsed = build(schema, {
         {std::format("{}/type", bridge), "iana-if-type:bridge"},
         {std::format("{}/stelleri-interfaces:clone-type", bridge), "bridge"},
-        {std::format("{}/stelleri-interfaces:bridge/maxaddr", bridge), "4000"},
+        {std::format("{}/stelleri-interfaces:bridge/timeout", bridge), "600"},
         {std::format("{}/stelleri-interfaces:bridge/protocol", bridge), "rstp"},
         {std::format("{}/stelleri-interfaces:bridge/vlanfilter", bridge), "true"},
         {std::format("{}/stelleri-interfaces:bridge/member[name='epair0a']/untagged", bridge),
@@ -195,7 +195,7 @@ TEST(InterfacesConfig, ParsesPerTypeParameters)
     ASSERT_TRUE(iface.has_value());
     auto bridgeNode = localyang::child(*iface, "bridge");
     ASSERT_TRUE(bridgeNode.has_value());
-    EXPECT_EQ(localyang::u32(*bridgeNode, "maxaddr"), 4000u);
+    EXPECT_EQ(localyang::u32(*bridgeNode, "timeout"), 600u);
     EXPECT_EQ(localyang::value(*bridgeNode, "protocol"), "rstp");
 }
 
@@ -211,7 +211,7 @@ TEST(InterfacesApply, RejectsWrongTypeParameters)
     const std::string lo = "/ietf-interfaces:interfaces/interface[name='lo0']";
     // Parameter containers on the wrong driver are rejected.
     EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
-        {std::format("{}/stelleri-interfaces:bridge/maxaddr", lo), "10"}}).has_value());
+        {std::format("{}/stelleri-interfaces:bridge/timeout", lo), "10"}}).has_value());
     EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},
         {std::format("{}/stelleri-interfaces:vxlan/vni", lo), "1"}}).has_value());
     EXPECT_FALSE(apply({{std::format("{}/type", lo), "iana-if-type:softwareLoopback"},

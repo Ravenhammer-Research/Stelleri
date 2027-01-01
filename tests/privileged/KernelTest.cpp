@@ -69,15 +69,17 @@ TEST(PrivilegedKernel, RouteRoundTrip)
     Route route;
     route.family = AF_INET;
     route.destination.family = AF_INET;
-    route.destination.prefixLength = 24;
+    route.destination.prefixLength = 25;
     in_addr destination{};
-    inet_pton(AF_INET, "198.51.100.0", &destination);
+    inet_pton(AF_INET, "192.0.2.128", &destination);
     std::memcpy(route.destination.bytes.data(), &destination, 4);
     route.gateway = loopback4();
     route.interface = "lo0";
 
-    ASSERT_TRUE(socket->add(route).has_value());
-    EXPECT_TRUE(socket->remove(route).has_value());
+    auto added = socket->add(route);
+    ASSERT_TRUE(added.has_value()) << added.error().message;
+    auto removed = socket->remove(route);
+    EXPECT_TRUE(removed.has_value()) << removed.error().message;
 }
 
 TEST(PrivilegedKernel, RouteRoundTripInNonZeroFib)
