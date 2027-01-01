@@ -561,15 +561,42 @@ namespace stelleri::client {
   /// (enumeration items, boolean, identityref derived identities
   /// as module:name) when the type has one.
   struct SchemaNodeInfo {
+    struct Pattern {
+      std::string expr;
+      bool inverted{false}; // invert-match
+      bool posix{false}; // POSIX ERE, not XML Schema regex
+    };
+
     std::string path;
+    std::string parent; // parent schema path, empty at the top
     std::string name;
     std::string module;
     std::string
       kind; // container, list, leaf, leaf-list, anydata, rpc, action, notification
     bool config{true};
+    bool mandatory{false};
+    bool presence{false}; // presence container
+    // True when this node's module differs from its parent's:
+    // an augment (e.g. stelleri-fib:fib, bind-tunnel-ni-name).
+    bool augment{false};
+    std::string status; // current, deprecated or obsolete
+    std::string description;
     std::string type; // leaf/leaf-list base type name, empty otherwise
+    std::string units;
+    std::string leafrefPath; // leafref target XPath, empty otherwise
     std::vector<std::string> values;
     std::vector<std::string> keys; // list key leaf names
+    std::vector<std::string> defaults; // leaf/leaf-list default values
+    // Numeric range / string+ binary length restrictions,
+    // formatted "min..max" (or a single value), through unions
+    // and leafrefs.
+    std::vector<std::string> ranges;
+    std::vector<std::string> lengths; // string/binary length, same format
+    std::vector<Pattern> patterns;
+    // list/leaf-list element bounds; maxElements nullopt is
+    // unbounded.
+    std::optional<std::uint32_t> minElements;
+    std::optional<std::uint32_t> maxElements;
   };
 
   /// ietf-system edit (features timezone-name + ntp; authentication,

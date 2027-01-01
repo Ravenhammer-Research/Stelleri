@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <tuple>
@@ -5155,8 +5156,151 @@ namespace stelleri::client {
       }
     }
 
+
+    std::string formatRangePart(const lysc_range* range,
+      LY_DATA_TYPE basetype,
+      std::uint8_t fractionDigits)
+    {
+      std::string result;
+      if (!range) {
+        return result;
+      }
+      const bool isSigned = basetype == LY_TYPE_INT8 ||
+        basetype == LY_TYPE_INT16 || basetype == LY_TYPE_INT32 ||
+        basetype == LY_TYPE_INT64 || basetype == LY_TYPE_DEC64;
+      auto bound = [&](std::int64_t signedValue, std::uint64_t unsignedValue) {
+        if (basetype == LY_TYPE_DEC64 && fractionDigits > 0) {
+          const bool negative = signedValue < 0;
+          const std::uint64_t magnitude = negative
+            ? -static_cast<std::uint64_t>(signedValue)
+            : static_cast<std::uint64_t>(signedValue);
+          std::uint64_t scale = 1;
+          for (std::uint8_t i = 0; i < fractionDigits; ++i) {
+            scale *= 10;
+          }
+          return std::format("{}{}.{:0{}d}", negative ? "-" : "",
+            magnitude / scale, magnitude % scale, fractionDigits);
+        }
+        return isSigned ? std::format("{}", signedValue)
+                        : std::format("{}", unsignedValue);
+      };
+      LYA_COUNT_T u;
+      LYA_FOR(range->parts, u)
+      {
+        const auto& part = range->parts[u];
+        if (!result.empty()) {
+          result += " | ";
+        }
+        const std::string min = bound(part.min_64, part.min_u64);
+        const std::string max = bound(part.max_64, part.max_u64);
+        result += min == max ? min : std::format("{}..{}", min, max);
+      }
+      return result;
+    }
+
+    // Range/length/pattern/leafref restrictions of a leaf type,
+    // through unions and leafrefs (same compiled-schema C API
+    // reason as collectSchemaValues above).
+    void collectSchemaRestrictions(const lysc_type* type, SchemaNodeInfo& info)
+    {
+      if (!type) {
+        return;
+      }
+      LYA_COUNT_T u;
+      switch (type->basetype) {
+        case LY_TYPE_INT8:
+        case LY_TYPE_INT16:
+        case LY_TYPE_INT32:
+        case LY_TYPE_INT64:
+        case LY_TYPE_UINT8:
+        case LY_TYPE_UINT16:
+        case LY_TYPE_UINT32:
+        case LY_TYPE_UINT64:
+          {
+            const auto* numType = reinterpret_cast<const lysc_type_num*>(type);
+            if (std::string range =
+                  formatRangePart(numType->range, type->basetype, 0);
+              !range.empty()) {
+              info.ranges.push_back(std::move(range));
+            }
+            break;
+          }
+        case LY_TYPE_DEC64:
+          {
+            const auto* decType = reinterpret_cast<const lysc_type_dec*>(type);
+            if (std::string range = formatRangePart(
+                  decType->range, type->basetype, decType->fraction_digits);
+              !range.empty()) {
+              info.ranges.push_back(std::move(range));
+            }
+            break;
+          }
+        case LY_TYPE_STRING:
+          {
+            const auto* strType = reinterpret_cast<const lysc_type_str*>(type);
+            if (std::string length =
+                  formatRangePart(strType->length, type->basetype, 0);
+              !length.empty()) {
+              info.lengths.push_back(std::move(length));
+            }
+            LYA_FOR(strType->patterns, u)
+            {
+              const lysc_pattern* pattern = strType->patterns[u];
+              if (pattern && pattern->expr) {
+                info.patterns.push_back(SchemaNodeInfo::Pattern{pattern->expr,
+                  pattern->inverted != 0, pattern->format != 0});
+              }
+            }
+            break;
+          }
+        case LY_TYPE_BINARY:
+          {
+            const auto* binType = reinterpret_cast<const lysc_type_bin*>(type);
+            if (std::string length =
+                  formatRangePart(binType->length, type->basetype, 0);
+              !length.empty()) {
+              info.lengths.push_back(std::move(length));
+            }
+            break;
+          }
+        case LY_TYPE_UNION:
+          {
+            const auto* unionType =
+              reinterpret_cast<const lysc_type_union*>(type);
+            LYA_FOR(unionType->types, u)
+            {
+              collectSchemaRestrictions(unionType->types[u], info);
+            }
+            break;
+          }
+        case LY_TYPE_LEAFREF:
+          {
+            const auto* leafrefType =
+              reinterpret_cast<const lysc_type_leafref*>(type);
+            if (info.leafrefPath.empty() && leafrefType->path) {
+              if (const char* expr = lyxp_get_expr(leafrefType->path)) {
+                info.leafrefPath = expr;
+              }
+            }
+            collectSchemaRestrictions(leafrefType->realtype, info);
+            break;
+          }
+        default: break;
+      }
+    }
+
+    std::string schemaStatus(std::uint16_t flags)
+    {
+      switch (flags & LYS_STATUS_MASK) {
+        case LYS_STATUS_DEPRC: return "deprecated";
+        case LYS_STATUS_OBSLT: return "obsolete";
+        default: return "current";
+      }
+    }
+
     void walkSchema(const libyang::SchemaNode& node,
       const std::string& parentPath,
+      const std::string& parentModule,
       ly_ctx* rawContext,
       std::vector<SchemaNodeInfo>& result)
     {
@@ -5167,7 +5311,7 @@ namespace stelleri::client {
         // Transparent for completion: children complete directly
         // under the parent path.
         for (auto child : node.immediateChildren()) {
-          walkSchema(child, parentPath, rawContext, result);
+          walkSchema(child, parentPath, parentModule, rawContext, result);
         }
         return;
       }
@@ -5178,36 +5322,82 @@ namespace stelleri::client {
       SchemaNodeInfo info;
       info.name = node.name();
       info.module = node.module().name();
+      info.parent = parentPath;
       info.path = std::format("{}/{}:{}", parentPath, info.module, info.name);
       info.kind = kind;
+      info.augment = !parentModule.empty() && parentModule != info.module;
       try {
         info.config = node.config() == libyang::Config::True;
       } catch (const std::exception&) {
         // RPC/action/notification nodes have no config statement.
         info.config = false;
       }
-      if (type == libyang::NodeType::Leaf ||
-        type == libyang::NodeType::Leaflist) {
-        if (const lysc_node* schemaNode =
-              lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
-          const lysc_type* valueType = type == libyang::NodeType::Leaf
-            ? reinterpret_cast<const lysc_node_leaf*>(schemaNode)->type
-            : reinterpret_cast<const lysc_node_leaflist*>(schemaNode)->type;
-          info.type = schemaTypeName(valueType);
-          collectSchemaValues(valueType, info.values);
-          std::sort(info.values.begin(), info.values.end());
-          info.values.erase(
-            std::unique(info.values.begin(), info.values.end()),
-            info.values.end());
-        }
-      } else if (type == libyang::NodeType::List) {
+      if (type == libyang::NodeType::List) {
         for (const auto& key : node.asList().keys()) {
           info.keys.push_back(key.name());
         }
       }
+      // Mandatory/default/restrictions/description come from the
+      // compiled schema node (libyang-cpp does not expose them
+      // on a non-SetPrivParsed context; see above).
+      if (const lysc_node* schemaNode =
+            lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
+        info.mandatory = (schemaNode->flags & LYS_MAND_TRUE) != 0;
+        info.presence = type == libyang::NodeType::Container &&
+          (schemaNode->flags & LYS_PRESENCE) != 0;
+        info.status = schemaStatus(schemaNode->flags);
+        if (schemaNode->dsc) {
+          info.description = schemaNode->dsc;
+        }
+        if (type == libyang::NodeType::Leaf) {
+          const auto* leafNode =
+            reinterpret_cast<const lysc_node_leaf*>(schemaNode);
+          info.type = schemaTypeName(leafNode->type);
+          if (leafNode->units) {
+            info.units = leafNode->units;
+          }
+          if (leafNode->dflt.str) {
+            info.defaults.emplace_back(leafNode->dflt.str);
+          }
+          collectSchemaValues(leafNode->type, info.values);
+          collectSchemaRestrictions(leafNode->type, info);
+        } else if (type == libyang::NodeType::Leaflist) {
+          const auto* leaflistNode =
+            reinterpret_cast<const lysc_node_leaflist*>(schemaNode);
+          info.type = schemaTypeName(leaflistNode->type);
+          if (leaflistNode->units) {
+            info.units = leaflistNode->units;
+          }
+          LYA_COUNT_T u;
+          LYA_FOR(leaflistNode->dflts, u)
+          {
+            if (leaflistNode->dflts[u].str) {
+              info.defaults.emplace_back(leaflistNode->dflts[u].str);
+            }
+          }
+          info.minElements = leaflistNode->min;
+          if (leaflistNode->max != 0 &&
+            leaflistNode->max != std::numeric_limits<std::uint32_t>::max()) {
+            info.maxElements = leaflistNode->max;
+          }
+          collectSchemaValues(leaflistNode->type, info.values);
+          collectSchemaRestrictions(leaflistNode->type, info);
+        } else if (type == libyang::NodeType::List) {
+          const auto* listNode =
+            reinterpret_cast<const lysc_node_list*>(schemaNode);
+          info.minElements = listNode->min;
+          if (listNode->max != 0 &&
+            listNode->max != std::numeric_limits<std::uint32_t>::max()) {
+            info.maxElements = listNode->max;
+          }
+        }
+        std::sort(info.values.begin(), info.values.end());
+        info.values.erase(std::unique(info.values.begin(), info.values.end()),
+          info.values.end());
+      }
       result.push_back(info);
       for (auto child : node.immediateChildren()) {
-        walkSchema(child, info.path, rawContext, result);
+        walkSchema(child, info.path, info.module, rawContext, result);
       }
     }
 
@@ -5246,10 +5436,10 @@ namespace stelleri::client {
         continue; // server implements a module the client cannot parse replies for
       }
       for (auto child : module->immediateChildren()) {
-        walkSchema(child, {}, retrieveContext(*context_), result);
+        walkSchema(child, {}, {}, retrieveContext(*context_), result);
       }
       for (const auto& rpc : module->actionRpcs()) {
-        walkSchema(rpc, {}, retrieveContext(*context_), result);
+        walkSchema(rpc, {}, {}, retrieveContext(*context_), result);
       }
     }
     return result;
