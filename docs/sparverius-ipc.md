@@ -233,6 +233,29 @@ as "may already have been accepted" and is never retried.
 
 ### What sparverius has to implement (version 2)
 
+Listener design (decided, not yet implemented): sparvd already
+listens on `control.sock` speaking the binary sparvctl protocol
+(4-byte big-endian length + tagged values), and stellerid's
+default `--sparverius-socket` is that same path expecting these
+text lines. Demultiplex on the one socket: sniff the first
+bytes -- `SPARVERIUS/` is a text request, anything else is a
+binary frame (a sane frame length starts with 0x00, so the
+sniff is unambiguous). That keeps this document and the
+stellerid defaults unchanged; no second socket. The text path
+reads one LF-terminated line (caps above), peer-checks like the
+binary dispatch (uid 0 or the daemon's uid, else `ERR denied`),
+queues the reply and closes after writing. Work that can block
+(jail create, bhyve start, pool import) must not run inline in
+sparvd's event loop -- it is PID 1 and blocking stalls reaping
+and supervision -- so ENSURE/REMOVE run in a forked worker child
+per request, replying over a pipe registered with the kqueue;
+the reply goes out only when the worker completes (stelleri
+waits, never retries). Order: parser + demux + version 1
+RESTART/SHUTDOWN first (reply flushed before shutdown begins;
+non-PID1 semantics decided explicitly, not silently emulated),
+then jail, VM, ZFS -- status before ensure where possible.
+Unknown spec keys in an ENSURE get `ERR unsupported <key>`.
+
 1. The version 1 listener, plus `SPARVERIUS/2` parsing as above;
    unknown verbs/versions get `ERR unsupported ...`.
 2. Jail/VM/ZFS ensure/remove/status with the semantics in the

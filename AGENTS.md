@@ -123,6 +123,19 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - ipfw sets named by `stelleri-ipfw:ipfw-set` (or inherited from a network
   instance's `stelleri-ipfw:firewall-set` for mounted ACLs) are owned by
   stelleri and rebuilt on commit. Never point two ACLs at one set.
+- Firewall reconfiguration never opens a default-deny window:
+  `FirewallPlugin::apply` installs the `IpfwAllowGuard` accept-all
+  rule (rule 1, reserved set 31) before deleting/rebuilding sets
+  or flipping `net.link.ether.ipfw`, and removes it last. Kernel
+  modules are loaded on demand by `kernel::ensureModule`
+  (`src/kernel/Module.cpp`, kldload(2), never a shell): clone
+  drivers, netgraph node types, carp, ipfw_nat/dummynet. Loading
+  ipfw itself first sets the `net.inet.ip.fw.default_to_accept=1`
+  kenv so the default rule is accept and loading the module can
+  never cut existing connectivity; deny policy comes from
+  configured rules. Tests clean up firewall state through `plugin.apply`, never
+  raw `deleteSet` after an eth ACL (that leaves ether ipfw on with
+  no allow rules).
 - Dependencies are pinned upstream tags. Update with `git subtree pull`.
 - Schema mount: the ext-data callback serves the consolidated operational
   datastore (like sysrepo's sr_ly_ext_data_clb), never a hand-built XML string.

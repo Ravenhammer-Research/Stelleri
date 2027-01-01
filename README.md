@@ -491,6 +491,18 @@ never point two ACLs at one set.
 > show access-lists
 ```
 
+Rebuilding a set (or enabling `net.link.ether.ipfw`) on a
+default-deny kernel would cut all traffic, SSH included, until
+the new allow rules land. Commits therefore install a temporary
+accept-all guard (rule 1, reserved set 31) before deleting or
+rebuilding anything or flipping `net.link.ether.ipfw`, and remove
+it last, restoring the configured policy. On a default-accept
+kernel (`net.inet.ip.fw.default_to_accept=1`, a loader tunable
+that must be set before the ipfw module loads -- loading ipfw
+without it or without allow rules already in place drops the
+session doing the loading) no guard is needed and none is
+installed.
+
 Ethernet matches (source/destination MAC, ethertype) use the
 hierarchical form, and enable `net.link.ether.ipfw` while L2 rules
 are present:
