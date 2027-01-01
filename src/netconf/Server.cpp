@@ -42,26 +42,26 @@
 // subtree snapshot stelleri builds against does not carry the
 // updated header yet. Keep in sync with session_p.h.
 extern "C" {
-struct nc_sctp_cert_to_name {
-  const char* fingerprint;
-  const char* map_type;
-  const char* name;
-};
-int nc_server_remove_sctp_listener(
-  const char* address, std::uint16_t port, NC_TRANSPORT_IMPL ti);
-int nc_server_add_sctp_listener_ex(const char* const* addresses,
-  std::size_t address_count,
-  std::uint16_t port,
-  NC_TRANSPORT_IMPL ti,
-  const char* endpt_name,
-  const char* cert_path,
-  const char* key_path,
-  const char* ca_path,
-  const char* pam_service,
-  const nc_sctp_cert_to_name* maps,
-  std::size_t map_count,
-  std::uint16_t outbound_streams,
-  std::uint16_t inbound_streams);
+  struct nc_sctp_cert_to_name {
+    const char* fingerprint;
+    const char* map_type;
+    const char* name;
+  };
+  int nc_server_remove_sctp_listener(
+    const char* address, std::uint16_t port, NC_TRANSPORT_IMPL ti);
+  int nc_server_add_sctp_listener_ex(const char* const* addresses,
+    std::size_t address_count,
+    std::uint16_t port,
+    NC_TRANSPORT_IMPL ti,
+    const char* endpt_name,
+    const char* cert_path,
+    const char* key_path,
+    const char* ca_path,
+    const char* pam_service,
+    const nc_sctp_cert_to_name* maps,
+    std::size_t map_count,
+    std::uint16_t outbound_streams,
+    std::uint16_t inbound_streams);
 }
 
 namespace stelleri {

@@ -90,6 +90,9 @@ WrapNamespaceBodyWithEmptyLines: Leave
 EmptyLineAfterAccessModifier: Leave
 EmptyLineBeforeAccessModifier: Leave
 IndentPPDirectives: None
+# Everything indented inside its enclosing block, extern "C" included:
+# without this its declarations sit flush-left at column 0.
+IndentExternBlock: true
 AlignTrailingComments:
   Kind: Never
 AlignConsecutiveAssignments:
