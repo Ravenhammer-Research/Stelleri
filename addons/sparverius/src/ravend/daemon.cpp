@@ -734,7 +734,7 @@ Result<Value> Daemon::query(const raven::Filter& filter, std::optional<int> boot
     }
   }
 
-  // Keep the newest entries when a limit applies (logctl -n).
+  // Keep the newest entries when a limit applies (raven -n).
   if (entries.size() > cap) {
     entries.erase(entries.begin(), entries.end() - static_cast<long>(cap));
   }

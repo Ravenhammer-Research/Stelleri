@@ -68,7 +68,9 @@ std::optional<DevdEvent> parse_devd_event(std::string_view line) {
     return std::nullopt;
   }
   const auto type = event.fields.find("type");
-  event.attach = type == event.fields.end() || type->second != "DESTROY";
+  event.attach = type == event.fields.end() ||
+                 (type->second != "DESTROY" && type->second != "DETACH" &&
+                  type->second != "LINK_DOWN");
   return event;
 }
 

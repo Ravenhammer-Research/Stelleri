@@ -13,6 +13,7 @@
 #include "sparv/device.hpp"
 #include "sparv/ipc.hpp"
 #include "sparv/log.hpp"
+#include "sparv/text_protocol.hpp"
 #include "sparv/value.hpp"
 
 namespace sparv::daemon {
@@ -116,6 +117,8 @@ private:
 
   // Control methods.
   [[nodiscard]] Result<Value> dispatch(const ipc::Request& request, uid_t peer_uid);
+  // SPARVERIUS text protocol on the same control socket (one line, then close).
+  [[nodiscard]] std::string dispatch_text(const text_protocol::Request& request, uid_t peer_uid);
   [[nodiscard]] Result<Value> handle_start(std::string_view name);
   [[nodiscard]] Result<Value> handle_stop(std::string_view name);
   [[nodiscard]] Result<Value> handle_restart(std::string_view name);

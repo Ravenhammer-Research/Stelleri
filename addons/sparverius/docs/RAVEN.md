@@ -1,7 +1,7 @@
 # Raven: log collection and querying
 
 Raven is Sparverius' log store: `ravend` collects messages, appends them to
-journal files and answers queries; `logctl` is the client. Classic syslog
+journal files and answers queries; `raven` is the client. Classic syslog
 forwarding over UDP is available for interoperability with the rest of the
 world.
 
@@ -11,7 +11,7 @@ world.
  native senders ------+        |            (rotated, vacuumed)
                               +--> UDP 514 forwarders
                               |
-                              +--> control.sock <-- logctl
+                              +--> control.sock <-- raven
 ```
 
 ## Senders
@@ -62,7 +62,7 @@ record at the end (crash-safe append) and report the file as truncated.
 
 The boot id lives in `<runtime>/boot_id` together with the boot time; it is
 reused while the boot time matches and regenerated after a reboot, which is
-what `logctl -b` groups on.
+what `raven -b` groups on.
 
 ## Control protocol
 
@@ -76,18 +76,18 @@ severity), `boot` (0 = current, -1 = previous, ...), `since_usec`,
 `until_usec`, `limit`. The result is `{entries: [{time_usec, monotonic_usec,
 unit, pid, priority, message}], truncated}` capped at 1000 entries per call.
 
-## logctl
+## raven
 
 ```
-logctl                       all entries (up to the per-query cap)
-logctl -u sshd.service       filter by unit (globs allowed, repeatable)
-logctl -k                    kernel messages
-logctl -p err                severity threshold
-logctl -b [-1]               current or previous boot
-logctl --since 10:00 --until 11:00
-logctl -n 50 -f              tail and follow
-logctl -o short|verbose|cat
-logctl --disk-usage | --vacuum-size 512M | --rotate
+raven                       all entries (up to the per-query cap)
+raven -u sshd.service       filter by unit (globs allowed, repeatable)
+raven -k                    kernel messages
+raven -p err                severity threshold
+raven -b [-1]               current or previous boot
+raven --since 10:00 --until 11:00
+raven -n 50 -f              tail and follow
+raven -o short|verbose|cat
+raven --disk-usage | --vacuum-size 512M | --rotate
 ```
 
 `-f` polls the control socket with a cursor and de-duplicates the entries at
@@ -106,4 +106,4 @@ forwarded, so feeding `syslogd` cannot loop back into raven.
 
 A file is rotated when it reaches `--max-file-size` (default 64M); the oldest
 files are removed once the store exceeds `--max-total-size` (default 1G), or on
-demand with `--vacuum-size`. `logctl --rotate` starts a new file.
+demand with `--vacuum-size`. `raven --rotate` starts a new file.

@@ -11,6 +11,7 @@ add_executable(sparv_tests
   unit/test_jail.cpp
   unit/test_process.cpp
   unit/test_raven.cpp
+  unit/test_text_protocol.cpp
   unit/test_vm.cpp
   unit/test_zfs.cpp
 )
@@ -39,7 +40,7 @@ set_tests_properties(devd_integration PROPERTIES TIMEOUT 60)
 
 add_test(NAME raven_integration
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/raven.sh
-          $<TARGET_FILE:ravend> $<TARGET_FILE:logctl>)
+          $<TARGET_FILE:ravend> $<TARGET_FILE:raven>)
 set_tests_properties(raven_integration PROPERTIES TIMEOUT 60)
 
 add_test(NAME jail_integration

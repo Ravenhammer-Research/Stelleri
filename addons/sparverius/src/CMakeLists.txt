@@ -6,6 +6,7 @@ add_library(sparv
   libsparv/jail.cpp
   libsparv/log.cpp
   libsparv/platform.cpp
+  libsparv/text_protocol.cpp
   libsparv/process.cpp
   libsparv/raven.cpp
   libsparv/unit.cpp
@@ -61,12 +62,12 @@ add_executable(ravend
 )
 target_link_libraries(ravend PRIVATE sparv sparv_warnings)
 
-add_executable(logctl
-  logctl/main.cpp
+add_executable(raven
+  raven/main.cpp
 )
-target_link_libraries(logctl PRIVATE sparv sparv_warnings)
+target_link_libraries(raven PRIVATE sparv sparv_warnings)
 
-install(TARGETS sparvd sparvctl sparv-init ravend logctl RUNTIME DESTINATION bin)
+install(TARGETS sparvd sparvctl sparv-init ravend raven RUNTIME DESTINATION bin)
 install(TARGETS sparv LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/sparv
         DESTINATION include

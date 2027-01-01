@@ -1,6 +1,6 @@
 # Raven log collector.
 # Collects kernel messages, syslog datagrams and native senders into
-# /var/log/raven, queried with logctl. Forward classic syslog with
+# /var/log/raven, queried with raven. Forward classic syslog with
 # ExecStart=... --forward loghost:514
 [Unit]
 Description=Raven log collector

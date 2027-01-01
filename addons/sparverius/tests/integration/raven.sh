@@ -1,10 +1,10 @@
 #!/bin/sh
-# ravend + logctl: collection from the native and syslog datagram sockets,
+# ravend + raven: collection from the native and syslog datagram sockets,
 # querying/filtering, rotation and UDP forwarding to a classic syslog port.
 set -eu
 
 ravend="$1"
-logctl="$2"
+raven="$2"
 
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/sparv-raven.XXXXXX")
 daemon_pid=""
@@ -57,15 +57,15 @@ printf '<13>cron[7]: from syslog socket\n' | nc -u -U -w1 "$workdir/run/syslog.s
 sleep 0.5
 
 # Query and filter.
-"$logctl" --socket "$socket" -n 10 | grep -q 'hello raven'
-"$logctl" --socket "$socket" -u sshd -o cat | grep -qx 'hello raven'
-"$logctl" --socket "$socket" -u 'cron*' -o cat | grep -qx 'from syslog socket'
-if "$logctl" --socket "$socket" -u nginx -o cat | grep -q .; then
+"$raven" --socket "$socket" -n 10 | grep -q 'hello raven'
+"$raven" --socket "$socket" -u sshd -o cat | grep -qx 'hello raven'
+"$raven" --socket "$socket" -u 'cron*' -o cat | grep -qx 'from syslog socket'
+if "$raven" --socket "$socket" -u nginx -o cat | grep -q .; then
   echo "unit filter did not filter" >&2
   exit 1
 fi
-"$logctl" --socket "$socket" -p err -o cat | grep -q 'an error raven'
-if "$logctl" --socket "$socket" -p crit -o cat | grep -q .; then
+"$raven" --socket "$socket" -p err -o cat | grep -q 'an error raven'
+if "$raven" --socket "$socket" -p crit -o cat | grep -q .; then
   echo "severity filter did not filter" >&2
   exit 1
 fi
@@ -94,13 +94,13 @@ if [ "$(ls "$workdir/store" | wc -l)" -lt 2 ]; then
 fi
 
 # disk-usage / rotate / vacuum through the control socket.
-"$logctl" --socket "$socket" --disk-usage | grep -q 'Raven journal'
-"$logctl" --socket "$socket" --rotate | grep -q 'Rotated'
+"$raven" --socket "$socket" --disk-usage | grep -q 'Raven journal'
+"$raven" --socket "$socket" --rotate | grep -q 'Rotated'
 printf '<14>after-rotate[1]: post rotation entry\n' | nc -u -U -w1 "$workdir/run/log.sock"
 sleep 0.3
-"$logctl" --socket "$socket" -b 0 -o cat | grep -q 'post rotation entry'
-"$logctl" --socket "$socket" --vacuum-size 64K | grep -q 'Vacuumed'
-"$logctl" --socket "$socket" --disk-usage | grep -q 'Raven journal'
+"$raven" --socket "$socket" -b 0 -o cat | grep -q 'post rotation entry'
+"$raven" --socket "$socket" --vacuum-size 64K | grep -q 'Vacuumed'
+"$raven" --socket "$socket" --disk-usage | grep -q 'Raven journal'
 
 kill "$daemon_pid"
 wait "$daemon_pid" || true

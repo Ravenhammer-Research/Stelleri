@@ -540,6 +540,35 @@ void Manager::handle_client_read(int fd) {
     it->second.close_after_write = true;
   }
 
+  // Demultiplex: SPARVERIUS/ text requests share the control socket with
+  // the binary sparvctl protocol (binary frames start with 0x00).
+  if (!it->second.input.empty() && text_protocol::looks_like_text(it->second.input)) {
+    const std::size_t newline = it->second.input.find('\n');
+    if (newline == std::string::npos && !peer_closed &&
+        it->second.input.size() <= text_protocol::max_v2_line) {
+      return; // Wait for the rest of the line.
+    }
+    std::string reply;
+    if (it->second.input.size() > text_protocol::max_v2_line && newline == std::string::npos) {
+      reply = text_protocol::error_reply("invalid", "request line too long");
+    } else {
+      const std::string line = it->second.input.substr(0, newline);
+      auto request = text_protocol::parse(line);
+      if (!request) {
+        const bool unsupported = request.error().code == ErrorCode::not_supported;
+        reply = text_protocol::error_reply(unsupported ? "unsupported" : "invalid",
+                                           request.error().message);
+      } else {
+        reply = dispatch_text(*request, it->second.uid);
+      }
+    }
+    it->second.input.clear();
+    it->second.output += reply;
+    it->second.close_after_write = true;
+    flush_client(fd);
+    return;
+  }
+
   bool protocol_error = false;
   for (;;) {
     auto frame = ipc::extract_frame(it->second.input);
@@ -650,6 +679,54 @@ void Manager::close_client(int fd) {
   (void)set_event(fd, EVFILT_WRITE, EV_DELETE);
   ::close(fd);
   clients_.erase(it);
+}
+
+std::string Manager::dispatch_text(const text_protocol::Request& request, uid_t peer_uid) {
+  logger_.info(std::format("SPARVERIUS/{} {} source={} user={} session={} name={}",
+                           request.version, request.verb, request.field("source"),
+                           request.field("user"), request.field("session"),
+                           request.field("name")));
+  if (peer_uid != ::getuid() && peer_uid != 0) {
+    return text_protocol::error_reply("denied", "peer is not authorized");
+  }
+  if (request.version == 1 && (request.verb == "RESTART" || request.verb == "SHUTDOWN")) {
+    if (!pid1_) {
+      // Explicit, not emulated: system restart/shutdown is PID 1 work.
+      return text_protocol::error_reply(
+          "unsupported", std::format("{} requires sparvd running as PID 1", request.verb));
+    }
+    if (shutdown_requested_ || shutting_down_) {
+      return text_protocol::error_reply("busy", "shutdown already in progress");
+    }
+    power_action_ = request.verb == "RESTART" ? PowerAction::reboot : PowerAction::poweroff;
+    shutdown_requested_ = true;
+    // Reply is queued and flushed before tick() begins shutdown sequencing.
+    return text_protocol::ok_reply(request.verb == "RESTART" ? "restart accepted"
+                                                              : "shutdown accepted");
+  }
+  if (request.version == 2 &&
+      (request.verb == "JAIL_STATUS" || request.verb == "VM_STATUS" ||
+       request.verb == "ZFS_POOL_STATUS")) {
+    const std::string name = request.field("name");
+    if (name.empty()) {
+      return text_protocol::error_reply("invalid", "name is required");
+    }
+    const std::string suffix = request.verb == "JAIL_STATUS" ? ".jail"
+                               : request.verb == "VM_STATUS" ? ".vm" : ".dataset";
+    const auto it = units_.find(name + suffix);
+    if (it == units_.end()) {
+      return text_protocol::ok_reply("supervisor=absent error=");
+    }
+    const auto& unit = it->second;
+    const std::string supervisor =
+        unit.state == UnitState::active ? (suffix == ".dataset" ? "imported" : "running")
+        : unit.state == UnitState::failed ? "failed" : "stopped";
+    return text_protocol::ok_reply(std::format(
+        "supervisor={} pid={} jid={} error={}", supervisor, unit.pid, unit.jid,
+        unit.last_error));
+  }
+  return text_protocol::error_reply(
+      "unsupported", std::format("unknown or unimplemented verb '{}'", request.verb));
 }
 
 Result<Value> Manager::dispatch(const ipc::Request& request, uid_t peer_uid) {

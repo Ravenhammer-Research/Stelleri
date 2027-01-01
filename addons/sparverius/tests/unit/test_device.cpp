@@ -58,3 +58,13 @@ TEST(DevdMatch, RejectsMalformedPatterns) {
   EXPECT_FALSE(sparv::devd_event_matches({"no-equals-sign"}, *event));
   EXPECT_FALSE(sparv::devd_event_matches({"=empty-key"}, *event));
 }
+
+TEST(DevdMatch, UsbDetachAndLinkDownAreDetach) {
+  for (const char* line : {"!system=USB subsystem=DEVICE type=DETACH device=ugen0.2",
+                           "!system=IFNET subsystem=vtnet0 type=LINK_DOWN"}) {
+    auto event = sparv::parse_devd_event(line);
+    ASSERT_TRUE(event.has_value());
+    EXPECT_FALSE(event->attach);
+    EXPECT_TRUE(sparv::devd_event_matches({"event=detach"}, *event));
+  }
+}

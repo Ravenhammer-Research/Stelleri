@@ -39,7 +39,7 @@ struct Arguments {
 
 void print_usage(std::FILE* output) {
   std::fprintf(output,
-               "usage: logctl [options]\n"
+               "usage: raven [options]\n"
                "\n"
                "  -u, --unit UNIT      show entries for UNIT (repeatable, globs allowed)\n"
                "  -k, --kernel         show kernel messages only\n"
@@ -404,7 +404,7 @@ void print_entry(const sparv::Value& entry, const Arguments& arguments) {
 int main(int argc, char** argv) {
   auto parsed = parse_arguments(argc, argv);
   if (!parsed) {
-    std::fprintf(stderr, "logctl: %s\n", parsed.error().describe().c_str());
+    std::fprintf(stderr, "raven: %s\n", parsed.error().describe().c_str());
     print_usage(stderr);
     return 2;
   }
@@ -415,20 +415,20 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (arguments.show_version) {
-    std::printf("logctl %s\n", std::string(sparv::project_version).c_str());
+    std::printf("raven %s\n", std::string(sparv::project_version).c_str());
     return 0;
   }
 
   auto client = sparv::ipc::Client::connect(arguments.socket);
   if (!client) {
-    std::fprintf(stderr, "logctl: %s\n", client.error().describe().c_str());
+    std::fprintf(stderr, "raven: %s\n", client.error().describe().c_str());
     return 1;
   }
 
   if (arguments.disk_usage) {
     auto stats = client->call("stats");
     if (!stats) {
-      std::fprintf(stderr, "logctl: %s\n", stats.error().describe().c_str());
+      std::fprintf(stderr, "raven: %s\n", stats.error().describe().c_str());
       return 1;
     }
     const auto usage = number_field(*stats, "disk_usage");
@@ -442,7 +442,7 @@ int main(int argc, char** argv) {
     params.set("max_size", *arguments.vacuum_size);
     auto result = client->call("vacuum", std::move(params));
     if (!result) {
-      std::fprintf(stderr, "logctl: %s\n", result.error().describe().c_str());
+      std::fprintf(stderr, "raven: %s\n", result.error().describe().c_str());
       return 1;
     }
     std::printf("Vacuumed %llu file(s), %s remain.\n",
@@ -453,7 +453,7 @@ int main(int argc, char** argv) {
   if (arguments.rotate) {
     auto result = client->call("rotate");
     if (!result) {
-      std::fprintf(stderr, "logctl: %s\n", result.error().describe().c_str());
+      std::fprintf(stderr, "raven: %s\n", result.error().describe().c_str());
       return 1;
     }
     std::printf("Rotated journal (%llu file(s)).\n",
@@ -474,7 +474,7 @@ int main(int argc, char** argv) {
   if (!arguments.follow) {
     auto result = client->call("query", build_params(arguments, std::nullopt));
     if (!result) {
-      std::fprintf(stderr, "logctl: %s\n", result.error().describe().c_str());
+      std::fprintf(stderr, "raven: %s\n", result.error().describe().c_str());
       return 1;
     }
     print_entries(*result);
@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
   for (;;) {
     auto result = client->call("query", build_params(arguments, cursor));
     if (!result) {
-      std::fprintf(stderr, "logctl: %s\n", result.error().describe().c_str());
+      std::fprintf(stderr, "raven: %s\n", result.error().describe().c_str());
       return 1;
     }
     const auto* entries = result->find("entries");

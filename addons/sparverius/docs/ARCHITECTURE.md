@@ -30,7 +30,7 @@ fit together and how the project maps systemd concepts onto FreeBSD.
   kernel on behalf of units.
 - `sparvctl` is a thin client over `libsparv`.
 - `ravend` collects log messages into Raven journal files and answers queries;
-  `logctl` is its client. See [RAVEN.md](RAVEN.md).
+  `raven` is its client. See [RAVEN.md](RAVEN.md).
 - `sparv-init` is the PID 1 entry point: early boot preparation, then
   `execvp` of `sparvd --pid1`.
 
@@ -191,7 +191,7 @@ user; control methods (`start-unit`, `stop-unit`, `restart-unit`, `reload`,
 | --- | --- |
 | cgroups | jails, `rctl`/`racct`, `cpuset`, `setrlimit`, `rtprio` |
 | udev | `devd` |
-| journald | Raven: `ravend` stores records, `logctl` queries them |
+| journald | Raven: `ravend` stores records, `raven` queries them |
 | D-Bus | own binary protocol over unix socket |
 | logind | out of scope (utmpx/devd if ever needed) |
 | tmpfiles | helper unit type (M7) |
@@ -318,7 +318,7 @@ Two stores coexist:
 - Raven: `ravend` collects kernel messages (`/dev/klog`), syslog datagrams
   (`/var/run/log`) and native senders into append-only journal files under
   `/var/log/raven`, rotated and vacuumed by size, and forwards classic syslog
-  over UDP when configured; `logctl` queries it over the control protocol.
+  over UDP when configured; `raven` queries it over the control protocol.
   See [RAVEN.md](RAVEN.md) for the record format.
 
 ## C++ and toolchain
