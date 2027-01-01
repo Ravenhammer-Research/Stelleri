@@ -72,10 +72,23 @@ ReflowComments: false
 BreakStringLiterals: false
 FixNamespaceComments: true
 ShortNamespaceLines: 1
-MaxEmptyLinesToKeep: 1
+# Preserve the blank lines the code already has (Paige, 2026-12-31):
+# do not collapse deliberate double-blank section breaks, do not strip
+# blank lines at block/file starts or around access modifiers, and do
+# not invent blank lines either. MaxEmptyLinesToKeep: 2 keeps the
+# original tree's 34 double-blank breaks (its one 5-blank gap caps
+# to 2). SeparateDefinitionBlocks/WrapNamespaceBodyWithEmptyLines:
+# Leave = neither insert nor remove.
+MaxEmptyLinesToKeep: 2
+KeepEmptyLines:
+  AtEndOfFile: true
+  AtStartOfBlock: true
+  AtStartOfFile: true
+RemoveEmptyLinesInUnwrappedLines: false
 SeparateDefinitionBlocks: Leave
-EmptyLineAfterAccessModifier: Never
-EmptyLineBeforeAccessModifier: LogicalBlock
+WrapNamespaceBodyWithEmptyLines: Leave
+EmptyLineAfterAccessModifier: Leave
+EmptyLineBeforeAccessModifier: Leave
 IndentPPDirectives: None
 AlignTrailingComments:
   Kind: Never
