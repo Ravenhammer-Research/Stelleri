@@ -1143,6 +1143,7 @@ namespace stelleri::kernel {
     return request.has_value();
   }
 
+
   // -- Parent radios ---------------------------------------------------
   //
   // A parent device (ath0, iwlwifi0, ...) is not an interface: no
@@ -2367,6 +2368,7 @@ namespace stelleri::kernel {
     auto reply = control->command("PING");
     return reply && trim(*reply) == "PONG";
   }
+
 
   Result<> createWirelessVap(const std::string& interface,
     const std::string& parentDevice,

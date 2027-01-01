@@ -184,4 +184,5 @@ namespace stelleri::client::detail {
     return result;
   }
 
+
 } // namespace stelleri::client::detail

@@ -141,6 +141,7 @@ namespace stelleri::kernel {
       }
     }
 
+
     struct ParsedMessage {
       int family = AF_UNSPEC;
       std::optional<Address> destination;
@@ -478,6 +479,7 @@ namespace stelleri::kernel {
     }
     return events;
   }
+
 
   namespace {
 

@@ -227,6 +227,7 @@ namespace stelleri {
       return material;
     }
 
+
     /// Translate the stelleri-wireless long-tail container to the
     /// kernel struct. Pure translation like configFrom; validation
     /// is kernel::validateWlanLongTail (apply() and applyWireless
@@ -659,6 +660,7 @@ namespace stelleri {
       return config;
     }
 
+
     /// Fill wireless/long-tail/state from readWlanLongTail
     /// (best-effort per ioctl: unsupported leaves stay absent).
     /// Values the YANG ranges cannot carry are skipped, never
@@ -935,6 +937,7 @@ namespace stelleri {
     }
 
   } // namespace
+
 
   namespace {
 

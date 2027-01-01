@@ -87,6 +87,7 @@ namespace stelleri {
         LYD_DUP_RECURSIVE, &duplicate);
     }
 
+
     /// Find the mount root node for `instancePath` by walking siblings
     /// and children by schema name and list-key value. lyd_find_path
     /// on a tree containing mounted data can return LY_ERECOMPILE

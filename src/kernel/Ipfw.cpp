@@ -552,6 +552,7 @@ namespace stelleri::kernel {
     return result;
   }
 
+
   Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
   {
     DecodedRule decoded;

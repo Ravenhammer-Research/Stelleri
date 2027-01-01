@@ -1838,6 +1838,7 @@ namespace stelleri {
         }
       }
 
+
       if (!state) {
         return fail(
           std::format("interface {}: kernel state unavailable", *name));

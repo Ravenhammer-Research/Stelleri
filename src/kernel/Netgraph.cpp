@@ -1394,6 +1394,7 @@ namespace stelleri::kernel {
       sendMessage(path, NGM_HUB_COOKIE, NGM_HUB_SET_PERSISTENT, {}, false));
   }
 
+
   Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(const std::string& path)
   {
     auto reply =
@@ -1484,6 +1485,7 @@ namespace stelleri::kernel {
     }
     return result;
   }
+
 
   namespace {
 

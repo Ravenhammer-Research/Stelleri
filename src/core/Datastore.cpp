@@ -1975,6 +1975,7 @@ namespace stelleri {
     m_startup.reset();
     m_pendingCommit.reset();
 
+
     try {
       // Rebuild operational data first, exactly like a restart:
       // provisioned schema-mounts in scope and shared contexts

@@ -215,6 +215,7 @@ namespace stelleri::kernel {
       IFM_SUBTYPE_ATM_OPTION_DESCRIPTIONS;
 #endif
 
+
     const char* lookupName(
       const ifmedia_description* table, std::size_t count, int word)
     {
@@ -1979,6 +1980,7 @@ namespace stelleri::kernel {
     }
     return result;
   }
+
 
   Result<> Interface::clearVlan()
   {
@@ -4428,6 +4430,7 @@ namespace stelleri::kernel {
       }
       return vhids;
     }
+
 
     Address carpMulticastPeer()
     {

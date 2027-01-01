@@ -249,6 +249,7 @@ namespace stelleri::kernel {
     NetgraphTeeHookStats left2right;
   };
 
+
   struct NetgraphEifaceState {
     std::string interfaceName;
     /// Link-level addresses from NGM_EIFACE_GET_IFADDRS (the

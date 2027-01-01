@@ -238,6 +238,7 @@ namespace stelleri::client {
     }
   }
 
+
   /// Long-tail leaf allowlist for typed edits: first path segment
   /// must be one of these (scalar leaves, desired-channel,
   /// tx-params/roam-params/wme-ac/wep-key/app-ie lists, and the
@@ -596,6 +597,7 @@ namespace stelleri::client {
     return applyLeafEdits(*leafEdits, commit);
   }
 
+
   Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
   {
     try {
@@ -743,6 +745,7 @@ namespace stelleri::client {
     }
     return applyLeafEdits(*leafEdits, commit);
   }
+
 
   // stelleri-wireless RPCs (wireless-scan / wps-push-button / wps-pin /
   // dpp-bootstrap-qr-code): input trees are libyang data nodes built

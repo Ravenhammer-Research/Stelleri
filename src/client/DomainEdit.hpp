@@ -29,6 +29,7 @@ namespace stelleri::client {
     bool remove{false};
   };
 
+
   namespace detail {
 
     struct Domain {

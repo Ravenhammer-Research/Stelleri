@@ -634,6 +634,7 @@ namespace stelleri {
       return secrets;
     }
 
+
     /// ppp/session leaves -> the STELLERI-PPP/1 field set. Field keys
     /// are the protocol contract with the daemon (see kernel
     /// Netgraph.hpp); defaults from the YANG are sent explicitly so
@@ -1418,6 +1419,7 @@ namespace stelleri {
         }
         return {};
       }
+
 
       bool desiredHookConnected(
         const std::string& name, const std::string& hook) const
@@ -2293,6 +2295,7 @@ namespace stelleri {
         return {};
       }
 
+
       Result<> applyVlanFilters(
         const DesiredNode& node, bool recordJournal = true)
       {
@@ -2756,6 +2759,7 @@ namespace stelleri {
   {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
+
 
   Result<kernel::NetgraphPipeConfig> NetgraphSession::pipeGetConfig(
     const std::string&)

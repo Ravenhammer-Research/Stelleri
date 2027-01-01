@@ -255,6 +255,7 @@ namespace stelleri::kernel {
     }
   }
 
+
   std::optional<std::string> neighborStateName(
     std::uint16_t nudState, bool hasMac)
   {

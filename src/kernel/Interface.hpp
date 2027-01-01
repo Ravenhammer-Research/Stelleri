@@ -575,6 +575,7 @@ namespace stelleri::kernel {
 
     static bool exists(const std::string& name);
 
+
     static Result<InterfaceState> get(const std::string& name);
     static Result<std::vector<InterfaceState>> list();
 

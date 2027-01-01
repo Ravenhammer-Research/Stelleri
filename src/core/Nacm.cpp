@@ -181,6 +181,7 @@ namespace stelleri {
              .value_or("permit") == "permit";
   }
 
+
   bool Nacm::isConfigured(const libyang::DataNode& nacm)
   {
     for (auto child : nacm.immediateChildren()) {

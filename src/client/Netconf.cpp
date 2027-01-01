@@ -434,6 +434,7 @@ namespace stelleri::client {
       return pw != nullptr ? pw->pw_name : "";
     }
 
+
     std::string anyLeaf(const libyang::DataNode& parent, std::string_view name)
     {
       // Envelope leaves (eventTime) live on opaque nodes; match by name
@@ -4244,6 +4245,7 @@ namespace stelleri::client {
 
   } // namespace
 
+
   Result<> NetconfSession::applySymmetricKeyEdits(
     const std::vector<SymmetricKeyEdit>& edits, bool commit)
   {
@@ -4965,6 +4967,7 @@ namespace stelleri::client {
     }
     return fail("get-schema reply carried no schema data");
   }
+
 
   Result<std::vector<SchemaModuleInfo>> NetconfSession::schemaModules()
   {
