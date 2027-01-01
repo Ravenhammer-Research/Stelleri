@@ -1,0 +1,81 @@
+# stelleri style, matched to the existing src/ code (2026-12-31).
+# There was no root .clang-format before this; the sparverius one
+# (2-space LLVM) does not describe this tree.
+Language: Cpp
+Standard: Latest
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+ContinuationIndentWidth: 4
+AccessModifierOffset: -4
+NamespaceIndentation: None
+IndentCaseLabels: false
+IndentCaseBlocks: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+DerivePointerAlignment: false
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: false
+  AfterClass: false
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterExternBlock: false
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: false
+  AfterUnion: false
+  BeforeCatch: false
+  BeforeElse: false
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+SpaceBeforeParens: ControlStatements
+BreakBeforeBinaryOperators: NonAssignment
+AlwaysBreakTemplateDeclarations: Yes
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+BinPackArguments: true
+BinPackParameters: false
+BreakConstructorInitializers: BeforeComma
+ConstructorInitializerIndentWidth: 4
+PackConstructorInitializers: Never
+BreakInheritanceList: BeforeComma
+# FreeBSD headers are order-dependent (sys/param.h and sys/types.h
+# first, net/if.h before net/if_*var.h, deliberate duplicates);
+# sorting includes would break the build.
+SortIncludes: Never
+SortUsingDeclarations: Never
+# Comments are hand-wrapped; do not reflow them to ColumnLimit.
+ReflowComments: false
+# Do not split long string literals (format strings stay intact).
+BreakStringLiterals: false
+FixNamespaceComments: true
+ShortNamespaceLines: 1
+MaxEmptyLinesToKeep: 1
+SeparateDefinitionBlocks: Leave
+EmptyLineAfterAccessModifier: Never
+EmptyLineBeforeAccessModifier: LogicalBlock
+IndentPPDirectives: None
+AlignTrailingComments:
+  Kind: Never
+AlignConsecutiveAssignments:
+  Enabled: false
+AlignConsecutiveDeclarations:
+  Enabled: false
+AlignConsecutiveMacros:
+  Enabled: false
+QualifierAlignment: Leave
+InsertBraces: false
+RemoveBracesLLVM: false
