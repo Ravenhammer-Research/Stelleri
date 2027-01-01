@@ -6,11 +6,14 @@ from shrike.schema import SchemaVocabulary
 from shrike.shell import Shell
 
 
-def node(path, kind, config=True, type="", values=None, keys=None):
+def node(path, kind, config=True, type="", values=None, keys=None,
+         **extra):
     module, name = path.rsplit("/", 1)[-1].split(":", 1)
-    return {"path": path, "name": name, "module": module, "kind": kind,
-            "config": config, "type": type, "values": values or [],
-            "keys": keys or []}
+    result = {"path": path, "name": name, "module": module, "kind": kind,
+              "config": config, "type": type, "values": values or [],
+              "keys": keys or []}
+    result.update(extra)
+    return result
 
 
 NODES = [
@@ -28,6 +31,13 @@ NODES = [
          values=["iana-if-type:ethernetCsmacd", "iana-if-type:softwareLoopback"]),
     node("/ietf-interfaces:interfaces/ietf-interfaces:interface/ietf-interfaces:oper-status",
          "leaf", config=False, type="enumeration", values=["up", "down"]),
+    node("/ietf-network-instance:network-instances", "container"),
+    node("/ietf-network-instance:network-instances"
+         "/ietf-network-instance:network-instance", "list", keys=["name"]),
+    node("/ietf-network-instance:network-instances"
+         "/ietf-network-instance:network-instance/stelleri-fib:fib",
+         "leaf", type="uint32", augment=True, defaults=["0"],
+         ranges=["0..255"]),
     node("/ietf-system:system", "container"),
     node("/ietf-system:system/ietf-system:hostname", "leaf", type="string"),
     node("/ietf-netconf:lock", "rpc", config=False),
@@ -48,6 +58,7 @@ class SchemaVocabularyTest(unittest.TestCase):
         texts = [text for text, _ in
                  self.vocab.completion_candidates(["set", ""])]
         self.assertEqual(texts, ["ietf-interfaces:interfaces",
+                                 "ietf-network-instance:network-instances",
                                  "ietf-system:system"])
 
     def test_child_completion_after_list_key(self):
@@ -90,6 +101,14 @@ class SchemaVocabularyTest(unittest.TestCase):
         self.assertIsNone(self.vocab.translate(
             ["ietf-interfaces:interfaces", "interface", "em9", "enabled",
              "maybe"], False))
+
+    def test_completion_help_carries_default_and_range(self):
+        candidates = self.vocab.completion_candidates(
+            ["set", "ietf-network-instance:network-instances",
+             "network-instance", "default", "stelleri-fib:f"])
+        self.assertEqual(
+            candidates,
+            [("stelleri-fib:fib", "leaf uint32 default 0 range 0..255")])
 
     def test_schema_derived_value_sets(self):
         self.assertEqual(self.vocab.boolean_values(), ["false", "true"])

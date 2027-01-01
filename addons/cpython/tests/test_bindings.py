@@ -49,7 +49,8 @@ class BindingsTest(unittest.TestCase):
                        "copy_config",
                        "delete_config", "lock", "unlock", "commit",
                        "cancel_commit", "validate", "kill_session",
-                       "close_session", "get_schema", "set_current_datetime",
+                       "close_session", "get_schema", "schema_modules",
+                       "schema_tree", "set_current_datetime",
                        "system_restart", "system_shutdown",
                        "kill_subscription"):
             self.assertTrue(hasattr(stelleri.NetconfSession, method), method)

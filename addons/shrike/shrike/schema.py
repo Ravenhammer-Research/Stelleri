@@ -27,7 +27,10 @@ class SchemaVocabulary:
     """Completion/typing tree built from enumerated YANG nodes.
 
     ``nodes`` is the client's schema_tree() list of dicts with
-    path/name/module/kind/config/type/values/keys. Only config
+    path/parent/name/module/kind/config/mandatory/presence/
+    augment/status/description/type/units/leafref_path/values/
+    keys/defaults/ranges/lengths/patterns/min_elements/
+    max_elements. Only config
     nodes take part in set/delete; state, RPC and notification
     nodes are excluded from the vocabulary.
     """
@@ -146,6 +149,12 @@ class SchemaVocabulary:
                     help_text = f"{child['kind']} {child['type']}"
                 if child["kind"] == "list" and child.get("keys"):
                     help_text += f" [{' '.join(child['keys'])}]"
+                if child.get("mandatory"):
+                    help_text += " mandatory"
+                if child.get("defaults"):
+                    help_text += f" default {' '.join(child['defaults'])}"
+                if child.get("ranges"):
+                    help_text += f" range {'; '.join(child['ranges'])}"
                 results.append((display, help_text))
         return sorted(results)
 

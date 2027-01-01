@@ -2567,13 +2567,39 @@ PYBIND11_MODULE(stelleri, module)
                 for (const auto& node : *tree) {
                     py::dict entry;
                     entry["path"] = node.path;
+                    entry["parent"] = node.parent;
                     entry["name"] = node.name;
                     entry["module"] = node.module;
                     entry["kind"] = node.kind;
                     entry["config"] = node.config;
+                    entry["mandatory"] = node.mandatory;
+                    entry["presence"] = node.presence;
+                    entry["augment"] = node.augment;
+                    entry["status"] = node.status;
+                    entry["description"] = node.description;
                     entry["type"] = node.type;
+                    entry["units"] = node.units;
+                    entry["leafref_path"] = node.leafrefPath;
                     entry["values"] = node.values;
                     entry["keys"] = node.keys;
+                    entry["defaults"] = node.defaults;
+                    entry["ranges"] = node.ranges;
+                    entry["lengths"] = node.lengths;
+                    py::list patterns;
+                    for (const auto& pattern : node.patterns) {
+                        py::dict patternEntry;
+                        patternEntry["expr"] = pattern.expr;
+                        patternEntry["inverted"] = pattern.inverted;
+                        patternEntry["posix"] = pattern.posix;
+                        patterns.append(patternEntry);
+                    }
+                    entry["patterns"] = patterns;
+                    entry["min_elements"] = node.minElements
+                        ? py::cast(*node.minElements)
+                        : py::none();
+                    entry["max_elements"] = node.maxElements
+                        ? py::cast(*node.maxElements)
+                        : py::none();
                     result.append(entry);
                 }
                 return result;

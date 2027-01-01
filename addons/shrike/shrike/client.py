@@ -1337,7 +1337,11 @@ class StelleriClient:
 
     def schema_tree(self) -> list[dict]:
         """Server schema nodes (yang-library enumeration, each module
-        confirmed via get-schema) for schema-driven completion."""
+        confirmed via get-schema) for schema-driven completion.
+        Each dict carries path/parent/name/module/kind/config/
+        mandatory/presence/augment/status/description/type/units/
+        leafref_path/values/keys/defaults/ranges/lengths/patterns/
+        min_elements/max_elements."""
         return self._call("schema_tree")
 
     def set_current_datetime(self, datetime: str) -> None:
