@@ -1,5 +1,9 @@
 #include "kernel/Netgraph.hpp"
 
+#include "kernel/Module.hpp"
+
+#include <format>
+
 #include <sys/types.h>
 #include <sys/socket.h>
 
@@ -397,6 +401,9 @@ Result<NetgraphSocketAddress> decodeNetgraphSockaddr(
 
 Result<NetgraphSocket> NetgraphSocket::open()
 {
+    if (auto loaded = ensureModule("ng_socket"); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     const int fd = ::socket(PF_NETGRAPH, SOCK_DGRAM | SOCK_CLOEXEC, NG_CONTROL);
     if (fd < 0)
         return errnoFail("netgraph control socket");
@@ -512,6 +519,9 @@ Result<NetgraphHookList> NetgraphSocket::listHooks(const std::string& path)
 Result<> NetgraphSocket::mkpeer(const std::string& path, const std::string& type,
     const std::string& ourHook, const std::string& peerHook)
 {
+    if (auto loaded = ensureModule(std::format("ng_{}", type)); !loaded) {
+        return loaded;
+    }
     return noReply(sendMessage(path, NGM_GENERIC_COOKIE, NGM_MKPEER,
         encodeNetgraphMkpeer(type, ourHook, peerHook), false));
 }

@@ -168,6 +168,20 @@ Result<std::vector<std::uint8_t>> encodeDummynetDelete(bool pipe, std::uint16_t 
 Result<int> etherIpfw();
 Result<> setEtherIpfw(int value);
 
+/// net.inet.ip.fw.default_to_accept: the loader tunable that decides
+/// whether ipfw's default rule (65535) accepts or denies. It only
+/// exists while the ipfw module is loaded and cannot be changed
+/// afterwards, so a default-deny kernel can only be made safe by an
+/// explicit allow rule (IpfwAllowGuard below), never by flipping
+/// this sysctl at runtime. Errors when the module is not loaded.
+Result<bool> ipfwDefaultToAccept();
+
+/// The guard rule lives in set 31 (reserved: ACL plans reject it,
+/// see FirewallPlugin) at rule number 1, the earliest slot, so it
+/// is evaluated before every ACL rule and before the default rule.
+inline constexpr std::uint8_t kIpfwGuardSet = 31;
+inline constexpr std::uint32_t kIpfwGuardRuleNumber = 1;
+
 /// ipfw control socket (raw socket + IP_FW3 opcodes).
 class IpfwSocket {
 public:
@@ -180,6 +194,9 @@ public:
 
     Result<> addRule(const IpfwRule& rule);
     Result<> deleteSet(std::uint8_t set);
+    /// Delete the single rule `number` in `set` (IP_FW_XDEL with a
+    /// one-rule range restricted to the set).
+    Result<> deleteRule(std::uint32_t number, std::uint8_t set);
     Result<std::vector<IpfwRuleState>> listRules();
 
     /// Create/modify a NAT44 instance (IP_FW_NAT44_XCONFIG). The
@@ -204,6 +221,67 @@ private:
     }
 
     UniqueFd m_fd;
+};
+
+/// Temporary accept-all guard for firewall reconfiguration.
+///
+/// Loading ipfw with the default-deny default rule, enabling
+/// net.link.ether.ipfw, or deleting/rebuilding a rule set that held
+/// the allow rules all cut every packet -- including the SSH
+/// session driving the change -- until an allow rule lands. The
+/// guard closes that window: install() puts an unconditional
+/// accept at rule 1 in the reserved set 31 BEFORE anything is
+/// enabled, deleted or rebuilt, and remove() takes it back out
+/// only after the new rules (and any ether-ipfw change) are in
+/// place, restoring the configured policy. A plain accept with no
+/// matches covers both the layer-3 and the Ethernet invocation.
+///
+/// When the default rule already accepts
+/// (net.inet.ip.fw.default_to_accept=1) install() is a no-op: the
+/// window cannot cut traffic. When the sysctl is unreadable the
+/// guard is installed anyway; if the ipfw module is not loaded
+/// that fails with ENOPROTOOPT, exactly as the rule operations it
+/// protects would have.
+///
+/// install() adopts an identical guard rule left behind by an
+/// earlier interrupted apply (remove() then clears it); a
+/// different rule squatting on set 31 rule 1 is an error, never
+/// silently replaced. The destructor removes the guard
+/// best-effort; callers that must know it is gone call remove()
+/// and check the result. The socket must outlive the guard.
+class IpfwAllowGuard {
+public:
+    static Result<IpfwAllowGuard> install(IpfwSocket& socket);
+
+    IpfwAllowGuard(IpfwAllowGuard&& other) noexcept
+        : m_socket(other.m_socket)
+        , m_active(other.m_active)
+    {
+        other.m_active = false;
+    }
+    IpfwAllowGuard& operator=(IpfwAllowGuard&&) = delete;
+    IpfwAllowGuard(const IpfwAllowGuard&) = delete;
+    IpfwAllowGuard& operator=(const IpfwAllowGuard&) = delete;
+    ~IpfwAllowGuard();
+
+    /// True when a guard rule is installed (false when the
+    /// default rule already accepts and none was needed).
+    bool active() const { return m_active; }
+
+    /// Remove the guard rule and restore the configured policy.
+    /// No-op when inactive. On failure the guard stays active so
+    /// the caller (or the destructor) can retry.
+    Result<> remove();
+
+private:
+    IpfwAllowGuard(IpfwSocket* socket, bool active)
+        : m_socket(socket)
+        , m_active(active)
+    {
+    }
+
+    IpfwSocket* m_socket = nullptr;
+    bool m_active = false;
 };
 
 } // namespace stelleri::kernel

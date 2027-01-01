@@ -122,7 +122,6 @@ struct AddressOptions {
 struct BridgeParams {
     // Presence marks fields to apply in setBridgeParams(); reads fill
     // every field the kernel reports.
-    std::optional<std::uint32_t> maxAddr; // BRDGSCACHE
     std::optional<std::uint32_t> timeout; // BRDGSTO, seconds, 0 = never
     std::optional<std::uint16_t> priority; // BRDGSPRI
     std::optional<std::string> protocol; // "stp"/"rstp" (BRDGSPROTO)
@@ -566,6 +565,9 @@ public:
     /// (SIOCGIFCLONERS), e.g. bridge, epair, gif, lagg, tap, tun, vlan.
     static Result<std::vector<std::string>> cloneTypes();
     static bool isCloneType(const std::string& name);
+    /// Load the module providing clone type `name` (kldload) when it
+    /// is not already available, then verify the cloner registered.
+    static Result<> ensureCloneType(const std::string& name);
 
     static bool exists(const std::string& name);
 

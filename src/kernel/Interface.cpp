@@ -1,5 +1,6 @@
 #include "kernel/Interface.hpp"
 
+#include "kernel/Module.hpp"
 #include "kernel/UniqueFd.hpp"
 
 #include <arpa/inet.h>
@@ -1217,6 +1218,13 @@ Result<> Interface::addAddress(const Address& address)
 Result<> Interface::addAddress(const Address& address,
     const AddressOptions& options)
 {
+    if (options.vhid > 0) {
+        // carp must be loaded before the vhid address add creates
+        // the vhid softc setCarpVhid then configures.
+        if (auto loaded = ensureModule("carp"); !loaded) {
+            return loaded;
+        }
+    }
     if (address.family == AF_INET) {
         auto fd = controlSocket(AF_INET);
         if (!fd) {
@@ -1245,7 +1253,7 @@ Result<> Interface::addAddress(const Address& address,
         }
         ifra.ifra_vhid = options.vhid;
         if (::ioctl(fd.get(), SIOCAIFADDR, &ifra) < 0) {
-            if (options.vhid > 0 && errno == ENOPROTOOPT) {
+            if (options.vhid > 0 && (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
                 // FreeBSD 16 netlink-first kernels may reject ifra_vhid on
                 // SIOCAIFADDR; add the address without vhid and let the CARP
                 // vhid configuration (setCarpVhid) apply the vhid.
@@ -1299,7 +1307,7 @@ Result<> Interface::addAddress(const Address& address,
             options.preferredLifetime.value_or(kInfiniteLifetime);
         ifra6.ifra_vhid = options.vhid;
         if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &ifra6) < 0) {
-            if (options.vhid > 0 && errno == ENOPROTOOPT) {
+            if (options.vhid > 0 && (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
                 in6_aliasreq plain = ifra6;
                 plain.ifra_vhid = 0;
                 if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &plain) < 0) {
@@ -1582,6 +1590,14 @@ Result<> Interface::create(const std::string& name)
 
 Result<> Interface::create(const std::string& name, const CreateParams& params)
 {
+    if (auto ensured = ensureCloneType(stelleriIfType(name)); !ensured) {
+        return ensured;
+    }
+    if (exists(name)) {
+        // Some modules auto-create unit 0 on load (pfsync0);
+        // desired state already holds.
+        return {};
+    }
     auto fd = controlSocket(AF_INET);
     if (!fd) {
         return fail(errnoError("socket").message, errno);
@@ -2261,6 +2277,22 @@ bool Interface::isCloneType(const std::string& name)
         return std::find(types->begin(), types->end(), "ovpn") != types->end();
     }
     return false;
+}
+
+Result<> Interface::ensureCloneType(const std::string& name)
+{
+    if (isCloneType(name)) {
+        return {};
+    }
+    if (auto loaded = ensureCloneModule(name); !loaded) {
+        return loaded;
+    }
+    if (!isCloneType(name)) {
+        return fail(std::format(
+            "'{}' is not a FreeBSD clone type (SIOCIFGCLONERS) "
+            "even after loading its module", name));
+    }
+    return {};
 }
 
 std::string ianaIfType(std::uint8_t ifType)
@@ -2992,9 +3024,6 @@ Result<BridgeParams> Interface::bridgeParams() const
 {
     BridgeParams params;
     ifbrparam param{};
-    if (auto result = bridgeRequest(m_name, BRDGGCACHE, &param, sizeof(param), false); result) {
-        params.maxAddr = param.ifbrp_csize;
-    }
     if (auto result = bridgeRequest(m_name, BRDGGTO, &param, sizeof(param), false); result) {
         params.timeout = param.ifbrp_ctime;
     }
@@ -3019,11 +3048,6 @@ Result<BridgeParams> Interface::bridgeParams() const
 
 Result<> Interface::setBridgeParams(const BridgeParams& params)
 {
-    if (params.maxAddr) {
-        ifbrparam param{};
-        param.ifbrp_csize = *params.maxAddr;
-        if (auto r = bridgeRequest(m_name, BRDGSCACHE, &param, sizeof(param), true); !r) return r;
-    }
     if (params.timeout) {
         ifbrparam param{};
         param.ifbrp_ctime = *params.timeout;
@@ -3381,16 +3405,11 @@ Result<> Interface::setGreKey(std::uint32_t key)
 
 Result<std::string> Interface::greProtocol() const
 {
-    auto fd = controlSocket(AF_INET);
-    if (!fd) {
-        return fail(errnoError("socket").message, errno);
+    auto state = get(m_name);
+    if (!state) {
+        return fail(state.error().message, state.error().code);
     }
-    ifreq ifr{};
-    fillName(ifr, m_name);
-    if (::ioctl(fd.get(), GREGPROTO, &ifr) < 0) {
-        return fail(errnoError(std::format("GREGPROTO {}", m_name)).message, errno);
-    }
-    return ifr.ifr_flags == IPPROTO_MOBILE ? "mobile" : "gre";
+    return (state->flags & IFF_LINK0) != 0 ? "gre" : "mobile";
 }
 
 Result<> Interface::setGreProtocol(const std::string& protocol)
@@ -3401,17 +3420,14 @@ Result<> Interface::setGreProtocol(const std::string& protocol)
     }
     ifreq ifr{};
     fillName(ifr, m_name);
-    if (protocol == "gre") {
-        ifr.ifr_flags = IPPROTO_GRE;
-    } else if (protocol == "mobile") {
-        ifr.ifr_flags = IPPROTO_MOBILE;
-    } else {
+    // Encapsulation protocol is the link0 flag (gre(4)): link0
+    // set = IPPROTO_GRE, clear = IPPROTO_MOBILE. GRESPROTO is
+    // not implemented by the FreeBSD 16 gre driver (EOPNOTSUPP).
+    if (protocol != "gre" && protocol != "mobile") {
         return fail(std::format("unknown gre protocol '{}' (gre, mobile)", protocol));
     }
-    if (::ioctl(fd.get(), GRESPROTO, &ifr) < 0) {
-        return fail(errnoError(std::format("GRESPROTO {}", m_name)).message, errno);
-    }
-    return {};
+    (void)fd;
+    return setFlag("link0", protocol == "gre");
 }
 
 Result<std::vector<std::string>> Interface::greOptions() const
@@ -4186,6 +4202,9 @@ Result<std::vector<CarpVhid>> Interface::carpVhids() const
 
 Result<> Interface::setCarpVhid(const CarpVhid& vhid)
 {
+    if (auto ensured = ensureModule("carp"); !ensured) {
+        return ensured;
+    }
     if (vhid.vhid < 1 || vhid.vhid > CARP_MAXVHID) {
         return fail(std::format("carp {}: vhid {} out of range 1..{}", m_name, std::to_string(vhid.vhid), std::to_string(CARP_MAXVHID)));
     }

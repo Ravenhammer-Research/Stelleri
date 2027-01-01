@@ -67,8 +67,9 @@ endif()
 # addons/sparverius (gitlab.com/IAmPaigeAT/sparverius). It is the
 # supervisor stellerid requests restart/shutdown and jail/VM/ZFS
 # lifecycle from over the SPARVERIUS/1+2 IPC (docs/sparverius-ipc.md).
-# Built on demand like the services category, never by default.
-option(STELLERI_BUILD_SPARVERIUS "Build the vendored sparverius supervisor" OFF)
+# Part of the system: built by default with everything else
+# (unlike the services category, which stays on demand).
+option(STELLERI_BUILD_SPARVERIUS "Build the vendored sparverius supervisor" ON)
 if(STELLERI_BUILD_SPARVERIUS)
     add_subdirectory(addons/sparverius)
 endif()

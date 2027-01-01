@@ -1,5 +1,7 @@
 #include "kernel/Ipfw.hpp"
 
+#include "kernel/Module.hpp"
+
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/ip_fw.h>
@@ -340,8 +342,30 @@ Result<> setEtherIpfw(int value)
     return {};
 }
 
+Result<bool> ipfwDefaultToAccept()
+{
+    int value = 0;
+    std::size_t length = sizeof(value);
+    if (::sysctlbyname("net.inet.ip.fw.default_to_accept", &value, &length,
+            nullptr, 0)
+        < 0) {
+        return fail(
+            errnoError("sysctl net.inet.ip.fw.default_to_accept").message, errno);
+    }
+    if (length != sizeof(value)) {
+        return fail(
+            "sysctl net.inet.ip.fw.default_to_accept returned an unexpected size");
+    }
+    return value != 0;
+}
+
 Result<IpfwSocket> IpfwSocket::open()
 {
+    // Load ipfw on demand; ensureModule sets default_to_accept
+    // first so loading it never cuts existing connectivity.
+    if (auto loaded = ensureModule("ipfw"); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     UniqueFd fd(::socket(AF_INET, SOCK_RAW, IPPROTO_RAW));
     if (!fd) {
         return fail(errnoError("ipfw socket").message, errno);
@@ -351,6 +375,16 @@ Result<IpfwSocket> IpfwSocket::open()
 
 Result<> IpfwSocket::addRule(const IpfwRule& rule)
 {
+    if (rule.natInstance) {
+        if (auto loaded = ensureModule("ipfw_nat"); !loaded) {
+            return loaded;
+        }
+    }
+    if (rule.pipe || rule.queue) {
+        if (auto loaded = ensureModule("dummynet"); !loaded) {
+            return loaded;
+        }
+    }
     auto encoded = encodeIpfwRule(rule);
     if (!encoded) {
         return std::unexpected(encoded.error());
@@ -404,6 +438,28 @@ Result<> IpfwSocket::deleteSet(std::uint8_t set)
     socklen_t length = sizeof(header);
     if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &header, &length) != 0) {
         return fail(errnoError("ipfw delete set").message, errno);
+    }
+    return {};
+}
+
+Result<> IpfwSocket::deleteRule(std::uint32_t number, std::uint8_t set)
+{
+    if (set > 31) {
+        return fail("ipfw set must be 0..31");
+    }
+    ipfw_range_header header{};
+    header.opheader.opcode = IP_FW_XDEL;
+    header.opheader.version = IP_FW3_OPVER;
+    header.range.head.type = IPFW_TLV_RANGE;
+    header.range.head.length = sizeof(ipfw_range_tlv);
+    header.range.flags = IPFW_RCFLAG_RANGE | IPFW_RCFLAG_SET;
+    header.range.start_rule = number;
+    header.range.end_rule = number;
+    header.range.set = set;
+
+    socklen_t length = sizeof(header);
+    if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &header, &length) != 0) {
+        return fail(errnoError("ipfw delete rule").message, errno);
     }
     return {};
 }
@@ -622,6 +678,9 @@ Result<> IpfwSocket::configureNat44(std::uint16_t instance,
     if (address && !interface.empty()) {
         return fail("ipfw NAT44 instance takes an address or an interface, not both");
     }
+    if (auto loaded = ensureModule("ipfw_nat"); !loaded) {
+        return loaded;
+    }
     struct {
         ipfw_obj_header header;
         nat44_cfg_nat config;
@@ -647,6 +706,9 @@ Result<> IpfwSocket::configureNat44(std::uint16_t instance,
 
 Result<> IpfwSocket::destroyNat44(std::uint16_t instance)
 {
+    if (auto loaded = ensureModule("ipfw_nat"); !loaded) {
+        return loaded;
+    }
     ipfw_obj_header request{};
     const std::string name = std::to_string(instance);
     request.opheader.opcode = IP_FW_NAT44_DESTROY;
@@ -816,26 +878,113 @@ Result<> sendDummynet(int fd, const Result<std::vector<std::uint8_t>>& request,
 
 Result<> IpfwSocket::configureDummynetPipe(const DummynetPipe& pipe)
 {
+    if (auto loaded = ensureModule("dummynet"); !loaded) {
+        return loaded;
+    }
     return sendDummynet(m_fd.get(), encodeDummynetPipe(pipe),
         std::format("IP_DUMMYNET3 pipe {}", pipe.number));
 }
 
 Result<> IpfwSocket::configureDummynetQueue(const DummynetQueue& queue)
 {
+    if (auto loaded = ensureModule("dummynet"); !loaded) {
+        return loaded;
+    }
     return sendDummynet(m_fd.get(), encodeDummynetQueue(queue),
         std::format("IP_DUMMYNET3 queue {}", queue.number));
 }
 
 Result<> IpfwSocket::destroyDummynetPipe(std::uint16_t number)
 {
+    if (auto loaded = ensureModule("dummynet"); !loaded) {
+        return loaded;
+    }
     return sendDummynet(m_fd.get(), encodeDummynetDelete(true, number),
         std::format("IP_DUMMYNET3 delete pipe {}", number));
 }
 
 Result<> IpfwSocket::destroyDummynetQueue(std::uint16_t number)
 {
+    if (auto loaded = ensureModule("dummynet"); !loaded) {
+        return loaded;
+    }
     return sendDummynet(m_fd.get(), encodeDummynetDelete(false, number),
         std::format("IP_DUMMYNET3 delete queue {}", number));
+}
+
+namespace {
+
+IpfwRule guardRule()
+{
+    IpfwRule rule;
+    rule.number = kIpfwGuardRuleNumber;
+    rule.set = kIpfwGuardSet;
+    rule.action = IpfwAction::Accept;
+    return rule;
+}
+
+} // namespace
+
+Result<IpfwAllowGuard> IpfwAllowGuard::install(IpfwSocket& socket)
+{
+    // Default-accept kernel: the default rule already lets
+    // everything through, so no guard is needed. An unreadable
+    // sysctl (module not loaded) falls through to installing the
+    // guard, which then fails with the same ENOPROTOOPT the
+    // protected operations would have produced.
+    if (auto defaultAccept = ipfwDefaultToAccept();
+        defaultAccept && *defaultAccept) {
+        return IpfwAllowGuard(&socket, false);
+    }
+
+    const auto rule = guardRule();
+    auto encoded = encodeIpfwRule(rule);
+    if (!encoded) {
+        return std::unexpected(encoded.error());
+    }
+    if (auto existing = socket.listRules()) {
+        for (const auto& state : *existing) {
+            if (state.set != kIpfwGuardSet
+                || state.number != kIpfwGuardRuleNumber) {
+                continue;
+            }
+            if (state.words == encoded->words) {
+                // Leftover from an interrupted apply: adopt it so
+                // remove() restores the configured policy.
+                return IpfwAllowGuard(&socket, true);
+            }
+            return fail(std::format(
+                "ipfw set {} rule {} is occupied by a foreign rule; "
+                "refusing to reconfigure the firewall without the "
+                "accept-all guard (a default-deny window would cut "
+                "all traffic)",
+                kIpfwGuardSet, kIpfwGuardRuleNumber));
+        }
+    }
+    if (auto res = socket.addRule(rule); !res) {
+        return std::unexpected(res.error());
+    }
+    return IpfwAllowGuard(&socket, true);
+}
+
+Result<> IpfwAllowGuard::remove()
+{
+    if (!m_active) {
+        return {};
+    }
+    if (auto res = m_socket->deleteRule(kIpfwGuardRuleNumber, kIpfwGuardSet);
+        !res) {
+        return res;
+    }
+    m_active = false;
+    return {};
+}
+
+IpfwAllowGuard::~IpfwAllowGuard()
+{
+    if (m_active) {
+        [[maybe_unused]] auto removed = remove();
+    }
 }
 
 } // namespace stelleri::kernel
