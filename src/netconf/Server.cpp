@@ -428,8 +428,16 @@ namespace stelleri {
     auto endpointsNode = listen
       ? yang::child(*listen, "endpoints", "ietf-netconf-server")
       : std::nullopt;
-    if (!endpointsNode) {
-      return endpoints;
+    if (!endpointsNode ||
+      yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")
+        .empty()) {
+      // No configured endpoint entries: an empty netconf-server
+      // container (materialized in startup.json by any commit)
+      // is not an endpoint configuration, so the bootstrap
+      // --sctp endpoints keep serving across restarts. The
+      // configured tree becomes authoritative only once it
+      // actually lists endpoints.
+      return m_options.sctpEndpoints;
     }
     for (auto endpointNode :
       yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {

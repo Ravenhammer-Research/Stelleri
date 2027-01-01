@@ -611,3 +611,85 @@ TEST(SctpPerEndpointAccept, CertToNameOfAcceptedListenerApplies)
     std::filesystem::remove(startupPath);
     std::filesystem::remove_all(operationalPath);
 }
+
+TEST(SctpBootstrapEndpoint, SurvivesEmptyNetconfServerContainerInStartup)
+{
+    // Regression: any commit materializes an empty
+    // ietf-netconf-server container in startup.json. On restart
+    // that empty container must not make the configured tree
+    // authoritative with zero endpoints and drop the bootstrap
+    // --sctp listener.
+    ASSERT_TRUE(kernel::ensureModule("sctp").has_value());
+    const int probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
+    ASSERT_GE(probe, 0) << "SCTP socket unavailable after ensureModule";
+    sockaddr_in bindAddr{};
+    bindAddr.sin_family = AF_INET;
+    bindAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bindAddr.sin_port = 0;
+    ASSERT_EQ(::bind(probe, reinterpret_cast<sockaddr*>(&bindAddr),
+                  sizeof(bindAddr)),
+        0);
+    sockaddr_in bound{};
+    socklen_t len = sizeof(bound);
+    ASSERT_EQ(::getsockname(probe, reinterpret_cast<sockaddr*>(&bound), &len),
+        0);
+    const std::uint16_t port = ntohs(bound.sin_port);
+    ::close(probe);
+
+    SchemaContext schema(STELLERI_YANG_DIR);
+    NullPlugin plugin;
+    std::array<Plugin*, 1> pluginList{&plugin};
+    const auto socketPath = std::filesystem::temp_directory_path()
+        / std::format("stelleri-sctp-bootstrap-{}.sock", ::getpid());
+    const auto startupPath = std::filesystem::temp_directory_path()
+        / std::format("stelleri-sctp-bootstrap-{}.json", ::getpid());
+    const auto operationalPath = std::filesystem::temp_directory_path()
+        / std::format("stelleri-sctp-bootstrap-{}-operational.json",
+            ::getpid());
+    std::filesystem::remove(socketPath);
+    std::filesystem::remove_all(operationalPath);
+    {
+        std::ofstream startup(startupPath);
+        startup << "{\"ietf-netconf-server:netconf-server\":{}}\n";
+    }
+    Datastore datastore(schema, pluginList, startupPath, false,
+        operationalPath);
+
+    const std::filesystem::path dir
+        = std::filesystem::path(STELLERI_TEST_DATA_DIR) / "dtls";
+    NetconfOptions options;
+    options.unixSocketPath = socketPath.string();
+    SctpEndpointConfig endpoint;
+    endpoint.address = "127.0.0.1";
+    endpoint.port = port;
+    endpoint.certPath = (dir / "server.crt").string();
+    endpoint.keyPath = (dir / "server.key").string();
+    endpoint.caPath = (dir / "ca.crt").string();
+    options.sctpEndpoints.push_back(endpoint);
+    NetconfServer server(schema, datastore, options);
+    ASSERT_TRUE(server.start().has_value());
+    ASSERT_TRUE(datastore.loadStartup().has_value());
+
+    std::atomic<bool> stop{false};
+    std::thread worker([&] {
+        while (!stop) {
+            [[maybe_unused]] auto unused = server.runOnce(20);
+        }
+    });
+    {
+        auto client = stelleri::client::NetconfSession::connectSctpDtls(
+            "127.0.0.1", port, (dir / "client.crt").string(),
+            (dir / "client.key").string(), (dir / "ca.crt").string(),
+            STELLERI_YANG_DIR, "tester", "");
+        EXPECT_TRUE(client.has_value())
+            << (client ? "" : client.error().message);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    stop = true;
+    worker.join();
+    server.stop();
+    std::filesystem::remove(socketPath);
+    std::filesystem::remove(startupPath);
+    std::filesystem::remove_all(operationalPath);
+}

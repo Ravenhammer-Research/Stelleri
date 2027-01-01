@@ -281,6 +281,24 @@ class TransportSelectionTest(unittest.TestCase):
         self.assertEqual(args[:5], ("2001:db8::1", 6513, "cert.pem", "key.pem", "ca.pem"))
         self.assertEqual(args[6], "paige")
 
+    def test_session_info_dtls_reports_certificate_user(self):
+        client = self.make_client()
+        env = {"STELLERI_SCTP_DTLS": "127.0.0.1:16830",
+               "STELLERI_USERNAME": "sctptest",
+               "STELLERI_PASSWORD": "secret"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            info = client.session_info()
+        self.assertEqual(info["user"], "sctptest")
+        self.assertIn("DTLS-over-SCTP", info["transport"])
+        self.assertIn("PAM password", info["authentication"])
+
+    def test_session_info_unix_reports_peer_credentials(self):
+        client = self.make_client()
+        with mock.patch.dict(os.environ, {}, clear=True):
+            info = client.session_info()
+        self.assertIn("UNIX socket", info["transport"])
+        self.assertIn("peer credentials", info["authentication"])
+
 
 class FullWrapperTest(unittest.TestCase):
     def test_generic_and_ops_wrappers(self):

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import grp
-import os
-import pwd
 import re
 
 from . import output
@@ -193,22 +190,15 @@ class ShowMixin:
         output.print_line(text if text else "(no candidate changes)")
 
     def do_show_session(self, params: dict[str, str]) -> None:
-        # On the UNIX socket the server authenticates this same
-        # identity from peer credentials (requested username must
-        # equal the peer uid's passwd name); groups are the NACM
-        # subject's system groups.
-        entry = pwd.getpwuid(os.geteuid())
-        groups = []
-        for gid in os.getgroups():
-            try:
-                groups.append(grp.getgrgid(gid).gr_name)
-            except KeyError:
-                groups.append(str(gid))
-        output.print_line(f"user: {entry.pw_name} (uid {entry.pw_uid})")
+        # Transport-aware: UNIX peer credentials locally, or the
+        # DTLS/SCTP certificate user (see client.session_info).
+        info = self.client.session_info()
+        uid = f" (uid {info['uid']})" if info["uid"] is not None else ""
+        output.print_line(f"user: {info['user']}{uid}")
+        groups = info["groups"]
         output.print_line(f"groups: {', '.join(groups) if groups else '-'}")
-        output.print_line(
-            "authentication: UNIX peer credentials"
-            " (server verifies peer uid; optional PAM account check)")
+        output.print_line(f"transport: {info['transport']}")
+        output.print_line(f"authentication: {info['authentication']}")
 
     def do_show_instances(self, params: dict[str, str]) -> None:
         instances = self.client.discover()

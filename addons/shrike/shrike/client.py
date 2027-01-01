@@ -8,7 +8,9 @@ Stelleri client library; shrike never parses XML and never shells out.
 
 from __future__ import annotations
 
+import grp
 import os
+import pwd
 from dataclasses import dataclass, field
 
 DEFAULT_SOCKET = "/var/run/stelleri/netconf.sock"
@@ -53,6 +55,40 @@ class StelleriClient:
     @property
     def name(self) -> str:
         return self.host or self.socket
+
+    def session_info(self) -> dict:
+        """Who this session authenticates as, per transport.
+
+        UNIX socket: the local euid, which the server verifies
+        from peer credentials. DTLS/SCTP: STELLERI_USERNAME (else
+        the local user), which the client certificate must name;
+        a PAM password is sent when STELLERI_PASSWORD is set.
+        Groups are that user's system groups (the NACM subject's).
+        """
+        dtls = os.environ.get("STELLERI_SCTP_DTLS")
+        if dtls:
+            username = os.environ.get("STELLERI_USERNAME") or pwd.getpwuid(
+                os.geteuid()).pw_name
+            auth = "DTLS client certificate (must name the user)"
+            if os.environ.get("STELLERI_PASSWORD"):
+                auth += " + PAM password"
+            transport = f"DTLS-over-SCTP to {dtls}"
+        else:
+            username = pwd.getpwuid(os.geteuid()).pw_name
+            auth = ("UNIX peer credentials (server verifies peer uid; "
+                    "optional PAM account check)")
+            transport = f"UNIX socket {self.socket}"
+        try:
+            entry = pwd.getpwnam(username)
+            uid = entry.pw_uid
+            groups = [grp.getgrgid(entry.pw_gid).gr_name]
+            groups += [g.gr_name for g in grp.getgrall()
+                       if username in g.gr_mem and g.gr_name not in groups]
+        except KeyError:
+            uid = None
+            groups = []
+        return {"user": username, "uid": uid, "groups": groups,
+                "authentication": auth, "transport": transport}
 
     @property
     def discover_available(self) -> bool:
