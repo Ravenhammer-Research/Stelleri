@@ -59,7 +59,7 @@ Guidance for anyone (human or agent) working on stelleri.
 
 ## Layout
 
-- `src/core/` - datastore, NACM, schema context/mount, yang-library
+- `src/core/` - datastore, NACM, schema context/mount, yang-library, logger (`Log.hpp`)
 - `src/netconf/` - NETCONF server, sessions and subscriptions (client glue
   is in `src/client/`)
 - `src/kernel/` - thin, testable wrappers around FreeBSD kernel interfaces
@@ -219,6 +219,28 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   data under `/ietf-routing:routing/ribs/rib/routes`, observed by
   yang-push.
 
+## Logging
+
+- All daemon logging goes through `src/core/Log.hpp`
+  (`stelleri::Logger`, modelled on sparverius's libsparv
+  Logger): `logDebug`/`logInfo`/`logWarning`/`logError` with a
+  `std::format` message. No `fprintf`/`printf` for logging in
+  `src/`; the only exception is `stellerid --help`/usage text
+  in `src/daemon/main.cpp`, which is output, not a log record.
+- Sinks: a normal `stellerid` run logs to syslog(3) (ident
+  `stellerid`, `LOG_PID | LOG_DAEMON`). Test/debug mode logs
+  to stdout (debug/info) and stderr (warning/error):
+  `stellerid --debug`, `STELLERI_DEBUG=1`, `--wait-online`
+  (a foreground probe), and any process that never configures
+  the default logger — the unit tests included, so library
+  warnings stay visible there instead of vanishing into
+  syslog. `--log-level LEVEL` (debug/info/warning/error)
+  sets the minimum level; default info, debug with `--debug`.
+- Messages carry no `stellerid:`/`warning:` prefix of their
+  own: syslog's ident and the console formatter add it. A
+  message with embedded newlines is emitted as one record
+  per line.
+
 ## Style
 
 - RAII for every kernel handle; no raw `close()` on happy paths.
@@ -227,3 +249,6 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
 - Do not cast unused values to `(void)`; use `[[maybe_unused]]` or another explicit annotation.
 - Use `std::format` instead of string concatenation (do not use `+` to build strings).
 - Add a test for every rule encoder and datastore operation.
+- Tests use real GoogleTest (`find_package(GTest REQUIRED)`),
+  never a hand-rolled gtest shim or fake `gtest.h` header.
+  Plain asserts only where GoogleTest genuinely cannot go.

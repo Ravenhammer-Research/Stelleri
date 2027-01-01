@@ -22,7 +22,8 @@ Components:
 ## Build and test
 
 The target platform is FreeBSD (developed on 16.0-CURRENT). Requirements:
-CMake 3.31+, Ninja, base clang 21 (C++26), GoogleTest from ports.
+CMake 3.31+, Ninja, base clang 21 (C++26). Unit tests are plain asserts
+run by CTest; there is no external test framework dependency.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -45,8 +46,10 @@ hermetic: temporary directories only, no fixed paths, no root privileges.
   belongs in child processes or must be made async deliberately.
 - Keep FreeBSD-specific code in `src/libsparv/platform.cpp` behind
   `#ifdef __FreeBSD__`, with a portable fallback where practical.
-- Use GoogleTest for unit tests (`tests/unit/`). Every parser or graph change
-  needs a test.
+- Unit tests (`tests/unit/`) are plain asserts: `CHECK_*`/`REQUIRE_*` from
+  `tests/unit/check.hpp`, one executable with its own `main()` per file,
+  registered with CTest as `unit_<name>`. No external test framework.
+  Every parser or graph change needs a test.
 
 ## Project-specific gotchas
 
@@ -83,7 +86,7 @@ src/sparvd/        daemon (manager.hpp/.cpp, main.cpp)
 src/sparvctl/      CLI
 src/ravend/        Raven log collector daemon
 src/logctl/        Raven query CLI
-tests/unit/        GoogleTest unit tests
+tests/unit/        plain-assert unit tests (CTest)
 tests/integration/ end-to-end smoke test
 contrib/           example units, newsyslog config
 docs/              architecture, protocol and Raven documentation
