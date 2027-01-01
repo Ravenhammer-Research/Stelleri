@@ -16,13 +16,13 @@ namespace stelleri::netconf {
     int minute = 0;
     int second = 0;
     int consumed = 0;
-    if (std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &year, &month, &day, &hour, &minute,
-          &second, &consumed)
+    if (std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &year, &month,
+          &day, &hour, &minute, &second, &consumed)
       != 6) {
       return std::nullopt;
     }
-    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59
-      || second > 60) {
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31
+      || hour > 23 || minute > 59 || second > 60) {
       return std::nullopt;
     }
     std::string rest = value.substr(static_cast<std::size_t>(consumed));
@@ -40,7 +40,8 @@ namespace stelleri::netconf {
     long offset = 0;
     if (rest == "Z" || rest == "z") {
       offset = 0;
-    } else if (rest.size() == 6 && (rest[0] == '+' || rest[0] == '-') && rest[3] == ':') {
+    } else if (rest.size() == 6 && (rest[0] == '+' || rest[0] == '-')
+      && rest[3] == ':') {
       const int hours = std::stoi(rest.substr(1, 2));
       const int minutes = std::stoi(rest.substr(4, 2));
       offset = (hours * 3600L + minutes * 60L) * (rest[0] == '-' ? -1 : 1);
@@ -65,13 +66,14 @@ namespace stelleri::netconf {
     return buffer;
   }
 
-  void NotificationLog::record(std::time_t timestamp, const libyang::DataNode& notification) {
+  void NotificationLog::record(
+    std::time_t timestamp, const libyang::DataNode& notification) {
     std::lock_guard lock(m_mutex);
     if (m_capacity == 0) {
       return;
     }
-    m_entries.push_back(
-      {timestamp, notification.duplicate(libyang::DuplicationOptions::Recursive)});
+    m_entries.push_back({timestamp,
+      notification.duplicate(libyang::DuplicationOptions::Recursive)});
     while (m_entries.size() > m_capacity) {
       m_entries.pop_front();
     }

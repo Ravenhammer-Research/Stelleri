@@ -30,8 +30,10 @@ namespace stelleri::kernel {
     std::string name; // "chassis", "cpu0", "memory", "em0", ...
     HardwareClass hardwareClass = HardwareClass::Chassis;
     std::optional<std::string> description;
-    std::optional<std::string> parent; // component name, "chassis" for all but itself
-    std::optional<std::int32_t> parentRelPos; // index among same-class siblings
+    std::optional<std::string>
+      parent; // component name, "chassis" for all but itself
+    std::optional<std::int32_t>
+      parentRelPos; // index among same-class siblings
     std::vector<std::string> containsChild; // chassis only
 
     bool operator==(const HardwareComponent&) const = default;
@@ -73,7 +75,8 @@ namespace stelleri::kernel {
   ///   device and are not hardware), described by the device description.
   ///   When devinfo is unavailable no ports are reported at all: an
   ///   interface name alone does not prove a physical port exists.
-  std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& facts);
+  std::vector<HardwareComponent> assembleHardwareInventory(
+    const HardwareFacts& facts);
 
   /// Gather facts from the host: libdevinfo device tree (RAII snapshot,
   /// no shelling out to devinfo(8)), hw.* sysctls and the interface list.

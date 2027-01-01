@@ -22,7 +22,8 @@ namespace stelleri {
   namespace {
 
     std::optional<libyang::DataNode> findSubtree(
-      const std::optional<libyang::DataNode>& forest, const std::string& xpath) {
+      const std::optional<libyang::DataNode>& forest,
+      const std::string& xpath) {
       if (!forest) {
         return std::nullopt;
       }
@@ -56,10 +57,11 @@ namespace stelleri {
       }
     }
 
-    std::optional<libyang::DataNode> duplicateTree(const std::optional<libyang::DataNode>& tree) {
-      return tree
-        ? std::optional(tree->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-        : std::nullopt;
+    std::optional<libyang::DataNode> duplicateTree(
+      const std::optional<libyang::DataNode>& tree) {
+      return tree ? std::optional(tree->duplicateWithSiblings(
+                      libyang::DuplicationOptions::Recursive))
+                  : std::nullopt;
     }
 
     /// Build a detached tree containing only `node`, its keys and its ancestors.
@@ -118,7 +120,8 @@ namespace stelleri {
       }
     }
 
-    void ensureYangLibrary(std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    void ensureYangLibrary(
+      std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
       if (root && root->findPath("/ietf-yang-library:yang-library")) {
         return;
       }
@@ -187,7 +190,8 @@ namespace stelleri {
       if (!tree) {
         return {};
       }
-      std::string result = printTree(findSubtree(tree, "/ietf-yang-schema-mount:schema-mounts"));
+      std::string result =
+        printTree(findSubtree(tree, "/ietf-yang-schema-mount:schema-mounts"));
       try {
         for (auto node : tree->findXPath("//ietf-yang-library:yang-library")) {
           result += node.path();
@@ -210,7 +214,8 @@ namespace stelleri {
 
     /// Unlink `target`, keeping the forest root valid when the root itself goes
     /// away.
-    void unlinkFromForest(libyang::DataNode& target, std::optional<libyang::DataNode>& forest) {
+    void unlinkFromForest(
+      libyang::DataNode& target, std::optional<libyang::DataNode>& forest) {
       const bool isRoot = forest && target.path() == forest->path();
       auto next = target.nextSibling();
       target.unlink();
@@ -225,7 +230,8 @@ namespace stelleri {
 
     std::string readFile(const std::filesystem::path& path) {
       std::ifstream in(path);
-      return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      return std::string((std::istreambuf_iterator<char>(in)),
+        std::istreambuf_iterator<char>());
     }
 
   } // namespace
@@ -248,8 +254,9 @@ namespace stelleri {
     : m_schema(schema)
     , m_plugins(plugins.begin(), plugins.end())
     , m_startupPath(std::move(startupPath))
-    , m_operationalPath(operationalPath.empty() ? m_startupPath.parent_path() / "operational.json"
-                                                : std::move(operationalPath))
+    , m_operationalPath(operationalPath.empty()
+          ? m_startupPath.parent_path() / "operational.json"
+          : std::move(operationalPath))
     , m_persistOnCommit(persistOnCommit) {
     // libnetconf2 parses payloads on worker threads with no
     // OperationalScope; the ext-data callback reaches the
@@ -275,7 +282,8 @@ namespace stelleri {
     return m_running;
   }
 
-  const std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type) const {
+  const std::optional<libyang::DataNode>& Datastore::tree(
+    DatastoreType type) const {
     switch (type) {
       case DatastoreType::Running: return m_running;
       case DatastoreType::Candidate: return m_candidate;
@@ -285,10 +293,12 @@ namespace stelleri {
     return m_running;
   }
 
-  Result<> Datastore::checkLockedBy(SessionId session, DatastoreType type) const {
+  Result<> Datastore::checkLockedBy(
+    SessionId session, DatastoreType type) const {
     const auto& owner = m_locks[index(type)];
     if (owner && *owner != session) {
-      return fail(std::format("datastore {} is locked by another session", toString(type)));
+      return fail(std::format(
+        "datastore {} is locked by another session", toString(type)));
     }
     return {};
   }
@@ -326,14 +336,15 @@ namespace stelleri {
         }
         std::optional<libyang::DataNode> existing;
         if (operationalTree) {
-          for (auto node : operationalTree->findXPath("//ietf-yang-library:yang-library")) {
+          for (auto node :
+            operationalTree->findXPath("//ietf-yang-library:yang-library")) {
             auto owner = node.parent();
             if (!owner) {
               continue;
             }
             const auto ownerName = owner->schema().name();
-            if (ownerName != "vrf-root" && ownerName != "vsi-root" && ownerName != "vv-root"
-              && ownerName != "vnet-root") {
+            if (ownerName != "vrf-root" && ownerName != "vsi-root"
+              && ownerName != "vv-root" && ownerName != "vnet-root") {
               continue;
             }
             if (owner->path() == instancePath) {
@@ -351,7 +362,8 @@ namespace stelleri {
           if (!existing) {
             recordProvisionedMountInstances(instances);
             return fail(
-              std::format("cannot generate yang-library for mount instance {}", instancePath));
+              std::format("cannot generate yang-library for mount instance {}",
+                instancePath));
           }
         }
         if (!parent) {
@@ -366,7 +378,8 @@ namespace stelleri {
           if (!parent) {
             recordProvisionedMountInstances(instances);
             return fail(std::format(
-              "cannot create mount instance {} in the operational datastore", instancePath));
+              "cannot create mount instance {} in the operational datastore",
+              instancePath));
           }
         }
         // lyd_dup_single, not insertChild(duplicate): the
@@ -374,19 +387,21 @@ namespace stelleri {
         // insertChild rejects it below a mount root whose
         // mounted schema expects its own yang-library node.
         lyd_node* inserted = nullptr;
-        if (lyd_dup_single(libyang::getRawNode(*existing), libyang::getRawNode(*parent),
-              LYD_DUP_RECURSIVE, &inserted)
+        if (lyd_dup_single(libyang::getRawNode(*existing),
+              libyang::getRawNode(*parent), LYD_DUP_RECURSIVE, &inserted)
           != LY_SUCCESS) {
           recordProvisionedMountInstances(instances);
           return fail(
-            std::format("cannot insert yang-library below mount instance {}", instancePath));
+            std::format("cannot insert yang-library below mount instance {}",
+              instancePath));
         }
         applied.push_back(instancePath);
       }
       return applied;
     } catch (const std::exception& e) {
       recordProvisionedMountInstances(instances);
-      return fail(std::string("cannot persist auto-provisioned yang-library: ") + e.what());
+      return fail(std::string("cannot persist auto-provisioned yang-library: ")
+        + e.what());
     }
   }
 
@@ -413,14 +428,17 @@ namespace stelleri {
 
   Result<> Datastore::provisionMountOperationalLocked() {
     auto before = duplicateTree(m_operational);
-    auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
+    auto provisioned =
+      provisionSchemaMountOperational(m_schema.context(), m_operational);
     if (!provisioned) {
       m_operational = std::move(before);
       splitOperationalModules();
       return std::unexpected(provisioned.error());
     }
     if (!m_mountProvisioned) {
-      if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
+      if (auto created =
+            createSharedMountContexts(m_schema.context(), m_operational);
+        !created) {
         m_operational = std::move(before);
         splitOperationalModules();
         return created;
@@ -463,8 +481,9 @@ namespace stelleri {
           // parser-internal validation auto-deletes an
           // empty mount root before we can mark it
           // explicit (see markMountRootsExplicit).
-          startup = m_schema.context().parseData(data, libyang::DataFormat::JSON,
-            libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
+          startup = m_schema.context().parseData(data,
+            libyang::DataFormat::JSON, libyang::ParseOptions::ParseOnly,
+            libyang::ValidationOptions::NoState);
           markMountRootsExplicit(startup);
           libyang::validateAll(startup, libyang::ValidationOptions::NoState);
         }
@@ -483,8 +502,8 @@ namespace stelleri {
       // Nothing is installed when reconcile fails.
       if (running || m_running) {
         if (auto applied = reconcileLocked(running, m_running); !applied) {
-          return fail(
-            std::format("cannot apply the startup configuration: {}", applied.error().message));
+          return fail(std::format("cannot apply the startup configuration: {}",
+            applied.error().message));
         }
       }
       m_startup = std::move(startup);
@@ -503,7 +522,8 @@ namespace stelleri {
     if (auto ready = checkMigrationLocked(); !ready) {
       return ready;
     }
-    if (auto locked = checkLockedBy(session, DatastoreType::Startup); !locked) {
+    if (auto locked = checkLockedBy(session, DatastoreType::Startup);
+      !locked) {
       return locked;
     }
     return writeTree(m_startup, m_startupPath);
@@ -516,8 +536,10 @@ namespace stelleri {
     }
     for (auto sibling : m_operational->siblings()) {
       const auto module = sibling.schema().module().name();
-      auto duplicate = sibling.duplicate(libyang::DuplicationOptions::Recursive);
-      if (auto it = m_operationalModules.find(module); it != m_operationalModules.end()) {
+      auto duplicate =
+        sibling.duplicate(libyang::DuplicationOptions::Recursive);
+      if (auto it = m_operationalModules.find(module);
+        it != m_operationalModules.end()) {
         it->second.mergeWithSiblings(std::move(duplicate));
       } else {
         m_operationalModules.emplace(module, duplicate);
@@ -547,7 +569,8 @@ namespace stelleri {
       if (it == modules.end()) {
         continue;
       }
-      auto duplicate = it->second.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+      auto duplicate = it->second.duplicateWithSiblings(
+        libyang::DuplicationOptions::Recursive);
       if (!result) {
         result = std::move(duplicate);
       } else {
@@ -566,7 +589,8 @@ namespace stelleri {
     const auto previousOperational = m_operational;
     const auto previousModules = m_operationalModules;
     const bool previousProvisioned = m_mountProvisioned;
-    auto restorePrevious = [this, &previousOperational, &previousModules, previousProvisioned](
+    auto restorePrevious = [this, &previousOperational, &previousModules,
+                             previousProvisioned](
                              const Error& cause) -> Result<> {
       // Restore the previous operational data. Shared mount
       // contexts are never destroyed while mounted data exists
@@ -580,7 +604,8 @@ namespace stelleri {
       m_operationalModules = previousModules;
       m_mountProvisioned = previousProvisioned;
       if (previousOperational) {
-        if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+        if (auto recreated =
+              createSharedMountContexts(m_schema.context(), m_operational);
           !recreated) {
           m_pendingMigration = captureMigrationLocked();
           m_migrationFailed = true;
@@ -594,13 +619,15 @@ namespace stelleri {
     };
     try {
       std::map<std::string, libyang::DataNode> modules;
-      auto absorb = [&modules](const std::optional<libyang::DataNode>& parsed) {
+      auto absorb = [&modules](
+                      const std::optional<libyang::DataNode>& parsed) {
         if (!parsed) {
           return;
         }
         for (auto sibling : parsed->siblings()) {
           const auto module = sibling.schema().module().name();
-          auto duplicate = sibling.duplicate(libyang::DuplicationOptions::Recursive);
+          auto duplicate =
+            sibling.duplicate(libyang::DuplicationOptions::Recursive);
           if (auto it = modules.find(module); it != modules.end()) {
             it->second.mergeWithSiblings(std::move(duplicate));
           } else {
@@ -608,16 +635,19 @@ namespace stelleri {
           }
         }
       };
-      auto parseText = [this](const std::string& data, const std::string& what) {
+      auto parseText = [this](
+                         const std::string& data, const std::string& what) {
         if (isBlank(data)) {
           throw std::runtime_error(std::format("{} is empty", what));
         }
         try {
           // Operational data contains state nodes, so validation is skipped.
           return m_schema.context().parseData(data, libyang::DataFormat::JSON,
-            libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
+            libyang::ParseOptions::ParseOnly,
+            libyang::ValidationOptions::NoState);
         } catch (const std::exception& e) {
-          throw std::runtime_error(std::format("cannot parse {}: {}", what, e.what()));
+          throw std::runtime_error(
+            std::format("cannot parse {}: {}", what, e.what()));
         }
       };
       auto parseFile = [&parseText](const std::filesystem::path& path) {
@@ -634,8 +664,10 @@ namespace stelleri {
       std::vector<std::filesystem::path> instanceFiles;
       std::optional<std::string> singleFile;
       if (std::filesystem::is_directory(m_operationalPath)) {
-        for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
-          if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+        for (const auto& entry :
+          std::filesystem::directory_iterator(m_operationalPath)) {
+          if (!entry.is_regular_file()
+            || entry.path().extension() != ".json") {
             continue;
           }
           if (entry.path().filename() == "ietf-yang-schema-mount.json") {
@@ -649,12 +681,15 @@ namespace stelleri {
         singleFile = readFile(m_operationalPath);
       }
 
-      if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), mountData);
+      if (auto provisioned =
+            provisionSchemaMountOperational(m_schema.context(), mountData);
         !provisioned) {
         return std::unexpected(provisioned.error());
       }
       absorb(mountData);
-      if (auto created = createSharedMountContexts(m_schema.context(), mountData); !created) {
+      if (auto created =
+            createSharedMountContexts(m_schema.context(), mountData);
+        !created) {
         return restorePrevious(created.error());
       }
       {
@@ -663,14 +698,16 @@ namespace stelleri {
           absorb(parseFile(path));
         }
         if (singleFile) {
-          absorb(parseText(*singleFile, "operational file " + m_operationalPath.string()));
+          absorb(parseText(
+            *singleFile, "operational file " + m_operationalPath.string()));
         }
       }
 
       auto operational = consolidateOperational(modules);
       // Per-instance yang-library for instances whose files lacked
       // one (and schema-mounts entries a single-file tree lacked).
-      auto provisioned = provisionSchemaMountOperational(m_schema.context(), operational);
+      auto provisioned =
+        provisionSchemaMountOperational(m_schema.context(), operational);
       if (!provisioned) {
         return restorePrevious(provisioned.error());
       }
@@ -684,7 +721,9 @@ namespace stelleri {
       // load here, not at the first mounted edit. Existing
       // contexts are kept: mounted data parsed with them is
       // still alive, and libyang keys contexts by content-id.
-      if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
+      if (auto created =
+            createSharedMountContexts(m_schema.context(), m_operational);
+        !created) {
         return restorePrevious(created.error());
       }
       m_mountProvisioned = true;
@@ -695,7 +734,8 @@ namespace stelleri {
       } else if (auto persisted = persistProvisionedLocked(); !persisted) {
         return restorePrevious(persisted.error());
       }
-      if (*provisioned && !std::filesystem::is_regular_file(m_operationalPath)) {
+      if (*provisioned
+        && !std::filesystem::is_regular_file(m_operationalPath)) {
         if (auto saved = saveOperationalLocked(); !saved) {
           return restorePrevious(saved.error());
         }
@@ -704,7 +744,8 @@ namespace stelleri {
       refreshMigrationSnapshotLocked();
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("cannot load operational datastore: ") + e.what());
+      return fail(
+        std::string("cannot load operational datastore: ") + e.what());
     }
   }
 
@@ -714,14 +755,18 @@ namespace stelleri {
     for (const auto& [module, tree] : m_operationalModules) {
       const auto filename = std::format("{}.json", module);
       expected.insert(filename);
-      auto duplicate = tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
-      if (auto res = writeTree(std::optional(std::move(duplicate)), m_operationalPath / filename);
+      auto duplicate =
+        tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+      if (auto res = writeTree(
+            std::optional(std::move(duplicate)), m_operationalPath / filename);
         !res) {
         return res;
       }
     }
-    for (const auto& entry : std::filesystem::directory_iterator(m_operationalPath)) {
-      if (entry.is_regular_file() && !expected.contains(entry.path().filename().string())) {
+    for (const auto& entry :
+      std::filesystem::directory_iterator(m_operationalPath)) {
+      if (entry.is_regular_file()
+        && !expected.contains(entry.path().filename().string())) {
         std::filesystem::remove(entry.path());
       }
     }
@@ -743,7 +788,8 @@ namespace stelleri {
     std::lock_guard lock(m_mutex);
     auto& owner = m_locks[index(type)];
     if (owner && *owner != session) {
-      return fail(std::format("datastore {} is locked by another session", toString(type)));
+      return fail(std::format(
+        "datastore {} is locked by another session", toString(type)));
     }
     owner = session;
     return {};
@@ -753,7 +799,8 @@ namespace stelleri {
     std::lock_guard lock(m_mutex);
     auto& owner = m_locks[index(type)];
     if (!owner || *owner != session) {
-      return fail(std::format("datastore {} is not locked by this session", toString(type)));
+      return fail(std::format(
+        "datastore {} is not locked by this session", toString(type)));
     }
     owner.reset();
     return {};
@@ -764,7 +811,8 @@ namespace stelleri {
     return m_locks[index(type)];
   }
 
-  Result<std::uint32_t> Datastore::subscribeModuleChange(const std::string& module,
+  Result<std::uint32_t> Datastore::subscribeModuleChange(
+    const std::string& module,
     DatastoreType datastore,
     const std::optional<std::string>& xpath,
     std::uint32_t priority,
@@ -787,7 +835,8 @@ namespace stelleri {
       }
       if (!info.contains(module)) {
         return fail(
-          std::format("XPath '{}' does not select any data of module '{}'", *xpath, module));
+          std::format("XPath '{}' does not select any data of module '{}'",
+            *xpath, module));
       }
     }
 
@@ -806,11 +855,14 @@ namespace stelleri {
 
   Result<> Datastore::unsubscribeModuleChange(std::uint32_t subscriptionId) {
     std::lock_guard lock(m_mutex);
-    const auto it = std::find_if(m_changeSubscriptions.begin(), m_changeSubscriptions.end(),
-      [subscriptionId](
-        const ChangeSubscriptionEntry& entry) { return entry.id == subscriptionId; });
+    const auto it =
+      std::find_if(m_changeSubscriptions.begin(), m_changeSubscriptions.end(),
+        [subscriptionId](const ChangeSubscriptionEntry& entry) {
+          return entry.id == subscriptionId;
+        });
     if (it == m_changeSubscriptions.end()) {
-      return fail(std::format("change subscription {} does not exist", subscriptionId));
+      return fail(
+        std::format("change subscription {} does not exist", subscriptionId));
     }
     m_changeSubscriptions.erase(it);
     return {};
@@ -821,8 +873,8 @@ namespace stelleri {
     m_commitNotification = std::move(notification);
   }
 
-  Result<std::vector<Datastore::ChangeSubscriptionEntry>> Datastore::matchingSubscriptions(
-    const ModInfo& info) const {
+  Result<std::vector<Datastore::ChangeSubscriptionEntry>>
+  Datastore::matchingSubscriptions(const ModInfo& info) const {
     std::vector<ChangeSubscriptionEntry> result;
     for (const auto& entry : m_changeSubscriptions) {
       if (entry.datastore != info.datastore()) {
@@ -844,9 +896,9 @@ namespace stelleri {
             continue;
           }
         } catch (const std::exception& e) {
-          return fail(
-            std::format("cannot evaluate subscription XPath '{}' against the change diff: {}",
-              *entry.xpath, e.what()));
+          return fail(std::format(
+            "cannot evaluate subscription XPath '{}' against the change diff: {}",
+            *entry.xpath, e.what()));
         }
       }
       result.push_back(entry);
@@ -880,7 +932,8 @@ namespace stelleri {
         case ChangeEvent::Done: break;
       }
       if (event == ChangeEvent::Abort && delivered
-        && std::find(delivered->begin(), delivered->end(), entry.id) == delivered->end()) {
+        && std::find(delivered->begin(), delivered->end(), entry.id)
+          == delivered->end()) {
         // The subscriber did not successfully process Change.
         continue;
       }
@@ -901,7 +954,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<Datastore::PreparedChange> Datastore::prepareChangeLocked(DatastoreType type,
+  Result<Datastore::PreparedChange> Datastore::prepareChangeLocked(
+    DatastoreType type,
     const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& next) const {
     try {
@@ -911,7 +965,8 @@ namespace stelleri {
     }
   }
 
-  Result<Datastore::PreparedChange> Datastore::prepareChangeChecked(DatastoreType type,
+  Result<Datastore::PreparedChange> Datastore::prepareChangeChecked(
+    DatastoreType type,
     const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& next) const {
     ModInfo info(type);
@@ -923,14 +978,16 @@ namespace stelleri {
     if (auto diffs = info.createDiffs(before); !diffs) {
       return std::unexpected(diffs.error());
     }
-    if (auto consolidated = info.consolidate(m_schema.context()); !consolidated) {
+    if (auto consolidated = info.consolidate(m_schema.context());
+      !consolidated) {
       return std::unexpected(consolidated.error());
     }
     auto subscriptions = matchingSubscriptions(info);
     if (!subscriptions) {
       return std::unexpected(subscriptions.error());
     }
-    return PreparedChange{.info = std::move(info), .subscriptions = std::move(*subscriptions)};
+    return PreparedChange{
+      .info = std::move(info), .subscriptions = std::move(*subscriptions)};
   }
 
   Datastore::Transaction Datastore::makeTransactionLocked(
@@ -952,8 +1009,8 @@ namespace stelleri {
       std::string errors;
       for (std::size_t i = 0; i < transaction.changes.size(); ++i) {
         auto& change = transaction.changes[i];
-        if (auto res = deliverEvent(ChangeEvent::Abort, change.info, change.subscriptions,
-              &transaction.deliveredChange[i]);
+        if (auto res = deliverEvent(ChangeEvent::Abort, change.info,
+              change.subscriptions, &transaction.deliveredChange[i]);
           !res) {
           if (!errors.empty()) {
             errors += "; ";
@@ -965,20 +1022,22 @@ namespace stelleri {
     };
 
     for (auto& change : transaction.changes) {
-      if (auto res = deliverEvent(ChangeEvent::Update, change.info, change.subscriptions, nullptr);
+      if (auto res = deliverEvent(
+            ChangeEvent::Update, change.info, change.subscriptions, nullptr);
         !res) {
         return res;
       }
     }
     for (std::size_t i = 0; i < transaction.changes.size(); ++i) {
       auto& change = transaction.changes[i];
-      if (auto res = deliverEvent(ChangeEvent::Change, change.info, change.subscriptions,
-            &transaction.deliveredChange[i]);
+      if (auto res = deliverEvent(ChangeEvent::Change, change.info,
+            change.subscriptions, &transaction.deliveredChange[i]);
         !res) {
         const auto abortErrors = abortAll();
         return fail(abortErrors.empty()
             ? res.error().message
-            : std::format("{}; Abort delivery also failed: {}", res.error().message, abortErrors));
+            : std::format("{}; Abort delivery also failed: {}",
+                res.error().message, abortErrors));
       }
     }
 
@@ -1000,7 +1059,8 @@ namespace stelleri {
           try {
             outcome = applyLocked();
           } catch (const std::exception& e) {
-            outcome = fail(std::string("datastore operation failed: ") + e.what());
+            outcome =
+              fail(std::string("datastore operation failed: ") + e.what());
           }
         }
       }
@@ -1010,16 +1070,18 @@ namespace stelleri {
 
     if (!outcome) {
       const auto abortErrors = abortAll();
-      return fail(abortErrors.empty() ? outcome.error().message
-                                      : std::format("{}; Abort delivery also failed: {}",
-                                          outcome.error().message, abortErrors));
+      return fail(abortErrors.empty()
+          ? outcome.error().message
+          : std::format("{}; Abort delivery also failed: {}",
+              outcome.error().message, abortErrors));
     }
 
     // The config-change notification is generated before the Done event, so
     // a subscription created by a Done callback does not receive it.
     if (notifyRunning && transaction.commitNotification) {
       for (const auto& change : transaction.changes) {
-        if (change.info.datastore() == DatastoreType::Running && change.info.notifyDiff()) {
+        if (change.info.datastore() == DatastoreType::Running
+          && change.info.notifyDiff()) {
           try {
             transaction.commitNotification(change.info, session);
           } catch (const std::exception&) {
@@ -1032,8 +1094,8 @@ namespace stelleri {
     for (const auto& change : transaction.changes) {
       // Done cannot veto: the change is already applied, so a failing Done
       // callback is not reported as an operation failure.
-      [[maybe_unused]] auto delivered =
-        deliverEvent(ChangeEvent::Done, change.info, change.subscriptions, nullptr);
+      [[maybe_unused]] auto delivered = deliverEvent(
+        ChangeEvent::Done, change.info, change.subscriptions, nullptr);
     }
     return {};
   }
@@ -1049,11 +1111,13 @@ namespace stelleri {
   }
 
   std::optional<libyang::DataNode> Datastore::subtree(
-    const std::optional<libyang::DataNode>& forest, const std::string& xpath) const {
+    const std::optional<libyang::DataNode>& forest,
+    const std::string& xpath) const {
     return findSubtree(forest, xpath);
   }
 
-  Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& xpath) {
+  Result<std::optional<libyang::DataNode>> Datastore::getData(
+    const std::string& xpath) {
     std::lock_guard lock(m_mutex);
     try {
       std::optional<libyang::DataNode> root = duplicateTree(m_running);
@@ -1071,8 +1135,8 @@ namespace stelleri {
       for (auto* plugin : m_plugins) {
         auto res = plugin->provideOperational(root, m_schema.context());
         if (!res) {
-          return fail(
-            std::format("operational data from {}: {}", plugin->name(), res.error().message));
+          return fail(std::format("operational data from {}: {}",
+            plugin->name(), res.error().message));
         }
       }
       // Plugins may insert new top-level trees before the current root.
@@ -1093,7 +1157,8 @@ namespace stelleri {
     }
   }
 
-  Result<std::optional<libyang::DataNode>> Datastore::getOperational(const std::string& xpath) {
+  Result<std::optional<libyang::DataNode>> Datastore::getOperational(
+    const std::string& xpath) {
     std::lock_guard lock(m_mutex);
     try {
       std::optional<libyang::DataNode> root = duplicateTree(m_operational);
@@ -1102,8 +1167,8 @@ namespace stelleri {
       for (auto* plugin : m_plugins) {
         auto res = plugin->provideOperational(root, m_schema.context());
         if (!res) {
-          return fail(
-            std::format("operational data from {}: {}", plugin->name(), res.error().message));
+          return fail(std::format("operational data from {}: {}",
+            plugin->name(), res.error().message));
         }
       }
       // Plugins may insert new top-level trees before the current root.
@@ -1128,8 +1193,9 @@ namespace stelleri {
     std::optional<libyang::DataNode>& target,
     bool validate,
     bool configOnly) {
-    const auto validationOptions =
-      configOnly ? libyang::ValidationOptions::NoState : static_cast<libyang::ValidationOptions>(0);
+    const auto validationOptions = configOnly
+      ? libyang::ValidationOptions::NoState
+      : static_cast<libyang::ValidationOptions>(0);
     // Mounted data below the edit validates against the operational
     // datastore's schema-mount ext-data.
     OperationalScope scope(m_operational);
@@ -1154,7 +1220,8 @@ namespace stelleri {
         // first: ietf-yang-library is a present module whenever
         // a mounted yang-library exists, and its mandatory
         // content-id/module-set-id must not fail the edit.
-        if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), target);
+        if (auto provisioned =
+              provisionSchemaMountOperational(m_schema.context(), target);
           !provisioned) {
           return std::unexpected(provisioned.error());
         }
@@ -1215,8 +1282,8 @@ namespace stelleri {
         return {};
       }
 
-      auto duplicate = edit.duplicate(
-        libyang::DuplicationOptions::Recursive | libyang::DuplicationOptions::NoMeta);
+      auto duplicate = edit.duplicate(libyang::DuplicationOptions::Recursive
+        | libyang::DuplicationOptions::NoMeta);
       if (!forest) {
         forest = std::move(duplicate);
         return {};
@@ -1224,7 +1291,8 @@ namespace stelleri {
       if (auto parent = edit.parent()) {
         auto targetParent = findSubtree(forest, parent->path());
         if (!targetParent) {
-          return fail(std::format("parent node not found: {}", parent->path()));
+          return fail(
+            std::format("parent node not found: {}", parent->path()));
         }
         targetParent->insertChild(std::move(duplicate));
       } else {
@@ -1236,7 +1304,8 @@ namespace stelleri {
     }
   }
 
-  Result<> Datastore::editConfig(SessionId session, const libyang::DataNode& edit) {
+  Result<> Datastore::editConfig(
+    SessionId session, const libyang::DataNode& edit) {
     Transaction transaction;
     std::optional<libyang::DataNode> next;
     {
@@ -1244,11 +1313,13 @@ namespace stelleri {
       if (auto ready = checkMigrationLocked(); !ready) {
         return ready;
       }
-      if (auto locked = checkLockedBy(session, DatastoreType::Candidate); !locked) {
+      if (auto locked = checkLockedBy(session, DatastoreType::Candidate);
+        !locked) {
         return locked;
       }
       if (!m_mountProvisioned) {
-        if (auto provisioned = provisionMountOperationalLocked(); !provisioned) {
+        if (auto provisioned = provisionMountOperationalLocked();
+          !provisioned) {
           return provisioned;
         }
       }
@@ -1267,7 +1338,8 @@ namespace stelleri {
       if (auto provisioned = persistProvisionedLocked(); !provisioned) {
         return std::unexpected(provisioned.error());
       }
-      auto change = prepareChangeLocked(DatastoreType::Candidate, before, next);
+      auto change =
+        prepareChangeLocked(DatastoreType::Candidate, before, next);
       if (!change) {
         return std::unexpected(change.error());
       }
@@ -1284,7 +1356,8 @@ namespace stelleri {
       false);
   }
 
-  Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit) {
+  Result<> Datastore::editData(
+    SessionId session, const libyang::DataNode& edit) {
     Transaction transaction;
     std::optional<libyang::DataNode> before;
     std::optional<libyang::DataNode> next;
@@ -1294,11 +1367,13 @@ namespace stelleri {
       if (auto ready = checkMigrationLocked(); !ready) {
         return ready;
       }
-      if (auto locked = checkLockedBy(session, DatastoreType::Operational); !locked) {
+      if (auto locked = checkLockedBy(session, DatastoreType::Operational);
+        !locked) {
         return locked;
       }
       if (!m_mountProvisioned) {
-        if (auto provisioned = provisionMountOperationalLocked(); !provisioned) {
+        if (auto provisioned = provisionMountOperationalLocked();
+          !provisioned) {
           return provisioned;
         }
       }
@@ -1322,7 +1397,8 @@ namespace stelleri {
       // Schema-mount operational data is provisioned, not optional:
       // an edit that deletes schema-mounts or a mount instance's
       // yang-library gets it regenerated, never a fallback schema.
-      if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), next);
+      if (auto provisioned =
+            provisionSchemaMountOperational(m_schema.context(), next);
         !provisioned) {
         return std::unexpected(provisioned.error());
       }
@@ -1334,7 +1410,8 @@ namespace stelleri {
       // not invalidated; otherwise rebuild now.
       mountDataChanged = printMountData(before) != printMountData(next);
 
-      auto change = prepareChangeLocked(DatastoreType::Operational, before, next);
+      auto change =
+        prepareChangeLocked(DatastoreType::Operational, before, next);
       if (!change) {
         return std::unexpected(change.error());
       }
@@ -1350,8 +1427,8 @@ namespace stelleri {
           splitOperationalModules();
         };
         if (mountDataChanged
-          && (m_pendingMigration || hasMountedData(m_running) || hasMountedData(m_candidate)
-            || hasMountedData(m_startup))) {
+          && (m_pendingMigration || hasMountedData(m_running)
+            || hasMountedData(m_candidate) || hasMountedData(m_startup))) {
           m_operational = next;
           splitOperationalModules();
           if (auto saved = saveOperationalLocked(); !saved) {
@@ -1362,9 +1439,12 @@ namespace stelleri {
           return {};
         }
         if (mountDataChanged) {
-          if (auto rebuilt = createSharedMountContexts(m_schema.context(), next); !rebuilt) {
+          if (auto rebuilt =
+                createSharedMountContexts(m_schema.context(), next);
+            !rebuilt) {
             restoreBefore();
-            if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+            if (auto recreated =
+                  createSharedMountContexts(m_schema.context(), m_operational);
               !recreated) {
               m_pendingMigration = captureMigrationLocked();
               m_migrationFailed = true;
@@ -1378,7 +1458,8 @@ namespace stelleri {
           splitOperationalModules();
           if (auto saved = saveOperationalLocked(); !saved) {
             restoreBefore();
-            if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+            if (auto recreated =
+                  createSharedMountContexts(m_schema.context(), m_operational);
               !recreated) {
               m_pendingMigration = captureMigrationLocked();
               m_migrationFailed = true;
@@ -1401,8 +1482,8 @@ namespace stelleri {
       false);
   }
 
-  Result<> Datastore::writeTree(
-    const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path) {
+  Result<> Datastore::writeTree(const std::optional<libyang::DataNode>& tree,
+    const std::filesystem::path& path) {
     try {
       std::filesystem::create_directories(path.parent_path());
       auto json = printTree(tree);
@@ -1426,7 +1507,8 @@ namespace stelleri {
     }
   }
 
-  Result<> Datastore::applyPluginsLocked(const std::optional<libyang::DataNode>& desired,
+  Result<> Datastore::applyPluginsLocked(
+    const std::optional<libyang::DataNode>& desired,
     const std::optional<libyang::DataNode>& previous,
     bool forceAll) {
     // One diff for the whole operation: the plugins are only applied when
@@ -1460,16 +1542,17 @@ namespace stelleri {
       auto res = plugin->apply(desired, previous);
       if (!res) {
         // The failing plugin may have applied part of the change.
-        std::string message =
-          std::format("plugin {} failed: {}", plugin->name(), res.error().message);
+        std::string message = std::format(
+          "plugin {} failed: {}", plugin->name(), res.error().message);
         if (auto undo = plugin->apply(previous, desired); !undo) {
-          message = std::format(
-            "{}; rollback of failed plugin also failed: {}", message, undo.error().message);
+          message =
+            std::format("{}; rollback of failed plugin also failed: {}",
+              message, undo.error().message);
         }
         for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
           if (auto rolled = (*it)->apply(previous, desired); !rolled) {
-            message = std::format(
-              "{}; rollback of {} failed: {}", message, (*it)->name(), rolled.error().message);
+            message = std::format("{}; rollback of {} failed: {}", message,
+              (*it)->name(), rolled.error().message);
           }
         }
         return fail(message);
@@ -1479,7 +1562,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<> Datastore::reconcileLocked(const std::optional<libyang::DataNode>& desired,
+  Result<> Datastore::reconcileLocked(
+    const std::optional<libyang::DataNode>& desired,
     const std::optional<libyang::DataNode>& previous) {
     return applyPluginsLocked(desired, previous, false);
   }
@@ -1511,18 +1595,21 @@ namespace stelleri {
       nextRunning = duplicateTree(m_pendingCommit->previousRunning);
 
       std::vector<PreparedChange> changes;
-      auto running = prepareChangeLocked(DatastoreType::Running, m_running, nextRunning);
+      auto running =
+        prepareChangeLocked(DatastoreType::Running, m_running, nextRunning);
       if (!running) {
         return std::unexpected(running.error());
       }
       changes.push_back(std::move(*running));
-      auto candidate = prepareChangeLocked(DatastoreType::Candidate, m_candidate, nextRunning);
+      auto candidate = prepareChangeLocked(
+        DatastoreType::Candidate, m_candidate, nextRunning);
       if (!candidate) {
         return std::unexpected(candidate.error());
       }
       changes.push_back(std::move(*candidate));
       if (m_persistOnCommit) {
-        auto startup = prepareChangeLocked(DatastoreType::Startup, m_startup, nextRunning);
+        auto startup =
+          prepareChangeLocked(DatastoreType::Startup, m_startup, nextRunning);
         if (!startup) {
           return std::unexpected(startup.error());
         }
@@ -1532,11 +1619,13 @@ namespace stelleri {
     }
     return runTransaction(
       std::move(transaction), notifySession, lockChecks,
-      [this, &nextRunning, deadline, &persistToken, &owner, &validateLocked]() -> Result<> {
+      [this, &nextRunning, deadline, &persistToken, &owner,
+        &validateLocked]() -> Result<> {
         if (!m_pendingCommit) {
           return fail("no confirmed commit is pending");
         }
-        if (m_pendingCommit->deadline != deadline || m_pendingCommit->persistToken != persistToken
+        if (m_pendingCommit->deadline != deadline
+          || m_pendingCommit->persistToken != persistToken
           || m_pendingCommit->owner != owner) {
           return fail("the pending confirmed commit changed during rollback");
         }
@@ -1568,19 +1657,24 @@ namespace stelleri {
   }
 
   Result<> Datastore::commit(SessionId session, const CommitOptions& options) {
-    auto checkPending = [&options, session](
-                          const std::optional<PendingCommit>& pending) -> Result<> {
+    auto checkPending =
+      [&options, session](
+        const std::optional<PendingCommit>& pending) -> Result<> {
       if (pending) {
         if (pending->persistToken) {
-          if (!options.persistId || *options.persistId != *pending->persistToken) {
-            return fail("persist-id does not match the pending confirmed commit");
+          if (!options.persistId
+            || *options.persistId != *pending->persistToken) {
+            return fail(
+              "persist-id does not match the pending confirmed commit");
           }
         } else {
           if (options.persistId) {
-            return fail("persist-id given but the pending commit is not persistent");
+            return fail(
+              "persist-id given but the pending commit is not persistent");
           }
           if (pending->owner && *pending->owner != session) {
-            return fail("the pending confirmed commit belongs to another session");
+            return fail(
+              "the pending confirmed commit belongs to another session");
           }
         }
       } else if (options.persistId) {
@@ -1592,7 +1686,8 @@ namespace stelleri {
     Transaction transaction;
     std::optional<libyang::DataNode> candidateSnapshot;
     std::optional<libyang::DataNode> previousRunning;
-    std::vector<DatastoreType> lockChecks{DatastoreType::Candidate, DatastoreType::Running};
+    std::vector<DatastoreType> lockChecks{
+      DatastoreType::Candidate, DatastoreType::Running};
     if (m_persistOnCommit) {
       lockChecks.push_back(DatastoreType::Startup);
     }
@@ -1616,7 +1711,8 @@ namespace stelleri {
         if (m_candidate) {
           OperationalScope scope(m_operational);
           markMountRootsExplicit(m_candidate);
-          libyang::validateAll(m_candidate, libyang::ValidationOptions::NoState);
+          libyang::validateAll(
+            m_candidate, libyang::ValidationOptions::NoState);
         }
       } catch (const std::exception& e) {
         return fail(std::string("commit failed: ") + e.what());
@@ -1625,7 +1721,8 @@ namespace stelleri {
       previousRunning = duplicateTree(m_running);
 
       std::vector<PreparedChange> changes;
-      auto running = prepareChangeLocked(DatastoreType::Running, m_running, candidateSnapshot);
+      auto running = prepareChangeLocked(
+        DatastoreType::Running, m_running, candidateSnapshot);
       if (!running) {
         return std::unexpected(running.error());
       }
@@ -1633,7 +1730,8 @@ namespace stelleri {
       // An unconfirmed configuration must not survive a daemon restart, so
       // only a plain (confirming) commit persists into startup.
       if (m_persistOnCommit && !options.confirmed) {
-        auto startup = prepareChangeLocked(DatastoreType::Startup, m_startup, candidateSnapshot);
+        auto startup = prepareChangeLocked(
+          DatastoreType::Startup, m_startup, candidateSnapshot);
         if (!startup) {
           return std::unexpected(startup.error());
         }
@@ -1644,7 +1742,8 @@ namespace stelleri {
 
     return runTransaction(
       std::move(transaction), session, lockChecks,
-      [this, session, &options, &checkPending, &candidateSnapshot, &previousRunning]() -> Result<> {
+      [this, session, &options, &checkPending, &candidateSnapshot,
+        &previousRunning]() -> Result<> {
         if (auto res = checkPending(m_pendingCommit); !res) {
           return res;
         }
@@ -1652,23 +1751,25 @@ namespace stelleri {
           return res;
         }
         if (m_persistOnCommit && !options.confirmed) {
-          if (auto written = writeTree(candidateSnapshot, m_startupPath); !written) {
+          if (auto written = writeTree(candidateSnapshot, m_startupPath);
+            !written) {
             // The plugins were already updated. Roll them back so the
             // reported failure does not leave the commit in effect;
             // the candidate and any pending confirmed commit are
             // retained so the commit can be retried.
-            if (auto rolled = reconcileLocked(m_running, candidateSnapshot); !rolled) {
-              return fail(
-                std::format("commit could not be persisted and rollback also failed: {}; {}",
-                  written.error().message, rolled.error().message));
+            if (auto rolled = reconcileLocked(m_running, candidateSnapshot);
+              !rolled) {
+              return fail(std::format(
+                "commit could not be persisted and rollback also failed: {}; {}",
+                written.error().message, rolled.error().message));
             }
             return written;
           }
         }
         m_running = duplicateTree(candidateSnapshot);
         if (options.confirmed) {
-          const auto deadline =
-            std::chrono::steady_clock::now() + std::chrono::seconds(options.confirmTimeout);
+          const auto deadline = std::chrono::steady_clock::now()
+            + std::chrono::seconds(options.confirmTimeout);
           if (!m_pendingCommit) {
             m_pendingCommit = PendingCommit{
               .previousRunning = std::move(previousRunning),
@@ -1681,7 +1782,8 @@ namespace stelleri {
             // configuration from before the first confirmed commit.
             m_pendingCommit->deadline = deadline;
             m_pendingCommit->persistToken = options.persist;
-            m_pendingCommit->owner = options.persist ? std::nullopt : std::optional(session);
+            m_pendingCommit->owner =
+              options.persist ? std::nullopt : std::optional(session);
           }
         } else {
           // A plain commit confirms any pending one.
@@ -1695,16 +1797,19 @@ namespace stelleri {
       true);
   }
 
-  Result<> Datastore::cancelCommit(SessionId session, const std::optional<std::string>& persistId) {
+  Result<> Datastore::cancelCommit(
+    SessionId session, const std::optional<std::string>& persistId) {
     auto validate = [this, session, &persistId]() -> Result<> {
       if (!m_pendingCommit) {
         return fail("no confirmed commit is pending");
       }
       if (m_pendingCommit->persistToken) {
         if (!persistId || *persistId != *m_pendingCommit->persistToken) {
-          return fail("persist-id does not match the pending confirmed commit");
+          return fail(
+            "persist-id does not match the pending confirmed commit");
         }
-      } else if (m_pendingCommit->owner && *m_pendingCommit->owner != session) {
+      } else if (m_pendingCommit->owner
+        && *m_pendingCommit->owner != session) {
         return fail("the pending confirmed commit belongs to another session");
       }
       return {};
@@ -1733,7 +1838,8 @@ namespace stelleri {
     }
     if (expired) {
       auto validate = [this]() -> Result<> {
-        if (!m_pendingCommit || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
+        if (!m_pendingCommit
+          || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
           return fail("no confirmed commit has expired");
         }
         return {};
@@ -1774,7 +1880,8 @@ namespace stelleri {
     pending.startup = printTree(m_startup);
     if (m_pendingCommit) {
       pending.hasPendingCommit = true;
-      pending.pendingPreviousRunning = printTree(m_pendingCommit->previousRunning);
+      pending.pendingPreviousRunning =
+        printTree(m_pendingCommit->previousRunning);
       pending.pendingDeadline = m_pendingCommit->deadline;
       pending.pendingPersistToken = m_pendingCommit->persistToken;
       pending.pendingOwner = m_pendingCommit->owner;
@@ -1815,38 +1922,47 @@ namespace stelleri {
       // yang-library below mount instances) is parsed. There is
       // no inline fallback.
       std::optional<libyang::DataNode> mountData;
-      if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), mountData);
+      if (auto provisioned =
+            provisionSchemaMountOperational(m_schema.context(), mountData);
         !provisioned) {
         return failMigration(provisioned.error().message);
       }
-      if (auto created = createSharedMountContexts(m_schema.context(), mountData); !created) {
+      if (auto created =
+            createSharedMountContexts(m_schema.context(), mountData);
+        !created) {
         return failMigration(created.error().message);
       }
       if (!pending.operational.empty()) {
         OperationalScope scope(mountData);
-        m_operational = m_schema.context().parseData(pending.operational, libyang::DataFormat::JSON,
-          libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
+        m_operational = m_schema.context().parseData(pending.operational,
+          libyang::DataFormat::JSON, libyang::ParseOptions::ParseOnly,
+          libyang::ValidationOptions::NoState);
       }
-      if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
+      if (auto provisioned =
+            provisionSchemaMountOperational(m_schema.context(), m_operational);
         !provisioned) {
         return failMigration(provisioned.error().message);
       }
       // Shared contexts from the real operational data, as in
       // loadOperational: a yang-library that does not describe a
       // loadable schema fails the migration, pending retained.
-      if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
+      if (auto created =
+            createSharedMountContexts(m_schema.context(), m_operational);
+        !created) {
         return failMigration(created.error().message);
       }
       m_mountProvisioned = true;
 
       OperationalScope scope(m_operational);
-      auto parseConfig = [this](const std::string& json) -> std::optional<libyang::DataNode> {
+      auto parseConfig =
+        [this](const std::string& json) -> std::optional<libyang::DataNode> {
         if (json.empty()) {
           return std::nullopt;
         }
         // ParseOnly + normalize + validate, as loadStartup.
-        auto parsed = m_schema.context().parseData(json, libyang::DataFormat::JSON,
-          libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
+        auto parsed = m_schema.context().parseData(json,
+          libyang::DataFormat::JSON, libyang::ParseOptions::ParseOnly,
+          libyang::ValidationOptions::NoState);
         markMountRootsExplicit(parsed);
         libyang::validateAll(parsed, libyang::ValidationOptions::NoState);
         return parsed;
@@ -1880,9 +1996,10 @@ namespace stelleri {
       }
       // The mounted schema changed under the running configuration, so
       // reconcile the kernel with the migrated tree in full.
-      if (auto reconciled = applyPluginsLocked(m_running, std::nullopt, true); !reconciled) {
-        return failMigration(
-          std::format("reconcile after migration failed: {}", reconciled.error().message));
+      if (auto reconciled = applyPluginsLocked(m_running, std::nullopt, true);
+        !reconciled) {
+        return failMigration(std::format(
+          "reconcile after migration failed: {}", reconciled.error().message));
       }
     } catch (const std::exception& e) {
       return failMigration(e.what());
@@ -1902,7 +2019,8 @@ namespace stelleri {
           owner.reset();
         }
       }
-      if (!m_pendingCommit || !m_pendingCommit->owner || *m_pendingCommit->owner != session) {
+      if (!m_pendingCommit || !m_pendingCommit->owner
+        || *m_pendingCommit->owner != session) {
         return {};
       }
       if (m_migrationFailed) {
@@ -1912,7 +2030,8 @@ namespace stelleri {
       }
     }
     auto validate = [this, session]() -> Result<> {
-      if (!m_pendingCommit || !m_pendingCommit->owner || *m_pendingCommit->owner != session) {
+      if (!m_pendingCommit || !m_pendingCommit->owner
+        || *m_pendingCommit->owner != session) {
         return fail("no confirmed commit is owned by the closed session");
       }
       return {};
@@ -1933,11 +2052,13 @@ namespace stelleri {
       if (auto ready = checkMigrationLocked(); !ready) {
         return ready;
       }
-      if (auto locked = checkLockedBy(session, DatastoreType::Candidate); !locked) {
+      if (auto locked = checkLockedBy(session, DatastoreType::Candidate);
+        !locked) {
         return locked;
       }
       next = duplicateTree(m_running);
-      auto change = prepareChangeLocked(DatastoreType::Candidate, m_candidate, next);
+      auto change =
+        prepareChangeLocked(DatastoreType::Candidate, m_candidate, next);
       if (!change) {
         return std::unexpected(change.error());
       }
@@ -1962,8 +2083,9 @@ namespace stelleri {
         OperationalScope scope(m_operational);
         markMountRootsExplicit(t);
         libyang::validateAll(t,
-          type == DatastoreType::Operational ? static_cast<libyang::ValidationOptions>(0)
-                                             : libyang::ValidationOptions::NoState);
+          type == DatastoreType::Operational
+            ? static_cast<libyang::ValidationOptions>(0)
+            : libyang::ValidationOptions::NoState);
       }
       return {};
     } catch (const std::exception& e) {
@@ -1971,7 +2093,8 @@ namespace stelleri {
     }
   }
 
-  Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreType to) {
+  Result<> Datastore::copyConfig(
+    SessionId session, DatastoreType from, DatastoreType to) {
     Transaction transaction;
     std::optional<libyang::DataNode> before;
     std::optional<libyang::DataNode> next;
@@ -1990,7 +2113,8 @@ namespace stelleri {
         }
       }
       if (to == DatastoreType::Running && m_pendingCommit) {
-        return fail("copy-config to running is refused while a confirmed commit is pending");
+        return fail(
+          "copy-config to running is refused while a confirmed commit is pending");
       }
       if (auto provisioned = persistProvisionedLocked(); !provisioned) {
         return std::unexpected(provisioned.error());
@@ -1999,11 +2123,13 @@ namespace stelleri {
       next = duplicateTree(tree(from));
       try {
         if (next) {
-          OperationalScope scope(to == DatastoreType::Operational ? next : m_operational);
+          OperationalScope scope(
+            to == DatastoreType::Operational ? next : m_operational);
           markMountRootsExplicit(next);
           libyang::validateAll(next,
-            to == DatastoreType::Operational ? static_cast<libyang::ValidationOptions>(0)
-                                             : libyang::ValidationOptions::NoState);
+            to == DatastoreType::Operational
+              ? static_cast<libyang::ValidationOptions>(0)
+              : libyang::ValidationOptions::NoState);
         }
       } catch (const std::exception& e) {
         return fail(std::string("copy-config failed: ") + e.what());
@@ -2015,7 +2141,8 @@ namespace stelleri {
       }
       changes.push_back(std::move(*change));
       if (to == DatastoreType::Running && m_persistOnCommit) {
-        auto startup = prepareChangeLocked(DatastoreType::Startup, m_startup, next);
+        auto startup =
+          prepareChangeLocked(DatastoreType::Startup, m_startup, next);
         if (!startup) {
           return std::unexpected(startup.error());
         }
@@ -2031,7 +2158,8 @@ namespace stelleri {
       [this, to, &before, &next]() -> Result<> {
         if (to == DatastoreType::Running) {
           if (m_pendingCommit) {
-            return fail("copy-config to running is refused while a confirmed commit is pending");
+            return fail(
+              "copy-config to running is refused while a confirmed commit is pending");
           }
           if (auto res = reconcileLocked(next, m_running); !res) {
             return res;
@@ -2039,9 +2167,9 @@ namespace stelleri {
           if (m_persistOnCommit) {
             if (auto written = writeTree(next, m_startupPath); !written) {
               if (auto rolled = reconcileLocked(m_running, next); !rolled) {
-                return fail(
-                  std::format("copy-config could not be persisted and rollback also failed: {}; {}",
-                    written.error().message, rolled.error().message));
+                return fail(std::format(
+                  "copy-config could not be persisted and rollback also failed: {}; {}",
+                  written.error().message, rolled.error().message));
               }
               return written;
             }
@@ -2058,7 +2186,8 @@ namespace stelleri {
           // the copy; a change to it rebuilds the shared
           // contexts now, or defers to tick() migration when
           // mounted configuration exists.
-          if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
+          if (auto provisioned = provisionSchemaMountOperational(
+                m_schema.context(), m_operational);
             !provisioned) {
             tree(to) = before;
             splitOperationalModules();
@@ -2071,16 +2200,17 @@ namespace stelleri {
             return saved;
           }
           if (printMountData(before) != printMountData(m_operational)) {
-            if (m_pendingMigration || hasMountedData(m_running) || hasMountedData(m_candidate)
-              || hasMountedData(m_startup)) {
+            if (m_pendingMigration || hasMountedData(m_running)
+              || hasMountedData(m_candidate) || hasMountedData(m_startup)) {
               m_pendingMigration = captureMigrationLocked();
             } else {
-              if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
+              if (auto created = createSharedMountContexts(
+                    m_schema.context(), m_operational);
                 !created) {
                 m_pendingMigration = captureMigrationLocked();
                 m_migrationFailed = true;
-                return fail(
-                  created.error().message + "; migration pending, retry with Datastore::tick()");
+                return fail(created.error().message
+                  + "; migration pending, retry with Datastore::tick()");
               }
               m_mountProvisioned = true;
             }
@@ -2107,7 +2237,8 @@ namespace stelleri {
       return fail("delete-config: the running datastore cannot be deleted");
     }
     if (type == DatastoreType::Operational) {
-      return fail("delete-config: the operational datastore is not a configuration datastore");
+      return fail(
+        "delete-config: the operational datastore is not a configuration datastore");
     }
     Transaction transaction;
     std::optional<libyang::DataNode> before;
@@ -2141,9 +2272,9 @@ namespace stelleri {
           std::filesystem::remove(m_startupPath, error);
           if (error) {
             tree(type) = before;
-            return fail(
-              std::format("delete-config: cannot remove the startup datastore file {}: {}",
-                m_startupPath.string(), error.message()));
+            return fail(std::format(
+              "delete-config: cannot remove the startup datastore file {}: {}",
+              m_startupPath.string(), error.message()));
           }
         }
         return {};

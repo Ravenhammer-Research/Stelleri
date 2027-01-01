@@ -97,10 +97,12 @@ namespace stelleri::client {
     std::uint32_t flags{0};
     std::string networkInstance; // owning instance, empty for the global RIBs
     std::string rib;
-    std::string addressFamily; // identity, e.g. "ietf-ipv4-unicast-routing:ipv4-unicast"
+    std::string
+      addressFamily; // identity, e.g. "ietf-ipv4-unicast-routing:ipv4-unicast"
     std::string sourceProtocol;
     std::optional<std::uint32_t> routePreference;
-    std::string specialNextHop; // blackhole/unreachable/prohibit/receive, when present
+    std::string
+      specialNextHop; // blackhole/unreachable/prohibit/receive, when present
     std::vector<std::string> nextHops; // every next-hop address / interface
   };
 
@@ -164,7 +166,8 @@ namespace stelleri::client {
   /// large binary, and show tables need names/formats, not blobs).
   struct SymmetricKey {
     std::string name;
-    std::string keyFormat; // identity, e.g. ietf-crypto-types:octet-string-key-format
+    std::string
+      keyFormat; // identity, e.g. ietf-crypto-types:octet-string-key-format
     std::string keyType; // cleartext / hidden / encrypted / "" (none reported)
     std::string encryptedValueFormat; // encrypted only
     std::string encryptedBySymmetricKeyRef; // encrypted only
@@ -427,13 +430,16 @@ namespace stelleri::client {
     std::optional<std::string> gateway;
     std::optional<std::string> outgoingInterface;
     std::optional<std::string> specialNextHop;
-    std::optional<std::string> networkInstance; // stelleri-routing:network-instance
+    std::optional<std::string>
+      networkInstance; // stelleri-routing:network-instance
     bool remove{false};
     std::optional<std::string> description; // route description
     std::optional<std::string> protocolDescription;
     // next-hop-list case: (gateway, outgoing-interface) pairs; when
     // non-empty it replaces the simple/special next-hop.
-    std::vector<std::pair<std::optional<std::string>, std::optional<std::string>>> nextHops;
+    std::vector<
+      std::pair<std::optional<std::string>, std::optional<std::string>>>
+      nextHops;
   };
 
   /// A change to one network instance. `rootType` is one of the
@@ -558,7 +564,8 @@ namespace stelleri::client {
     std::string path;
     std::string name;
     std::string module;
-    std::string kind; // container, list, leaf, leaf-list, anydata, rpc, action, notification
+    std::string
+      kind; // container, list, leaf, leaf-list, anydata, rpc, action, notification
     bool config{true};
     std::string type; // leaf/leaf-list base type name, empty otherwise
     std::vector<std::string> values;
@@ -776,35 +783,42 @@ namespace stelleri::client {
   /// nodes (never XML text). Delete/remove edits without a value get
   /// a placeholder from `current` (flattened running leaves) when the
   /// path is present there.
-  Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& context,
+  Result<std::vector<libyang::DataNode>> buildLeafEditForest(
+    libyang::Context& context,
     const std::vector<LeafEdit>& edits,
     const std::vector<ConfigEntry>& current = {});
 
   /// The leaf edits a wireless edit expands to (stelleri-wireless leaves
   /// under the interface entry). Exposed so a wireless edit can join a
   /// batched edit forest instead of being sent on its own.
-  Result<std::vector<LeafEdit>> wirelessLeafEdits(const std::vector<WirelessEdit>& edits);
+  Result<std::vector<LeafEdit>> wirelessLeafEdits(
+    const std::vector<WirelessEdit>& edits);
   /// The leaf edits a parent-radio edit expands to
   /// (/stelleri-wireless:wireless/radio leaves).
-  Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(const std::vector<WirelessRadioEdit>& edits);
+  Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
+    const std::vector<WirelessRadioEdit>& edits);
   /// The leaf edits a netgraph edit expands to
   /// (/stelleri-netgraph:netgraph node/connection leaves). Exposed so
   /// a netgraph edit can join a batched edit forest.
-  Result<std::vector<LeafEdit>> netgraphLeafEdits(const std::vector<NetgraphEdit>& edits);
+  Result<std::vector<LeafEdit>> netgraphLeafEdits(
+    const std::vector<NetgraphEdit>& edits);
   /// The leaf edits vnet jail-binding / epair-pair edits expand to
   /// (/stelleri-vnet:vnet leaves). Exposed so they can join a
   /// batched edit forest.
   Result<std::vector<LeafEdit>> vnetLeafEdits(
-    const std::vector<VnetJailEdit>& jailEdits, const std::vector<EpairPairEdit>& pairEdits);
+    const std::vector<VnetJailEdit>& jailEdits,
+    const std::vector<EpairPairEdit>& pairEdits);
   /// The leaf edits jail / VM / ZFS edits expand to
   /// (/stelleri-jail:jails, /stelleri-vm:virtual-machines,
   /// /stelleri-zfs:zfs leaves), validated against each domain's
   /// leaf allowlist. Exposed so they can join a batched edit
   /// forest (one commit creating a dataset, a jail on it, its
   /// vnet binding and a VM disk on a zvol).
-  Result<std::vector<LeafEdit>> jailLeafEdits(const std::vector<JailEdit>& edits);
+  Result<std::vector<LeafEdit>> jailLeafEdits(
+    const std::vector<JailEdit>& edits);
   Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits);
-  Result<std::vector<LeafEdit>> zfsLeafEdits(const std::vector<ZfsPoolEdit>& edits);
+  Result<std::vector<LeafEdit>> zfsLeafEdits(
+    const std::vector<ZfsPoolEdit>& edits);
 
   /// One batched multi-domain edit: every domain's typed edits plus
   /// generic leaf edits, built into a single libyang edit forest and
@@ -842,12 +856,14 @@ namespace stelleri::client {
     std::vector<LeafEdit> leaves;
 
     bool empty() const {
-      return interfaces.empty() && addresses.empty() && neighbors.empty() && staticRoutes.empty()
-        && networkInstances.empty() && lldp.empty() && acls.empty() && aclAttachments.empty()
-        && wireless.empty() && wirelessRadios.empty() && netgraph.empty() && vnetJails.empty()
-        && epairPairs.empty() && jails.empty() && virtualMachines.empty() && zfsPools.empty()
-        && system.empty() && nacm.empty() && ipfw.empty() && symmetricKeys.empty()
-        && asymmetricKeys.empty() && truststoreCertificates.empty() && truststorePublicKeys.empty()
+      return interfaces.empty() && addresses.empty() && neighbors.empty()
+        && staticRoutes.empty() && networkInstances.empty() && lldp.empty()
+        && acls.empty() && aclAttachments.empty() && wireless.empty()
+        && wirelessRadios.empty() && netgraph.empty() && vnetJails.empty()
+        && epairPairs.empty() && jails.empty() && virtualMachines.empty()
+        && zfsPools.empty() && system.empty() && nacm.empty() && ipfw.empty()
+        && symmetricKeys.empty() && asymmetricKeys.empty()
+        && truststoreCertificates.empty() && truststorePublicKeys.empty()
         && leaves.empty();
     }
   };
@@ -859,7 +875,8 @@ namespace stelleri::client {
   /// (empty means the ethernet default for unknown names, as in the
   /// single-domain applies). `current` supplies placeholder values for
   /// leaf delete/remove edits without a value.
-  Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& context,
+  Result<std::vector<libyang::DataNode>> buildEditBatchForest(
+    libyang::Context& context,
     const EditBatch& batch,
     const std::vector<Interface>& knownInterfaces = {},
     const std::vector<ConfigEntry>& current = {});
@@ -931,7 +948,8 @@ namespace stelleri::client {
   struct YangPushTrigger {
     enum class Kind { None, Periodic, OnChange };
     Kind kind{Kind::None};
-    std::optional<std::uint32_t> periodCentiseconds; // periodic, mandatory there
+    std::optional<std::uint32_t>
+      periodCentiseconds; // periodic, mandatory there
     std::optional<std::string> anchorTime; // periodic
     std::optional<std::uint32_t> dampeningPeriodCentiseconds; // on-change
     std::optional<bool> syncOnStart; // on-change, establish only
@@ -957,7 +975,8 @@ namespace stelleri::client {
   /// (anydata, built from SubtreeFilterNode trees).
   struct SubscriptionRequest {
     std::optional<std::string> stream; // stream target, e.g. "NETCONF"
-    std::optional<std::string> replayStartTime; // stream target, establish only
+    std::optional<std::string>
+      replayStartTime; // stream target, establish only
     std::optional<std::string> streamFilterName;
     std::optional<std::string> streamXpathFilter;
     std::vector<SubtreeFilterNode> streamSubtreeFilter; // empty = absent
@@ -1020,7 +1039,8 @@ namespace stelleri::client {
   /// Client-side validation of a subscription request (no session needed).
   /// `modify` rejects the establish-only fields the schema does not carry
   /// on modify-subscription.
-  Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool modify);
+  Result<> validateSubscriptionRequest(
+    const SubscriptionRequest& request, bool modify);
 
   /// Builds the establish/modify/delete-subscription RPC input as libyang
   /// data nodes (never XML text). `id` is set for modify/delete.
@@ -1033,7 +1053,8 @@ namespace stelleri::client {
   /// mounted) out of a data tree forest.
   std::vector<Route> parseRoutes(const libyang::DataNode& data);
   /// Parses operational network instances out of a data tree forest.
-  std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data);
+  std::vector<NetworkInstance> parseNetworkInstances(
+    const libyang::DataNode& data);
   /// Parses /stelleri-vnet:vnet jail bindings (config + jail-state)
   /// out of a data tree forest.
   std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data);
@@ -1043,7 +1064,8 @@ namespace stelleri::client {
   /// state) out of a data tree forest.
   std::vector<Jail> parseJails(const libyang::DataNode& data);
   /// Parses /stelleri-vm:virtual-machines out of a data tree forest.
-  std::vector<VirtualMachine> parseVirtualMachines(const libyang::DataNode& data);
+  std::vector<VirtualMachine> parseVirtualMachines(
+    const libyang::DataNode& data);
   /// Parses /stelleri-zfs:zfs out of a data tree forest.
   std::vector<ZfsPool> parseZfsPools(const libyang::DataNode& data);
   /// Parses /ietf-system:system out of a data tree forest.
@@ -1058,7 +1080,8 @@ namespace stelleri::client {
   /// Parses /ietf-access-control-list:acls out of a data tree forest.
   std::vector<Acl> parseAcls(const libyang::DataNode& data);
   /// Parses one notification data tree into structured form.
-  Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime = {});
+  Notification parseNotification(
+    const libyang::DataNode& data, const std::string& eventTime = {});
 
   /// NETCONF client session to a Stelleri instance over its UNIX socket.
   class NetconfSession {
@@ -1077,7 +1100,8 @@ namespace stelleri::client {
     /// Connects to a Stelleri instance over DTLS-over-SCTP with mutual
     /// certificates. Plain SCTP is not supported and SSH never exists:
     /// missing certificate material is an error, not a fallback.
-    static Result<NetconfSession> connectSctpDtls(const DtlsSctpOptions& options);
+    static Result<NetconfSession> connectSctpDtls(
+      const DtlsSctpOptions& options);
     static Result<NetconfSession> connectSctpDtls(const std::string& host,
       std::uint16_t port,
       const std::string& certPath,
@@ -1088,7 +1112,8 @@ namespace stelleri::client {
       const std::string& password = {});
 
     /// Parse host:port (or [ipv6]:port) target string.
-    static Result<std::pair<std::string, std::uint16_t>> parseHostPort(const std::string& target);
+    static Result<std::pair<std::string, std::uint16_t>> parseHostPort(
+      const std::string& target);
 
     /// Interfaces from the operational datastore.
     Result<std::vector<Interface>> interfaces();
@@ -1131,10 +1156,11 @@ namespace stelleri::client {
     /// scan on `interface` and return the scan-cache snapshot from
     /// the RPC output (bssid/ssid/frequency/signal/security only;
     /// channel/AKM detail is operational scan-result state).
-    Result<std::vector<WirelessScanResult>> wirelessScan(const std::string& interface);
+    Result<std::vector<WirelessScanResult>> wirelessScan(
+      const std::string& interface);
     /// stelleri-wireless wps-push-button RPC (optional pinned bssid).
-    Result<> wpsPushButton(
-      const std::string& interface, const std::optional<std::string>& bssid = std::nullopt);
+    Result<> wpsPushButton(const std::string& interface,
+      const std::optional<std::string>& bssid = std::nullopt);
     /// stelleri-wireless wps-pin RPC: with no pin the server/
     /// supplicant generates one; returns the PIN in use (empty when
     /// the reply carries none).
@@ -1142,7 +1168,8 @@ namespace stelleri::client {
       const std::optional<std::string>& bssid = std::nullopt,
       const std::optional<std::string>& pin = std::nullopt);
     /// stelleri-wireless dpp-bootstrap-qr-code RPC (DPP: URI).
-    Result<> dppBootstrapQrCode(const std::string& interface, const std::string& uri);
+    Result<> dppBootstrapQrCode(
+      const std::string& interface, const std::string& uri);
     /// Netgraph configured nodes/connections plus operational
     /// topology (every kernel node and hook, installed types).
     Result<NetgraphState> netgraphState();
@@ -1173,30 +1200,45 @@ namespace stelleri::client {
     /// With `commit` (default) the candidate is committed right away;
     /// without it the edits stay in the candidate for an explicit
     /// commit()/validate()/discard() (confirmed-commit workflow).
-    Result<> applyInterfaceEdits(const std::vector<InterfaceEdit>& edits, bool commit = true);
-    Result<> applyLldpEdits(const std::vector<LldpEdit>& edits, bool commit = true);
-    Result<> applyWirelessEdits(const std::vector<WirelessEdit>& edits, bool commit = true);
+    Result<> applyInterfaceEdits(
+      const std::vector<InterfaceEdit>& edits, bool commit = true);
+    Result<> applyLldpEdits(
+      const std::vector<LldpEdit>& edits, bool commit = true);
+    Result<> applyWirelessEdits(
+      const std::vector<WirelessEdit>& edits, bool commit = true);
     Result<> applyWirelessRadioEdits(
       const std::vector<WirelessRadioEdit>& edits, bool commit = true);
-    Result<> applyNetgraphEdits(const std::vector<NetgraphEdit>& edits, bool commit = true);
+    Result<> applyNetgraphEdits(
+      const std::vector<NetgraphEdit>& edits, bool commit = true);
     Result<> applyVnetEdits(const std::vector<VnetJailEdit>& jailEdits,
       const std::vector<EpairPairEdit>& pairEdits,
       bool commit = true);
-    Result<> applyJailEdits(const std::vector<JailEdit>& edits, bool commit = true);
-    Result<> applyVmEdits(const std::vector<VmEdit>& edits, bool commit = true);
-    Result<> applyZfsEdits(const std::vector<ZfsPoolEdit>& edits, bool commit = true);
-    Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits, bool commit = true);
-    Result<> applyAddressEdits(const std::vector<AddressEdit>& edits, bool commit = true);
-    Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits, bool commit = true);
+    Result<> applyJailEdits(
+      const std::vector<JailEdit>& edits, bool commit = true);
+    Result<> applyVmEdits(
+      const std::vector<VmEdit>& edits, bool commit = true);
+    Result<> applyZfsEdits(
+      const std::vector<ZfsPoolEdit>& edits, bool commit = true);
+    Result<> applyNeighborEdits(
+      const std::vector<NeighborEdit>& edits, bool commit = true);
+    Result<> applyAddressEdits(
+      const std::vector<AddressEdit>& edits, bool commit = true);
+    Result<> applyStaticRouteEdits(
+      const std::vector<StaticRouteEdit>& edits, bool commit = true);
     Result<> applyNetworkInstanceEdits(
       const std::vector<NetworkInstanceEdit>& edits, bool commit = true);
-    Result<> applyAclEdits(const std::vector<AclEdit>& edits, bool commit = true);
-    Result<> applySystemEdits(const std::vector<SystemEdit>& edits, bool commit = true);
-    Result<> applyNacmEdits(const std::vector<NacmEdit>& edits, bool commit = true);
-    Result<> applyIpfwEdits(const std::vector<IpfwEdit>& edits, bool commit = true);
+    Result<> applyAclEdits(
+      const std::vector<AclEdit>& edits, bool commit = true);
+    Result<> applySystemEdits(
+      const std::vector<SystemEdit>& edits, bool commit = true);
+    Result<> applyNacmEdits(
+      const std::vector<NacmEdit>& edits, bool commit = true);
+    Result<> applyIpfwEdits(
+      const std::vector<IpfwEdit>& edits, bool commit = true);
     Result<> applyAclAttachmentEdits(
       const std::vector<AclAttachmentEdit>& edits, bool commit = true);
-    Result<> applySymmetricKeyEdits(const std::vector<SymmetricKeyEdit>& edits, bool commit = true);
+    Result<> applySymmetricKeyEdits(
+      const std::vector<SymmetricKeyEdit>& edits, bool commit = true);
     Result<> applyAsymmetricKeyEdits(
       const std::vector<AsymmetricKeyEdit>& edits, bool commit = true);
     Result<> applyTruststoreCertificateEdits(
@@ -1206,7 +1248,8 @@ namespace stelleri::client {
     /// Generic structured edits (edit-config to candidate, merge /
     /// test-then-set / stop-on-error: the only combination the
     /// server implements). Reaches every configurable leaf.
-    Result<> applyLeafEdits(const std::vector<LeafEdit>& edits, bool commit = true);
+    Result<> applyLeafEdits(
+      const std::vector<LeafEdit>& edits, bool commit = true);
     /// Atomic multi-domain commit: the whole batch is built as one
     /// libyang edit forest, sent as ONE edit-config to the candidate,
     /// then committed ONCE. On any edit/commit failure with `commit`
@@ -1220,7 +1263,8 @@ namespace stelleri::client {
     /// edit-config without committing (candidate workflow).
     Result<> editConfig(const std::vector<LeafEdit>& edits);
     /// NMDA edit-data to the candidate or operational datastore.
-    Result<> editData(const std::string& datastore, const std::vector<LeafEdit>& edits);
+    Result<> editData(
+      const std::string& datastore, const std::vector<LeafEdit>& edits);
     /// <get>: merged operational view, flattened. `withDefaults` is
     /// report-all/report-all-tagged/trim/explicit when set. XPath
     /// selection is getData()'s xpath-filter (the <get> filter
@@ -1228,8 +1272,8 @@ namespace stelleri::client {
     Result<std::vector<ConfigEntry>> get(
       const std::optional<std::string>& withDefaults = std::nullopt);
     /// <get-config> from running/candidate/startup, flattened.
-    Result<std::vector<ConfigEntry>> getConfig(
-      const std::string& datastore, const std::optional<std::string>& withDefaults = std::nullopt);
+    Result<std::vector<ConfigEntry>> getConfig(const std::string& datastore,
+      const std::optional<std::string>& withDefaults = std::nullopt);
     /// NMDA <get-data> from running/candidate/startup/operational
     /// (identity, qualified or not), with optional XPath filter,
     /// config-filter, origin filters, max-depth and with-defaults.
@@ -1243,7 +1287,8 @@ namespace stelleri::client {
       bool withOrigin = false);
     /// Any datastore as flattened leaves (candidate/startup/running
     /// via get-config, operational via get-data).
-    Result<std::vector<ConfigEntry>> datastoreConfig(const std::string& datastore);
+    Result<std::vector<ConfigEntry>> datastoreConfig(
+      const std::string& datastore);
     /// Copies one datastore to another (running/candidate/startup).
     Result<> copyConfig(const std::string& source, const std::string& target);
     /// <delete-config> (startup only in RFC 6241; the server does
@@ -1254,7 +1299,8 @@ namespace stelleri::client {
     /// <commit>, optionally confirmed (see CommitRequest). A plain
     /// commit while a confirmed commit is pending confirms it.
     Result<> commit(const CommitRequest& request = {});
-    Result<> cancelCommit(const std::optional<std::string>& persistId = std::nullopt);
+    Result<> cancelCommit(
+      const std::optional<std::string>& persistId = std::nullopt);
     /// Discards uncommitted candidate changes.
     Result<> discard();
     /// <validate> of running/candidate/startup.
@@ -1287,9 +1333,11 @@ namespace stelleri::client {
     /// RFC 8639 kill-subscription (another session's subscription).
     Result<> killSubscription(std::uint32_t id);
     /// RFC 8639 establish-subscription (stream or yang-push datastore).
-    Result<SubscriptionEstablished> establishSubscription(const SubscriptionRequest& request);
+    Result<SubscriptionEstablished> establishSubscription(
+      const SubscriptionRequest& request);
     /// RFC 8639 modify-subscription.
-    Result<> modifySubscription(std::uint32_t id, const SubscriptionRequest& request);
+    Result<> modifySubscription(
+      std::uint32_t id, const SubscriptionRequest& request);
     /// RFC 8639 delete-subscription.
     Result<> deleteSubscription(std::uint32_t id);
     /// RFC 8641 resync-subscription (on-change subscriptions).
@@ -1301,7 +1349,8 @@ namespace stelleri::client {
     Result<std::optional<Notification>> pollNotification(int timeoutMs);
 
   private:
-    explicit NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
+    explicit NetconfSession(
+      std::unique_ptr<libnetconf::client::Session> session,
       std::optional<libyang::Context> context = std::nullopt,
       nc_session* rawSession = nullptr,
       std::optional<libyang::DataNode> mountOperational = std::nullopt);
@@ -1314,7 +1363,9 @@ namespace stelleri::client {
     struct MountScope {
       explicit MountScope(const std::optional<libyang::DataNode>& operational)
         : scope(operational) {}
-      ~MountScope() { [[maybe_unused]] auto discarded = takeProvisionedMountInstances(); }
+      ~MountScope() {
+        [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
+      }
       OperationalScope scope;
     };
     MountScope mountScope() const;
@@ -1323,19 +1374,24 @@ namespace stelleri::client {
     /// (empty when the reply carries no output). libnetconf2-cpp binds
     /// only the fixed NETCONF operations, so generic RPCs and
     /// notification reception use the C API in this one wrapper.
-    Result<std::optional<libyang::DataNode>> sendRpc(const libyang::DataNode& rpc);
+    Result<std::optional<libyang::DataNode>> sendRpc(
+      const libyang::DataNode& rpc);
 
     /// Sends one edit forest to the candidate datastore; commits it
     /// unless `commit` is false (candidate workflow).
-    Result<> applyEditForest(const std::vector<libyang::DataNode>& trees, bool commit = true);
+    Result<> applyEditForest(
+      const std::vector<libyang::DataNode>& trees, bool commit = true);
     /// Sends one ietf-netconf RPC built from (path, value) leaves;
     /// a nullopt value creates the node itself (empty leaf/container).
-    Result<std::optional<libyang::DataNode>> sendNetconfRpc(const std::string& module,
+    Result<std::optional<libyang::DataNode>> sendNetconfRpc(
+      const std::string& module,
       const std::string& name,
-      const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves);
+      const std::vector<std::pair<std::string, std::optional<std::string>>>&
+        leaves);
     Result<> sendNetconfRpcOk(const std::string& module,
       const std::string& name,
-      const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves);
+      const std::vector<std::pair<std::string, std::optional<std::string>>>&
+        leaves);
 
     // Declared before the session so it is destroyed after it: the session
     // keeps a raw ly_ctx pointer into this context.

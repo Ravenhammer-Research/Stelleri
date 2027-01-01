@@ -27,11 +27,13 @@ namespace stelleri {
   inline std::vector<NetworkInstanceInfo> networkInstances(
     const std::optional<libyang::DataNode>& tree) {
     std::vector<NetworkInstanceInfo> result;
-    auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances");
+    auto instances =
+      yang::subtree(tree, "/ietf-network-instance:network-instances");
     if (!instances) {
       return result;
     }
-    for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+    for (auto instance : yang::children(
+           *instances, "network-instance", "ietf-network-instance")) {
       auto name = yang::value(instance, "name", "ietf-network-instance");
       if (!name) {
         continue;
@@ -69,7 +71,8 @@ namespace stelleri {
       if (!info.enabled) {
         continue;
       }
-      if (info.fib > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+      if (info.fib
+        > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
         continue;
       }
       result[info.name] = info.fib;

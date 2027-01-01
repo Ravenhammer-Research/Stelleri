@@ -42,7 +42,8 @@ namespace stelleri::kernel {
     std::uint64_t outDrops = 0;
     std::uint64_t unknownProtocols = 0;
     std::uint64_t collisions = 0;
-    std::uint64_t discontinuityTime = 0; // epoch seconds when counters were reset
+    std::uint64_t discontinuityTime =
+      0; // epoch seconds when counters were reset
   };
 
   /// Media as reported by SIOCGIFMEDIA (words from net/if_media.h).
@@ -356,7 +357,8 @@ namespace stelleri::kernel {
     /// Unknown-to-the-table names are passed to the kernel verbatim
     /// (baseline revert of kernel-reported names); kernel rejection
     /// is surfaced.
-    Result<> setCap2Capabilities(const std::vector<std::pair<std::string, bool>>& changes);
+    Result<> setCap2Capabilities(
+      const std::vector<std::pair<std::string, bool>>& changes);
 
     Result<> addAddress(const Address& address);
     Result<> addAddress(const Address& address, const AddressOptions& options);
@@ -400,7 +402,8 @@ namespace stelleri::kernel {
     /// Create a clone interface (SIOCIFCREATE2). `name` is the name passed to
     /// the clone driver, e.g. "vlan100" or "epair0".
     static Result<> create(const std::string& name);
-    static Result<> create(const std::string& name, const CreateParams& params);
+    static Result<> create(
+      const std::string& name, const CreateParams& params);
     /// Destroy this clone interface (SIOCIFDESTROY).
     Result<> destroy() const;
     /// Rename this interface (SIOCSIFNAME, ifconfig 'name'). The new
@@ -409,7 +412,8 @@ namespace stelleri::kernel {
     /// Configure this VLAN interface's parent, tag and encapsulation
     /// protocol (SIOCSETVLAN, vlanreq.vlr_proto: ETHERTYPE_VLAN for
     /// 802.1Q, ETHERTYPE_QINQ for 802.1ad; 0 selects 802.1Q).
-    Result<> setVlan(const std::string& parent, std::uint16_t tag, std::uint16_t proto = 0);
+    Result<> setVlan(
+      const std::string& parent, std::uint16_t tag, std::uint16_t proto = 0);
     /// Clear VLAN parent/tag (SIOCSETVLAN with empty parent, tag 0).
     Result<> clearVlan();
     /// Current VLAN parent/tag/proto (SIOCGETVLAN); empty parent when
@@ -488,9 +492,12 @@ namespace stelleri::kernel {
     /// Apply the fields the caller marked present. Address/port/VNI
     /// changes may be rejected by the kernel while the interface is
     /// up/initialised; that error is surfaced, not hidden.
-    Result<> setVxlanConfig(const VxlanConfig& config, const std::vector<std::string>& fields);
-    Result<> addVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac, const Address& remote);
-    Result<> removeVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac, const Address& remote);
+    Result<> setVxlanConfig(
+      const VxlanConfig& config, const std::vector<std::string>& fields);
+    Result<> addVxlanFtableEntry(
+      const std::array<std::uint8_t, 6>& mac, const Address& remote);
+    Result<> removeVxlanFtableEntry(
+      const std::array<std::uint8_t, 6>& mac, const Address& remote);
 
     // geneve(4) configuration over netlink (RTM_NEWLINK/RTM_GETLINK,
     // IFLA_LINKINFO kind "geneve", IFLA_GENEVE_* attributes from
@@ -500,7 +507,8 @@ namespace stelleri::kernel {
     /// convention as setVxlanConfig, plus "df", "ttl", "ttl-inherit",
     /// "dscp-inherit", "learn", "external"). All present fields go
     /// in one netlink message, like one ifconfig invocation.
-    Result<> setGeneveConfig(const GeneveConfig& config, const std::vector<std::string>& fields);
+    Result<> setGeneveConfig(
+      const GeneveConfig& config, const std::vector<std::string>& fields);
 
     // carp(4) virtual hosts on this interface, over the
     // generic-netlink carp family (CARP_NL_CMD_GET/SET,
@@ -630,7 +638,8 @@ namespace stelleri::kernel {
   /// EUI-64 identifier for `mac` (ifconfig 'eui64'): FF:FE inserted in
   /// the middle, universal/local bit inverted. Prefix length and the
   /// high 64 bits come from `prefix`.
-  Address eui64Address(const Address& prefix, const std::array<std::uint8_t, 6>& mac);
+  Address eui64Address(
+    const Address& prefix, const std::array<std::uint8_t, 6>& mac);
   /// True for a multicast IP address (geneve/vxlan group checks).
   bool isMulticastAddress(const Address& address);
 
@@ -644,7 +653,8 @@ namespace stelleri::kernel {
   /// applyCapabilityChanges) and IFCAP2 changes as canonical
   /// name -> on pairs (for setCap2Capabilities). "rxtls" expands to
   /// rxtls4+rxtls6, as in ifconfig(8).
-  Result<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, bool>>>>
+  Result<std::pair<std::vector<std::string>,
+    std::vector<std::pair<std::string, bool>>>>
   splitCapabilityChanges(const std::vector<std::string>& changes);
 
   /// ifconfig(8)-style names of the capability bits in `capabilities`.
@@ -691,7 +701,8 @@ namespace stelleri::kernel {
   std::string ianaIfType(std::uint8_t ifType);
   /// FreeBSD clone driver for an IANA ifType identity suffix, or nullopt
   /// when the type is physical/ambiguous (ethernetCsmacd, other, ...).
-  std::optional<std::string> cloneDriverForIanaType(const std::string& identity);
+  std::optional<std::string> cloneDriverForIanaType(
+    const std::string& identity);
   /// Expected IANA identity suffix for a FreeBSD clone driver, or nullopt.
   std::optional<std::string> ianaTypeForCloneDriver(const std::string& driver);
   /// stelleri-if-type supplement value for a clone driver / interface name:

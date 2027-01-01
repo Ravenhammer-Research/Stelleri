@@ -22,17 +22,21 @@ namespace stelleri {
       std::map<std::string, std::vector<std::string>> dependsOf;
       for (const auto& [name, entry] : jails) {
         if (!kernel::validJailName(name)) {
-          return fail(
-            std::format("jail '{}': invalid jail name (no dot, slash or whitespace)", name));
+          return fail(std::format(
+            "jail '{}': invalid jail name (no dot, slash or whitespace)",
+            name));
         }
-        const bool enabled = yang::boolean(entry, "enabled", kModule).value_or(true);
+        const bool enabled =
+          yang::boolean(entry, "enabled", kModule).value_or(true);
         const auto path = yang::value(entry, "path", kModule);
         const auto dataset = yang::value(entry, "dataset", kModule);
         if (enabled && !path && !dataset) {
           return fail(std::format(
-            "jail '{}': enabled jail needs a path or a ZFS dataset for its root", name));
+            "jail '{}': enabled jail needs a path or a ZFS dataset for its root",
+            name));
         }
-        const std::string vnet = yang::value(entry, "vnet", kModule).value_or("inherit");
+        const std::string vnet =
+          yang::value(entry, "vnet", kModule).value_or("inherit");
         if (vnet == "new"
           && (!yang::values(entry, "ip4-address", kModule).empty()
             || !yang::values(entry, "ip6-address", kModule).empty())) {
@@ -67,8 +71,10 @@ namespace stelleri {
 
   Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running) {
-    const Entries desired = sparverius_plugin::entriesByKey(candidate, kRootPath, "jail", kModule);
-    const Entries previous = sparverius_plugin::entriesByKey(running, kRootPath, "jail", kModule);
+    const Entries desired =
+      sparverius_plugin::entriesByKey(candidate, kRootPath, "jail", kModule);
+    const Entries previous =
+      sparverius_plugin::entriesByKey(running, kRootPath, "jail", kModule);
     if (auto res = validate(desired); !res) {
       return res;
     }
@@ -94,7 +100,8 @@ namespace stelleri {
     for (const auto& [name, entry] : desired) {
       auto spec = sparverius_plugin::flattenSpec(entry);
       const auto before = previous.find(name);
-      if (before != previous.end() && sparverius_plugin::flattenSpec(before->second) == spec) {
+      if (before != previous.end()
+        && sparverius_plugin::flattenSpec(before->second) == spec) {
         continue; // unchanged: sparverius already has this spec
       }
       operations.push_back(Operation{"JAIL_ENSURE", name, std::move(spec)});
@@ -102,7 +109,8 @@ namespace stelleri {
     if (operations.empty()) {
       return {};
     }
-    if (!m_backend.sparverius.socketPresent || !m_backend.sparverius.socketPresent()) {
+    if (!m_backend.sparverius.socketPresent
+      || !m_backend.sparverius.socketPresent()) {
       return fail("jail lifecycle needs sparverius: its control "
                   "socket is absent, so stelleri cannot create, "
                   "update or remove jails (sparverius supervises "
@@ -115,8 +123,8 @@ namespace stelleri {
       request.fields = operation.fields;
       auto reply = m_backend.sparverius.request(request);
       if (!reply) {
-        return fail(std::format(
-          "jail '{}': {} failed: {}", operation.name, operation.verb, reply.error().message));
+        return fail(std::format("jail '{}': {} failed: {}", operation.name,
+          operation.verb, reply.error().message));
       }
     }
     return {};
@@ -124,7 +132,8 @@ namespace stelleri {
 
   Result<> JailPlugin::provideOperational(
     std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
-    const Entries desired = sparverius_plugin::entriesByKey(root, kRootPath, "jail", kModule);
+    const Entries desired =
+      sparverius_plugin::entriesByKey(root, kRootPath, "jail", kModule);
     if (desired.empty()) {
       return {};
     }
@@ -143,7 +152,8 @@ namespace stelleri {
         }
       }
       for (auto entry : yang::children(*jails, "jail", kModule)) {
-        const std::string name = yang::value(entry, "name", kModule).value_or("");
+        const std::string name =
+          yang::value(entry, "name", kModule).value_or("");
         sparverius_plugin::unlinkState(entry, "state", kModule);
         if (!desired.contains(name)) {
           continue;
@@ -154,9 +164,11 @@ namespace stelleri {
         if (auto found = m_backend.findJail(name); found) {
           info = *found;
         }
-        entry.newPath("state/present", info ? "true" : "false", libyang::CreationOptions::Update);
+        entry.newPath("state/present", info ? "true" : "false",
+          libyang::CreationOptions::Update);
         if (info) {
-          entry.newPath("state/jid", std::to_string(info->jid), libyang::CreationOptions::Update);
+          entry.newPath("state/jid", std::to_string(info->jid),
+            libyang::CreationOptions::Update);
         }
         kernel::SparveriusRequest request;
         request.verb = "JAIL_STATUS";
@@ -165,13 +177,15 @@ namespace stelleri {
           ? m_backend.sparverius.request(request)
           : Result<kernel::SparveriusReply>(fail("no sparverius backend"));
         if (!reply) {
-          entry.newPath("state/supervisor", "unavailable", libyang::CreationOptions::Update);
-          entry.newPath("state/error", reply.error().message, libyang::CreationOptions::Update);
+          entry.newPath("state/supervisor", "unavailable",
+            libyang::CreationOptions::Update);
+          entry.newPath("state/error", reply.error().message,
+            libyang::CreationOptions::Update);
           continue;
         }
         if (!reply->field("supervisor")) {
-          entry.newPath(
-            "state/supervisor", info ? "running" : "absent", libyang::CreationOptions::Update);
+          entry.newPath("state/supervisor", info ? "running" : "absent",
+            libyang::CreationOptions::Update);
         }
         sparverius_plugin::fillState(
           entry, "state", *reply, {"supervisor", "process-count", "error"});

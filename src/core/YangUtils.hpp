@@ -15,7 +15,8 @@
 
 namespace stelleri::yang {
 
-  inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
+  inline std::optional<libyang::DataNode> child(
+    const libyang::DataNode& parent,
     std::string_view name,
     std::optional<std::string_view> module = std::nullopt) {
     for (auto node : parent.immediateChildren()) {
@@ -32,7 +33,8 @@ namespace stelleri::yang {
     return std::nullopt;
   }
 
-  inline std::vector<libyang::DataNode> children(const libyang::DataNode& parent,
+  inline std::vector<libyang::DataNode> children(
+    const libyang::DataNode& parent,
     std::string_view name,
     std::optional<std::string_view> module = std::nullopt) {
     std::vector<libyang::DataNode> result;
@@ -119,7 +121,8 @@ namespace stelleri::yang {
 
   inline std::string identitySuffix(std::string_view value) {
     const auto pos = value.rfind(':');
-    return std::string(pos == std::string_view::npos ? value : value.substr(pos + 1));
+    return std::string(
+      pos == std::string_view::npos ? value : value.substr(pos + 1));
   }
 
   inline std::string canonical(const std::optional<libyang::DataNode>& node) {

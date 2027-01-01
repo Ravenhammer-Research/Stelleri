@@ -17,7 +17,8 @@ namespace stelleri::netconf {
   /// notification for the changes in `modInfo`, as a libyang data node.
   /// Returns no value when there is no diff. Mirrors sysrepo's
   /// sr_modinfo_generate_config_change_notif().
-  std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+  std::optional<libyang::DataNode> configChangeNotification(
+    libyang::Context& ctx,
     const ModInfo& modInfo,
     std::string_view username,
     std::uint32_t sessionId,
@@ -27,7 +28,8 @@ namespace stelleri::netconf {
   /// whose target datastore is not necessarily running). `datastore` is
   /// the ietf-netconf-notifications datastore enumeration value
   /// ("running", "candidate" or "startup").
-  std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+  std::optional<libyang::DataNode> configChangeNotification(
+    libyang::Context& ctx,
     const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& after,
     std::string_view username,

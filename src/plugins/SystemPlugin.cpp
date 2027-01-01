@@ -19,7 +19,9 @@ namespace stelleri {
     constexpr const char* kStatePath = "/ietf-system:system-state";
 
     std::optional<libyang::DataNode> ensureTree(
-      std::optional<libyang::DataNode>& root, libyang::Context& ctx, const char* path) {
+      std::optional<libyang::DataNode>& root,
+      libyang::Context& ctx,
+      const char* path) {
       if (auto existing = yang::subtree(root, path)) {
         return existing;
       }
@@ -61,9 +63,10 @@ namespace stelleri {
     // captures the paths by value so a test-injected backend is
     // the only way apply() avoids the real sockets.
     if (!m_daemons.applyDnsForwarders) {
-      m_daemons.applyDnsForwarders = [paths = m_paths](const std::vector<std::string>& servers) {
-        return kernel::unboundReconcileForwarders(paths, servers);
-      };
+      m_daemons.applyDnsForwarders =
+        [paths = m_paths](const std::vector<std::string>& servers) {
+          return kernel::unboundReconcileForwarders(paths, servers);
+        };
     }
     if (!m_daemons.readDnsForwarders) {
       m_daemons.readDnsForwarders = [paths = m_paths] {
@@ -71,18 +74,22 @@ namespace stelleri {
       };
     }
     if (!m_daemons.applyNtpSources) {
-      m_daemons.applyNtpSources = [paths = m_paths](const std::vector<kernel::NtpServer>& servers) {
-        return kernel::chronyReconcileSources(paths, servers);
-      };
+      m_daemons.applyNtpSources =
+        [paths = m_paths](const std::vector<kernel::NtpServer>& servers) {
+          return kernel::chronyReconcileSources(paths, servers);
+        };
     }
     if (!m_daemons.readNtpSources) {
-      m_daemons.readNtpSources = [paths = m_paths] { return kernel::chronyListSources(paths); };
+      m_daemons.readNtpSources = [paths = m_paths] {
+        return kernel::chronyListSources(paths);
+      };
     }
     if (!m_daemons.applyGpsDevices) {
       // Desired-vs-pool reconcile in the kernel client
       // (gpsdListDevices + ACK/ERROR parsing there); no
       // reply translation in the plugin.
-      m_daemons.applyGpsDevices = [paths = m_paths](const std::vector<std::string>& desired,
+      m_daemons.applyGpsDevices = [paths = m_paths](
+                                    const std::vector<std::string>& desired,
                                     const std::vector<std::string>& previous) {
         return kernel::gpsdReconcileDevices(paths, desired, previous);
       };
@@ -100,14 +107,18 @@ namespace stelleri {
     }
   }
 
-  Result<> SystemPlugin::requestRestart(const std::string& user, std::uint32_t sessionId) const {
+  Result<> SystemPlugin::requestRestart(
+    const std::string& user, std::uint32_t sessionId) const {
     return kernel::requestSparveriusPowerAction(
-      m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Restart, user, sessionId);
+      m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Restart,
+      user, sessionId);
   }
 
-  Result<> SystemPlugin::requestShutdown(const std::string& user, std::uint32_t sessionId) const {
+  Result<> SystemPlugin::requestShutdown(
+    const std::string& user, std::uint32_t sessionId) const {
     return kernel::requestSparveriusPowerAction(
-      m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Shutdown, user, sessionId);
+      m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Shutdown,
+      user, sessionId);
   }
 
   std::vector<std::string> SystemPlugin::roots() const {
@@ -124,8 +135,10 @@ namespace stelleri {
     settings.hostname = yang::value(*system, "hostname", kModule);
     settings.contact = yang::value(*system, "contact", kModule);
     settings.location = yang::value(*system, "location", kModule);
-    settings.authenticationPresent = yang::child(*system, "authentication", kModule).has_value();
-    settings.radiusPresent = yang::child(*system, "radius", kModule).has_value();
+    settings.authenticationPresent =
+      yang::child(*system, "authentication", kModule).has_value();
+    settings.radiusPresent =
+      yang::child(*system, "radius", kModule).has_value();
 
     if (auto clock = yang::child(*system, "clock", kModule)) {
       settings.timezoneName = yang::value(*clock, "timezone-name", kModule);
@@ -155,16 +168,21 @@ namespace stelleri {
     }
 
     if (auto ntp = yang::child(*system, "ntp", kModule)) {
-      settings.ntpEnabled = yang::boolean(*ntp, "enabled", kModule).value_or(true);
+      settings.ntpEnabled =
+        yang::boolean(*ntp, "enabled", kModule).value_or(true);
       std::vector<kernel::NtpServer> servers;
       for (auto entry : yang::children(*ntp, "server", kModule)) {
         kernel::NtpServer server;
         if (auto transport = yang::child(entry, "udp", kModule)) {
-          server.address = yang::value(*transport, "address", kModule).value_or("");
+          server.address =
+            yang::value(*transport, "address", kModule).value_or("");
         }
-        server.associationType = yang::value(entry, "association-type", kModule).value_or("server");
-        server.iburst = yang::boolean(entry, "iburst", kModule).value_or(false);
-        server.prefer = yang::boolean(entry, "prefer", kModule).value_or(false);
+        server.associationType =
+          yang::value(entry, "association-type", kModule).value_or("server");
+        server.iburst =
+          yang::boolean(entry, "iburst", kModule).value_or(false);
+        server.prefer =
+          yang::boolean(entry, "prefer", kModule).value_or(false);
         servers.push_back(std::move(server));
       }
       settings.ntpServers = std::move(servers);
@@ -188,19 +206,24 @@ namespace stelleri {
       // advertised, so the leaves are not in the schema); refuse
       // anyway rather than store user/password configuration nothing
       // applies.
-      return fail("ietf-system authentication/radius configuration is not supported: "
-                  "the authentication, local-users and radius features are not advertised "
-                  "(no password-database management from stellerid)");
+      return fail(
+        "ietf-system authentication/radius configuration is not supported: "
+        "the authentication, local-users and radius features are not advertised "
+        "(no password-database management from stellerid)");
     }
     if (settings.timezoneUtcOffsetPresent) {
-      return fail("ietf-system timezone-utc-offset is not supported: FreeBSD keeps the "
-                  "timezone as a TZif zone file, use clock/timezone-name");
+      return fail(
+        "ietf-system timezone-utc-offset is not supported: FreeBSD keeps the "
+        "timezone as a TZif zone file, use clock/timezone-name");
     }
-    if (settings.hostname && (settings.hostname->empty() || settings.hostname->size() > 255)) {
+    if (settings.hostname
+      && (settings.hostname->empty() || settings.hostname->size() > 255)) {
       return fail(std::format("invalid hostname '{}'", *settings.hostname));
     }
     if (settings.timezoneName) {
-      if (auto valid = kernel::validateTimezone(m_paths, *settings.timezoneName); !valid) {
+      if (auto valid =
+            kernel::validateTimezone(m_paths, *settings.timezoneName);
+        !valid) {
         return valid;
       }
     }
@@ -212,15 +235,17 @@ namespace stelleri {
       // stelleri does not manage resolv.conf, so refuse plainly
       // instead of silently dropping them.
       if (!dns.search.empty() || dns.timeoutSeconds || dns.attempts) {
-        return fail("ietf-system dns-resolver search/options are not supported: they are "
-                    "stub-resolver (resolv.conf) settings, unbound forwarding has no "
-                    "equivalent, and stelleri does not manage resolv.conf; configure "
-                    "server addresses only");
+        return fail(
+          "ietf-system dns-resolver search/options are not supported: they are "
+          "stub-resolver (resolv.conf) settings, unbound forwarding has no "
+          "equivalent, and stelleri does not manage resolv.conf; configure "
+          "server addresses only");
       }
       std::set<std::string> seen;
       for (const auto& server : dns.servers) {
         if (!seen.insert(server).second) {
-          return fail(std::format("dns-resolver server address '{}' is listed twice", server));
+          return fail(std::format(
+            "dns-resolver server address '{}' is listed twice", server));
         }
       }
     }
@@ -231,15 +256,17 @@ namespace stelleri {
       for (const auto& server : *settings.ntpServers) {
         if (server.address.empty()
           || server.address.find_first_of(" \t\r\n#") != std::string::npos) {
-          return fail(std::format("invalid NTP server address '{}'", server.address));
+          return fail(
+            std::format("invalid NTP server address '{}'", server.address));
         }
         if (!seen.emplace(server.associationType, server.address).second) {
-          return fail(
-            std::format("NTP {} '{}' is listed twice", server.associationType, server.address));
+          return fail(std::format("NTP {} '{}' is listed twice",
+            server.associationType, server.address));
         }
         // chronyd cannot tell a pool member from a server, so
         // the same address as both is indistinguishable state.
-        if (server.associationType != "peer" && !serverOrPool.insert(server.address).second) {
+        if (server.associationType != "peer"
+          && !serverOrPool.insert(server.address).second) {
           return fail(std::format(
             "NTP address '{}' is listed as both server and pool; chronyd cannot distinguish pool members from servers, configure one association for it",
             server.address));
@@ -249,7 +276,8 @@ namespace stelleri {
     if (settings.gpsDevices) {
       std::set<std::string> seen;
       for (const auto& device : *settings.gpsDevices) {
-        if (device.empty() || device.find_first_of(" \t\r\n") != std::string::npos) {
+        if (device.empty()
+          || device.find_first_of(" \t\r\n") != std::string::npos) {
           return fail(std::format("invalid gpsd device '{}'", device));
         }
         if (!seen.insert(device).second) {
@@ -260,7 +288,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
+  Result<> SystemPlugin::apply(
+    const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running) {
     const auto desired = desiredSettings(candidate);
     const auto previous = desiredSettings(running);
@@ -280,7 +309,8 @@ namespace stelleri {
         }
         m_hostnameBaseline = *current;
       }
-      const auto& target = desired.hostname ? *desired.hostname : *m_hostnameBaseline;
+      const auto& target =
+        desired.hostname ? *desired.hostname : *m_hostnameBaseline;
       auto current = m_hostname.get();
       if (!current) {
         return std::unexpected(current.error());
@@ -301,10 +331,12 @@ namespace stelleri {
         m_timezoneBaseline = *state;
       }
       if (desired.timezoneName) {
-        if (auto set = kernel::setTimezone(m_paths, *desired.timezoneName); !set) {
+        if (auto set = kernel::setTimezone(m_paths, *desired.timezoneName);
+          !set) {
           return set;
         }
-      } else if (auto restored = kernel::restoreTimezoneState(m_paths, *m_timezoneBaseline);
+      } else if (auto restored =
+                   kernel::restoreTimezoneState(m_paths, *m_timezoneBaseline);
         !restored) {
         return restored;
       }
@@ -324,7 +356,8 @@ namespace stelleri {
       // enabled=false, or removing /system/ntp, reconciles
       // chronyd to no sources. Refclocks are never deleted
       // (kernel::chronyReconcileSources).
-      const std::vector<kernel::NtpServer> servers = desired.ntpServers && desired.ntpEnabled
+      const std::vector<kernel::NtpServer> servers =
+        desired.ntpServers && desired.ntpEnabled
         ? *desired.ntpServers
         : std::vector<kernel::NtpServer>{};
       if (auto applied = m_daemons.applyNtpSources(servers); !applied) {
@@ -339,8 +372,9 @@ namespace stelleri {
       // Removing the gps container reconciles to an empty pool.
       const std::vector<std::string> want =
         desired.gpsDevices ? *desired.gpsDevices : std::vector<std::string>{};
-      const std::vector<std::string> had =
-        previous.gpsDevices ? *previous.gpsDevices : std::vector<std::string>{};
+      const std::vector<std::string> had = previous.gpsDevices
+        ? *previous.gpsDevices
+        : std::vector<std::string>{};
       if (auto applied = m_daemons.applyGpsDevices(want, had); !applied) {
         return applied;
       }
@@ -356,7 +390,8 @@ namespace stelleri {
       if (!system || !state) {
         return fail("cannot create ietf-system operational trees");
       }
-      const auto update = [](libyang::DataNode& parent, const std::string& path,
+      const auto update = [](libyang::DataNode& parent,
+                            const std::string& path,
                             const std::string& value) {
         parent.newPath(path, value, libyang::CreationOptions::Update);
       };
@@ -373,7 +408,8 @@ namespace stelleri {
 
       // Timezone: report the installed name, or drop a configured leaf
       // that no longer matches the files rather than claim it does.
-      if (auto timezone = kernel::readTimezoneState(m_paths); timezone && timezone->name) {
+      if (auto timezone = kernel::readTimezoneState(m_paths);
+        timezone && timezone->name) {
         update(*system, "clock/timezone-name", *timezone->name);
       } else if (auto clock = yang::child(*system, "clock", kModule)) {
         unlinkChild(*clock, "timezone-name");
@@ -385,15 +421,18 @@ namespace stelleri {
       // datastore, and its container is absent rather than
       // claiming the configured values are in effect.
       unlinkChild(*system, "dns-resolver");
-      if (auto forwarders = m_daemons.readDnsForwarders(); forwarders && !forwarders->empty()) {
+      if (auto forwarders = m_daemons.readDnsForwarders();
+        forwarders && !forwarders->empty()) {
         for (const auto& server : *forwarders) {
-          const std::string base = std::format("dns-resolver/server[name='{}']", server);
+          const std::string base =
+            std::format("dns-resolver/server[name='{}']", server);
           update(*system, std::format("{}/udp-and-tcp/address", base), server);
         }
       }
 
       unlinkChild(*system, "ntp");
-      if (auto sources = m_daemons.readNtpSources(); sources && !sources->empty()) {
+      if (auto sources = m_daemons.readNtpSources();
+        sources && !sources->empty()) {
         bool any = false;
         std::set<std::string> reported;
         for (const auto& source : *sources) {
@@ -403,19 +442,24 @@ namespace stelleri {
           // Pool members are several chrony sources under
           // one pool name; the ietf-system entry is the
           // pool, reported once.
-          if (!reported.insert(std::format("{}:{}", source.associationType, source.name)).second) {
+          if (!reported
+                .insert(
+                  std::format("{}:{}", source.associationType, source.name))
+                .second) {
             continue;
           }
           any = true;
-          const std::string base =
-            std::format("ntp/server[name='{}:{}']", source.associationType, source.name);
+          const std::string base = std::format(
+            "ntp/server[name='{}:{}']", source.associationType, source.name);
           update(*system, std::format("{}/udp/address", base), source.name);
-          update(*system, std::format("{}/association-type", base), source.associationType);
+          update(*system, std::format("{}/association-type", base),
+            source.associationType);
           if (source.prefer) {
             update(*system, std::format("{}/prefer", base), "true");
           }
           if (source.iburst) {
-            update(*system, std::format("{}/iburst", base), *source.iburst ? "true" : "false");
+            update(*system, std::format("{}/iburst", base),
+              *source.iburst ? "true" : "false");
           }
         }
         if (!any) {
@@ -433,7 +477,8 @@ namespace stelleri {
           if (auto polled = m_daemons.readGpsFix()) {
             m_gpsFixCache = *polled;
             m_gpsFixPolled = now;
-          } else if (m_gpsFixCache && now - m_gpsFixPolled > std::chrono::seconds(30)) {
+          } else if (m_gpsFixCache
+            && now - m_gpsFixPolled > std::chrono::seconds(30)) {
             m_gpsFixCache.reset();
           }
         }
@@ -442,7 +487,8 @@ namespace stelleri {
       if (fix) {
         try {
           const auto gps = "stelleri-system:gps";
-          update(*state, std::format("{}/fix-mode", gps), std::to_string(fix->mode));
+          update(*state, std::format("{}/fix-mode", gps),
+            std::to_string(fix->mode));
           if (fix->device) {
             update(*state, std::format("{}/device", gps), *fix->device);
           }
@@ -450,19 +496,24 @@ namespace stelleri {
             update(*state, std::format("{}/timestamp", gps), *fix->time);
           }
           if (fix->latitude) {
-            update(*state, std::format("{}/latitude", gps), formatDecimal(*fix->latitude, 9));
+            update(*state, std::format("{}/latitude", gps),
+              formatDecimal(*fix->latitude, 9));
           }
           if (fix->longitude) {
-            update(*state, std::format("{}/longitude", gps), formatDecimal(*fix->longitude, 9));
+            update(*state, std::format("{}/longitude", gps),
+              formatDecimal(*fix->longitude, 9));
           }
           if (fix->height) {
-            update(*state, std::format("{}/height", gps), formatDecimal(*fix->height, 3));
+            update(*state, std::format("{}/height", gps),
+              formatDecimal(*fix->height, 3));
           }
           if (fix->speed) {
-            update(*state, std::format("{}/speed", gps), formatDecimal(*fix->speed, 3));
+            update(*state, std::format("{}/speed", gps),
+              formatDecimal(*fix->speed, 3));
           }
           if (fix->track) {
-            update(*state, std::format("{}/track", gps), formatDecimal(*fix->track, 3));
+            update(*state, std::format("{}/track", gps),
+              formatDecimal(*fix->track, 3));
           }
         } catch (const std::exception&) {
           // stelleri-system not implemented in this context yet.

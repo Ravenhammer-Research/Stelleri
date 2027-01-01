@@ -26,7 +26,8 @@ namespace stelleri::netconf {
   /// `excludedChange` (ietf-yang-push change-type values) are omitted.
   /// A created/deleted subtree is one edit at its root, not one per
   /// descendant.
-  std::vector<PushChange> datastoreChanges(const std::optional<libyang::DataNode>& before,
+  std::vector<PushChange> datastoreChanges(
+    const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& after,
     const std::vector<std::string>& excludedChange);
 
@@ -46,7 +47,9 @@ namespace stelleri::netconf {
   /// ietf-subscribed-notifications:subscription-terminated. `reason` is
   /// an identity in that module (e.g. "no-such-subscription").
   std::optional<libyang::DataNode> subscriptionTerminated(
-    libyang::Context& ctx, std::uint32_t subscriptionId, const std::string& reason);
+    libyang::Context& ctx,
+    std::uint32_t subscriptionId,
+    const std::string& reason);
 
   /// ietf-subscribed-notifications:replay-completed.
   std::optional<libyang::DataNode> replayCompleted(

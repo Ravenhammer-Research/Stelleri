@@ -155,10 +155,13 @@ namespace stelleri::kernel {
   /// Pure encoders for the IP_DUMMYNET3 request buffers (a DN_CMD_*
   /// dn_id header followed by dn_sch/dn_link/dn_fs objects), unit
   /// testable without root. Layout follows <netinet/ip_dummynet.h>.
-  Result<std::vector<std::uint8_t>> encodeDummynetPipe(const DummynetPipe& pipe);
-  Result<std::vector<std::uint8_t>> encodeDummynetQueue(const DummynetQueue& queue);
+  Result<std::vector<std::uint8_t>> encodeDummynetPipe(
+    const DummynetPipe& pipe);
+  Result<std::vector<std::uint8_t>> encodeDummynetQueue(
+    const DummynetQueue& queue);
   /// DN_CMD_DELETE for a pipe (DN_LINK) or queue (DN_FS).
-  Result<std::vector<std::uint8_t>> encodeDummynetDelete(bool pipe, std::uint16_t number);
+  Result<std::vector<std::uint8_t>> encodeDummynetDelete(
+    bool pipe, std::uint16_t number);
 
   /// net.link.ether.ipfw: nonzero subjects Ethernet frames to ipfw
   /// (the layer-2 invocation O_LAYER2 rules match on). Without it,
@@ -203,8 +206,9 @@ namespace stelleri::kernel {
     /// instance is named by its decimal number, matching the
     /// stelleri-ipfw nat-instance leaf. Exactly one of address /
     /// interface identifies the alias address source.
-    Result<> configureNat44(
-      std::uint16_t instance, const std::optional<Address>& address, const std::string& interface);
+    Result<> configureNat44(std::uint16_t instance,
+      const std::optional<Address>& address,
+      const std::string& interface);
     Result<> destroyNat44(std::uint16_t instance);
 
     /// Create/modify a dummynet pipe or queue (IP_DUMMYNET3

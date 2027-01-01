@@ -24,7 +24,9 @@ namespace stelleri::sparverius_plugin {
   /// --sparverius-socket path; unset refuses plainly (see
   /// kernel/Sparverius.hpp for the ownership split).
   struct Backend {
-    std::function<Result<kernel::SparveriusReply>(const kernel::SparveriusRequest&)> request;
+    std::function<Result<kernel::SparveriusReply>(
+      const kernel::SparveriusRequest&)>
+      request;
     std::function<bool()> socketPresent;
 
     Backend() = default;
@@ -32,7 +34,9 @@ namespace stelleri::sparverius_plugin {
       request = [socketPath](const kernel::SparveriusRequest& req) {
         return kernel::sparveriusRequest(socketPath, req);
       };
-      socketPresent = [socketPath] { return kernel::sparveriusSocketPresent(socketPath); };
+      socketPresent = [socketPath] {
+        return kernel::sparveriusSocketPresent(socketPath);
+      };
     }
   };
 
@@ -59,7 +63,8 @@ namespace stelleri::sparverius_plugin {
       if (name == "state" || name == "vnet-root") {
         continue;
       }
-      const std::string path = prefix.empty() ? name : std::format("{}.{}", prefix, name);
+      const std::string path =
+        prefix.empty() ? name : std::format("{}.{}", prefix, name);
       if (child.isTerm()) {
         // Leaf-list entries share the leaf name; index the
         // repeats so order survives (exec argv, devices).
@@ -67,7 +72,8 @@ namespace stelleri::sparverius_plugin {
         const bool leafList = schema.nodeType() == libyang::NodeType::Leaflist;
         if (leafList) {
           const std::size_t index = counters[path]++;
-          fields.emplace_back(std::format("{}.{}", path, index), child.asTerm().valueStr());
+          fields.emplace_back(
+            std::format("{}.{}", path, index), child.asTerm().valueStr());
         } else {
           fields.emplace_back(path, child.asTerm().valueStr());
         }
@@ -75,7 +81,8 @@ namespace stelleri::sparverius_plugin {
       }
       if (child.schema().nodeType() == libyang::NodeType::List) {
         const std::size_t index = counters[path]++;
-        flattenInto(child, std::format("{}.{}", path, index), fields, counters);
+        flattenInto(
+          child, std::format("{}.{}", path, index), fields, counters);
         continue;
       }
       flattenInto(child, path, fields, counters);
@@ -121,16 +128,17 @@ namespace stelleri::sparverius_plugin {
     const std::vector<std::string>& leaves) {
     for (const auto& leaf : leaves) {
       if (auto value = reply.field(leaf)) {
-        entry.newPath(
-          std::format("{}/{}", stateName, leaf), *value, libyang::CreationOptions::Update);
+        entry.newPath(std::format("{}/{}", stateName, leaf), *value,
+          libyang::CreationOptions::Update);
       }
     }
   }
 
   /// Unlink an existing state container so stale state from the
   /// running tree copy cannot survive into operational data.
-  inline void unlinkState(
-    const libyang::DataNode& entry, const char* stateName, const char* module) {
+  inline void unlinkState(const libyang::DataNode& entry,
+    const char* stateName,
+    const char* module) {
     for (auto child : yang::children(entry, stateName, module)) {
       child.unlink();
     }
@@ -142,14 +150,17 @@ namespace stelleri::sparverius_plugin {
   /// pre-provisioning, but a same-candidate cycle is never
   /// meaningful).
   inline Result<> checkDependsAcyclic(
-    const std::map<std::string, std::vector<std::string>>& dependsOf, const std::string& what) {
+    const std::map<std::string, std::vector<std::string>>& dependsOf,
+    const std::string& what) {
     std::map<std::string, int> mark; // 1 = in stack, 2 = done
-    std::function<Result<>(const std::string&)> visit = [&](const std::string& name) -> Result<> {
+    std::function<Result<>(const std::string&)> visit =
+      [&](const std::string& name) -> Result<> {
       if (mark[name] == 2) {
         return {};
       }
       if (mark[name] == 1) {
-        return fail(std::format("{} '{}': depends cycle through '{}'", what, name, name));
+        return fail(std::format(
+          "{} '{}': depends cycle through '{}'", what, name, name));
       }
       mark[name] = 1;
       const auto it = dependsOf.find(name);

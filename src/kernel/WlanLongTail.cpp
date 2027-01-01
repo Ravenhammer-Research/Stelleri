@@ -32,7 +32,8 @@ namespace stelleri::kernel {
   namespace {
 
     Error errnoError(const std::string& what, int errorNumber = errno) {
-      return Error{std::format("{}: {}", what, std::strerror(errorNumber)), errorNumber};
+      return Error{
+        std::format("{}: {}", what, std::strerror(errorNumber)), errorNumber};
     }
 
     Result<ieee80211req> request(const std::string& interface,
@@ -42,7 +43,8 @@ namespace stelleri::kernel {
       void* data = nullptr,
       std::uint16_t length = 0) {
       if (interface.empty() || interface.size() >= IFNAMSIZ) {
-        return fail(std::format("invalid interface name '{}'", interface), EINVAL);
+        return fail(
+          std::format("invalid interface name '{}'", interface), EINVAL);
       }
       UniqueFd socket(::socket(AF_LOCAL, SOCK_DGRAM, 0));
       if (!socket) {
@@ -55,8 +57,8 @@ namespace stelleri::kernel {
       req.i_len = length;
       req.i_data = data;
       if (::ioctl(socket.get(), set ? SIOCS80211 : SIOCG80211, &req) != 0) {
-        return std::unexpected(errnoError(
-          std::format("{} type {} on {}", set ? "SIOCS80211" : "SIOCG80211", type, interface)));
+        return std::unexpected(errnoError(std::format("{} type {} on {}",
+          set ? "SIOCS80211" : "SIOCG80211", type, interface)));
       }
       return req;
     }
@@ -66,7 +68,8 @@ namespace stelleri::kernel {
         return false;
       }
       for (int i = 0; i < 6; ++i) {
-        const std::string part = text.substr(static_cast<std::size_t>(i) * 3, 2);
+        const std::string part =
+          text.substr(static_cast<std::size_t>(i) * 3, 2);
         char* end = nullptr;
         const long value = std::strtol(part.c_str(), &end, 16);
         if (end == part.c_str() || *end != '\0' || value < 0 || value > 255
@@ -80,20 +83,22 @@ namespace stelleri::kernel {
 
     std::string formatMac(const std::uint8_t* mac) {
       char buffer[18] = {};
-      std::snprintf(buffer, sizeof(buffer), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2],
-        mac[3], mac[4], mac[5]);
+      std::snprintf(buffer, sizeof(buffer), "%02x:%02x:%02x:%02x:%02x:%02x",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
       return buffer;
     }
 
     bool halfStep(double value) {
-      return std::isfinite(value) && std::abs(value * 2 - std::round(value * 2)) < 1e-9;
+      return std::isfinite(value)
+        && std::abs(value * 2 - std::round(value * 2)) < 1e-9;
     }
 
     template <typename T>
-    Result<> rangeCheck(const std::optional<T>& value, T low, T high, const char* leaf) {
+    Result<> rangeCheck(
+      const std::optional<T>& value, T low, T high, const char* leaf) {
       if (value && (*value < low || *value > high)) {
-        return fail(
-          std::format("wlan long-tail {} value {} is outside {}..{}", leaf, *value, low, high));
+        return fail(std::format("wlan long-tail {} value {} is outside {}..{}",
+          leaf, *value, low, high));
       }
       return {};
     }
@@ -116,7 +121,8 @@ namespace stelleri::kernel {
         }
         list += candidate;
       }
-      return fail(std::format("wlan long-tail {} '{}' is not one of {}", leaf, *value, list));
+      return fail(std::format(
+        "wlan long-tail {} '{}' is not one of {}", leaf, *value, list));
     }
 
   } // namespace
@@ -161,8 +167,9 @@ namespace stelleri::kernel {
   }
 
   int wlanPhyModeIndex(const std::string& mode) {
-    static constexpr const char* kNames[] = {"auto", "11a", "11b", "11g", "fh", "turboA", "turboG",
-      "sturbo", "11na", "11ng", "half", "quarter", "11acg", "11ac"};
+    static constexpr const char* kNames[] = {"auto", "11a", "11b", "11g", "fh",
+      "turboA", "turboG", "sturbo", "11na", "11ng", "half", "quarter", "11acg",
+      "11ac"};
     for (int i = 0; i < static_cast<int>(IEEE80211_MODE_MAX); ++i) {
       if (mode == kNames[i]) {
         return i;
@@ -172,8 +179,9 @@ namespace stelleri::kernel {
   }
 
   std::string wlanPhyModeName(int index) {
-    static constexpr const char* kNames[] = {"auto", "11a", "11b", "11g", "fh", "turboA", "turboG",
-      "sturbo", "11na", "11ng", "half", "quarter", "11acg", "11ac"};
+    static constexpr const char* kNames[] = {"auto", "11a", "11b", "11g", "fh",
+      "turboA", "turboG", "sturbo", "11na", "11ng", "half", "quarter", "11acg",
+      "11ac"};
     if (index < 0 || index >= static_cast<int>(IEEE80211_MODE_MAX)) {
       return {};
     }
@@ -188,11 +196,13 @@ namespace stelleri::kernel {
     return -1;
   }
 
-  Result<std::array<std::uint8_t, 32>> encodeChanList(const std::vector<std::uint32_t>& channels) {
+  Result<std::array<std::uint8_t, 32>> encodeChanList(
+    const std::vector<std::uint32_t>& channels) {
     std::array<std::uint8_t, 32> bits{};
     for (const std::uint32_t channel : channels) {
       if (channel < 1 || channel > 255) {
-        return fail(std::format("wlan long-tail chan-list channel {} is outside 1..255", channel));
+        return fail(std::format(
+          "wlan long-tail chan-list channel {} is outside 1..255", channel));
       }
       // setbit(3) numbering, as ifconfig chanlist uses.
       bits[channel / 8] |= static_cast<std::uint8_t>(1u << (channel % 8));
@@ -200,7 +210,8 @@ namespace stelleri::kernel {
     return bits;
   }
 
-  std::vector<std::uint32_t> decodeChanList(const std::array<std::uint8_t, 32>& bits) {
+  std::vector<std::uint32_t> decodeChanList(
+    const std::array<std::uint8_t, 32>& bits) {
     std::vector<std::uint32_t> channels;
     for (std::uint32_t channel = 1; channel <= 255; ++channel) {
       if ((bits[channel / 8] & (1u << (channel % 8))) != 0) {
@@ -231,16 +242,18 @@ namespace stelleri::kernel {
       && *config.amsduLimitBytes != 7935) {
       return fail("wlan long-tail amsdu-limit must be 3839 or 7935 bytes");
     }
-    for (auto res : {enumCheck(config.htConf, {"off", "ht20", "ht40"}, "ht-conf"),
-           enumCheck(config.smps, {"off", "static", "dynamic"}, "smps"),
-           enumCheck(config.htProtMode, {"off", "rts"}, "ht-prot-mode"),
-           enumCheck(config.protMode, {"off", "cts", "rtscts"}, "prot-mode"),
-           enumCheck(config.authMode, {"none", "open", "shared", "8021x", "wpa"}, "auth-mode"),
-           enumCheck(config.wepMode, {"off", "on", "mixed"}, "wep-mode"),
-           enumCheck(
-             config.macAclPolicy, {"open", "allow", "deny", "radius", "detach"}, "mac-acl-policy"),
-           enumCheck(
-             config.hwmpRootMode, {"disabled", "normal", "proactive", "rann"}, "hwmp-root-mode")}) {
+    for (auto res :
+      {enumCheck(config.htConf, {"off", "ht20", "ht40"}, "ht-conf"),
+        enumCheck(config.smps, {"off", "static", "dynamic"}, "smps"),
+        enumCheck(config.htProtMode, {"off", "rts"}, "ht-prot-mode"),
+        enumCheck(config.protMode, {"off", "cts", "rtscts"}, "prot-mode"),
+        enumCheck(config.authMode, {"none", "open", "shared", "8021x", "wpa"},
+          "auth-mode"),
+        enumCheck(config.wepMode, {"off", "on", "mixed"}, "wep-mode"),
+        enumCheck(config.macAclPolicy,
+          {"open", "allow", "deny", "radius", "detach"}, "mac-acl-policy"),
+        enumCheck(config.hwmpRootMode,
+          {"disabled", "normal", "proactive", "rann"}, "hwmp-root-mode")}) {
       if (!res) {
         return res;
       }
@@ -267,7 +280,8 @@ namespace stelleri::kernel {
       }
       if (!channel.mode.empty()) {
         if (auto res = enumCheck(channel.mode,
-              {"a", "b", "g", "n", "vht", "turbo", "sturbo", "half", "quarter"},
+              {"a", "b", "g", "n", "vht", "turbo", "sturbo", "half",
+                "quarter"},
               "desired-channel mode");
           !res) {
           return res;
@@ -286,36 +300,40 @@ namespace stelleri::kernel {
       for (const std::uint32_t channel : *config.chanList) {
         if (!seen.insert(channel).second) {
           return fail(
-            std::format("wlan long-tail chan-list repeats channel {}", std::to_string(channel)));
+            std::format("wlan long-tail chan-list repeats channel {}",
+              std::to_string(channel)));
         }
       }
     }
-    for (auto res : {rangeCheck(config.dtimPeriod, 1u, 15u, "dtim-period"),
-           rangeCheck(config.bmissThreshold, 1u, 255u, "bmiss-threshold"),
-           rangeCheck(config.bgscanIdleMs, 100u, 65535u, "bgscan-idle"),
-           rangeCheck(config.bgscanIntervalSec, 15u, 65535u, "bgscan-interval"),
-           rangeCheck(config.scanValidSec, 10u, 65535u, "scan-valid"),
-           rangeCheck(config.fragThresholdBytes, 256u, 2346u, "frag-threshold"),
-           rangeCheck(config.rtsThresholdBytes, 1u, 2346u, "rts-threshold"),
-           rangeCheck(config.beaconIntervalTu, 1u, 65535u, "beacon-interval"),
-           rangeCheck(config.powersaveSleepTu, 0u, 65535u, "powersave-sleep"),
-           rangeCheck(config.wepTxKey, 0u, 16u, "wep-tx-key"),
-           rangeCheck(config.tdmaSlot, 0u, 7u, "tdma-slot"),
-           rangeCheck(config.tdmaSlotCount, 1u, 8u, "tdma-slot-count"),
-           rangeCheck(config.tdmaSlotLengthUs, 150u, 65000u, "tdma-slot-length"),
-           rangeCheck(config.tdmaBeaconInterval, 1u, 65535u, "tdma-beacon-interval"),
-           rangeCheck(config.meshTtl, 0u, 255u, "mesh-ttl"),
-           rangeCheck(config.hwmpMaxHops, 0u, 255u, "hwmp-max-hops"),
-           rangeCheck(config.hwmpTtl, 0u, 255u, "hwmp-ttl"),
-           rangeCheck(config.quietPeriod, 0u, 255u, "quiet-period"),
-           rangeCheck(config.quietCount, 1u, 255u, "quiet-count"),
-           rangeCheck(config.quietOffsetTu, 0u, 65535u, "quiet-offset"),
-           rangeCheck(config.quietDurationTu, 0u, 65535u, "quiet-duration")}) {
+    for (auto res :
+      {rangeCheck(config.dtimPeriod, 1u, 15u, "dtim-period"),
+        rangeCheck(config.bmissThreshold, 1u, 255u, "bmiss-threshold"),
+        rangeCheck(config.bgscanIdleMs, 100u, 65535u, "bgscan-idle"),
+        rangeCheck(config.bgscanIntervalSec, 15u, 65535u, "bgscan-interval"),
+        rangeCheck(config.scanValidSec, 10u, 65535u, "scan-valid"),
+        rangeCheck(config.fragThresholdBytes, 256u, 2346u, "frag-threshold"),
+        rangeCheck(config.rtsThresholdBytes, 1u, 2346u, "rts-threshold"),
+        rangeCheck(config.beaconIntervalTu, 1u, 65535u, "beacon-interval"),
+        rangeCheck(config.powersaveSleepTu, 0u, 65535u, "powersave-sleep"),
+        rangeCheck(config.wepTxKey, 0u, 16u, "wep-tx-key"),
+        rangeCheck(config.tdmaSlot, 0u, 7u, "tdma-slot"),
+        rangeCheck(config.tdmaSlotCount, 1u, 8u, "tdma-slot-count"),
+        rangeCheck(config.tdmaSlotLengthUs, 150u, 65000u, "tdma-slot-length"),
+        rangeCheck(
+          config.tdmaBeaconInterval, 1u, 65535u, "tdma-beacon-interval"),
+        rangeCheck(config.meshTtl, 0u, 255u, "mesh-ttl"),
+        rangeCheck(config.hwmpMaxHops, 0u, 255u, "hwmp-max-hops"),
+        rangeCheck(config.hwmpTtl, 0u, 255u, "hwmp-ttl"),
+        rangeCheck(config.quietPeriod, 0u, 255u, "quiet-period"),
+        rangeCheck(config.quietCount, 1u, 255u, "quiet-count"),
+        rangeCheck(config.quietOffsetTu, 0u, 65535u, "quiet-offset"),
+        rangeCheck(config.quietDurationTu, 0u, 65535u, "quiet-duration")}) {
       if (!res) {
         return res;
       }
     }
-    if (config.tdmaSlot && config.tdmaSlotCount && *config.tdmaSlot >= *config.tdmaSlotCount) {
+    if (config.tdmaSlot && config.tdmaSlotCount
+      && *config.tdmaSlot >= *config.tdmaSlotCount) {
       return fail("wlan long-tail tdma-slot must be below tdma-slot-count");
     }
     if (config.txPowerDbm && !halfStep(*config.txPowerDbm)) {
@@ -329,10 +347,11 @@ namespace stelleri::kernel {
           params.mode));
       }
       if (!modes.insert(params.mode).second) {
-        return fail(std::format("wlan long-tail tx-params repeats mode {}", params.mode));
+        return fail(std::format(
+          "wlan long-tail tx-params repeats mode {}", params.mode));
       }
-      for (const auto rate :
-        {params.unicastRateMbps, params.multicastRateMbps, params.managementRateMbps}) {
+      for (const auto rate : {params.unicastRateMbps, params.multicastRateMbps,
+             params.managementRateMbps}) {
         if (rate && (!halfStep(*rate) || *rate < 0 || *rate > 127.5)) {
           return fail("wlan long-tail tx-params rates must be "
                       "0..127.5 Mb/s in 0.5 steps (0 = automatic)");
@@ -343,9 +362,11 @@ namespace stelleri::kernel {
       }
       if (params.unicastRateMbps && params.unicastMcs) {
         return fail(std::format(
-          "wlan long-tail tx-params mode {} sets both unicast-rate and unicast-mcs", params.mode));
+          "wlan long-tail tx-params mode {} sets both unicast-rate and unicast-mcs",
+          params.mode));
       }
-      if (auto res = rangeCheck(params.maxRetry, 0u, 255u, "max-retry"); !res) {
+      if (auto res = rangeCheck(params.maxRetry, 0u, 255u, "max-retry");
+        !res) {
         return res;
       }
     }
@@ -353,18 +374,22 @@ namespace stelleri::kernel {
     for (const auto& params : config.roamParams) {
       if (wlanPhyModeIndex(params.mode) <= 0) {
         return fail(
-          std::format("wlan long-tail roam-params mode '{}' is not a phy mode", params.mode));
+          std::format("wlan long-tail roam-params mode '{}' is not a phy mode",
+            params.mode));
       }
       if (!modes.insert(params.mode).second) {
-        return fail(std::format("wlan long-tail roam-params repeats mode {}", params.mode));
+        return fail(std::format(
+          "wlan long-tail roam-params repeats mode {}", params.mode));
       }
       if (params.rssiDbm
-        && (!halfStep(*params.rssiDbm) || *params.rssiDbm < -63.5 || *params.rssiDbm > 63.5)) {
+        && (!halfStep(*params.rssiDbm) || *params.rssiDbm < -63.5
+          || *params.rssiDbm > 63.5)) {
         return fail("wlan long-tail roam-params rssi must be "
                     "-63.5..63.5 dBm in 0.5 steps");
       }
       if (params.rateMbps
-        && (!halfStep(*params.rateMbps) || *params.rateMbps < 0 || *params.rateMbps > 127.5)) {
+        && (!halfStep(*params.rateMbps) || *params.rateMbps < 0
+          || *params.rateMbps > 127.5)) {
         return fail("wlan long-tail roam-params rate must be "
                     "0..127.5 Mb/s in 0.5 steps");
       }
@@ -373,7 +398,8 @@ namespace stelleri::kernel {
       }
       if (params.rateMbps && params.rateMcs) {
         return fail(std::format(
-          "wlan long-tail roam-params mode {} sets both rate and rate-mcs", params.mode));
+          "wlan long-tail roam-params mode {} sets both rate and rate-mcs",
+          params.mode));
       }
     }
     std::set<std::uint32_t> keyIndexes;
@@ -382,7 +408,8 @@ namespace stelleri::kernel {
         return fail("wlan long-tail wep-key index must be 1..16");
       }
       if (!keyIndexes.insert(key.index).second) {
-        return fail(std::format("wlan long-tail wep-key repeats index {}", key.index));
+        return fail(
+          std::format("wlan long-tail wep-key repeats index {}", key.index));
       }
       if (!key.key.empty() && key.key.size() != 5 && key.key.size() != 13) {
         return fail(std::format(
@@ -393,13 +420,15 @@ namespace stelleri::kernel {
     std::set<std::string> acs;
     for (const auto& ac : config.wmeAcs) {
       if (wlanWmeAcIndex(ac.ac) < 0) {
-        return fail(std::format("wlan long-tail wme ac '{}' is not one of BE/BK/VI/VO", ac.ac));
+        return fail(std::format(
+          "wlan long-tail wme ac '{}' is not one of BE/BK/VI/VO", ac.ac));
       }
       if (!acs.insert(ac.ac).second) {
         return fail(std::format("wlan long-tail wme repeats ac {}", ac.ac));
       }
       for (auto res :
-        {rangeCheck(ac.aifs, 0u, 255u, "wme aifs"), rangeCheck(ac.cwMinLog2, 0u, 15u, "wme cwmin"),
+        {rangeCheck(ac.aifs, 0u, 255u, "wme aifs"),
+          rangeCheck(ac.cwMinLog2, 0u, 15u, "wme cwmin"),
           rangeCheck(ac.cwMaxLog2, 0u, 15u, "wme cwmax"),
           rangeCheck(ac.txopLimitMs, 0u, 65535u, "wme txop-limit"),
           rangeCheck(ac.bssAifs, 0u, 255u, "wme bss-aifs"),
@@ -411,7 +440,8 @@ namespace stelleri::kernel {
         }
       }
       if (ac.cwMinLog2 && ac.cwMaxLog2 && *ac.cwMinLog2 > *ac.cwMaxLog2) {
-        return fail(std::format("wlan long-tail wme ac {} cwmin exceeds cwmax", ac.ac));
+        return fail(
+          std::format("wlan long-tail wme ac {} cwmin exceeds cwmax", ac.ac));
       }
     }
     if (config.macAclEntries) {
@@ -419,10 +449,12 @@ namespace stelleri::kernel {
       for (const std::string& entry : *config.macAclEntries) {
         std::array<std::uint8_t, 6> mac{};
         if (!parseMac(entry, mac)) {
-          return fail(std::format("wlan long-tail mac-acl entry '{}' is not a MAC address", entry));
+          return fail(std::format(
+            "wlan long-tail mac-acl entry '{}' is not a MAC address", entry));
         }
         if (!seen.insert(entry).second) {
-          return fail(std::format("wlan long-tail mac-acl repeats entry {}", entry));
+          return fail(
+            std::format("wlan long-tail mac-acl repeats entry {}", entry));
         }
       }
     }
@@ -441,55 +473,66 @@ namespace stelleri::kernel {
         return fail("wlan long-tail app-ie frame-type exceeds 255");
       }
       if (!frameTypes.insert(ie.frameType).second) {
-        return fail(
-          std::format("wlan long-tail app-ie repeats frame-type {}", std::to_string(ie.frameType)));
+        return fail(std::format("wlan long-tail app-ie repeats frame-type {}",
+          std::to_string(ie.frameType)));
       }
       if (ie.data.size() > IEEE80211_MAX_APPIE) {
-        return fail(
-          std::format("wlan long-tail app-ie data exceeds {} bytes", IEEE80211_MAX_APPIE));
+        return fail(std::format(
+          "wlan long-tail app-ie data exceeds {} bytes", IEEE80211_MAX_APPIE));
       }
     }
     return {};
   }
 
-  Result<std::vector<WlanIoctlOp>> planWlanLongTail(const WlanLongTailConfig& config) {
+  Result<std::vector<WlanIoctlOp>> planWlanLongTail(
+    const WlanLongTailConfig& config) {
     if (auto valid = validateWlanLongTail(config); !valid) {
       return std::unexpected(valid.error());
     }
     std::vector<WlanIoctlOp> ops;
-    const auto scalar = [&ops](std::uint16_t type, std::int32_t value, const char* leaf) {
-      ops.push_back(WlanIoctlOp{type, static_cast<std::int16_t>(value), 0, {}, leaf});
+    const auto scalar = [&ops](std::uint16_t type, std::int32_t value,
+                          const char* leaf) {
+      ops.push_back(
+        WlanIoctlOp{type, static_cast<std::int16_t>(value), 0, {}, leaf});
     };
-    const auto boolean = [&scalar](
-                           std::uint16_t type, const std::optional<bool>& value, const char* leaf) {
+    const auto boolean = [&scalar](std::uint16_t type,
+                           const std::optional<bool>& value,
+                           const char* leaf) {
       if (value) {
         scalar(type, *value ? 1 : 0, leaf);
       }
     };
-    const auto number = [&scalar](std::uint16_t type, const std::optional<std::uint32_t>& value,
+    const auto number = [&scalar](std::uint16_t type,
+                          const std::optional<std::uint32_t>& value,
                           const char* leaf) {
       if (value) {
         scalar(type, static_cast<std::int32_t>(*value), leaf);
       }
     };
-    const auto text = [&ops](std::uint16_t type, const std::string& value, const char* leaf) {
-      ops.push_back(WlanIoctlOp{type, 0, static_cast<std::uint16_t>(value.size()), value, leaf});
+    const auto text = [&ops](std::uint16_t type, const std::string& value,
+                        const char* leaf) {
+      ops.push_back(WlanIoctlOp{
+        type, 0, static_cast<std::uint16_t>(value.size()), value, leaf});
     };
 
     if (config.ampduTx) {
-      scalar(IEEE80211_IOC_AMPDU, (*config.ampduTx ? 1 : 0) | (*config.ampduRx ? 2 : 0),
+      scalar(IEEE80211_IOC_AMPDU,
+        (*config.ampduTx ? 1 : 0) | (*config.ampduRx ? 2 : 0),
         "ampdu-tx/ampdu-rx");
     }
     if (config.ampduDensityUs) {
       scalar(IEEE80211_IOC_AMPDU_DENSITY,
-        static_cast<std::int32_t>(*ampduDensityCode(*config.ampduDensityUs)), "ampdu-density");
+        static_cast<std::int32_t>(*ampduDensityCode(*config.ampduDensityUs)),
+        "ampdu-density");
     }
     if (config.ampduLimitBytes) {
       scalar(IEEE80211_IOC_AMPDU_LIMIT,
-        static_cast<std::int32_t>(*ampduLimitCode(*config.ampduLimitBytes)), "ampdu-limit");
+        static_cast<std::int32_t>(*ampduLimitCode(*config.ampduLimitBytes)),
+        "ampdu-limit");
     }
     if (config.amsduTx) {
-      scalar(IEEE80211_IOC_AMSDU, (*config.amsduTx ? 1 : 0) | (*config.amsduRx ? 2 : 0),
+      scalar(IEEE80211_IOC_AMSDU,
+        (*config.amsduTx ? 1 : 0) | (*config.amsduRx ? 2 : 0),
         "amsdu-tx/amsdu-rx");
     }
     number(IEEE80211_IOC_AMSDU_LIMIT, config.amsduLimitBytes, "amsdu-limit");
@@ -516,7 +559,8 @@ namespace stelleri::kernel {
     }
     if (config.htProtMode) {
       scalar(IEEE80211_IOC_HTPROTMODE,
-        *config.htProtMode == "off" ? IEEE80211_PROTMODE_OFF : IEEE80211_PROTMODE_RTSCTS,
+        *config.htProtMode == "off" ? IEEE80211_PROTMODE_OFF
+                                    : IEEE80211_PROTMODE_RTSCTS,
         "ht-prot-mode");
     }
     if (config.protMode) {
@@ -555,24 +599,33 @@ namespace stelleri::kernel {
     }
     if (config.chanList) {
       auto bits = encodeChanList(*config.chanList);
-      ops.push_back(WlanIoctlOp{IEEE80211_IOC_CHANLIST, 0, static_cast<std::uint16_t>(bits->size()),
-        std::string(reinterpret_cast<const char*>(bits->data()), bits->size()), "chan-list"});
+      ops.push_back(WlanIoctlOp{IEEE80211_IOC_CHANLIST, 0,
+        static_cast<std::uint16_t>(bits->size()),
+        std::string(reinterpret_cast<const char*>(bits->data()), bits->size()),
+        "chan-list"});
     }
-    number(IEEE80211_IOC_BEACON_INTERVAL, config.beaconIntervalTu, "beacon-interval");
+    number(IEEE80211_IOC_BEACON_INTERVAL, config.beaconIntervalTu,
+      "beacon-interval");
     number(IEEE80211_IOC_DTIM_PERIOD, config.dtimPeriod, "dtim-period");
-    number(IEEE80211_IOC_BMISSTHRESHOLD, config.bmissThreshold, "bmiss-threshold");
+    number(
+      IEEE80211_IOC_BMISSTHRESHOLD, config.bmissThreshold, "bmiss-threshold");
     number(IEEE80211_IOC_BGSCAN_IDLE, config.bgscanIdleMs, "bgscan-idle");
-    number(IEEE80211_IOC_BGSCAN_INTERVAL, config.bgscanIntervalSec, "bgscan-interval");
+    number(IEEE80211_IOC_BGSCAN_INTERVAL, config.bgscanIntervalSec,
+      "bgscan-interval");
     number(IEEE80211_IOC_SCANVALID, config.scanValidSec, "scan-valid");
-    number(IEEE80211_IOC_FRAGTHRESHOLD, config.fragThresholdBytes, "frag-threshold");
-    number(IEEE80211_IOC_RTSTHRESHOLD, config.rtsThresholdBytes, "rts-threshold");
-    number(IEEE80211_IOC_POWERSAVESLEEP, config.powersaveSleepTu, "powersave-sleep");
+    number(IEEE80211_IOC_FRAGTHRESHOLD, config.fragThresholdBytes,
+      "frag-threshold");
+    number(
+      IEEE80211_IOC_RTSTHRESHOLD, config.rtsThresholdBytes, "rts-threshold");
+    number(IEEE80211_IOC_POWERSAVESLEEP, config.powersaveSleepTu,
+      "powersave-sleep");
     number(IEEE80211_IOC_QUIET_PERIOD, config.quietPeriod, "quiet-period");
     number(IEEE80211_IOC_QUIET_COUNT, config.quietCount, "quiet-count");
     number(IEEE80211_IOC_QUIET_OFFSET, config.quietOffsetTu, "quiet-offset");
     number(IEEE80211_IOC_QUIET_DUR, config.quietDurationTu, "quiet-duration");
     if (config.txPowerDbm) {
-      scalar(IEEE80211_IOC_TXPOWER, static_cast<std::int32_t>(std::round(*config.txPowerDbm * 2)),
+      scalar(IEEE80211_IOC_TXPOWER,
+        static_cast<std::int32_t>(std::round(*config.txPowerDbm * 2)),
         "tx-power");
     }
     if (config.wepMode) {
@@ -583,24 +636,32 @@ namespace stelleri::kernel {
         "wep-mode");
     }
     for (const auto& key : config.wepKeys) {
-      ops.push_back(WlanIoctlOp{IEEE80211_IOC_WEPKEY, static_cast<std::int16_t>(key.index - 1),
-        static_cast<std::uint16_t>(key.key.size()), key.key, std::format("wep-key {}", key.index)});
+      ops.push_back(WlanIoctlOp{IEEE80211_IOC_WEPKEY,
+        static_cast<std::int16_t>(key.index - 1),
+        static_cast<std::uint16_t>(key.key.size()), key.key,
+        std::format("wep-key {}", key.index)});
     }
     if (config.wepTxKey) {
       scalar(IEEE80211_IOC_WEPTXKEY,
-        *config.wepTxKey == 0 ? -1 : static_cast<std::int32_t>(*config.wepTxKey - 1), "wep-tx-key");
+        *config.wepTxKey == 0
+          ? -1
+          : static_cast<std::int32_t>(*config.wepTxKey - 1),
+        "wep-tx-key");
     }
     boolean(IEEE80211_IOC_WME, config.wme, "wme");
     for (const auto& ac : config.wmeAcs) {
-      const std::uint16_t index = static_cast<std::uint16_t>(wlanWmeAcIndex(ac.ac));
-      const auto wmeOp = [&ops, index, &ac](
-                           std::uint16_t type, std::uint32_t value, bool bss, const char* leaf) {
+      const std::uint16_t index =
+        static_cast<std::uint16_t>(wlanWmeAcIndex(ac.ac));
+      const auto wmeOp = [&ops, index, &ac](std::uint16_t type,
+                           std::uint32_t value, bool bss, const char* leaf) {
         ops.push_back(WlanIoctlOp{type, static_cast<std::int16_t>(value),
-          static_cast<std::uint16_t>(index | (bss ? IEEE80211_WMEPARAM_BSS : 0)), {},
-          std::format("wme {} {}", ac.ac, leaf)});
+          static_cast<std::uint16_t>(
+            index | (bss ? IEEE80211_WMEPARAM_BSS : 0)),
+          {}, std::format("wme {} {}", ac.ac, leaf)});
       };
       if (ac.ackPolicy) {
-        wmeOp(IEEE80211_IOC_WME_ACKPOLICY, *ac.ackPolicy ? 1 : 0, false, "ack-policy");
+        wmeOp(IEEE80211_IOC_WME_ACKPOLICY, *ac.ackPolicy ? 1 : 0, false,
+          "ack-policy");
       }
       if (ac.acm) {
         wmeOp(IEEE80211_IOC_WME_ACM, *ac.acm ? 1 : 0, false, "acm");
@@ -613,7 +674,8 @@ namespace stelleri::kernel {
         wmeOp(IEEE80211_IOC_WME_CWMAX, *ac.cwMaxLog2, false, "cwmax");
       }
       if (ac.txopLimitMs) {
-        wmeOp(IEEE80211_IOC_WME_TXOPLIMIT, *ac.txopLimitMs, false, "txop-limit");
+        wmeOp(
+          IEEE80211_IOC_WME_TXOPLIMIT, *ac.txopLimitMs, false, "txop-limit");
       }
       if (ac.bssAifs) {
         wmeOp(IEEE80211_IOC_WME_AIFS, *ac.bssAifs, true, "bss-aifs");
@@ -625,7 +687,8 @@ namespace stelleri::kernel {
         wmeOp(IEEE80211_IOC_WME_CWMAX, *ac.bssCwMaxLog2, true, "bss-cwmax");
       }
       if (ac.bssTxopLimitMs) {
-        wmeOp(IEEE80211_IOC_WME_TXOPLIMIT, *ac.bssTxopLimitMs, true, "bss-txop-limit");
+        wmeOp(IEEE80211_IOC_WME_TXOPLIMIT, *ac.bssTxopLimitMs, true,
+          "bss-txop-limit");
       }
     }
     if (config.macAclPolicy) {
@@ -646,7 +709,8 @@ namespace stelleri::kernel {
     boolean(IEEE80211_IOC_MESH_GATE, config.meshGate, "mesh-gate");
     // Mesh protocol names: fixed 12-byte buffer, i_len 0, as
     // ifconfig sends them.
-    const auto meshProto = [&ops](std::uint16_t type, const std::optional<std::string>& value,
+    const auto meshProto = [&ops](std::uint16_t type,
+                             const std::optional<std::string>& value,
                              const char* leaf) {
       if (!value) {
         return;
@@ -659,20 +723,25 @@ namespace stelleri::kernel {
     meshProto(IEEE80211_IOC_MESH_PR_PATH, config.meshPath, "mesh-path");
     if (config.hwmpRootMode) {
       scalar(IEEE80211_IOC_HWMP_ROOTMODE,
-        *config.hwmpRootMode == "disabled"      ? IEEE80211_HWMP_ROOTMODE_DISABLED
-          : *config.hwmpRootMode == "normal"    ? IEEE80211_HWMP_ROOTMODE_NORMAL
-          : *config.hwmpRootMode == "proactive" ? IEEE80211_HWMP_ROOTMODE_PROACTIVE
-                                                : IEEE80211_HWMP_ROOTMODE_RANN,
+        *config.hwmpRootMode == "disabled"   ? IEEE80211_HWMP_ROOTMODE_DISABLED
+          : *config.hwmpRootMode == "normal" ? IEEE80211_HWMP_ROOTMODE_NORMAL
+          : *config.hwmpRootMode == "proactive"
+          ? IEEE80211_HWMP_ROOTMODE_PROACTIVE
+          : IEEE80211_HWMP_ROOTMODE_RANN,
         "hwmp-root-mode");
     }
     number(IEEE80211_IOC_HWMP_MAXHOPS, config.hwmpMaxHops, "hwmp-max-hops");
     number(IEEE80211_IOC_HWMP_TTL, config.hwmpTtl, "hwmp-ttl");
     number(IEEE80211_IOC_TDMA_SLOT, config.tdmaSlot, "tdma-slot");
-    number(IEEE80211_IOC_TDMA_SLOTCNT, config.tdmaSlotCount, "tdma-slot-count");
-    number(IEEE80211_IOC_TDMA_SLOTLEN, config.tdmaSlotLengthUs, "tdma-slot-length");
-    number(IEEE80211_IOC_TDMA_BINTERVAL, config.tdmaBeaconInterval, "tdma-beacon-interval");
+    number(
+      IEEE80211_IOC_TDMA_SLOTCNT, config.tdmaSlotCount, "tdma-slot-count");
+    number(
+      IEEE80211_IOC_TDMA_SLOTLEN, config.tdmaSlotLengthUs, "tdma-slot-length");
+    number(IEEE80211_IOC_TDMA_BINTERVAL, config.tdmaBeaconInterval,
+      "tdma-beacon-interval");
     for (const auto& ie : config.appIes) {
-      ops.push_back(WlanIoctlOp{IEEE80211_IOC_APPIE, static_cast<std::int16_t>(ie.frameType),
+      ops.push_back(WlanIoctlOp{IEEE80211_IOC_APPIE,
+        static_cast<std::int16_t>(ie.frameType),
         static_cast<std::uint16_t>(ie.data.size()), ie.data,
         std::format("app-ie frame-type {}", ie.frameType)});
     }
@@ -685,7 +754,8 @@ namespace stelleri::kernel {
       if (IEEE80211_IS_CHAN_VHT160(&channel)) return 160;
       if (IEEE80211_IS_CHAN_VHT80P80(&channel)) return 160;
       if (IEEE80211_IS_CHAN_VHT80(&channel)) return 80;
-      if (IEEE80211_IS_CHAN_HT40(&channel) || IEEE80211_IS_CHAN_VHT40(&channel)) {
+      if (IEEE80211_IS_CHAN_HT40(&channel)
+        || IEEE80211_IS_CHAN_VHT40(&channel)) {
         return 40;
       }
       if (IEEE80211_IS_CHAN_HALF(&channel)) return 10;
@@ -693,7 +763,8 @@ namespace stelleri::kernel {
       return 20;
     }
 
-    bool channelModeMatches(const ieee80211_channel& channel, const std::string& mode) {
+    bool channelModeMatches(
+      const ieee80211_channel& channel, const std::string& mode) {
       if (mode.empty()) return true;
       if (mode == "a") return IEEE80211_IS_CHAN_A(&channel);
       if (mode == "b") return IEEE80211_IS_CHAN_B(&channel);
@@ -707,32 +778,40 @@ namespace stelleri::kernel {
       return false;
     }
 
-    Result<> applyDesiredChannel(
-      const std::string& interface, const WlanLongTailConfig::DesiredChannel& desired) {
+    Result<> applyDesiredChannel(const std::string& interface,
+      const WlanLongTailConfig::DesiredChannel& desired) {
       // Resolve against the kernel channel table, like ifconfig
       // mapchan/mapfreq: exact frequency/channel + width + mode.
       std::vector<std::uint8_t> buffer(
         sizeof(ieee80211req_chaninfo) + 512 * sizeof(ieee80211_channel));
-      auto info = request(interface, IEEE80211_IOC_CHANINFO, false, 0, buffer.data(),
-        static_cast<std::uint16_t>(std::min<std::size_t>(buffer.size(), 32767)));
+      auto info =
+        request(interface, IEEE80211_IOC_CHANINFO, false, 0, buffer.data(),
+          static_cast<std::uint16_t>(
+            std::min<std::size_t>(buffer.size(), 32767)));
       if (!info) {
         return std::unexpected(info.error());
       }
       ieee80211req_chaninfo header{};
       std::memcpy(&header, buffer.data(), sizeof(header));
       const std::size_t available = std::min<std::size_t>(header.ic_nchans,
-        (buffer.size() - offsetof(ieee80211req_chaninfo, ic_chans)) / sizeof(ieee80211_channel));
+        (buffer.size() - offsetof(ieee80211req_chaninfo, ic_chans))
+          / sizeof(ieee80211_channel));
       for (std::size_t i = 0; i < available; ++i) {
         ieee80211_channel channel{};
         std::memcpy(&channel,
-          buffer.data() + offsetof(ieee80211req_chaninfo, ic_chans) + i * sizeof(channel),
+          buffer.data() + offsetof(ieee80211req_chaninfo, ic_chans)
+            + i * sizeof(channel),
           sizeof(channel));
-        const bool freqOk = desired.frequencyMhz == 0 || channel.ic_freq == desired.frequencyMhz;
-        const bool chanOk = desired.channel == 0 || channel.ic_ieee == desired.channel;
-        const bool widthOk = desired.widthMhz == 0 || channelWidth(channel) == desired.widthMhz;
-        if (freqOk && chanOk && widthOk && channelModeMatches(channel, desired.mode)) {
-          if (auto res =
-                request(interface, IEEE80211_IOC_CURCHAN, true, 0, &channel, sizeof(channel));
+        const bool freqOk =
+          desired.frequencyMhz == 0 || channel.ic_freq == desired.frequencyMhz;
+        const bool chanOk =
+          desired.channel == 0 || channel.ic_ieee == desired.channel;
+        const bool widthOk =
+          desired.widthMhz == 0 || channelWidth(channel) == desired.widthMhz;
+        if (freqOk && chanOk && widthOk
+          && channelModeMatches(channel, desired.mode)) {
+          if (auto res = request(interface, IEEE80211_IOC_CURCHAN, true, 0,
+                &channel, sizeof(channel));
             !res) {
             return std::unexpected(res.error());
           }
@@ -741,10 +820,12 @@ namespace stelleri::kernel {
       }
       return fail(std::format(
         "wlan long-tail desired-channel (frequency {} channel {} width {} mode '{}') is not offered by {}'s channel table; no nearest channel was substituted",
-        desired.frequencyMhz, desired.channel, desired.widthMhz, desired.mode, interface));
+        desired.frequencyMhz, desired.channel, desired.widthMhz, desired.mode,
+        interface));
     }
 
-    Result<> applyVht(const std::string& interface, const WlanLongTailConfig& config) {
+    Result<> applyVht(
+      const std::string& interface, const WlanLongTailConfig& config) {
       const std::pair<const std::optional<bool>*, std::uint32_t> bits[] = {
         {&config.vht, IEEE80211_FVHT_VHT},
         {&config.vht40, IEEE80211_FVHT_USEVHT40},
@@ -772,33 +853,36 @@ namespace stelleri::kernel {
                          : value & ~static_cast<std::int32_t>(bit);
         }
       }
-      if (auto res =
-            request(interface, IEEE80211_IOC_VHTCONF, true, static_cast<std::int16_t>(value));
+      if (auto res = request(interface, IEEE80211_IOC_VHTCONF, true,
+            static_cast<std::int16_t>(value));
         !res) {
         return std::unexpected(res.error());
       }
       return {};
     }
 
-    std::uint8_t encodeRate(
-      const std::optional<double>& rateMbps, const std::optional<std::uint32_t>& mcs) {
+    std::uint8_t encodeRate(const std::optional<double>& rateMbps,
+      const std::optional<std::uint32_t>& mcs) {
       if (mcs) {
         return static_cast<std::uint8_t>(*mcs | IEEE80211_RATE_MCS);
       }
       return static_cast<std::uint8_t>(std::round(*rateMbps * 2));
     }
 
-    Result<> applyTxRoam(const std::string& interface, const WlanLongTailConfig& config) {
+    Result<> applyTxRoam(
+      const std::string& interface, const WlanLongTailConfig& config) {
       if (!config.txParams.empty()) {
         ieee80211_txparams_req table{};
-        if (auto res = request(interface, IEEE80211_IOC_TXPARAMS, false, 0, &table, sizeof(table));
+        if (auto res = request(interface, IEEE80211_IOC_TXPARAMS, false, 0,
+              &table, sizeof(table));
           !res) {
           return std::unexpected(res.error());
         }
         for (const auto& params : config.txParams) {
           auto& entry = table.params[wlanPhyModeIndex(params.mode)];
           if (params.unicastRateMbps || params.unicastMcs) {
-            entry.ucastrate = encodeRate(params.unicastRateMbps, params.unicastMcs);
+            entry.ucastrate =
+              encodeRate(params.unicastRateMbps, params.unicastMcs);
           }
           if (params.multicastRateMbps) {
             entry.mcastrate = encodeRate(params.multicastRateMbps, {});
@@ -810,27 +894,31 @@ namespace stelleri::kernel {
             entry.maxretry = static_cast<std::uint8_t>(*params.maxRetry);
           }
         }
-        if (auto res = request(interface, IEEE80211_IOC_TXPARAMS, true, 0, &table, sizeof(table));
+        if (auto res = request(interface, IEEE80211_IOC_TXPARAMS, true, 0,
+              &table, sizeof(table));
           !res) {
           return std::unexpected(res.error());
         }
       }
       if (!config.roamParams.empty()) {
         ieee80211_roamparams_req table{};
-        if (auto res = request(interface, IEEE80211_IOC_ROAM, false, 0, &table, sizeof(table));
+        if (auto res = request(
+              interface, IEEE80211_IOC_ROAM, false, 0, &table, sizeof(table));
           !res) {
           return std::unexpected(res.error());
         }
         for (const auto& params : config.roamParams) {
           auto& entry = table.params[wlanPhyModeIndex(params.mode)];
           if (params.rssiDbm) {
-            entry.rssi = static_cast<std::int8_t>(std::round(*params.rssiDbm * 2));
+            entry.rssi =
+              static_cast<std::int8_t>(std::round(*params.rssiDbm * 2));
           }
           if (params.rateMbps || params.rateMcs) {
             entry.rate = encodeRate(params.rateMbps, params.rateMcs);
           }
         }
-        if (auto res = request(interface, IEEE80211_IOC_ROAM, true, 0, &table, sizeof(table));
+        if (auto res = request(
+              interface, IEEE80211_IOC_ROAM, true, 0, &table, sizeof(table));
           !res) {
           return std::unexpected(res.error());
         }
@@ -841,15 +929,17 @@ namespace stelleri::kernel {
     Result<std::vector<std::string>> readMacAcl(const std::string& interface) {
       // Two-step, as ifconfig list mac: i_len 0 asks the size,
       // then the buffer is fetched at exactly that length.
-      auto size =
-        request(interface, IEEE80211_IOC_MACCMD, false, IEEE80211_MACCMD_LIST, nullptr, 0);
+      auto size = request(interface, IEEE80211_IOC_MACCMD, false,
+        IEEE80211_MACCMD_LIST, nullptr, 0);
       if (!size) {
         return std::unexpected(size.error());
       }
-      std::vector<ieee80211req_maclist> entries(size->i_len / sizeof(ieee80211req_maclist));
+      std::vector<ieee80211req_maclist> entries(
+        size->i_len / sizeof(ieee80211req_maclist));
       if (!entries.empty()) {
-        auto res = request(interface, IEEE80211_IOC_MACCMD, false, IEEE80211_MACCMD_LIST,
-          entries.data(), static_cast<std::uint16_t>(size->i_len));
+        auto res = request(interface, IEEE80211_IOC_MACCMD, false,
+          IEEE80211_MACCMD_LIST, entries.data(),
+          static_cast<std::uint16_t>(size->i_len));
         if (!res) {
           return std::unexpected(res.error());
         }
@@ -874,8 +964,8 @@ namespace stelleri::kernel {
         if (!desiredSet.contains(entry)) {
           std::array<std::uint8_t, 6> mac{};
           parseMac(entry, mac);
-          if (auto res =
-                request(interface, IEEE80211_IOC_DELMAC, true, 0, mac.data(), IEEE80211_ADDR_LEN);
+          if (auto res = request(interface, IEEE80211_IOC_DELMAC, true, 0,
+                mac.data(), IEEE80211_ADDR_LEN);
             !res) {
             return std::unexpected(res.error());
           }
@@ -885,8 +975,8 @@ namespace stelleri::kernel {
         if (!currentSet.contains(entry)) {
           std::array<std::uint8_t, 6> mac{};
           parseMac(entry, mac);
-          if (auto res =
-                request(interface, IEEE80211_IOC_ADDMAC, true, 0, mac.data(), IEEE80211_ADDR_LEN);
+          if (auto res = request(interface, IEEE80211_IOC_ADDMAC, true, 0,
+                mac.data(), IEEE80211_ADDR_LEN);
             !res) {
             return std::unexpected(res.error());
           }
@@ -897,33 +987,38 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<> applyWlanLongTail(const std::string& interface, const WlanLongTailConfig& config) {
+  Result<> applyWlanLongTail(
+    const std::string& interface, const WlanLongTailConfig& config) {
     auto plan = planWlanLongTail(config);
     if (!plan) {
       return std::unexpected(plan.error());
     }
     for (auto& op : *plan) {
       void* data = op.data.empty() ? nullptr : op.data.data();
-      if (auto res = request(interface, op.type, true, op.value, data, op.length); !res) {
-        return fail(std::format(
-          "wlan long-tail {} on {}: {}", op.description, interface, res.error().message));
+      if (auto res =
+            request(interface, op.type, true, op.value, data, op.length);
+        !res) {
+        return fail(std::format("wlan long-tail {} on {}: {}", op.description,
+          interface, res.error().message));
       }
     }
     if (auto res = applyVht(interface, config); !res) {
-      return fail(std::format("wlan long-tail vht on {}: {}", interface, res.error().message));
+      return fail(std::format(
+        "wlan long-tail vht on {}: {}", interface, res.error().message));
     }
     if (auto res = applyTxRoam(interface, config); !res) {
-      return fail(
-        std::format("wlan long-tail tx/roam-params on {}: {}", interface, res.error().message));
+      return fail(std::format("wlan long-tail tx/roam-params on {}: {}",
+        interface, res.error().message));
     }
     if (config.macAclEntries) {
       if (auto res = reconcileMacAcl(interface, *config.macAclEntries); !res) {
-        return fail(
-          std::format("wlan long-tail mac-acl on {}: {}", interface, res.error().message));
+        return fail(std::format(
+          "wlan long-tail mac-acl on {}: {}", interface, res.error().message));
       }
     }
     if (config.desiredChannel) {
-      if (auto res = applyDesiredChannel(interface, *config.desiredChannel); !res) {
+      if (auto res = applyDesiredChannel(interface, *config.desiredChannel);
+        !res) {
         return res;
       }
     }
@@ -932,20 +1027,23 @@ namespace stelleri::kernel {
 
   Result<WlanLongTailState> readWlanLongTail(const std::string& interface) {
     // The interface must answer net80211 at all.
-    if (auto probe = request(interface, IEEE80211_IOC_IC_NAME, false, 0, nullptr, 0);
+    if (auto probe =
+          request(interface, IEEE80211_IOC_IC_NAME, false, 0, nullptr, 0);
       !probe && probe.error().code != EINVAL) {
       // IC_NAME wants a buffer; EINVAL still proves net80211.
       std::array<char, IFNAMSIZ> name{};
-      if (auto retry = request(interface, IEEE80211_IOC_IC_NAME, false, 0, name.data(),
-            static_cast<std::uint16_t>(name.size()));
+      if (auto retry = request(interface, IEEE80211_IOC_IC_NAME, false, 0,
+            name.data(), static_cast<std::uint16_t>(name.size()));
         !retry) {
         return std::unexpected(retry.error());
       }
     }
     WlanLongTailState state;
     auto& values = state.values;
-    const auto get = [&interface](std::uint16_t type, std::int16_t value = 0, void* data = nullptr,
-                       std::uint16_t length = 0) -> std::optional<ieee80211req> {
+    const auto get = [&interface](std::uint16_t type, std::int16_t value = 0,
+                       void* data = nullptr,
+                       std::uint16_t length =
+                         0) -> std::optional<ieee80211req> {
       auto res = request(interface, type, false, value, data, length);
       if (!res) {
         return std::nullopt;
@@ -957,7 +1055,8 @@ namespace stelleri::kernel {
         out = res->i_val != 0;
       }
     };
-    const auto number = [&get](std::uint16_t type, std::optional<std::uint32_t>& out) {
+    const auto number = [&get](std::uint16_t type,
+                          std::optional<std::uint32_t>& out) {
       if (auto res = get(type)) {
         out = static_cast<std::uint32_t>(res->i_val);
       }
@@ -967,10 +1066,12 @@ namespace stelleri::kernel {
       values.ampduRx = (res->i_val & 2) != 0;
     }
     if (auto res = get(IEEE80211_IOC_AMPDU_DENSITY)) {
-      values.ampduDensityUs = ampduDensityUs(static_cast<std::uint32_t>(res->i_val));
+      values.ampduDensityUs =
+        ampduDensityUs(static_cast<std::uint32_t>(res->i_val));
     }
     if (auto res = get(IEEE80211_IOC_AMPDU_LIMIT)) {
-      values.ampduLimitBytes = ampduLimitBytes(static_cast<std::uint32_t>(res->i_val));
+      values.ampduLimitBytes =
+        ampduLimitBytes(static_cast<std::uint32_t>(res->i_val));
     }
     if (auto res = get(IEEE80211_IOC_AMSDU)) {
       values.amsduTx = (res->i_val & 1) != 0;
@@ -978,7 +1079,9 @@ namespace stelleri::kernel {
     }
     number(IEEE80211_IOC_AMSDU_LIMIT, values.amsduLimitBytes);
     if (auto res = get(IEEE80211_IOC_HTCONF)) {
-      values.htConf = res->i_val == 0 ? "off" : res->i_val == 1 ? "ht20" : "ht40";
+      values.htConf = res->i_val == 0 ? "off"
+        : res->i_val == 1             ? "ht20"
+                                      : "ht40";
     }
     if (auto res = get(IEEE80211_IOC_VHTCONF)) {
       values.vht = (res->i_val & IEEE80211_FVHT_VHT) != 0;
@@ -1025,23 +1128,25 @@ namespace stelleri::kernel {
     boolean(IEEE80211_IOC_WPS, values.wps);
     boolean(IEEE80211_IOC_QUIET, values.quiet);
     if (auto res = get(IEEE80211_IOC_AUTHMODE)) {
-      static constexpr const char* kModes[] = {"none", "open", "shared", "8021x", "auto", "wpa"};
+      static constexpr const char* kModes[] = {
+        "none", "open", "shared", "8021x", "auto", "wpa"};
       if (res->i_val >= 0 && res->i_val <= 5 && res->i_val != 4) {
         values.authMode = kModes[res->i_val];
       }
     }
     {
       std::array<char, 33> name{};
-      if (auto res =
-            get(IEEE80211_IOC_STATIONNAME, 0, name.data(), static_cast<std::uint16_t>(name.size()));
+      if (auto res = get(IEEE80211_IOC_STATIONNAME, 0, name.data(),
+            static_cast<std::uint16_t>(name.size()));
         res && res->i_len > 0) {
-        values.stationName =
-          std::string(name.data(), std::min<std::size_t>(res->i_len, name.size()));
+        values.stationName = std::string(
+          name.data(), std::min<std::size_t>(res->i_len, name.size()));
       }
     }
     {
       ieee80211_channel channel{};
-      if (auto res = get(IEEE80211_IOC_CURCHAN, 0, &channel, sizeof(channel))) {
+      if (auto res =
+            get(IEEE80211_IOC_CURCHAN, 0, &channel, sizeof(channel))) {
         WlanLongTailConfig::DesiredChannel current;
         current.frequencyMhz = channel.ic_freq;
         current.channel = channel.ic_ieee;
@@ -1051,7 +1156,8 @@ namespace stelleri::kernel {
     }
     {
       ieee80211req_chanlist chanlist{};
-      if (auto res = get(IEEE80211_IOC_CHANLIST, 0, &chanlist, sizeof(chanlist))) {
+      if (auto res =
+            get(IEEE80211_IOC_CHANLIST, 0, &chanlist, sizeof(chanlist))) {
         std::array<std::uint8_t, 32> bits{};
         std::memcpy(bits.data(), chanlist.ic_channels, bits.size());
         values.chanList = decodeChanList(bits);
@@ -1119,7 +1225,8 @@ namespace stelleri::kernel {
       }
     }
     if (auto res = get(IEEE80211_IOC_WEPTXKEY)) {
-      values.wepTxKey = res->i_val < 0 ? 0 : static_cast<std::uint32_t>(res->i_val + 1);
+      values.wepTxKey =
+        res->i_val < 0 ? 0 : static_cast<std::uint32_t>(res->i_val + 1);
     }
     number(IEEE80211_IOC_NUMWEPKEYS, state.numWepKeys);
     boolean(IEEE80211_IOC_WME, values.wme);
@@ -1127,12 +1234,13 @@ namespace stelleri::kernel {
       WlanLongTailConfig::WmeAc ac;
       ac.ac = acName;
       const auto index = static_cast<std::int16_t>(wlanWmeAcIndex(acName));
-      const auto wmeGet = [&get, index](
-                            std::uint16_t type, bool bss) -> std::optional<std::uint32_t> {
+      const auto wmeGet = [&get, index](std::uint16_t type,
+                            bool bss) -> std::optional<std::uint32_t> {
         // AC (and the BSS flag) travel in i_len, value
         // returns in i_val -- as ifconfig get80211wme does.
-        auto res = get(
-          type, 0, nullptr, static_cast<std::uint16_t>(index | (bss ? IEEE80211_WMEPARAM_BSS : 0)));
+        auto res = get(type, 0, nullptr,
+          static_cast<std::uint16_t>(
+            index | (bss ? IEEE80211_WMEPARAM_BSS : 0)));
         if (!res) {
           return std::nullopt;
         }
@@ -1174,21 +1282,24 @@ namespace stelleri::kernel {
     }
     {
       std::array<char, 32> meshId{};
-      if (auto res =
-            get(IEEE80211_IOC_MESH_ID, 0, meshId.data(), static_cast<std::uint16_t>(meshId.size()));
+      if (auto res = get(IEEE80211_IOC_MESH_ID, 0, meshId.data(),
+            static_cast<std::uint16_t>(meshId.size()));
         res && res->i_len > 0) {
-        values.meshId =
-          std::string(meshId.data(), std::min<std::size_t>(res->i_len, meshId.size()));
+        values.meshId = std::string(
+          meshId.data(), std::min<std::size_t>(res->i_len, meshId.size()));
       }
     }
     number(IEEE80211_IOC_MESH_TTL, values.meshTtl);
     boolean(IEEE80211_IOC_MESH_AP, values.meshPeering);
     boolean(IEEE80211_IOC_MESH_FWRD, values.meshForward);
     boolean(IEEE80211_IOC_MESH_GATE, values.meshGate);
-    const auto meshProto = [&get](std::uint16_t type, std::optional<std::string>& out) {
+    const auto meshProto = [&get](std::uint16_t type,
+                             std::optional<std::string>& out) {
       std::array<char, 12> buffer{};
-      if (get(type, 0, buffer.data(), static_cast<std::uint16_t>(buffer.size()))) {
-        std::string name(buffer.data(), ::strnlen(buffer.data(), buffer.size()));
+      if (get(type, 0, buffer.data(),
+            static_cast<std::uint16_t>(buffer.size()))) {
+        std::string name(
+          buffer.data(), ::strnlen(buffer.data(), buffer.size()));
         if (!name.empty()) {
           out = name;
         }
@@ -1197,7 +1308,8 @@ namespace stelleri::kernel {
     meshProto(IEEE80211_IOC_MESH_PR_METRIC, values.meshMetric);
     meshProto(IEEE80211_IOC_MESH_PR_PATH, values.meshPath);
     if (auto res = get(IEEE80211_IOC_HWMP_ROOTMODE)) {
-      static constexpr const char* kModes[] = {"disabled", "normal", "proactive", "rann"};
+      static constexpr const char* kModes[] = {
+        "disabled", "normal", "proactive", "rann"};
       if (res->i_val >= 0 && res->i_val <= 3) {
         values.hwmpRootMode = kModes[res->i_val];
       }
@@ -1206,10 +1318,11 @@ namespace stelleri::kernel {
     number(IEEE80211_IOC_HWMP_TTL, values.hwmpTtl);
     {
       std::vector<ieee80211req_mesh_route> routes(256);
-      if (auto res = get(IEEE80211_IOC_MESH_RTCMD, IEEE80211_MESH_RTCMD_LIST, routes.data(),
+      if (auto res = get(IEEE80211_IOC_MESH_RTCMD, IEEE80211_MESH_RTCMD_LIST,
+            routes.data(),
             static_cast<std::uint16_t>(routes.size() * sizeof(routes[0])))) {
-        const std::size_t count =
-          std::min<std::size_t>(res->i_len / sizeof(ieee80211req_mesh_route), routes.size());
+        const std::size_t count = std::min<std::size_t>(
+          res->i_len / sizeof(ieee80211req_mesh_route), routes.size());
         for (std::size_t i = 0; i < count; ++i) {
           WlanLongTailState::MeshRoute route;
           route.destination = formatMac(routes[i].imr_dest);
@@ -1217,9 +1330,12 @@ namespace stelleri::kernel {
           route.hops = routes[i].imr_nhops;
           route.metric = routes[i].imr_metric;
           route.lifetimeSec = routes[i].imr_lifetime;
-          route.valid = (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_VALID) != 0;
-          route.gate = (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_GATE) != 0;
-          route.proxy = (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_PROXY) != 0;
+          route.valid =
+            (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_VALID) != 0;
+          route.gate =
+            (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_GATE) != 0;
+          route.proxy =
+            (routes[i].imr_flags & IEEE80211_MESHRT_FLAGS_PROXY) != 0;
           state.meshRoutes.push_back(route);
         }
       }
@@ -1231,7 +1347,8 @@ namespace stelleri::kernel {
     return state;
   }
 
-  Result<> kickWlanStation(const std::string& interface, const std::string& macAddress) {
+  Result<> kickWlanStation(
+    const std::string& interface, const std::string& macAddress) {
     std::array<std::uint8_t, 6> mac{};
     if (!parseMac(macAddress, mac)) {
       return fail(std::format("invalid MAC address '{}'", macAddress));
@@ -1240,21 +1357,26 @@ namespace stelleri::kernel {
     mlme.im_op = IEEE80211_MLME_DEAUTH;
     mlme.im_reason = IEEE80211_REASON_AUTH_EXPIRE;
     std::memcpy(mlme.im_macaddr, mac.data(), mac.size());
-    if (auto res = request(interface, IEEE80211_IOC_MLME, true, 0, &mlme, sizeof(mlme)); !res) {
+    if (auto res =
+          request(interface, IEEE80211_IOC_MLME, true, 0, &mlme, sizeof(mlme));
+      !res) {
       return std::unexpected(res.error());
     }
     return {};
   }
 
   Result<> flushWlanMacAcl(const std::string& interface) {
-    if (auto res = request(interface, IEEE80211_IOC_MACCMD, true, IEEE80211_MACCMD_FLUSH); !res) {
+    if (auto res = request(
+          interface, IEEE80211_IOC_MACCMD, true, IEEE80211_MACCMD_FLUSH);
+      !res) {
       return std::unexpected(res.error());
     }
     return {};
   }
 
   Result<> flushWlanMeshRoutes(const std::string& interface) {
-    if (auto res = request(interface, IEEE80211_IOC_MESH_RTCMD, true, IEEE80211_MESH_RTCMD_FLUSH);
+    if (auto res = request(interface, IEEE80211_IOC_MESH_RTCMD, true,
+          IEEE80211_MESH_RTCMD_FLUSH);
       !res) {
       return std::unexpected(res.error());
     }

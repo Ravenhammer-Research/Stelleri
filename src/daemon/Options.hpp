@@ -39,7 +39,8 @@ namespace stelleri::daemon {
     NetconfOptions netconfOptions;
   };
 
-  inline std::optional<std::uint32_t> parseUnsigned(const std::string& text, std::uint32_t max) {
+  inline std::optional<std::uint32_t> parseUnsigned(
+    const std::string& text, std::uint32_t max) {
     if (text.empty()) {
       return std::nullopt;
     }
@@ -63,7 +64,8 @@ namespace stelleri::daemon {
     std::string portText;
     if (!value.empty() && value.front() == '[') {
       const auto close = value.find(']');
-      if (close == std::string::npos || close + 1 >= value.size() || value[close + 1] != ':') {
+      if (close == std::string::npos || close + 1 >= value.size()
+        || value[close + 1] != ':') {
         return std::nullopt;
       }
       address = value.substr(1, close - 1);
@@ -86,7 +88,9 @@ namespace stelleri::daemon {
   /// Parse argv (without the program name). On error returns no value
   /// and sets `error`.
   inline std::optional<Options> parseOptions(
-    const std::vector<std::string>& args, std::filesystem::path yangDir, std::string& error) {
+    const std::vector<std::string>& args,
+    std::filesystem::path yangDir,
+    std::string& error) {
     Options options;
     options.yangDir = std::move(yangDir);
     // The daemon listens on a local UNIX socket; network transports
@@ -95,7 +99,8 @@ namespace stelleri::daemon {
     // ietf-system restart/shutdown are requested from sparverius
     // (PID 1) over its control socket; absent socket = plain
     // refusal, never reboot(2). See docs/sparverius-ipc.md.
-    options.netconfOptions.sparveriusSocketPath = std::string(kernel::kDefaultSparveriusSocket);
+    options.netconfOptions.sparveriusSocketPath =
+      std::string(kernel::kDefaultSparveriusSocket);
 
     std::optional<std::string> dtlsCert;
     std::optional<std::string> dtlsKey;
@@ -150,7 +155,9 @@ namespace stelleri::daemon {
         if (!value) return std::nullopt;
         auto target = parseSctpTarget(*value);
         if (!target) {
-          error = std::format("bad --sctp address {} (expected ADDR:PORT or [IPv6]:PORT)", *value);
+          error = std::format(
+            "bad --sctp address {} (expected ADDR:PORT or [IPv6]:PORT)",
+            *value);
           return std::nullopt;
         }
         SctpEndpointConfig endpoint;
@@ -189,7 +196,8 @@ namespace stelleri::daemon {
           error = std::format("bad --max-sessions value {}", *value);
           return std::nullopt;
         }
-        options.netconfOptions.maxSessions = static_cast<std::uint16_t>(*parsed);
+        options.netconfOptions.maxSessions =
+          static_cast<std::uint16_t>(*parsed);
       } else if (arg == "--idle-timeout") {
         auto value = next();
         if (!value) return std::nullopt;
@@ -225,9 +233,11 @@ namespace stelleri::daemon {
     if (!options.netconfOptions.dtlsMaterialDir) {
       // Materialized private keys live with the rest of the
       // daemon's state, never in a world-readable temp dir.
-      options.netconfOptions.dtlsMaterialDir = (options.dataDir / "dtls").string();
+      options.netconfOptions.dtlsMaterialDir =
+        (options.dataDir / "dtls").string();
     }
-    options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
+    options.startupPath =
+      options.startupOverride.value_or(options.dataDir / "startup.json");
     options.operationalPath = options.dataDir / "operational";
     return options;
   }

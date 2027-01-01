@@ -47,7 +47,8 @@ struct nc_sctp_cert_to_name {
   const char* map_type;
   const char* name;
 };
-int nc_server_remove_sctp_listener(const char* address, std::uint16_t port, NC_TRANSPORT_IMPL ti);
+int nc_server_remove_sctp_listener(
+  const char* address, std::uint16_t port, NC_TRANSPORT_IMPL ti);
 int nc_server_add_sctp_listener_ex(const char* const* addresses,
   std::size_t address_count,
   std::uint16_t port,
@@ -69,7 +70,8 @@ namespace stelleri {
 
   namespace {
 
-    std::optional<DatastoreType> datastoreFrom(const std::optional<libyang::DataNode>& container) {
+    std::optional<DatastoreType> datastoreFrom(
+      const std::optional<libyang::DataNode>& container) {
       if (!container) {
         return std::nullopt;
       }
@@ -91,7 +93,8 @@ namespace stelleri {
       return std::nullopt;
     }
 
-    std::optional<DatastoreType> datastoreFromIdentity(const std::string& identity) {
+    std::optional<DatastoreType> datastoreFromIdentity(
+      const std::string& identity) {
       const auto name = yang::identitySuffix(identity);
       if (name == "running") {
         return DatastoreType::Running;
@@ -130,20 +133,22 @@ namespace stelleri {
         return nullptr;
       }
       lyd_node* duplicate = nullptr;
-      if (lyd_dup_siblings(getRawNode(*tree), nullptr, LYD_DUP_RECURSIVE, &duplicate)
+      if (lyd_dup_siblings(
+            getRawNode(*tree), nullptr, LYD_DUP_RECURSIVE, &duplicate)
         != LY_SUCCESS) {
         return nullptr;
       }
       return duplicate;
     }
 
-    nc_server_reply* errorReply(
-      const ly_ctx* ctx, const std::string& message, NC_ERR tag = NC_ERR_OP_FAILED) {
+    nc_server_reply* errorReply(const ly_ctx* ctx,
+      const std::string& message,
+      NC_ERR tag = NC_ERR_OP_FAILED) {
       lyd_node* error = nullptr;
       // These tags carry an error-type argument even though the public header
       // only documents it for operation-failed.
-      if (tag == NC_ERR_OP_FAILED || tag == NC_ERR_ACCESS_DENIED || tag == NC_ERR_OP_NOT_SUPPORTED
-        || tag == NC_ERR_INVALID_VALUE) {
+      if (tag == NC_ERR_OP_FAILED || tag == NC_ERR_ACCESS_DENIED
+        || tag == NC_ERR_OP_NOT_SUPPORTED || tag == NC_ERR_INVALID_VALUE) {
         error = nc_err(ctx, tag, NC_ERR_TYPE_APP);
       } else {
         error = nc_err(ctx, tag);
@@ -189,7 +194,8 @@ namespace stelleri {
       }
       for (const auto& [name, value] : leaves) {
         lyd_node* leaf = nullptr;
-        if (lyd_new_term(reply, nullptr, name.c_str(), value.c_str(), LYD_NEW_VAL_OUTPUT, &leaf)
+        if (lyd_new_term(reply, nullptr, name.c_str(), value.c_str(),
+              LYD_NEW_VAL_OUTPUT, &leaf)
           != LY_SUCCESS) {
           lyd_free_siblings(reply);
           return errorReply(ctx, "cannot build rpc-reply output node");
@@ -198,14 +204,18 @@ namespace stelleri {
       return nc_server_reply_data(reply, NC_WD_EXPLICIT, NC_PARAMTYPE_FREE);
     }
 
-    nc_server_notif* makeNotification(const libyang::DataNode& tree, std::time_t timestamp) {
+    nc_server_notif* makeNotification(
+      const libyang::DataNode& tree, std::time_t timestamp) {
       lyd_node* duplicate = nullptr;
-      if (lyd_dup_single(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &duplicate) != LY_SUCCESS) {
+      if (lyd_dup_single(
+            getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &duplicate)
+        != LY_SUCCESS) {
         return nullptr;
       }
       const auto text = netconf::formatDateTime(timestamp);
       char* eventTime = ::strdup(text.c_str());
-      auto* notification = nc_server_notif_new(duplicate, eventTime, NC_PARAMTYPE_FREE);
+      auto* notification =
+        nc_server_notif_new(duplicate, eventTime, NC_PARAMTYPE_FREE);
       if (!notification) {
         lyd_free_siblings(duplicate);
         free(eventTime);
@@ -224,18 +234,21 @@ namespace stelleri {
 
   } // namespace
 
-  NetconfServer::NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options)
+  NetconfServer::NetconfServer(
+    SchemaContext& schema, Datastore& datastore, NetconfOptions options)
     : m_schema(schema)
     , m_datastore(datastore)
     , m_options(std::move(options)) {
     // Running changes emit netconf-config-change: the datastore invokes
     // this from successful transactions (commit, copy-config to running).
-    m_datastore.setCommitNotification([this](const ModInfo& info, SessionId session) {
-      if (auto notification = netconf::configChangeNotification(
-            m_schema.context(), info, usernameForSession(session), session, "running")) {
-        sendNotification(*notification);
-      }
-    });
+    m_datastore.setCommitNotification(
+      [this](const ModInfo& info, SessionId session) {
+        if (auto notification =
+              netconf::configChangeNotification(m_schema.context(), info,
+                usernameForSession(session), session, "running")) {
+          sendNotification(*notification);
+        }
+      });
   }
 
   NetconfServer::~NetconfServer() {
@@ -257,7 +270,8 @@ namespace stelleri {
     // is deliberately not called: it would enable every ietf-netconf feature
     // and advertise capabilities we do not implement.
     ly_ctx* serverCtx = retrieveContext(m_schema.context());
-    if (auto netconfServer = m_schema.context().getModuleLatest("libnetconf2-netconf-server")) {
+    if (auto netconfServer =
+          m_schema.context().getModuleLatest("libnetconf2-netconf-server")) {
       netconfServer->setImplemented({"unix-socket-path"});
     }
     // RFC 8639/8641/9196 subscription modules and the SCTP transport
@@ -266,25 +280,27 @@ namespace stelleri {
     // Features are exactly what is implemented: no configured
     // subscriptions, no JSON encoding, no DSCP/QoS.
     try {
-      m_schema.context().loadModule("ietf-subscribed-notifications", std::nullopt,
+      m_schema.context().loadModule("ietf-subscribed-notifications",
+        std::nullopt,
         std::vector<std::string>{"encode-xml", "replay", "subtree", "xpath"});
       m_schema.context().loadModule(
         "ietf-yang-push", std::nullopt, std::vector<std::string>{"on-change"});
       m_schema.context().loadModule(
         "ietf-system-capabilities", std::nullopt, std::vector<std::string>{});
-      m_schema.context().loadModule(
-        "ietf-notification-capabilities", std::nullopt, std::vector<std::string>{});
-      m_schema.context().loadModule(
-        "stelleri-sctp-server", std::nullopt, std::vector<std::string>{"sctp-listen"});
-      for (const auto* name :
-        {"ietf-subscribed-notifications", "ietf-yang-push", "ietf-system-capabilities",
-          "ietf-notification-capabilities", "stelleri-sctp-server"}) {
+      m_schema.context().loadModule("ietf-notification-capabilities",
+        std::nullopt, std::vector<std::string>{});
+      m_schema.context().loadModule("stelleri-sctp-server", std::nullopt,
+        std::vector<std::string>{"sctp-listen"});
+      for (const auto* name : {"ietf-subscribed-notifications",
+             "ietf-yang-push", "ietf-system-capabilities",
+             "ietf-notification-capabilities", "stelleri-sctp-server"}) {
         if (auto module = m_schema.context().getModuleLatest(name)) {
           module->setImplemented();
         }
       }
     } catch (const std::exception& e) {
-      return fail(std::string("cannot load subscription/SCTP YANG modules: ") + e.what());
+      return fail(std::string("cannot load subscription/SCTP YANG modules: ")
+        + e.what());
     }
     if (nc_server_init() != 0) {
       return fail("cannot initialize libnetconf2");
@@ -302,7 +318,8 @@ namespace stelleri {
       // Plain SCTP does not exist here: an endpoint without DTLS
       // certificate material is a configuration error, never a
       // fallback to unencrypted NETCONF.
-      auto checkPath = [](const std::optional<std::string>& path, const char* name) -> Result<> {
+      auto checkPath = [](const std::optional<std::string>& path,
+                         const char* name) -> Result<> {
         if (!path || path->empty()) {
           return fail(std::format("{} is required for DTLS-over-SCTP", name));
         }
@@ -320,9 +337,10 @@ namespace stelleri {
       if (auto res = checkPath(endpoint.caPath, "DTLS CA certificate"); !res) {
         return res;
       }
-      if (endpoint.address.empty() || endpoint.port == 0 || endpoint.outboundStreams == 0
-        || endpoint.inboundStreams == 0) {
-        return fail(std::format("invalid DTLS-over-SCTP endpoint '{}'", endpoint.name));
+      if (endpoint.address.empty() || endpoint.port == 0
+        || endpoint.outboundStreams == 0 || endpoint.inboundStreams == 0) {
+        return fail(
+          std::format("invalid DTLS-over-SCTP endpoint '{}'", endpoint.name));
       }
     }
 
@@ -330,7 +348,8 @@ namespace stelleri {
     if (!m_options.unixSocketPath) {
       // Network listeners are deferred until their addresses exist, so the
       // UNIX socket is the only endpoint that can serve from startup.
-      return fail("no NETCONF endpoint configured (a UNIX socket is required at startup)");
+      return fail(
+        "no NETCONF endpoint configured (a UNIX socket is required at startup)");
     }
     {
       const std::filesystem::path socketPath(*m_options.unixSocketPath);
@@ -350,9 +369,11 @@ namespace stelleri {
         return fail("cannot configure the NETCONF UNIX socket user mapping");
       }
     }
-    if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) != LY_SUCCESS) {
+    if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr)
+      != LY_SUCCESS) {
       lyd_free_all(config);
-      return fail("cannot add implicit nodes to the NETCONF server configuration");
+      return fail(
+        "cannot add implicit nodes to the NETCONF server configuration");
     }
     if (nc_server_config_setup_data(config) != 0) {
       lyd_free_all(config);
@@ -369,7 +390,8 @@ namespace stelleri {
     // capability. Dynamic subscriptions are indicated by the
     // ietf-subscribed-notifications/ietf-yang-push modules in the
     // hello/yang-library instead.
-    if (nc_server_set_capab_withdefaults(NC_WD_EXPLICIT, NC_WD_ALL | NC_WD_ALL_TAG | NC_WD_TRIM)
+    if (nc_server_set_capab_withdefaults(
+          NC_WD_EXPLICIT, NC_WD_ALL | NC_WD_ALL_TAG | NC_WD_TRIM)
       != 0) {
       return fail("cannot configure the with-defaults capability");
     }
@@ -385,7 +407,8 @@ namespace stelleri {
     // tls-server-parameters reference the central ietf-keystore /
     // ietf-truststore, which are top-level siblings.
     auto running = m_datastore.getConfig(DatastoreType::Running);
-    auto netconfServer = yang::subtree(running, "/ietf-netconf-server:netconf-server");
+    auto netconfServer =
+      yang::subtree(running, "/ietf-netconf-server:netconf-server");
     if (!netconfServer) {
       return m_options.sctpEndpoints;
     }
@@ -394,20 +417,23 @@ namespace stelleri {
     // --sctp/--dtls-* flags serve only until one exists.
     std::vector<SctpEndpointConfig> endpoints;
     auto listen = yang::child(*netconfServer, "listen", "ietf-netconf-server");
-    auto endpointsNode =
-      listen ? yang::child(*listen, "endpoints", "ietf-netconf-server") : std::nullopt;
+    auto endpointsNode = listen
+      ? yang::child(*listen, "endpoints", "ietf-netconf-server")
+      : std::nullopt;
     if (!endpointsNode) {
       return endpoints;
     }
-    for (auto endpointNode : yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
+    for (auto endpointNode :
+      yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
       auto sctp = yang::child(endpointNode, "sctp", "stelleri-sctp-server");
       if (!sctp) {
         continue; // ssh/tls/unix cases are never served by stellerid
       }
       SctpEndpointConfig endpoint;
-      endpoint.name =
-        yang::value(endpointNode, "name", "ietf-netconf-server").value_or(endpoint.name);
-      if (auto tlsParams = yang::child(*sctp, "tls-server-parameters", "stelleri-sctp-server")) {
+      endpoint.name = yang::value(endpointNode, "name", "ietf-netconf-server")
+                        .value_or(endpoint.name);
+      if (auto tlsParams = yang::child(
+            *sctp, "tls-server-parameters", "stelleri-sctp-server")) {
         // Configured material must resolve as configured. On
         // failure the endpoint keeps no certificate paths and
         // does not serve; bootstrap paths are not substituted
@@ -420,15 +446,16 @@ namespace stelleri {
             "tls-server-parameters but no DTLS material "
             "directory is configured (--dtls-material-dir)\n",
             endpoint.name.c_str());
-        } else if (auto material = netconf::materializeDtlsMaterial(
-                     running, *tlsParams, *m_options.dtlsMaterialDir, endpoint.name);
+        } else if (auto material = netconf::materializeDtlsMaterial(running,
+                     *tlsParams, *m_options.dtlsMaterialDir, endpoint.name);
           material) {
           endpoint.certPath = material->certPath;
           endpoint.keyPath = material->keyPath;
           endpoint.caPath = material->caPath;
           endpoint.materialDigest = material->digest;
         } else {
-          std::fprintf(stderr, "stellerid: warning: %s\n", material.error().message.c_str());
+          std::fprintf(stderr, "stellerid: warning: %s\n",
+            material.error().message.c_str());
         }
       } else {
         // No tls-server-parameters: bootstrap certificate
@@ -440,12 +467,14 @@ namespace stelleri {
         // Commit-time validation rejects the endpoint outright
         // when no bootstrap endpoint matches.
         for (const auto& bootstrap : m_options.sctpEndpoints) {
-          if (bootstrap.name == endpoint.name || m_options.sctpEndpoints.size() == 1) {
+          if (bootstrap.name == endpoint.name
+            || m_options.sctpEndpoints.size() == 1) {
             endpoint.certPath = bootstrap.certPath;
             endpoint.keyPath = bootstrap.keyPath;
             endpoint.caPath = bootstrap.caPath;
             endpoint.pamService = bootstrap.pamService;
-            if (!yang::child(*sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
+            if (!yang::child(
+                  *sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
               // No configured bind either: keep listening
               // where the bootstrap endpoint listened
               // instead of silently moving to ::6513.
@@ -467,11 +496,15 @@ namespace stelleri {
           }
         }
       }
-      if (auto params = yang::child(*sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
+      if (auto params = yang::child(
+            *sctp, "sctp-server-parameters", "stelleri-sctp-server")) {
         bool first = true;
-        for (auto bind : yang::children(*params, "local-bind", "stelleri-sctp-server")) {
-          const auto address = yang::value(bind, "local-address", "stelleri-sctp-server");
-          const auto port = yang::u16(bind, "local-port", "stelleri-sctp-server");
+        for (auto bind :
+          yang::children(*params, "local-bind", "stelleri-sctp-server")) {
+          const auto address =
+            yang::value(bind, "local-address", "stelleri-sctp-server");
+          const auto port =
+            yang::u16(bind, "local-port", "stelleri-sctp-server");
           if (!address) {
             continue;
           }
@@ -482,31 +515,38 @@ namespace stelleri {
           } else {
             endpoint.additionalAddresses.push_back(*address);
           }
-          for (const auto& extra :
-            yang::values(bind, "additional-local-address", "stelleri-sctp-server")) {
+          for (const auto& extra : yang::values(
+                 bind, "additional-local-address", "stelleri-sctp-server")) {
             endpoint.additionalAddresses.push_back(extra);
           }
         }
-        endpoint.outboundStreams = yang::u16(*params, "outbound-streams", "stelleri-sctp-server")
-                                     .value_or(endpoint.outboundStreams);
-        endpoint.inboundStreams = yang::u16(*params, "inbound-streams", "stelleri-sctp-server")
-                                    .value_or(endpoint.inboundStreams);
+        endpoint.outboundStreams =
+          yang::u16(*params, "outbound-streams", "stelleri-sctp-server")
+            .value_or(endpoint.outboundStreams);
+        endpoint.inboundStreams =
+          yang::u16(*params, "inbound-streams", "stelleri-sctp-server")
+            .value_or(endpoint.inboundStreams);
       }
-      if (auto pam = yang::value(*sctp, "pam-service", "stelleri-sctp-server")) {
+      if (auto pam =
+            yang::value(*sctp, "pam-service", "stelleri-sctp-server")) {
         endpoint.pamService = *pam;
       }
       // ietf-x509-cert-to-name mapping (RFC 7407) under the
       // standard netconf-server-parameters grouping, in
       // configured order (list key id; libyang keeps
       // user-ordered list order).
-      if (auto params = yang::child(*sctp, "netconf-server-parameters", "stelleri-sctp-server")) {
-        if (auto mappings =
-              yang::child(*params, "client-identity-mappings", "ietf-netconf-server")) {
-          for (auto entry : yang::children(*mappings, "cert-to-name", "ietf-netconf-server")) {
+      if (auto params = yang::child(
+            *sctp, "netconf-server-parameters", "stelleri-sctp-server")) {
+        if (auto mappings = yang::child(
+              *params, "client-identity-mappings", "ietf-netconf-server")) {
+          for (auto entry :
+            yang::children(*mappings, "cert-to-name", "ietf-netconf-server")) {
             CertToNameEntry map;
-            map.fingerprint = yang::value(entry, "fingerprint", "ietf-netconf-server");
+            map.fingerprint =
+              yang::value(entry, "fingerprint", "ietf-netconf-server");
             map.mapType = yang::identitySuffix(
-              yang::value(entry, "map-type", "ietf-netconf-server").value_or(""));
+              yang::value(entry, "map-type", "ietf-netconf-server")
+                .value_or(""));
             map.name = yang::value(entry, "name", "ietf-netconf-server");
             endpoint.certToName.push_back(std::move(map));
           }
@@ -522,14 +562,17 @@ namespace stelleri {
     std::vector<netconf::DtlsBootstrapEndpoint> bootstrap;
     bootstrap.reserve(m_options.sctpEndpoints.size());
     for (const auto& endpoint : m_options.sctpEndpoints) {
-      bootstrap.push_back(netconf::DtlsBootstrapEndpoint{
-        endpoint.name, endpoint.certPath, endpoint.keyPath, endpoint.caPath, endpoint.pamService});
+      bootstrap.push_back(
+        netconf::DtlsBootstrapEndpoint{endpoint.name, endpoint.certPath,
+          endpoint.keyPath, endpoint.caPath, endpoint.pamService});
     }
-    return netconf::validateDtlsEndpoints(config, m_options.dtlsMaterialDir.has_value(), bootstrap);
+    return netconf::validateDtlsEndpoints(
+      config, m_options.dtlsMaterialDir.has_value(), bootstrap);
   }
 
   Result<> NetconfServer::validateStartupEndpoints() {
-    return validateSctpEndpoints(m_datastore.getConfig(DatastoreType::Running));
+    return validateSctpEndpoints(
+      m_datastore.getConfig(DatastoreType::Running));
   }
 
   namespace {
@@ -537,16 +580,20 @@ namespace stelleri {
     /// Everything a listener registration depends on, as one comparable
     /// string: a change re-registers the listener.
     std::string endpointSignature(const SctpEndpointConfig& endpoint) {
-      std::string signature = std::format("{}:{}", endpoint.address, endpoint.port);
+      std::string signature =
+        std::format("{}:{}", endpoint.address, endpoint.port);
       for (const auto& address : endpoint.additionalAddresses) {
         signature.append(std::format(",{}", address));
       }
-      signature.append(std::format("|{}/{}|{}|{}|{}|{}|{}", endpoint.outboundStreams,
-        endpoint.inboundStreams, endpoint.certPath.value_or(""), endpoint.keyPath.value_or(""),
-        endpoint.caPath.value_or(""), endpoint.materialDigest, endpoint.pamService.value_or("")));
+      signature.append(
+        std::format("|{}/{}|{}|{}|{}|{}|{}", endpoint.outboundStreams,
+          endpoint.inboundStreams, endpoint.certPath.value_or(""),
+          endpoint.keyPath.value_or(""), endpoint.caPath.value_or(""),
+          endpoint.materialDigest, endpoint.pamService.value_or("")));
       for (const auto& entry : endpoint.certToName) {
-        signature.append(std::format(
-          "|map:{}:{}:{}", entry.fingerprint.value_or(""), entry.mapType, entry.name.value_or("")));
+        signature.append(
+          std::format("|map:{}:{}:{}", entry.fingerprint.value_or(""),
+            entry.mapType, entry.name.value_or("")));
       }
       return signature;
     }
@@ -567,7 +614,8 @@ namespace stelleri {
     // Unbinding a removed listener is not throttled: a transport the
     // configuration no longer offers must stop accepting at once.
     const auto now = std::chrono::steady_clock::now();
-    const bool throttled = m_lastNetworkAttempt != std::chrono::steady_clock::time_point{}
+    const bool throttled =
+      m_lastNetworkAttempt != std::chrono::steady_clock::time_point{}
       && now - m_lastNetworkAttempt < std::chrono::seconds(5);
 
     // Desired listeners: one per endpoint whose material resolved,
@@ -590,9 +638,11 @@ namespace stelleri {
     }
 
     bool allBound = true;
-    for (auto it = m_boundSctpListeners.begin(); it != m_boundSctpListeners.end();) {
+    for (auto it = m_boundSctpListeners.begin();
+      it != m_boundSctpListeners.end();) {
       const auto want = desired.find(it->first);
-      if (want != desired.end() && it->second.signature == endpointSignature(*want->second)) {
+      if (want != desired.end()
+        && it->second.signature == endpointSignature(*want->second)) {
         ++it;
         continue;
       }
@@ -620,7 +670,8 @@ namespace stelleri {
     // identity (docs/libnetconf2-sctp-delta.md).
 
     if (throttled) {
-      m_networkListenersBound = allBound && m_boundSctpListeners.size() == desired.size();
+      m_networkListenersBound =
+        allBound && m_boundSctpListeners.size() == desired.size();
       return;
     }
     m_lastNetworkAttempt = now;
@@ -638,19 +689,20 @@ namespace stelleri {
       }
       std::vector<nc_sctp_cert_to_name> maps;
       for (const auto& entry : endpoint->certToName) {
-        maps.push_back(
-          nc_sctp_cert_to_name{entry.fingerprint ? entry.fingerprint->c_str() : nullptr,
-            entry.mapType.c_str(), entry.name ? entry.name->c_str() : nullptr});
+        maps.push_back(nc_sctp_cert_to_name{
+          entry.fingerprint ? entry.fingerprint->c_str() : nullptr,
+          entry.mapType.c_str(), entry.name ? entry.name->c_str() : nullptr});
       }
       // NC_TI_SCTP_DTLS is the only SCTP transport ever
       // registered; there is no plain-SCTP listener to fall
       // back to.
-      if (nc_server_add_sctp_listener_ex(addressPtrs.data(), addressPtrs.size(), endpoint->port,
-            NC_TI_SCTP_DTLS, "stelleri-unix", endpoint->certPath->c_str(),
+      if (nc_server_add_sctp_listener_ex(addressPtrs.data(),
+            addressPtrs.size(), endpoint->port, NC_TI_SCTP_DTLS,
+            "stelleri-unix", endpoint->certPath->c_str(),
             endpoint->keyPath->c_str(), endpoint->caPath->c_str(),
             endpoint->pamService ? endpoint->pamService->c_str() : nullptr,
-            maps.empty() ? nullptr : maps.data(), maps.size(), endpoint->outboundStreams,
-            endpoint->inboundStreams)
+            maps.empty() ? nullptr : maps.data(), maps.size(),
+            endpoint->outboundStreams, endpoint->inboundStreams)
         != 0) {
         std::fprintf(stderr,
           "stellerid: warning: cannot bind the DTLS-over-SCTP listener for endpoint '%s' on %s:%u yet, will retry\n",
@@ -658,10 +710,11 @@ namespace stelleri {
         allBound = false;
         continue;
       }
-      m_boundSctpListeners[name] =
-        BoundSctpListener{endpoint->address, endpoint->port, endpointSignature(*endpoint)};
+      m_boundSctpListeners[name] = BoundSctpListener{
+        endpoint->address, endpoint->port, endpointSignature(*endpoint)};
     }
-    m_networkListenersBound = allBound && m_boundSctpListeners.size() == desired.size();
+    m_networkListenersBound =
+      allBound && m_boundSctpListeners.size() == desired.size();
   }
 
   void NetconfServer::refreshNetworkListeners() {
@@ -747,7 +800,8 @@ namespace stelleri {
     startNetworkListeners();
 
     nc_session* session = nullptr;
-    const auto accepted = nc_accept(0, retrieveContext(m_schema.context()), &session);
+    const auto accepted =
+      nc_accept(0, retrieveContext(m_schema.context()), &session);
     switch (accepted) {
       case NC_MSG_HELLO:
         {
@@ -762,7 +816,8 @@ namespace stelleri {
             nc_session_free(session, nullptr);
             break;
           }
-          if (m_options.maxSessions && m_sessions.size() >= m_options.maxSessions) {
+          if (m_options.maxSessions
+            && m_sessions.size() >= m_options.maxSessions) {
             nc_session_set_status(session, NC_STATUS_INVALID);
             nc_session_free(session, nullptr);
             break;
@@ -772,11 +827,15 @@ namespace stelleri {
             return fail("cannot add NETCONF session to the poll set");
           }
           m_sessions[nc_session_get_id(session)] = session;
-          m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
+          m_lastActivity[nc_session_get_id(session)] =
+            std::chrono::steady_clock::now();
           if (auto notification = netconf::sessionStart(m_schema.context(),
-                nc_session_get_username(session) ? nc_session_get_username(session) : "",
+                nc_session_get_username(session)
+                  ? nc_session_get_username(session)
+                  : "",
                 nc_session_get_id(session),
-                nc_session_get_host(session) ? nc_session_get_host(session) : "")) {
+                nc_session_get_host(session) ? nc_session_get_host(session)
+                                             : "")) {
             sendNotification(*notification);
           }
           break;
@@ -795,20 +854,22 @@ namespace stelleri {
       return fail("NETCONF poll failed");
     }
     if (session && (polled & (NC_PSPOLL_RPC | NC_PSPOLL_BAD_RPC))) {
-      m_lastActivity[nc_session_get_id(session)] = std::chrono::steady_clock::now();
+      m_lastActivity[nc_session_get_id(session)] =
+        std::chrono::steady_clock::now();
     }
 
     if ((polled & NC_PSPOLL_SESSION_TERM) && session) {
       const auto id = nc_session_get_id(session);
-      const std::string user =
-        nc_session_get_username(session) ? nc_session_get_username(session) : "";
+      const std::string user = nc_session_get_username(session)
+        ? nc_session_get_username(session)
+        : "";
       [[maybe_unused]] auto closed = m_datastore.sessionClosed(id);
       dropSessionSubscriptions(id);
       m_sessions.erase(id);
       m_lastActivity.erase(id);
       nc_session_free(session, nullptr);
-      if (auto notification =
-            netconf::sessionEnd(m_schema.context(), user, id, std::nullopt, "dropped")) {
+      if (auto notification = netconf::sessionEnd(
+            m_schema.context(), user, id, std::nullopt, "dropped")) {
         sendNotification(*notification);
       }
     }
@@ -819,17 +880,21 @@ namespace stelleri {
 
     // nc_ps_poll returns immediately when there is nothing to wait for.
     if (polled & (NC_PSPOLL_NOSESSIONS | NC_PSPOLL_TIMEOUT)) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(timeoutMs, 1, 50)));
+      std::this_thread::sleep_for(
+        std::chrono::milliseconds(std::clamp(timeoutMs, 1, 50)));
     }
     return {};
   }
 
-  std::string NetconfServer::usernameForSession(std::uint32_t sessionId) const {
+  std::string NetconfServer::usernameForSession(
+    std::uint32_t sessionId) const {
     const auto it = m_sessions.find(sessionId);
     if (it == m_sessions.end() || !it->second) {
       return {};
     }
-    return nc_session_get_username(it->second) ? nc_session_get_username(it->second) : "";
+    return nc_session_get_username(it->second)
+      ? nc_session_get_username(it->second)
+      : "";
   }
 
   void NetconfServer::checkIdleTimeout() {
@@ -838,9 +903,11 @@ namespace stelleri {
     }
     const auto now = std::chrono::steady_clock::now();
     for (auto it = m_lastActivity.begin(); it != m_lastActivity.end();) {
-      if (now - it->second >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
+      if (now - it->second
+        >= std::chrono::seconds(m_options.idleTimeoutSeconds)) {
         const auto id = it->first;
-        if (const auto session = m_sessions.find(id); session != m_sessions.end()) {
+        if (const auto session = m_sessions.find(id);
+          session != m_sessions.end()) {
           nc_session_set_status(session->second, NC_STATUS_INVALID);
           [[maybe_unused]] auto closed = m_datastore.sessionClosed(id);
           dropSessionSubscriptions(id);
@@ -852,10 +919,12 @@ namespace stelleri {
     }
   }
 
-  void NetconfServer::deliverToSession(
-    std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp) {
+  void NetconfServer::deliverToSession(std::uint32_t sessionId,
+    const libyang::DataNode& notification,
+    std::time_t timestamp) {
     const auto it = m_sessions.find(sessionId);
-    if (it == m_sessions.end() || nc_session_get_status(it->second) != NC_STATUS_RUNNING) {
+    if (it == m_sessions.end()
+      || nc_session_get_status(it->second) != NC_STATUS_RUNNING) {
       return;
     }
     auto* wire = makeNotification(notification, timestamp);
@@ -873,7 +942,8 @@ namespace stelleri {
     if (subscription.stopTime && timestamp > *subscription.stopTime) {
       return false;
     }
-    auto matches = netconf::matchesFilter(notification, subscription.filter, m_schema.context());
+    auto matches = netconf::matchesFilter(
+      notification, subscription.filter, m_schema.context());
     if (!matches || !*matches) {
       return false;
     }
@@ -896,8 +966,9 @@ namespace stelleri {
     m_pendingDeliveries.push_back({std::nullopt, notification, now});
   }
 
-  void NetconfServer::deliverLater(
-    std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp) {
+  void NetconfServer::deliverLater(std::uint32_t sessionId,
+    const libyang::DataNode& notification,
+    std::time_t timestamp) {
     m_pendingDeliveries.push_back({sessionId, notification, timestamp});
   }
 
@@ -907,10 +978,12 @@ namespace stelleri {
     if (pending.empty()) {
       return;
     }
-    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    const auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     for (auto& delivery : pending) {
       if (delivery.sessionId) {
-        deliverToSession(*delivery.sessionId, delivery.notification, delivery.timestamp);
+        deliverToSession(
+          *delivery.sessionId, delivery.notification, delivery.timestamp);
         continue;
       }
       for (auto& [id, subscription] : m_subscriptions) {
@@ -918,11 +991,13 @@ namespace stelleri {
         if (subscription.target != Subscription::Target::Stream) {
           continue;
         }
-        if (!maySendStream(subscription, delivery.notification, delivery.timestamp, nacm)) {
+        if (!maySendStream(
+              subscription, delivery.notification, delivery.timestamp, nacm)) {
           ++subscription.excludedEventRecords;
           continue;
         }
-        deliverToSession(subscription.sessionId, delivery.notification, delivery.timestamp);
+        deliverToSession(
+          subscription.sessionId, delivery.notification, delivery.timestamp);
         ++subscription.sentEventRecords;
       }
     }
@@ -932,9 +1007,10 @@ namespace stelleri {
     if (!subscription.replayStartTime) {
       return;
     }
-    const auto entries =
-      m_notificationLog.replay(*subscription.replayStartTime, subscription.stopTime);
-    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    const auto entries = m_notificationLog.replay(
+      *subscription.replayStartTime, subscription.stopTime);
+    const auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     for (const auto& entry : entries) {
       if (!maySendStream(subscription, entry.tree, entry.timestamp, nacm)) {
         ++subscription.excludedEventRecords;
@@ -943,7 +1019,8 @@ namespace stelleri {
       deliverLater(subscription.sessionId, entry.tree, entry.timestamp);
       ++subscription.sentEventRecords;
     }
-    if (auto completed = netconf::replayCompleted(m_schema.context(), subscription.id)) {
+    if (auto completed =
+          netconf::replayCompleted(m_schema.context(), subscription.id)) {
       deliverLater(subscription.sessionId, *completed, std::time(nullptr));
     }
   }
@@ -956,15 +1033,19 @@ namespace stelleri {
     }
     const auto sessionId = it->second.sessionId;
     m_subscriptions.erase(it);
-    const bool sessionStillSubscribed = std::any_of(m_subscriptions.begin(), m_subscriptions.end(),
-      [sessionId](const auto& entry) { return entry.second.sessionId == sessionId; });
+    const bool sessionStillSubscribed = std::any_of(m_subscriptions.begin(),
+      m_subscriptions.end(), [sessionId](const auto& entry) {
+        return entry.second.sessionId == sessionId;
+      });
     if (notifyOwner) {
-      if (auto notification = netconf::subscriptionTerminated(m_schema.context(), id, reason)) {
+      if (auto notification =
+            netconf::subscriptionTerminated(m_schema.context(), id, reason)) {
         deliverLater(sessionId, *notification, std::time(nullptr));
       }
     }
     if (!sessionStillSubscribed) {
-      if (const auto session = m_sessions.find(sessionId); session != m_sessions.end()) {
+      if (const auto session = m_sessions.find(sessionId);
+        session != m_sessions.end()) {
         nc_session_dec_notif_status(session->second);
       }
     }
@@ -992,22 +1073,25 @@ namespace stelleri {
       data = m_datastore.getConfig(subscription.datastore);
     }
 
-    auto filtered = netconf::applyFilter(data, subscription.filter, m_schema.context());
+    auto filtered =
+      netconf::applyFilter(data, subscription.filter, m_schema.context());
     if (!filtered) {
       return std::nullopt;
     }
-    const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    const auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm) || !*filtered) {
       return *filtered;
     }
-    auto readable = Nacm::filterReadable(*filtered, *nacm, subscription.subject);
+    auto readable =
+      Nacm::filterReadable(*filtered, *nacm, subscription.subject);
     // Anything NACM removed makes the update incomplete for this
     // subscriber (RFC 8641 incomplete-update).
-    const auto before =
-      (*filtered)->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings);
-    const auto after = readable
-      ? readable->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
-      : std::optional<std::string>{};
+    const auto before = (*filtered)->printStr(
+      libyang::DataFormat::JSON, libyang::PrintFlags::Siblings);
+    const auto after = readable ? readable->printStr(libyang::DataFormat::JSON,
+                                    libyang::PrintFlags::Siblings)
+                                : std::optional<std::string>{};
     incomplete = before != after;
     return readable;
   }
@@ -1016,12 +1100,13 @@ namespace stelleri {
     bool incomplete = false;
     auto snapshot = pushSnapshot(subscription, incomplete);
     subscription.lastSnapshot = snapshot
-      ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+      ? std::optional(snapshot->duplicateWithSiblings(
+          libyang::DuplicationOptions::Recursive))
       : std::nullopt;
     subscription.snapshotBaselined = true;
     subscription.lastSent = std::chrono::steady_clock::now();
-    if (auto notification =
-          netconf::pushUpdate(m_schema.context(), subscription.id, snapshot, incomplete)) {
+    if (auto notification = netconf::pushUpdate(
+          m_schema.context(), subscription.id, snapshot, incomplete)) {
       deliverLater(subscription.sessionId, *notification, std::time(nullptr));
       ++subscription.sentEventRecords;
     }
@@ -1030,20 +1115,22 @@ namespace stelleri {
   void NetconfServer::sendPushChange(Subscription& subscription) {
     bool incomplete = false;
     auto snapshot = pushSnapshot(subscription, incomplete);
-    auto changes =
-      netconf::datastoreChanges(subscription.lastSnapshot, snapshot, subscription.excludedChange);
+    auto changes = netconf::datastoreChanges(
+      subscription.lastSnapshot, snapshot, subscription.excludedChange);
     if (changes.empty()) {
       subscription.lastSnapshot = snapshot
-        ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        ? std::optional(snapshot->duplicateWithSiblings(
+            libyang::DuplicationOptions::Recursive))
         : std::nullopt;
       subscription.snapshotBaselined = true;
       return;
     }
-    if (auto notification =
-          netconf::pushChangeUpdate(m_schema.context(), subscription.id, changes, incomplete)) {
+    if (auto notification = netconf::pushChangeUpdate(
+          m_schema.context(), subscription.id, changes, incomplete)) {
       deliverLater(subscription.sessionId, *notification, std::time(nullptr));
       subscription.lastSnapshot = snapshot
-        ? std::optional(snapshot->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+        ? std::optional(snapshot->duplicateWithSiblings(
+            libyang::DuplicationOptions::Recursive))
         : std::nullopt;
       subscription.snapshotBaselined = true;
       subscription.lastSent = std::chrono::steady_clock::now();
@@ -1085,9 +1172,10 @@ namespace stelleri {
           } else {
             bool incomplete = false;
             auto snapshot = pushSnapshot(subscription, incomplete);
-            subscription.lastSnapshot = snapshot ? std::optional(snapshot->duplicateWithSiblings(
-                                                     libyang::DuplicationOptions::Recursive))
-                                                 : std::nullopt;
+            subscription.lastSnapshot = snapshot
+              ? std::optional(snapshot->duplicateWithSiblings(
+                  libyang::DuplicationOptions::Recursive))
+              : std::nullopt;
             subscription.snapshotBaselined = true;
           }
           continue;
@@ -1114,7 +1202,8 @@ namespace stelleri {
   Result<> NetconfServer::checkWriteAccess(const libyang::DataNode& edit,
     const std::optional<libyang::DataNode>& current,
     nc_session* session) {
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm)) {
       return {};
     }
@@ -1139,12 +1228,14 @@ namespace stelleri {
       auto node = stack.back();
       stack.pop_back();
       const auto operation = operationMeta(node).value_or("");
-      if (operation == "delete" || operation == "remove" || operation == "replace") {
+      if (operation == "delete" || operation == "remove"
+        || operation == "replace") {
         if (auto existing = current->findPath(node.path())) {
           for (auto descendant : existing->childrenDfs()) {
             if (!evaluator.check(NacmOperation::Delete, descendant)) {
-              return fail(std::format(
-                "NACM denies delete access to {} (via parent {})", descendant.path(), node.path()));
+              return fail(
+                std::format("NACM denies delete access to {} (via parent {})",
+                  descendant.path(), node.path()));
             }
           }
         }
@@ -1158,15 +1249,18 @@ namespace stelleri {
 
   Result<> NetconfServer::checkReadAccess(
     const std::optional<libyang::DataNode>& data, nc_session* session) {
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm) || !data) {
       return {};
     }
-    auto readable = Nacm::filterReadable(data, *nacm, subjectForSession(session));
-    const auto before = data->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings);
-    const auto after = readable
-      ? readable->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
-      : std::optional<std::string>{};
+    auto readable =
+      Nacm::filterReadable(data, *nacm, subjectForSession(session));
+    const auto before =
+      data->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings);
+    const auto after = readable ? readable->printStr(libyang::DataFormat::JSON,
+                                    libyang::PrintFlags::Siblings)
+                                : std::optional<std::string>{};
     if (before != after) {
       return fail("NACM denies read access to part of the source datastore");
     }
@@ -1175,14 +1269,16 @@ namespace stelleri {
 
   Result<> NetconfServer::checkDeleteAccess(
     const std::optional<libyang::DataNode>& data, nc_session* session) {
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm) || !data) {
       return {};
     }
     NacmEvaluator evaluator(*nacm, subjectForSession(session), data);
     for (auto sibling : data->siblings()) {
       if (!evaluator.check(NacmOperation::Delete, sibling)) {
-        return fail(std::format("NACM denies delete access to {}", sibling.path()));
+        return fail(
+          std::format("NACM denies delete access to {}", sibling.path()));
       }
       for (auto descendant : sibling.childrenDfs()) {
         if (!evaluator.check(NacmOperation::Delete, descendant)) {
@@ -1197,11 +1293,13 @@ namespace stelleri {
 
   Result<> NetconfServer::checkDefaultDenyAllExec(
     const std::string& module, const std::string& name, nc_session* session) {
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm)) {
       return {};
     }
-    if (!yang::boolean(*nacm, "enable-nacm", "ietf-netconf-acm").value_or(true)) {
+    if (!yang::boolean(*nacm, "enable-nacm", "ietf-netconf-acm")
+          .value_or(true)) {
       return {};
     }
     // The subject's NACM groups, mirroring Nacm's groupsFor (which
@@ -1209,13 +1307,16 @@ namespace stelleri {
     // transport's system groups when enable-external-groups is on.
     const auto subject = subjectForSession(session);
     std::set<std::string> groups;
-    if (auto groupsContainer = yang::child(*nacm, "groups", "ietf-netconf-acm")) {
-      for (auto group : yang::children(*groupsContainer, "group", "ietf-netconf-acm")) {
+    if (auto groupsContainer =
+          yang::child(*nacm, "groups", "ietf-netconf-acm")) {
+      for (auto group :
+        yang::children(*groupsContainer, "group", "ietf-netconf-acm")) {
         const auto groupName = yang::value(group, "name", "ietf-netconf-acm");
         if (!groupName) {
           continue;
         }
-        for (auto user : yang::children(group, "user-name", "ietf-netconf-acm")) {
+        for (auto user :
+          yang::children(group, "user-name", "ietf-netconf-acm")) {
           if (user.asTerm().valueStr() == subject.user) {
             groups.insert(*groupName);
             break;
@@ -1223,16 +1324,20 @@ namespace stelleri {
         }
       }
     }
-    if (yang::boolean(*nacm, "enable-external-groups", "ietf-netconf-acm").value_or(true)) {
-      groups.insert(subject.transportGroups.begin(), subject.transportGroups.end());
+    if (yang::boolean(*nacm, "enable-external-groups", "ietf-netconf-acm")
+          .value_or(true)) {
+      groups.insert(
+        subject.transportGroups.begin(), subject.transportGroups.end());
     }
 
     // First matching rule decides, as in Nacm::checkExec, but no
     // match is a denial here: nacm:default-deny-all (RFC 8341)
     // overrides exec-default and the built-in wheel rule.
-    for (auto ruleList : yang::children(*nacm, "rule-list", "ietf-netconf-acm")) {
+    for (auto ruleList :
+      yang::children(*nacm, "rule-list", "ietf-netconf-acm")) {
       bool groupMatches = false;
-      for (auto group : yang::children(ruleList, "group", "ietf-netconf-acm")) {
+      for (auto group :
+        yang::children(ruleList, "group", "ietf-netconf-acm")) {
         const auto groupName = group.asTerm().valueStr();
         if (groupName == "*" || groups.contains(groupName)) {
           groupMatches = true;
@@ -1243,7 +1348,8 @@ namespace stelleri {
         continue;
       }
       for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
-        const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+        const auto moduleName =
+          yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
         if (moduleName != "*" && moduleName != module) {
           continue;
         }
@@ -1251,7 +1357,8 @@ namespace stelleri {
         if (!rpcName || (*rpcName != "*" && *rpcName != name)) {
           continue;
         }
-        const auto operations = yang::value(rule, "access-operations", "ietf-netconf-acm");
+        const auto operations =
+          yang::value(rule, "access-operations", "ietf-netconf-acm");
         if (operations && *operations != "*") {
           bool exec = false;
           std::istringstream stream(*operations);
@@ -1262,10 +1369,12 @@ namespace stelleri {
             continue;
           }
         }
-        if (yang::value(rule, "action", "ietf-netconf-acm").value_or("deny") == "permit") {
+        if (yang::value(rule, "action", "ietf-netconf-acm").value_or("deny")
+          == "permit") {
           return {};
         }
-        return fail(std::format("access denied by NACM for {}:{}", module, name));
+        return fail(
+          std::format("access denied by NACM for {}:{}", module, name));
       }
     }
     return fail(std::format(
@@ -1278,7 +1387,8 @@ namespace stelleri {
     if (!data) {
       return std::nullopt;
     }
-    auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    auto nacm =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     if (!nacm || !Nacm::isConfigured(*nacm)) {
       return data;
     }
@@ -1292,103 +1402,124 @@ namespace stelleri {
   std::optional<libyang::DataNode> NetconfServer::serverOperationalState() {
     try {
       auto& ctx = m_schema.context();
-      auto streams = ctx.newPath("/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
-      auto stream =
-        streams.findPath("/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
+      auto streams = ctx.newPath(
+        "/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
+      auto stream = streams.findPath(
+        "/ietf-subscribed-notifications:streams/stream[name='NETCONF']");
       if (!stream) {
         return std::nullopt;
       }
       stream->newPath("description",
         "NETCONF notifications (ietf-netconf-notifications base events)",
         libyang::CreationOptions::Update);
-      stream->newPath("replay-support", std::nullopt, libyang::CreationOptions::Update);
+      stream->newPath(
+        "replay-support", std::nullopt, libyang::CreationOptions::Update);
       stream->newPath("replay-log-creation-time",
         netconf::formatDateTime(m_notificationLog.creationTime()),
         libyang::CreationOptions::Update);
       if (auto aged = m_notificationLog.agedTime()) {
-        stream->newPath(
-          "replay-log-aged-time", netconf::formatDateTime(*aged), libyang::CreationOptions::Update);
+        stream->newPath("replay-log-aged-time", netconf::formatDateTime(*aged),
+          libyang::CreationOptions::Update);
       }
       auto root = streams.firstSibling();
 
       if (!m_subscriptions.empty()) {
-        auto subscriptions = ctx.newPath("/ietf-subscribed-notifications:subscriptions");
+        auto subscriptions =
+          ctx.newPath("/ietf-subscribed-notifications:subscriptions");
         for (const auto& [id, subscription] : m_subscriptions) {
           const auto base = std::format("subscription[id='{}']", id);
-          subscriptions.newPath(std::format("{}/ietf-subscribed-notifications:stop-time", base),
-            subscription.stopTime ? netconf::formatDateTime(*subscription.stopTime)
-                                  : netconf::formatDateTime(std::time(nullptr) + 31536000),
+          subscriptions.newPath(
+            std::format("{}/ietf-subscribed-notifications:stop-time", base),
+            subscription.stopTime
+              ? netconf::formatDateTime(*subscription.stopTime)
+              : netconf::formatDateTime(std::time(nullptr) + 31536000),
             libyang::CreationOptions::Update);
           auto entry = subscriptions.findPath(base);
           if (!entry) {
             continue;
           }
           if (!subscription.stopTime) {
-            if (auto stop = yang::child(*entry, "stop-time", "ietf-subscribed-notifications")) {
+            if (auto stop = yang::child(
+                  *entry, "stop-time", "ietf-subscribed-notifications")) {
               stop->unlink();
             }
           }
           if (subscription.target == Subscription::Target::Stream) {
-            entry->newPath("ietf-subscribed-notifications:stream", subscription.stream,
-              libyang::CreationOptions::Update);
+            entry->newPath("ietf-subscribed-notifications:stream",
+              subscription.stream, libyang::CreationOptions::Update);
             if (!subscription.filter.xpath.empty()) {
-              entry->newPath("ietf-subscribed-notifications:stream-xpath-filter",
+              entry->newPath(
+                "ietf-subscribed-notifications:stream-xpath-filter",
                 subscription.filter.xpath, libyang::CreationOptions::Update);
             }
           } else {
             entry->newPath("ietf-yang-push:datastore",
               std::string("ietf-datastores:")
-                + (subscription.datastore == DatastoreType::Operational  ? "operational"
-                    : subscription.datastore == DatastoreType::Running   ? "running"
-                    : subscription.datastore == DatastoreType::Candidate ? "candidate"
-                                                                         : "startup"),
+                + (subscription.datastore == DatastoreType::Operational
+                    ? "operational"
+                    : subscription.datastore == DatastoreType::Running
+                    ? "running"
+                    : subscription.datastore == DatastoreType::Candidate
+                    ? "candidate"
+                    : "startup"),
               libyang::CreationOptions::Update);
             if (!subscription.filter.xpath.empty()) {
-              entry->newPath("ietf-yang-push:datastore-xpath-filter", subscription.filter.xpath,
-                libyang::CreationOptions::Update);
+              entry->newPath("ietf-yang-push:datastore-xpath-filter",
+                subscription.filter.xpath, libyang::CreationOptions::Update);
             }
             if (subscription.periodic) {
               entry->newPath("ietf-yang-push:periodic/period",
-                std::to_string(subscription.periodCentiseconds), libyang::CreationOptions::Update);
+                std::to_string(subscription.periodCentiseconds),
+                libyang::CreationOptions::Update);
             }
             if (subscription.onChange) {
               entry->newPath("ietf-yang-push:on-change/dampening-period",
                 std::to_string(subscription.dampeningCentiseconds),
                 libyang::CreationOptions::Update);
               entry->newPath("ietf-yang-push:on-change/sync-on-start",
-                subscription.syncOnStart ? "true" : "false", libyang::CreationOptions::Update);
+                subscription.syncOnStart ? "true" : "false",
+                libyang::CreationOptions::Update);
             }
           }
-          entry->newPath("receivers/receiver[name='dynamic']/sent-event-records",
-            std::to_string(subscription.sentEventRecords), libyang::CreationOptions::Update);
-          entry->newPath("receivers/receiver[name='dynamic']/excluded-event-records",
-            std::to_string(subscription.excludedEventRecords), libyang::CreationOptions::Update);
+          entry->newPath(
+            "receivers/receiver[name='dynamic']/sent-event-records",
+            std::to_string(subscription.sentEventRecords),
+            libyang::CreationOptions::Update);
+          entry->newPath(
+            "receivers/receiver[name='dynamic']/excluded-event-records",
+            std::to_string(subscription.excludedEventRecords),
+            libyang::CreationOptions::Update);
         }
         root.mergeWithSiblings(subscriptions.firstSibling());
         root = root.firstSibling();
       }
 
       // RFC 9196 capabilities: what this publisher actually does.
-      auto capabilities = ctx.newPath("/ietf-system-capabilities:system-capabilities");
-      for (const auto* datastore : {"running", "candidate", "startup", "operational"}) {
-        const auto entry =
-          std::format("datastore-capabilities[datastore='ietf-datastores:{}']", datastore);
+      auto capabilities =
+        ctx.newPath("/ietf-system-capabilities:system-capabilities");
+      for (const auto* datastore :
+        {"running", "candidate", "startup", "operational"}) {
+        const auto entry = std::format(
+          "datastore-capabilities[datastore='ietf-datastores:{}']", datastore);
         try {
           capabilities.newPath(entry);
         } catch (const std::exception&) {}
         try {
-          const auto base =
-            std::format("{}/ietf-notification-capabilities:subscription-capabilities/", entry);
-          capabilities.newPath(std::format("{}periodic-notifications-supported", base),
-            "config-changes state-changes", libyang::CreationOptions::Update);
+          const auto base = std::format(
+            "{}/ietf-notification-capabilities:subscription-capabilities/",
+            entry);
           capabilities.newPath(
-            std::format("{}minimum-update-period", base), "1", libyang::CreationOptions::Update);
+            std::format("{}periodic-notifications-supported", base),
+            "config-changes state-changes", libyang::CreationOptions::Update);
+          capabilities.newPath(std::format("{}minimum-update-period", base),
+            "1", libyang::CreationOptions::Update);
           capabilities.newPath(std::format("{}on-change-supported", base),
             "config-changes state-changes", libyang::CreationOptions::Update);
-          capabilities.newPath(
-            std::format("{}minimum-dampening-period", base), "0", libyang::CreationOptions::Update);
+          capabilities.newPath(std::format("{}minimum-dampening-period", base),
+            "0", libyang::CreationOptions::Update);
           for (const auto* change : {"create", "delete", "replace"}) {
-            capabilities.newPath(std::format("{}supported-excluded-change-type", base), change,
+            capabilities.newPath(
+              std::format("{}supported-excluded-change-type", base), change,
               libyang::CreationOptions::Update);
           }
         } catch (const std::exception&) {
@@ -1422,9 +1553,11 @@ namespace stelleri {
       // containers survive; fall back to lyd_any_value_str for a
       // string-valued anydata.
       char* text = nullptr;
-      const auto* any = reinterpret_cast<const lyd_node_any*>(getRawNode(node));
+      const auto* any =
+        reinterpret_cast<const lyd_node_any*>(getRawNode(node));
       const LY_ERR printed = any->child
-        ? lyd_print_mem(&text, any->child, LYD_XML, LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
+        ? lyd_print_mem(&text, any->child, LYD_XML,
+            LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
         : lyd_any_value_str(getRawNode(node), LYD_XML, &text);
       if (printed != LY_SUCCESS || !text) {
         return std::nullopt;
@@ -1443,7 +1576,8 @@ namespace stelleri {
         if (!allowState) {
           parseOpts = parseOpts | libyang::ParseOptions::NoState;
         }
-        return ctx.parseData(xml, libyang::DataFormat::XML, parseOpts, validOpts);
+        return ctx.parseData(
+          xml, libyang::DataFormat::XML, parseOpts, validOpts);
       } catch (const std::exception&) {
         return std::nullopt;
       }
@@ -1463,43 +1597,51 @@ namespace stelleri {
       SubscriptionRequest request;
       auto& subscription = request.subscription;
 
-      if (auto encoding = yang::value(rpc, "encoding", "ietf-subscribed-notifications")) {
+      if (auto encoding =
+            yang::value(rpc, "encoding", "ietf-subscribed-notifications")) {
         if (yang::identitySuffix(*encoding) != "encode-xml") {
-          request.error =
-            std::format("encoding '{}' is not supported (encode-xml only)", *encoding);
+          request.error = std::format(
+            "encoding '{}' is not supported (encode-xml only)", *encoding);
           return request;
         }
       }
-      if (yang::value(rpc, "stream-filter-name", "ietf-subscribed-notifications")
+      if (yang::value(
+            rpc, "stream-filter-name", "ietf-subscribed-notifications")
         || yang::value(rpc, "selection-filter-ref", "ietf-yang-push")) {
-        request.error = "configured filters are not supported; use an in-subscription filter";
+        request.error =
+          "configured filters are not supported; use an in-subscription filter";
         return request;
       }
 
-      if (auto stream = yang::value(rpc, "stream", "ietf-subscribed-notifications")) {
+      if (auto stream =
+            yang::value(rpc, "stream", "ietf-subscribed-notifications")) {
         request.hasStream = true;
         subscription.target = Subscription::Target::Stream;
         subscription.stream = *stream;
         if (*stream != "NETCONF") {
-          request.error = std::format("stream '{}' is not available (only NETCONF)", *stream);
+          request.error = std::format(
+            "stream '{}' is not available (only NETCONF)", *stream);
           return request;
         }
         subscription.filter = netconf::parseFilter(ctx, rpc);
         if (subscription.filter.subtree) {
-          subscription.filter.subtree =
-            subscription.filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
+          subscription.filter.subtree = subscription.filter.subtree->duplicate(
+            libyang::DuplicationOptions::Recursive);
         }
         if (!subscription.filter.xpath.empty()) {
-          if (auto valid = netconf::validateNotificationXPath(ctx, subscription.filter.xpath);
+          if (auto valid = netconf::validateNotificationXPath(
+                ctx, subscription.filter.xpath);
             !valid) {
             request.error = valid.error().message;
             return request;
           }
         }
-        if (auto replay = yang::value(rpc, "replay-start-time", "ietf-subscribed-notifications")) {
+        if (auto replay = yang::value(
+              rpc, "replay-start-time", "ietf-subscribed-notifications")) {
           auto parsed = netconf::parseDateTime(*replay);
           if (!parsed || *parsed >= std::time(nullptr)) {
-            request.error = std::format("invalid replay-start-time '{}'", *replay);
+            request.error =
+              std::format("invalid replay-start-time '{}'", *replay);
             return request;
           }
           subscription.replayStartTime = *parsed;
@@ -1511,17 +1653,19 @@ namespace stelleri {
         subscription.target = Subscription::Target::Datastore;
         auto type = datastoreFromIdentity(*datastore);
         if (!type) {
-          request.error = std::format("datastore '{}' is not supported", *datastore);
+          request.error =
+            std::format("datastore '{}' is not supported", *datastore);
           return request;
         }
         subscription.datastore = *type;
         subscription.filter = netconf::parseFilter(ctx, rpc);
         if (subscription.filter.subtree) {
-          subscription.filter.subtree =
-            subscription.filter.subtree->duplicate(libyang::DuplicationOptions::Recursive);
+          subscription.filter.subtree = subscription.filter.subtree->duplicate(
+            libyang::DuplicationOptions::Recursive);
         }
         if (!subscription.filter.xpath.empty()) {
-          if (auto valid = netconf::validateDatastoreXPath(ctx, subscription.filter.xpath);
+          if (auto valid = netconf::validateDatastoreXPath(
+                ctx, subscription.filter.xpath);
             !valid) {
             request.error = valid.error().message;
             return request;
@@ -1535,7 +1679,8 @@ namespace stelleri {
             request.error = "periodic period must be at least 1 centisecond";
             return request;
           }
-          if (auto anchor = yang::value(*periodic, "anchor-time", "ietf-yang-push")) {
+          if (auto anchor =
+                yang::value(*periodic, "anchor-time", "ietf-yang-push")) {
             auto parsed = netconf::parseDateTime(*anchor);
             if (!parsed) {
               request.error = std::format("invalid anchor-time '{}'", *anchor);
@@ -1547,19 +1692,23 @@ namespace stelleri {
         if (auto onChange = yang::child(rpc, "on-change", "ietf-yang-push")) {
           subscription.onChange = true;
           subscription.dampeningCentiseconds =
-            yang::u32(*onChange, "dampening-period", "ietf-yang-push").value_or(0);
+            yang::u32(*onChange, "dampening-period", "ietf-yang-push")
+              .value_or(0);
           subscription.syncOnStart =
-            yang::boolean(*onChange, "sync-on-start", "ietf-yang-push").value_or(true);
+            yang::boolean(*onChange, "sync-on-start", "ietf-yang-push")
+              .value_or(true);
           subscription.excludedChange =
             yang::values(*onChange, "excluded-change", "ietf-yang-push");
         }
         if (subscription.periodic == subscription.onChange) {
-          request.error = "a datastore subscription needs exactly one of periodic or on-change";
+          request.error =
+            "a datastore subscription needs exactly one of periodic or on-change";
           return request;
         }
       }
 
-      if (auto stop = yang::value(rpc, "stop-time", "ietf-subscribed-notifications")) {
+      if (auto stop =
+            yang::value(rpc, "stop-time", "ietf-subscribed-notifications")) {
         auto parsed = netconf::parseDateTime(*stop);
         if (!parsed) {
           request.error = std::format("invalid stop-time '{}'", *stop);
@@ -1572,14 +1721,16 @@ namespace stelleri {
 
   } // namespace
 
-  nc_server_reply* NetconfServer::rpcTrampoline(lyd_node* rpc, nc_session* session) {
+  nc_server_reply* NetconfServer::rpcTrampoline(
+    lyd_node* rpc, nc_session* session) {
     if (!s_instance) {
       return nullptr;
     }
     return s_instance->handleRpc(rpc, session);
   }
 
-  nc_server_reply* NetconfServer::handleRpc(lyd_node* rpcRaw, nc_session* session) {
+  nc_server_reply* NetconfServer::handleRpc(
+    lyd_node* rpcRaw, nc_session* session) {
     auto rpc = libyang::wrapUnmanagedRawNode(rpcRaw);
     const auto name = rpc.schema().name();
     const auto module = rpc.schema().module().name();
@@ -1587,14 +1738,17 @@ namespace stelleri {
     const auto* ctx = nc_session_get_ctx(session);
 
     const auto subject = subjectForSession(session);
-    const auto nacmData = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+    const auto nacmData =
+      m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
     auto permitted = Nacm::checkExec(nacmData, subject, module, name);
     if (!permitted) {
-      return errorReply(ctx, std::format("NACM evaluation failed: {}", permitted.error().message));
+      return errorReply(ctx,
+        std::format("NACM evaluation failed: {}", permitted.error().message));
     }
     if (!*permitted) {
-      return errorReply(
-        ctx, std::format("access denied by NACM for {}:{}", module, name), NC_ERR_ACCESS_DENIED);
+      return errorReply(ctx,
+        std::format("access denied by NACM for {}:{}", module, name),
+        NC_ERR_ACCESS_DENIED);
     }
 
     if (module == "ietf-netconf") {
@@ -1632,7 +1786,8 @@ namespace stelleri {
             // but deep schema path), which cannot be merged directly.
             libyang::DataNode dup = node->schema().parent()
               ? m_schema.context().newPath(change.target)
-              : node->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+              : node->duplicateWithSiblings(
+                  libyang::DuplicationOptions::Recursive);
             auto top = dup;
             while (auto p = top.parent()) {
               top = std::move(*p);
@@ -1645,8 +1800,10 @@ namespace stelleri {
             }
           }
           if (edit) {
-            if (auto access = checkWriteAccess(*edit, running, session); !access) {
-              return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
+            if (auto access = checkWriteAccess(*edit, running, session);
+              !access) {
+              return errorReply(
+                ctx, access.error().message, NC_ERR_ACCESS_DENIED);
             }
           }
         }
@@ -1666,7 +1823,8 @@ namespace stelleri {
         running = std::nullopt;
         CommitOptions options;
         options.confirmed = yang::child(rpc, "confirmed").has_value();
-        options.confirmTimeout = yang::u32(rpc, "confirm-timeout").value_or(600);
+        options.confirmTimeout =
+          yang::u32(rpc, "confirm-timeout").value_or(600);
         options.persist = yang::value(rpc, "persist");
         options.persistId = yang::value(rpc, "persist-id");
         const bool wasPending = m_datastore.hasPendingConfirmedCommit();
@@ -1676,17 +1834,19 @@ namespace stelleri {
         }
         if (options.confirmed || wasPending) {
           try {
-            auto notification =
-              m_schema.context().newPath("/ietf-netconf-notifications:netconf-confirmed-commit");
-            notification.newPath(
-              "username", usernameForSession(sessionId), libyang::CreationOptions::Update);
-            notification.newPath(
-              "session-id", std::to_string(sessionId), libyang::CreationOptions::Update);
+            auto notification = m_schema.context().newPath(
+              "/ietf-netconf-notifications:netconf-confirmed-commit");
+            notification.newPath("username", usernameForSession(sessionId),
+              libyang::CreationOptions::Update);
+            notification.newPath("session-id", std::to_string(sessionId),
+              libyang::CreationOptions::Update);
             notification.newPath("confirm-event",
-              options.confirmed ? (wasPending ? "extend" : "start") : "complete",
+              options.confirmed ? (wasPending ? "extend" : "start")
+                                : "complete",
               libyang::CreationOptions::Update);
             if (options.confirmed) {
-              notification.newPath("timeout", std::to_string(options.confirmTimeout),
+              notification.newPath("timeout",
+                std::to_string(options.confirmTimeout),
                 libyang::CreationOptions::Update);
             }
             sendNotification(notification);
@@ -1695,18 +1855,20 @@ namespace stelleri {
         return nc_server_reply_ok();
       }
       if (name == "cancel-commit") {
-        auto res = m_datastore.cancelCommit(sessionId, yang::value(rpc, "persist-id"));
+        auto res =
+          m_datastore.cancelCommit(sessionId, yang::value(rpc, "persist-id"));
         if (!res) {
           return errorReply(ctx, res.error().message);
         }
         try {
-          auto notification =
-            m_schema.context().newPath("/ietf-netconf-notifications:netconf-confirmed-commit");
+          auto notification = m_schema.context().newPath(
+            "/ietf-netconf-notifications:netconf-confirmed-commit");
+          notification.newPath("username", usernameForSession(sessionId),
+            libyang::CreationOptions::Update);
+          notification.newPath("session-id", std::to_string(sessionId),
+            libyang::CreationOptions::Update);
           notification.newPath(
-            "username", usernameForSession(sessionId), libyang::CreationOptions::Update);
-          notification.newPath(
-            "session-id", std::to_string(sessionId), libyang::CreationOptions::Update);
-          notification.newPath("confirm-event", "cancel", libyang::CreationOptions::Update);
+            "confirm-event", "cancel", libyang::CreationOptions::Update);
           sendNotification(notification);
         } catch (const std::exception&) {}
         return nc_server_reply_ok();
@@ -1737,8 +1899,11 @@ namespace stelleri {
           return errorReply(ctx, res.error().message);
         }
         if (*source != DatastoreType::Operational) {
-          if (auto valid = validateSctpEndpoints(m_datastore.getConfig(*source)); !valid) {
-            return errorReply(ctx, valid.error().message, NC_ERR_INVALID_VALUE);
+          if (auto valid =
+                validateSctpEndpoints(m_datastore.getConfig(*source));
+            !valid) {
+            return errorReply(
+              ctx, valid.error().message, NC_ERR_INVALID_VALUE);
           }
         }
         return nc_server_reply_ok();
@@ -1749,12 +1914,13 @@ namespace stelleri {
           return errorReply(ctx, "kill-session is missing session-id");
         }
         if (*id == sessionId) {
-          return errorReply(ctx, "cannot kill the current session", NC_ERR_INVALID_VALUE);
+          return errorReply(
+            ctx, "cannot kill the current session", NC_ERR_INVALID_VALUE);
         }
         const auto it = m_sessions.find(*id);
         if (it == m_sessions.end()) {
-          return errorReply(
-            ctx, std::format("session {} does not exist", *id), NC_ERR_INVALID_VALUE);
+          return errorReply(ctx, std::format("session {} does not exist", *id),
+            NC_ERR_INVALID_VALUE);
         }
         const std::string victim = usernameForSession(*id);
         nc_session_set_status(it->second, NC_STATUS_INVALID);
@@ -1762,15 +1928,16 @@ namespace stelleri {
         dropSessionSubscriptions(*id);
         m_lastActivity.erase(*id);
         // The session object is reaped by the poll loop.
-        if (auto notification =
-              netconf::sessionEnd(m_schema.context(), victim, *id, sessionId, "killed")) {
+        if (auto notification = netconf::sessionEnd(
+              m_schema.context(), victim, *id, sessionId, "killed")) {
           sendNotification(*notification);
         }
         return nc_server_reply_ok();
       }
       if (name == "close-session") {
         if (auto notification = netconf::sessionEnd(m_schema.context(),
-              usernameForSession(sessionId), sessionId, std::nullopt, "closed")) {
+              usernameForSession(sessionId), sessionId, std::nullopt,
+              "closed")) {
           sendNotification(*notification);
         }
         return nc_clb_default_close_session(rpcRaw, session);
@@ -1809,10 +1976,11 @@ namespace stelleri {
         // RFC 7317: fail with error-app-tag ntp-active when NTP is
         // enabled. errorReply() has no app-tag setter (libnetconf2
         // exposes none here), so the tag is named in the message.
-        auto system = m_datastore.getConfig(DatastoreType::Running, "/ietf-system:system");
+        auto system =
+          m_datastore.getConfig(DatastoreType::Running, "/ietf-system:system");
         if (system) {
-          if (auto ntp = yang::child(*system, "ntp", "ietf-system");
-            ntp && yang::boolean(*ntp, "enabled", "ietf-system").value_or(true)) {
+          if (auto ntp = yang::child(*system, "ntp", "ietf-system"); ntp
+            && yang::boolean(*ntp, "enabled", "ietf-system").value_or(true)) {
             return errorReply(ctx,
               "ntp-active: system clock is disciplined by NTP "
               "(/ietf-system:system/ntp is configured)");
@@ -1820,19 +1988,21 @@ namespace stelleri {
         }
         auto value = yang::value(rpc, "current-datetime", "ietf-system");
         if (!value) {
-          return errorReply(
-            ctx, "set-current-datetime is missing current-datetime", NC_ERR_INVALID_VALUE);
+          return errorReply(ctx,
+            "set-current-datetime is missing current-datetime",
+            NC_ERR_INVALID_VALUE);
         }
         auto res = kernel::setCurrentDateTime(*value);
-        return res ? nc_server_reply_ok() : errorReply(ctx, res.error().message);
+        return res ? nc_server_reply_ok()
+                   : errorReply(ctx, res.error().message);
       }
       if (name == "system-restart" || name == "system-shutdown") {
         return handleSystemPower(name, session);
       }
     }
     if (module == "stelleri-wireless"
-      && (name == "wireless-scan" || name == "wps-push-button" || name == "wps-pin"
-        || name == "dpp-bootstrap-qr-code")) {
+      && (name == "wireless-scan" || name == "wps-push-button"
+        || name == "wps-pin" || name == "dpp-bootstrap-qr-code")) {
       // Scan triggers radio activity and reveals nearby networks;
       // WPS/DPP enrolment installs credentials. All four are
       // treated as nacm:default-deny-all, like system-restart:
@@ -1840,16 +2010,18 @@ namespace stelleri {
       // allows them (the generic exec check above, exec-default
       // and the built-in wheel rule do not). The YANG module
       // carries no nacm extension stating this yet.
-      if (auto access = checkDefaultDenyAllExec(module, name, session); !access) {
+      if (auto access = checkDefaultDenyAllExec(module, name, session);
+        !access) {
         return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
       }
       const auto interface = yang::value(rpc, "interface", module);
       if (!interface || interface->empty()) {
-        return errorReply(ctx, std::format("{} is missing interface", name), NC_ERR_INVALID_VALUE);
+        return errorReply(ctx, std::format("{} is missing interface", name),
+          NC_ERR_INVALID_VALUE);
       }
       const auto kernelError = [ctx](const Error& error) {
-        return errorReply(
-          ctx, error.message, error.code == EINVAL ? NC_ERR_INVALID_VALUE : NC_ERR_OP_FAILED);
+        return errorReply(ctx, error.message,
+          error.code == EINVAL ? NC_ERR_INVALID_VALUE : NC_ERR_OP_FAILED);
       };
       if (name == "wireless-scan") {
         int timeoutSeconds = 15;
@@ -1874,48 +2046,65 @@ namespace stelleri {
           }
           const std::string keys = std::format("[bssid='{}']", result.bssid);
           lyd_node* entry = nullptr;
-          if (lyd_new_list2(reply, nullptr, "scan-result", keys.c_str(), LYD_NEW_VAL_OUTPUT, &entry)
+          if (lyd_new_list2(reply, nullptr, "scan-result", keys.c_str(),
+                LYD_NEW_VAL_OUTPUT, &entry)
             != LY_SUCCESS) {
             lyd_free_siblings(reply);
             return errorReply(ctx, "cannot build rpc-reply scan-result entry");
           }
-          const std::vector<std::pair<std::string, std::optional<std::string>>> leaves{
-            {"ssid", result.ssid},
-            {"ssid-octets",
-              result.ssidOctets ? std::optional(kernel::base64Encode(*result.ssidOctets))
-                                : std::nullopt},
-            {"frequency",
-              result.frequency != 0 ? std::optional(std::to_string(result.frequency))
-                                    : std::nullopt},
-            {"operating-frequency",
-              !result.operatingFrequency.empty()
-                ? std::optional(std::format("openconfig-wifi-types:{}", result.operatingFrequency))
-                : std::nullopt},
-            {"channel",
-              result.channel != 0 ? std::optional(std::to_string(result.channel)) : std::nullopt},
-            {"signal-db",
-              result.signalDb ? std::optional(std::to_string(*result.signalDb)) : std::nullopt},
-            {"noise-db",
-              result.noiseDb ? std::optional(std::to_string(*result.noiseDb)) : std::nullopt},
-            {"security", !result.security.empty() ? std::optional(result.security) : std::nullopt},
-            {"privacy", std::optional(result.privacy ? "true" : "false")},
-            {"beacon-interval-ms",
-              result.beaconIntervalMs ? std::optional(std::to_string(*result.beaconIntervalMs))
-                                      : std::nullopt},
+          const std::vector<std::pair<std::string, std::optional<std::string>>>
+            leaves{
+              {"ssid", result.ssid},
+              {"ssid-octets",
+                result.ssidOctets
+                  ? std::optional(kernel::base64Encode(*result.ssidOctets))
+                  : std::nullopt},
+              {"frequency",
+                result.frequency != 0
+                  ? std::optional(std::to_string(result.frequency))
+                  : std::nullopt},
+              {"operating-frequency",
+                !result.operatingFrequency.empty()
+                  ? std::optional(std::format(
+                      "openconfig-wifi-types:{}", result.operatingFrequency))
+                  : std::nullopt},
+              {"channel",
+                result.channel != 0
+                  ? std::optional(std::to_string(result.channel))
+                  : std::nullopt},
+              {"signal-db",
+                result.signalDb
+                  ? std::optional(std::to_string(*result.signalDb))
+                  : std::nullopt},
+              {"noise-db",
+                result.noiseDb ? std::optional(std::to_string(*result.noiseDb))
+                               : std::nullopt},
+              {"security",
+                !result.security.empty() ? std::optional(result.security)
+                                         : std::nullopt},
+              {"privacy", std::optional(result.privacy ? "true" : "false")},
+              {"beacon-interval-ms",
+                result.beaconIntervalMs
+                  ? std::optional(std::to_string(*result.beaconIntervalMs))
+                  : std::nullopt},
           };
           for (const auto& [leaf, value] : leaves) {
             if (value
-              && lyd_new_term(entry, nullptr, leaf.c_str(), value->c_str(), 0, nullptr)
+              && lyd_new_term(
+                   entry, nullptr, leaf.c_str(), value->c_str(), 0, nullptr)
                 != LY_SUCCESS) {
               lyd_free_siblings(reply);
-              return errorReply(ctx, "cannot build rpc-reply scan-result leaf");
+              return errorReply(
+                ctx, "cannot build rpc-reply scan-result leaf");
             }
           }
           for (const auto& km : result.keyManagement) {
-            if (lyd_new_term(entry, nullptr, "key-management", km.c_str(), 0, nullptr)
+            if (lyd_new_term(
+                  entry, nullptr, "key-management", km.c_str(), 0, nullptr)
               != LY_SUCCESS) {
               lyd_free_siblings(reply);
-              return errorReply(ctx, "cannot build rpc-reply scan-result leaf");
+              return errorReply(
+                ctx, "cannot build rpc-reply scan-result leaf");
             }
           }
         }
@@ -1923,34 +2112,38 @@ namespace stelleri {
       }
       if (name == "wps-push-button") {
         // Input: interface, optional bssid. No output.
-        auto res = kernel::wpsPushButton(*interface, yang::value(rpc, "bssid", module));
+        auto res =
+          kernel::wpsPushButton(*interface, yang::value(rpc, "bssid", module));
         return res ? nc_server_reply_ok() : kernelError(res.error());
       }
       if (name == "wps-pin") {
         // Input: interface, optional bssid, optional pin.
         // Output: pin, the PIN in use (generated when not given).
-        auto res = kernel::wpsPin(
-          *interface, yang::value(rpc, "bssid", module), yang::value(rpc, "pin", module));
+        auto res = kernel::wpsPin(*interface,
+          yang::value(rpc, "bssid", module), yang::value(rpc, "pin", module));
         if (!res) {
           return kernelError(res.error());
         }
         if (res->empty()) {
-          return errorReply(
-            ctx, std::format("wpa_supplicant WPS_PIN on {} returned no PIN", *interface));
+          return errorReply(ctx,
+            std::format(
+              "wpa_supplicant WPS_PIN on {} returned no PIN", *interface));
         }
         return outputReply(ctx, rpcRaw, {{"pin", *res}});
       }
       // dpp-bootstrap-qr-code: interface + mandatory uri, no output.
       const auto uri = yang::value(rpc, "uri", module);
       if (!uri || uri->empty()) {
-        return errorReply(ctx, std::format("{} is missing uri", name), NC_ERR_INVALID_VALUE);
+        return errorReply(
+          ctx, std::format("{} is missing uri", name), NC_ERR_INVALID_VALUE);
       }
       auto res = kernel::dppBootstrapQrCode(*interface, *uri);
       return res ? nc_server_reply_ok() : kernelError(res.error());
     }
 
-    return errorReply(
-      ctx, std::format("RPC '{}:{}' is not supported", module, name), NC_ERR_OP_NOT_SUPPORTED);
+    return errorReply(ctx,
+      std::format("RPC '{}:{}' is not supported", module, name),
+      NC_ERR_OP_NOT_SUPPORTED);
   }
 
   nc_server_reply* NetconfServer::handleEstablishSubscription(
@@ -1965,8 +2158,10 @@ namespace stelleri {
         "establish-subscription needs exactly one target (stream or datastore)",
         NC_ERR_INVALID_VALUE);
     }
-    if (request.subscription.stopTime && *request.subscription.stopTime <= std::time(nullptr)) {
-      return errorReply(ctx, "stop-time is not in the future", NC_ERR_INVALID_VALUE);
+    if (request.subscription.stopTime
+      && *request.subscription.stopTime <= std::time(nullptr)) {
+      return errorReply(
+        ctx, "stop-time is not in the future", NC_ERR_INVALID_VALUE);
     }
 
     auto subscription = std::move(request.subscription);
@@ -1975,20 +2170,25 @@ namespace stelleri {
     subscription.user = usernameForSession(subscription.sessionId);
     subscription.subject = subjectForSession(session);
     const auto id = subscription.id;
-    const bool firstForSession = std::none_of(m_subscriptions.begin(), m_subscriptions.end(),
-      [&](const auto& entry) { return entry.second.sessionId == subscription.sessionId; });
+    const bool firstForSession = std::none_of(
+      m_subscriptions.begin(), m_subscriptions.end(), [&](const auto& entry) {
+        return entry.second.sessionId == subscription.sessionId;
+      });
 
     std::vector<std::pair<std::string, std::string>> output{
       {"id", std::to_string(id)},
     };
     if (subscription.replayStartTime) {
-      const auto aged = m_notificationLog.agedTime().value_or(m_notificationLog.creationTime());
+      const auto aged = m_notificationLog.agedTime().value_or(
+        m_notificationLog.creationTime());
       if (aged > *subscription.replayStartTime) {
-        output.emplace_back("replay-start-time-revision", netconf::formatDateTime(aged));
+        output.emplace_back(
+          "replay-start-time-revision", netconf::formatDateTime(aged));
       }
     }
 
-    auto& stored = m_subscriptions.emplace(id, std::move(subscription)).first->second;
+    auto& stored =
+      m_subscriptions.emplace(id, std::move(subscription)).first->second;
     if (firstForSession) {
       nc_session_inc_notif_status(session);
     }
@@ -1998,13 +2198,15 @@ namespace stelleri {
       // First update immediately, or at the next anchor multiple.
       stored.nextPeriodic = std::chrono::steady_clock::now();
       if (stored.anchorTime) {
-        const auto periodSeconds = static_cast<std::int64_t>(stored.periodCentiseconds) / 100;
+        const auto periodSeconds =
+          static_cast<std::int64_t>(stored.periodCentiseconds) / 100;
         if (periodSeconds > 0) {
           const auto now = std::time(nullptr);
           const auto elapsed = now - *stored.anchorTime;
-          const auto wait =
-            periodSeconds - ((elapsed % periodSeconds) + periodSeconds) % periodSeconds;
-          stored.nextPeriodic += std::chrono::seconds(wait == periodSeconds ? 0 : wait);
+          const auto wait = periodSeconds
+            - ((elapsed % periodSeconds) + periodSeconds) % periodSeconds;
+          stored.nextPeriodic +=
+            std::chrono::seconds(wait == periodSeconds ? 0 : wait);
         }
       }
     }
@@ -2019,18 +2221,22 @@ namespace stelleri {
     const auto* ctx = nc_session_get_ctx(session);
     const auto id = yang::u32(rpc, "id", "ietf-subscribed-notifications");
     if (!id) {
-      return errorReply(ctx, "modify-subscription is missing id", NC_ERR_INVALID_VALUE);
+      return errorReply(
+        ctx, "modify-subscription is missing id", NC_ERR_INVALID_VALUE);
     }
     const auto it = m_subscriptions.find(*id);
-    if (it == m_subscriptions.end() || it->second.sessionId != nc_session_get_id(session)) {
-      return errorReply(ctx, std::format("no such subscription: {}", *id), NC_ERR_INVALID_VALUE);
+    if (it == m_subscriptions.end()
+      || it->second.sessionId != nc_session_get_id(session)) {
+      return errorReply(ctx, std::format("no such subscription: {}", *id),
+        NC_ERR_INVALID_VALUE);
     }
     auto request = parseSubscriptionRequest(m_schema.context(), rpc);
     if (!request.error.empty()) {
       return errorReply(ctx, request.error, NC_ERR_INVALID_VALUE);
     }
     if (request.hasStream && request.hasDatastore) {
-      return errorReply(ctx, "modify-subscription target is ambiguous", NC_ERR_INVALID_VALUE);
+      return errorReply(
+        ctx, "modify-subscription target is ambiguous", NC_ERR_INVALID_VALUE);
     }
 
     auto& subscription = it->second;
@@ -2056,40 +2262,47 @@ namespace stelleri {
 
     // subscription-modified carries the full (modified) policy.
     try {
-      auto notification =
-        m_schema.context().newPath("/ietf-subscribed-notifications:subscription-modified");
-      notification.newPath("id", std::to_string(subscription.id), libyang::CreationOptions::Update);
+      auto notification = m_schema.context().newPath(
+        "/ietf-subscribed-notifications:subscription-modified");
+      notification.newPath("id", std::to_string(subscription.id),
+        libyang::CreationOptions::Update);
       if (subscription.target == Subscription::Target::Stream) {
-        notification.newPath("ietf-subscribed-notifications:stream", subscription.stream,
-          libyang::CreationOptions::Update);
+        notification.newPath("ietf-subscribed-notifications:stream",
+          subscription.stream, libyang::CreationOptions::Update);
         if (!subscription.filter.xpath.empty()) {
-          notification.newPath("ietf-subscribed-notifications:stream-xpath-filter",
+          notification.newPath(
+            "ietf-subscribed-notifications:stream-xpath-filter",
             subscription.filter.xpath, libyang::CreationOptions::Update);
         }
       } else {
         notification.newPath("ietf-yang-push:datastore",
           std::string("ietf-datastores:")
-            + (subscription.datastore == DatastoreType::Operational  ? "operational"
-                : subscription.datastore == DatastoreType::Running   ? "running"
-                : subscription.datastore == DatastoreType::Candidate ? "candidate"
-                                                                     : "startup"),
+            + (subscription.datastore == DatastoreType::Operational
+                ? "operational"
+                : subscription.datastore == DatastoreType::Running ? "running"
+                : subscription.datastore == DatastoreType::Candidate
+                ? "candidate"
+                : "startup"),
           libyang::CreationOptions::Update);
         if (!subscription.filter.xpath.empty()) {
-          notification.newPath("ietf-yang-push:datastore-xpath-filter", subscription.filter.xpath,
-            libyang::CreationOptions::Update);
+          notification.newPath("ietf-yang-push:datastore-xpath-filter",
+            subscription.filter.xpath, libyang::CreationOptions::Update);
         }
         if (subscription.periodic) {
           notification.newPath("ietf-yang-push:periodic/period",
-            std::to_string(subscription.periodCentiseconds), libyang::CreationOptions::Update);
+            std::to_string(subscription.periodCentiseconds),
+            libyang::CreationOptions::Update);
         }
         if (subscription.onChange) {
           notification.newPath("ietf-yang-push:on-change/dampening-period",
-            std::to_string(subscription.dampeningCentiseconds), libyang::CreationOptions::Update);
+            std::to_string(subscription.dampeningCentiseconds),
+            libyang::CreationOptions::Update);
         }
       }
       if (subscription.stopTime) {
         notification.newPath("ietf-subscribed-notifications:stop-time",
-          netconf::formatDateTime(*subscription.stopTime), libyang::CreationOptions::Update);
+          netconf::formatDateTime(*subscription.stopTime),
+          libyang::CreationOptions::Update);
       }
       deliverLater(subscription.sessionId, notification, std::time(nullptr));
     } catch (const std::exception&) {}
@@ -2101,25 +2314,28 @@ namespace stelleri {
     const auto* ctx = nc_session_get_ctx(session);
     const auto id = yang::u32(rpc, "id", "ietf-subscribed-notifications");
     if (!id) {
-      return errorReply(ctx, "delete-subscription is missing id", NC_ERR_INVALID_VALUE);
+      return errorReply(
+        ctx, "delete-subscription is missing id", NC_ERR_INVALID_VALUE);
     }
     const auto it = m_subscriptions.find(*id);
     if (it == m_subscriptions.end()
       || (!kill && it->second.sessionId != nc_session_get_id(session))) {
-      return errorReply(ctx, std::format("no such subscription: {}", *id), NC_ERR_INVALID_VALUE);
+      return errorReply(ctx, std::format("no such subscription: {}", *id),
+        NC_ERR_INVALID_VALUE);
     }
     // kill-subscription carries nacm:default-deny-all in the module;
     // the generic exec check above already ran, but core NACM does
     // not evaluate that extension, so an explicit configured rule is
     // required here when NACM is configured at all.
     if (kill) {
-      const auto nacm = m_datastore.getConfig(DatastoreType::Running, "/ietf-netconf-acm:nacm");
+      const auto nacm = m_datastore.getConfig(
+        DatastoreType::Running, "/ietf-netconf-acm:nacm");
       if (nacm && Nacm::isConfigured(*nacm)) {
-        auto permitted = Nacm::checkExec(
-          nacm, subjectForSession(session), "ietf-subscribed-notifications", "kill-subscription");
+        auto permitted = Nacm::checkExec(nacm, subjectForSession(session),
+          "ietf-subscribed-notifications", "kill-subscription");
         if (!permitted || !*permitted) {
-          return errorReply(
-            ctx, "access denied by NACM for kill-subscription", NC_ERR_ACCESS_DENIED);
+          return errorReply(ctx, "access denied by NACM for kill-subscription",
+            NC_ERR_ACCESS_DENIED);
         }
       }
     }
@@ -2132,24 +2348,30 @@ namespace stelleri {
     const auto* ctx = nc_session_get_ctx(session);
     const auto id = yang::u32(rpc, "id", "ietf-yang-push");
     if (!id) {
-      return errorReply(ctx, "resync-subscription is missing id", NC_ERR_INVALID_VALUE);
+      return errorReply(
+        ctx, "resync-subscription is missing id", NC_ERR_INVALID_VALUE);
     }
     const auto it = m_subscriptions.find(*id);
-    if (it == m_subscriptions.end() || it->second.sessionId != nc_session_get_id(session)
+    if (it == m_subscriptions.end()
+      || it->second.sessionId != nc_session_get_id(session)
       || !it->second.onChange) {
-      return errorReply(
-        ctx, std::format("no such on-change subscription: {}", *id), NC_ERR_INVALID_VALUE);
+      return errorReply(ctx,
+        std::format("no such on-change subscription: {}", *id),
+        NC_ERR_INVALID_VALUE);
     }
     sendPushUpdate(it->second);
     return nc_server_reply_ok();
   }
 
-  nc_server_reply* NetconfServer::handleGet(
-    lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView) {
+  nc_server_reply* NetconfServer::handleGet(lyd_node* rpcRaw,
+    const libyang::DataNode& rpc,
+    nc_session* session,
+    bool operationalView) {
     auto* ctx = retrieveContext(m_schema.context());
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
 
-    auto replyWith = [&](std::optional<libyang::DataNode> data, bool mergeServerState) {
+    auto replyWith = [&](std::optional<libyang::DataNode> data,
+                       bool mergeServerState) {
       if (mergeServerState) {
         if (auto state = serverOperationalState()) {
           if (data) {
@@ -2164,7 +2386,8 @@ namespace stelleri {
       if (!filtered) {
         return errorReply(ctx, filtered.error().message);
       }
-      return dataReply(ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
+      return dataReply(
+        ctx, rpcRaw, filterRead(*filtered, session), withDefaults(rpc));
     };
 
     // NMDA get-data names its datastore explicitly; <get> has no datastore
@@ -2172,8 +2395,9 @@ namespace stelleri {
     if (auto datastore = yang::value(rpc, "datastore")) {
       auto type = datastoreFromIdentity(*datastore);
       if (!type) {
-        return errorReply(
-          ctx, std::format("unsupported datastore '{}'", *datastore), NC_ERR_INVALID_VALUE);
+        return errorReply(ctx,
+          std::format("unsupported datastore '{}'", *datastore),
+          NC_ERR_INVALID_VALUE);
       }
       if (*type == DatastoreType::Operational) {
         // RFC 8342: <operational> holds both applied configuration and
@@ -2199,21 +2423,23 @@ namespace stelleri {
     auto source = yang::child(rpc, "source");
     auto datastore = datastoreFrom(source);
     if (!datastore) {
-      return errorReply(
-        retrieveContext(m_schema.context()), "missing or unsupported source datastore");
+      return errorReply(retrieveContext(m_schema.context()),
+        "missing or unsupported source datastore");
     }
     if (*datastore == DatastoreType::Operational) {
       return errorReply(retrieveContext(m_schema.context()),
-        "get-config cannot read the operational datastore; use get-data", NC_ERR_OP_NOT_SUPPORTED);
+        "get-config cannot read the operational datastore; use get-data",
+        NC_ERR_OP_NOT_SUPPORTED);
     }
     const auto filter = netconf::parseFilter(m_schema.context(), rpc);
     auto data = m_datastore.getConfig(*datastore);
     auto filtered = netconf::applyFilter(data, filter, m_schema.context());
     if (!filtered) {
-      return errorReply(retrieveContext(m_schema.context()), filtered.error().message);
+      return errorReply(
+        retrieveContext(m_schema.context()), filtered.error().message);
     }
-    return dataReply(retrieveContext(m_schema.context()), rpcRaw, filterRead(*filtered, session),
-      withDefaults(rpc));
+    return dataReply(retrieveContext(m_schema.context()), rpcRaw,
+      filterRead(*filtered, session), withDefaults(rpc));
   }
 
   nc_server_reply* NetconfServer::handleEditConfig(
@@ -2222,26 +2448,33 @@ namespace stelleri {
     const auto sessionId = nc_session_get_id(session);
     auto target = datastoreFrom(yang::child(rpc, "target"));
     if (target != DatastoreType::Candidate) {
-      return errorReply(
-        ctx, "only the candidate datastore is supported for edit-config", NC_ERR_OP_NOT_SUPPORTED);
+      return errorReply(ctx,
+        "only the candidate datastore is supported for edit-config",
+        NC_ERR_OP_NOT_SUPPORTED);
     }
 
-    const auto defaultOp = yang::value(rpc, "default-operation").value_or("merge");
+    const auto defaultOp =
+      yang::value(rpc, "default-operation").value_or("merge");
     if (defaultOp != "merge") {
       return errorReply(ctx,
-        std::format("edit-config default-operation '{}' is not supported", defaultOp),
+        std::format(
+          "edit-config default-operation '{}' is not supported", defaultOp),
         NC_ERR_OP_NOT_SUPPORTED);
     }
-    const auto testOption = yang::value(rpc, "test-option").value_or("test-then-set");
+    const auto testOption =
+      yang::value(rpc, "test-option").value_or("test-then-set");
     if (testOption != "test-then-set") {
       return errorReply(ctx,
-        std::format("edit-config test-option '{}' is not supported", testOption),
+        std::format(
+          "edit-config test-option '{}' is not supported", testOption),
         NC_ERR_OP_NOT_SUPPORTED);
     }
-    const auto errorOption = yang::value(rpc, "error-option").value_or("stop-on-error");
+    const auto errorOption =
+      yang::value(rpc, "error-option").value_or("stop-on-error");
     if (errorOption != "stop-on-error" && errorOption != "rollback-on-error") {
       return errorReply(ctx,
-        std::format("edit-config error-option '{}' is not supported", errorOption),
+        std::format(
+          "edit-config error-option '{}' is not supported", errorOption),
         NC_ERR_OP_NOT_SUPPORTED);
     }
 
@@ -2249,13 +2482,14 @@ namespace stelleri {
     if (!config) {
       return errorReply(ctx, "edit-config is missing the config element");
     }
-    auto edit =
-      anydataForest(m_schema.context(), *config, m_datastore.getConfig(DatastoreType::Operational));
+    auto edit = anydataForest(m_schema.context(), *config,
+      m_datastore.getConfig(DatastoreType::Operational));
     if (!edit) {
       return errorReply(ctx, "cannot parse the edit-config payload");
     }
 
-    auto access = checkWriteAccess(*edit, m_datastore.getConfig(DatastoreType::Candidate), session);
+    auto access = checkWriteAccess(
+      *edit, m_datastore.getConfig(DatastoreType::Candidate), session);
     if (!access) {
       return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
@@ -2276,7 +2510,8 @@ namespace stelleri {
     if (!target) {
       return errorReply(ctx, "missing lock target");
     }
-    auto res = lock ? m_datastore.lock(sessionId, *target) : m_datastore.unlock(sessionId, *target);
+    auto res = lock ? m_datastore.lock(sessionId, *target)
+                    : m_datastore.unlock(sessionId, *target);
     if (!res) {
       return errorReply(ctx, res.error().message);
     }
@@ -2292,7 +2527,8 @@ namespace stelleri {
     if (datastore) {
       datastoreName = yang::identitySuffix(*datastore);
       if (datastoreName != "candidate" && datastoreName != "operational") {
-        return errorReply(ctx, "edit-data supports the candidate and operational datastores",
+        return errorReply(ctx,
+          "edit-data supports the candidate and operational datastores",
           NC_ERR_OP_NOT_SUPPORTED);
       }
     }
@@ -2306,8 +2542,8 @@ namespace stelleri {
     if (!content) {
       return errorReply(ctx, "edit-data is missing its content");
     }
-    auto edit = anydataForest(
-      m_schema.context(), *content, m_datastore.getConfig(DatastoreType::Operational), true);
+    auto edit = anydataForest(m_schema.context(), *content,
+      m_datastore.getConfig(DatastoreType::Operational), true);
     if (!edit) {
       return errorReply(ctx, "cannot parse the edit-data payload");
     }
@@ -2339,7 +2575,8 @@ namespace stelleri {
     auto source = datastoreFrom(yang::child(rpc, "source"));
     auto target = datastoreFrom(yang::child(rpc, "target"));
     if (!source || !target) {
-      return errorReply(ctx, "copy-config needs a source and a target datastore");
+      return errorReply(
+        ctx, "copy-config needs a source and a target datastore");
     }
 
     // Core copyConfig copies the stored source tree (for operational,
@@ -2357,7 +2594,8 @@ namespace stelleri {
     }
     auto before = m_datastore.getConfig(*target);
     if (sourceData) {
-      if (auto access = checkWriteAccess(*sourceData, before, session); !access) {
+      if (auto access = checkWriteAccess(*sourceData, before, session);
+        !access) {
         return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
       }
     }
@@ -2377,11 +2615,14 @@ namespace stelleri {
     // netconf-config-change only names running/startup (its datastore
     // enum has no candidate/operational); candidate and operational
     // copies are observed via yang-push on-change snapshot diffs.
-    if (*target == DatastoreType::Running || *target == DatastoreType::Startup) {
+    if (*target == DatastoreType::Running
+      || *target == DatastoreType::Startup) {
       auto after = m_datastore.getConfig(*target);
-      const char* datastoreName = *target == DatastoreType::Running ? "running" : "startup";
-      if (auto notification = netconf::configChangeNotification(m_schema.context(), before, after,
-            usernameForSession(sessionId), sessionId, datastoreName)) {
+      const char* datastoreName =
+        *target == DatastoreType::Running ? "running" : "startup";
+      if (auto notification = netconf::configChangeNotification(
+            m_schema.context(), before, after, usernameForSession(sessionId),
+            sessionId, datastoreName)) {
         sendNotification(*notification);
       }
     }
@@ -2395,8 +2636,8 @@ namespace stelleri {
     auto targetNode = yang::child(rpc, "target");
     if (targetNode && yang::child(*targetNode, "url")) {
       // The ietf-netconf url feature is not advertised.
-      return errorReply(
-        ctx, "delete-config of a URL target is not supported", NC_ERR_OP_NOT_SUPPORTED);
+      return errorReply(ctx, "delete-config of a URL target is not supported",
+        NC_ERR_OP_NOT_SUPPORTED);
     }
     // The ietf-netconf YANG models only <startup> (and <url>) as a
     // delete-config target, so candidate/running cannot arrive over
@@ -2405,11 +2646,13 @@ namespace stelleri {
     // generic unsupported-RPC error if the model ever grows them.
     auto target = datastoreFrom(targetNode);
     if (!target) {
-      return errorReply(ctx, "delete-config is missing its target datastore", NC_ERR_INVALID_VALUE);
+      return errorReply(ctx, "delete-config is missing its target datastore",
+        NC_ERR_INVALID_VALUE);
     }
     if (*target == DatastoreType::Running) {
-      return errorReply(
-        ctx, "delete-config: the running datastore cannot be deleted", NC_ERR_INVALID_VALUE);
+      return errorReply(ctx,
+        "delete-config: the running datastore cannot be deleted",
+        NC_ERR_INVALID_VALUE);
     }
     if (*target == DatastoreType::Operational) {
       return errorReply(ctx,
@@ -2419,7 +2662,9 @@ namespace stelleri {
 
     // delete-config carries nacm:default-deny-all, and deleting the
     // whole tree needs delete access to every node in it.
-    if (auto access = checkDefaultDenyAllExec("ietf-netconf", "delete-config", session); !access) {
+    if (auto access =
+          checkDefaultDenyAllExec("ietf-netconf", "delete-config", session);
+      !access) {
       return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
     auto before = m_datastore.getConfig(*target);
@@ -2438,20 +2683,23 @@ namespace stelleri {
     // netconf-config-change names running/startup only; a candidate
     // deletion is observed via yang-push on-change snapshot diffs.
     if (*target == DatastoreType::Startup) {
-      if (auto notification = netconf::configChangeNotification(m_schema.context(), before,
-            std::nullopt, usernameForSession(sessionId), sessionId, "startup")) {
+      if (auto notification = netconf::configChangeNotification(
+            m_schema.context(), before, std::nullopt,
+            usernameForSession(sessionId), sessionId, "startup")) {
         sendNotification(*notification);
       }
     }
     return nc_server_reply_ok();
   }
 
-  nc_server_reply* NetconfServer::handleSystemPower(const std::string& name, nc_session* session) {
+  nc_server_reply* NetconfServer::handleSystemPower(
+    const std::string& name, nc_session* session) {
     auto* ctx = retrieveContext(m_schema.context());
     const auto sessionId = nc_session_get_id(session);
 
     // system-restart/system-shutdown carry nacm:default-deny-all.
-    if (auto access = checkDefaultDenyAllExec("ietf-system", name, session); !access) {
+    if (auto access = checkDefaultDenyAllExec("ietf-system", name, session);
+      !access) {
       return errorReply(ctx, access.error().message, NC_ERR_ACCESS_DENIED);
     }
 
@@ -2460,15 +2708,16 @@ namespace stelleri {
     // (service stop, sync, unmount). Ask sparverius over its
     // control socket (docs/sparverius-ipc.md); when no socket is
     // configured or present, refuse plainly.
-    const bool socketPresent =
-      m_options.sparveriusSocketPath && std::filesystem::exists(*m_options.sparveriusSocketPath);
-    auto res = kernel::requestSparveriusPowerAction(m_options.sparveriusSocketPath.value_or(""),
+    const bool socketPresent = m_options.sparveriusSocketPath
+      && std::filesystem::exists(*m_options.sparveriusSocketPath);
+    auto res = kernel::requestSparveriusPowerAction(
+      m_options.sparveriusSocketPath.value_or(""),
       name == "system-restart" ? kernel::SystemPowerAction::Restart
                                : kernel::SystemPowerAction::Shutdown,
       usernameForSession(sessionId), sessionId);
     if (!res) {
-      return errorReply(
-        ctx, res.error().message, socketPresent ? NC_ERR_OP_FAILED : NC_ERR_OP_NOT_SUPPORTED);
+      return errorReply(ctx, res.error().message,
+        socketPresent ? NC_ERR_OP_FAILED : NC_ERR_OP_NOT_SUPPORTED);
     }
     // Sparverius accepted and owns the sequencing; reply before it
     // stops this daemon (RFC 7317: the reply SHOULD precede the

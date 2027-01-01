@@ -24,8 +24,8 @@ namespace stelleri::netconf {
 
     /// Operation of a diff node, inherited from the nearest ancestor that has an
     /// explicit one. Also returns the node owning the metadata.
-    std::optional<std::pair<std::string, libyang::DataNode>> effectiveOperation(
-      const libyang::DataNode& node) {
+    std::optional<std::pair<std::string, libyang::DataNode>>
+    effectiveOperation(const libyang::DataNode& node) {
       auto current = node;
       while (true) {
         for (auto meta : current.meta()) {
@@ -49,20 +49,25 @@ namespace stelleri::netconf {
 
       ly_ctx* rawCtx = retrieveContext(ctx);
       lyd_node* notification = nullptr;
-      if (lyd_new_path(nullptr, rawCtx, "/ietf-netconf-notifications:netconf-config-change",
-            nullptr, 0, &notification)
+      if (lyd_new_path(nullptr, rawCtx,
+            "/ietf-netconf-notifications:netconf-config-change", nullptr, 0,
+            &notification)
         != LY_SUCCESS) {
         return std::nullopt;
       }
 
       lyd_node* changedBy = nullptr;
       const auto sid = std::to_string(sessionId);
-      if (lyd_new_inner(notification, nullptr, "changed-by", 0, &changedBy) != LY_SUCCESS
-        || lyd_new_term(changedBy, nullptr, "username", std::string(username).c_str(), 0, nullptr)
+      if (lyd_new_inner(notification, nullptr, "changed-by", 0, &changedBy)
           != LY_SUCCESS
-        || lyd_new_term(changedBy, nullptr, "session-id", sid.c_str(), 0, nullptr) != LY_SUCCESS
+        || lyd_new_term(changedBy, nullptr, "username",
+             std::string(username).c_str(), 0, nullptr)
+          != LY_SUCCESS
         || lyd_new_term(
-             notification, nullptr, "datastore", std::string(datastore).c_str(), 0, nullptr)
+             changedBy, nullptr, "session-id", sid.c_str(), 0, nullptr)
+          != LY_SUCCESS
+        || lyd_new_term(notification, nullptr, "datastore",
+             std::string(datastore).c_str(), 0, nullptr)
           != LY_SUCCESS) {
         lyd_free_all(notification);
         return std::nullopt;
@@ -80,8 +85,10 @@ namespace stelleri::netconf {
           // Descendants of a moved user-ordered list or anydata node carry
           // the inherited operation without a change of their own.
           if (operation == "replace" && owner.path() != node.path()) {
-            const auto ownerType = static_cast<std::uint16_t>(owner.schema().nodeType());
-            constexpr auto kMovedTypes = static_cast<std::uint16_t>(libyang::NodeType::List)
+            const auto ownerType =
+              static_cast<std::uint16_t>(owner.schema().nodeType());
+            constexpr auto kMovedTypes =
+              static_cast<std::uint16_t>(libyang::NodeType::List)
               | static_cast<std::uint16_t>(libyang::NodeType::Leaflist)
               | static_cast<std::uint16_t>(libyang::NodeType::AnyData)
               | static_cast<std::uint16_t>(libyang::NodeType::AnyXML);
@@ -97,10 +104,12 @@ namespace stelleri::netconf {
             editOperation = "delete";
           } else if (operation == "replace") {
             const auto type = node.schema().nodeType();
-            if (type == libyang::NodeType::Leaf || type == libyang::NodeType::AnyData
+            if (type == libyang::NodeType::Leaf
+              || type == libyang::NodeType::AnyData
               || type == libyang::NodeType::AnyXML) {
               editOperation = "replace";
-            } else if (type == libyang::NodeType::List || type == libyang::NodeType::Leaflist) {
+            } else if (type == libyang::NodeType::List
+              || type == libyang::NodeType::Leaflist) {
               // Exact move position is not known.
               editOperation = "merge";
             } else {
@@ -122,12 +131,15 @@ namespace stelleri::netconf {
           }
 
           lyd_node* edit = nullptr;
-          if (lyd_new_list2(notification, nullptr, "edit", nullptr, 0, &edit) != LY_SUCCESS) {
+          if (lyd_new_list2(notification, nullptr, "edit", nullptr, 0, &edit)
+            != LY_SUCCESS) {
             lyd_free_all(notification);
             return std::nullopt;
           }
-          if (lyd_new_term(edit, nullptr, "target", path.c_str(), 0, nullptr) != LY_SUCCESS
-            || lyd_new_term(edit, nullptr, "operation", editOperation.c_str(), 0, nullptr)
+          if (lyd_new_term(edit, nullptr, "target", path.c_str(), 0, nullptr)
+              != LY_SUCCESS
+            || lyd_new_term(
+                 edit, nullptr, "operation", editOperation.c_str(), 0, nullptr)
               != LY_SUCCESS) {
             lyd_free_all(notification);
             return std::nullopt;
@@ -140,7 +152,8 @@ namespace stelleri::netconf {
 
   } // namespace
 
-  std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+  std::optional<libyang::DataNode> configChangeNotification(
+    libyang::Context& ctx,
     const ModInfo& modInfo,
     std::string_view username,
     std::uint32_t sessionId,
@@ -152,7 +165,8 @@ namespace stelleri::netconf {
     return fromDiff(ctx, *diff, username, sessionId, datastore);
   }
 
-  std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
+  std::optional<libyang::DataNode> configChangeNotification(
+    libyang::Context& ctx,
     const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& after,
     std::string_view username,
@@ -160,8 +174,8 @@ namespace stelleri::netconf {
     std::string_view datastore) {
     // libyang-cpp does not bind the data diff API (see AGENTS.md).
     lyd_node* diff = nullptr;
-    if (lyd_diff_siblings(
-          before ? getRawNode(*before) : nullptr, after ? getRawNode(*after) : nullptr, 0, &diff)
+    if (lyd_diff_siblings(before ? getRawNode(*before) : nullptr,
+          after ? getRawNode(*after) : nullptr, 0, &diff)
         != LY_SUCCESS
       || !diff) {
       return std::nullopt;

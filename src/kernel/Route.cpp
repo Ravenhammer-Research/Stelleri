@@ -33,7 +33,8 @@ namespace stelleri::kernel {
         : m_lock(g_fibMutex) {
         m_previous = ::setfib(fib);
         if (m_previous < 0) {
-          throw std::runtime_error(std::format("setfib: {}", std::strerror(errno)));
+          throw std::runtime_error(
+            std::format("setfib: {}", std::strerror(errno)));
         }
       }
 
@@ -76,7 +77,9 @@ namespace stelleri::kernel {
     public:
       Message() { std::memset(m_buffer.data(), 0, m_buffer.size()); }
 
-      rt_msghdr* header() { return reinterpret_cast<rt_msghdr*>(m_buffer.data()); }
+      rt_msghdr* header() {
+        return reinterpret_cast<rt_msghdr*>(m_buffer.data());
+      }
 
       void append(const sockaddr* sa) {
         const auto len = roundup(sa->sa_len);
@@ -87,7 +90,9 @@ namespace stelleri::kernel {
         m_offset += len;
       }
 
-      void finalize() { header()->rtm_msglen = static_cast<u_short>(m_offset); }
+      void finalize() {
+        header()->rtm_msglen = static_cast<u_short>(m_offset);
+      }
 
       const char* data() const { return m_buffer.data(); }
       std::size_t size() const { return m_offset; }
@@ -117,7 +122,8 @@ namespace stelleri::kernel {
         std::memcpy(&sin6.sin6_addr, address.bytes.data(), 16);
         if (prefixAsMask) {
           sin6.sin6_addr = mask6(address.prefixLength);
-        } else if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr) && !interface.empty()) {
+        } else if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr)
+          && !interface.empty()) {
           sin6.sin6_scope_id = ::if_nametoindex(interface.c_str());
         }
         message.append(reinterpret_cast<const sockaddr*>(&sin6));
@@ -155,15 +161,15 @@ namespace stelleri::kernel {
           if (sa->sa_family == AF_INET && !parsed.destination) {
             Address address;
             address.family = AF_INET;
-            std::memcpy(
-              address.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+            std::memcpy(address.bytes.data(),
+              &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
             parsed.family = AF_INET;
             parsed.destination = address;
           } else if (sa->sa_family == AF_INET6 && !parsed.destination) {
             Address address;
             address.family = AF_INET6;
-            std::memcpy(
-              address.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+            std::memcpy(address.bytes.data(),
+              &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
             parsed.family = AF_INET6;
             parsed.destination = address;
           }
@@ -172,15 +178,15 @@ namespace stelleri::kernel {
             Address gateway;
             gateway.family = AF_INET;
             gateway.prefixLength = 32;
-            std::memcpy(
-              gateway.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+            std::memcpy(gateway.bytes.data(),
+              &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
             parsed.gateway = gateway;
           } else if (sa->sa_family == AF_INET6) {
             Address gateway;
             gateway.family = AF_INET6;
             gateway.prefixLength = 128;
-            std::memcpy(
-              gateway.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+            std::memcpy(gateway.bytes.data(),
+              &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
             parsed.gateway = gateway;
           } else if (sa->sa_family == AF_LINK) {
             const auto* sdl = reinterpret_cast<const sockaddr_dl*>(sa);
@@ -196,13 +202,13 @@ namespace stelleri::kernel {
         } else if (bit == RTA_NETMASK) {
           parsed.haveMask = true;
           if (sa->sa_family == AF_INET) {
-            parsed.prefixLength = static_cast<std::uint8_t>(
-              std::popcount(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr));
+            parsed.prefixLength = static_cast<std::uint8_t>(std::popcount(
+              reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr));
           } else if (sa->sa_family == AF_INET6) {
             const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
             for (int i = 0; i < 16; ++i) {
-              parsed.prefixLength +=
-                static_cast<std::uint8_t>(std::popcount(sin6->sin6_addr.s6_addr[i]));
+              parsed.prefixLength += static_cast<std::uint8_t>(
+                std::popcount(sin6->sin6_addr.s6_addr[i]));
             }
           }
         } else if (bit == RTA_IFP && parsed.interface.empty()) {
@@ -225,7 +231,8 @@ namespace stelleri::kernel {
         if (parsed.haveMask) {
           parsed.destination->prefixLength = parsed.prefixLength;
         } else if (header.rtm_flags & RTF_HOST) {
-          parsed.destination->prefixLength = parsed.family == AF_INET ? 32 : 128;
+          parsed.destination->prefixLength =
+            parsed.family == AF_INET ? 32 : 128;
         } else {
           parsed.destination->prefixLength = 0;
         }
@@ -244,7 +251,8 @@ namespace stelleri::kernel {
       return fail(e.what());
     }
     if (!fd) {
-      return fail(std::string("AF_ROUTE socket: ") + std::strerror(errno), errno);
+      return fail(
+        std::string("AF_ROUTE socket: ") + std::strerror(errno), errno);
     }
     return RouteSocket(std::move(fd), fib);
   }
@@ -289,7 +297,8 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<> RouteSocket::exchange(const char* data, std::size_t size, int sequence) {
+  Result<> RouteSocket::exchange(
+    const char* data, std::size_t size, int sequence) {
     if (::write(m_fd.get(), data, size) < 0) {
       return fail(std::string("route write: ") + std::strerror(errno), errno);
     }
@@ -306,12 +315,14 @@ namespace stelleri::kernel {
       if (len < static_cast<ssize_t>(sizeof(rt_msghdr))) {
         continue;
       }
-      const auto* replyHeader = reinterpret_cast<const rt_msghdr*>(reply.data());
+      const auto* replyHeader =
+        reinterpret_cast<const rt_msghdr*>(reply.data());
       if (replyHeader->rtm_seq != sequence) {
         continue;
       }
       if (replyHeader->rtm_errno) {
-        return fail(std::string("route operation: ") + std::strerror(replyHeader->rtm_errno),
+        return fail(std::string("route operation: ")
+            + std::strerror(replyHeader->rtm_errno),
           replyHeader->rtm_errno);
       }
       return {};
@@ -322,7 +333,8 @@ namespace stelleri::kernel {
     int mib[7] = {CTL_NET, PF_ROUTE, 0, AF_UNSPEC, NET_RT_DUMP, 0, fib};
     std::size_t needed = 0;
     if (::sysctl(mib, 7, nullptr, &needed, nullptr, 0) < 0) {
-      return fail(std::string("route sysctl estimate: ") + std::strerror(errno), errno);
+      return fail(
+        std::string("route sysctl estimate: ") + std::strerror(errno), errno);
     }
     if (needed == 0) {
       return std::vector<RouteEntry>{};
@@ -330,7 +342,8 @@ namespace stelleri::kernel {
 
     std::vector<char> buffer(needed);
     if (::sysctl(mib, 7, buffer.data(), &needed, nullptr, 0) < 0) {
-      return fail(std::string("route sysctl dump: ") + std::strerror(errno), errno);
+      return fail(
+        std::string("route sysctl dump: ") + std::strerror(errno), errno);
     }
 
     std::vector<RouteEntry> result;
@@ -381,11 +394,14 @@ namespace stelleri::kernel {
       return fail(e.what());
     }
     if (!fd) {
-      return fail(std::string("route monitor socket: ") + std::strerror(errno), errno);
+      return fail(
+        std::string("route monitor socket: ") + std::strerror(errno), errno);
     }
     const int flags = ::fcntl(fd.get(), F_GETFL, 0);
     if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
-      return fail(std::string("route monitor nonblocking: ") + std::strerror(errno), errno);
+      return fail(
+        std::string("route monitor nonblocking: ") + std::strerror(errno),
+        errno);
     }
     return RouteMonitor(std::move(fd), fib);
   }
@@ -402,14 +418,16 @@ namespace stelleri::kernel {
         if (errno == EINTR) {
           continue;
         }
-        return fail(std::string("route monitor read: ") + std::strerror(errno), errno);
+        return fail(
+          std::string("route monitor read: ") + std::strerror(errno), errno);
       }
       if (length == 0) {
         break;
       }
 
       for (const char* next = buffer.data(); next < buffer.data() + length;) {
-        if (static_cast<std::size_t>(buffer.data() + length - next) < sizeof(rt_msghdr)) {
+        if (static_cast<std::size_t>(buffer.data() + length - next)
+          < sizeof(rt_msghdr)) {
           break;
         }
         const auto* header = reinterpret_cast<const rt_msghdr*>(next);
@@ -447,10 +465,12 @@ namespace stelleri::kernel {
 
     const char* algoSysctl(int family, bool list) {
       if (family == AF_INET) {
-        return list ? "net.route.algo.inet.algo_list" : "net.route.algo.inet.algo";
+        return list ? "net.route.algo.inet.algo_list"
+                    : "net.route.algo.inet.algo";
       }
       if (family == AF_INET6) {
-        return list ? "net.route.algo.inet6.algo_list" : "net.route.algo.inet6.algo";
+        return list ? "net.route.algo.inet6.algo_list"
+                    : "net.route.algo.inet6.algo";
       }
       return nullptr;
     }
@@ -458,11 +478,13 @@ namespace stelleri::kernel {
     Result<std::string> readSysctlString(const char* name) {
       std::size_t needed = 0;
       if (::sysctlbyname(name, nullptr, &needed, nullptr, 0) < 0) {
-        return fail(std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
+        return fail(
+          std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
       }
       std::string value(needed, '\0');
       if (::sysctlbyname(name, value.data(), &needed, nullptr, 0) < 0) {
-        return fail(std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
+        return fail(
+          std::format("sysctl {}: {}", name, std::strerror(errno)), errno);
       }
       value.resize(needed);
       while (!value.empty() && value.back() == '\0') {
@@ -527,7 +549,8 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name) {
+  Result<> setFibLookupAlgorithm(
+    int fib, int family, const std::string& name) {
     const char* sysctlName = algoSysctl(family, false);
     if (sysctlName == nullptr) {
       return fail("unsupported address family for FIB lookup algorithm");
@@ -539,16 +562,20 @@ namespace stelleri::kernel {
     }
     try {
       FibScope scope(fib);
-      if (::sysctlbyname(sysctlName, nullptr, nullptr, name.c_str(), name.size() + 1) < 0) {
-        return fail(std::format("sysctl {}={}: {}", sysctlName, name, std::strerror(errno)), errno);
+      if (::sysctlbyname(
+            sysctlName, nullptr, nullptr, name.c_str(), name.size() + 1)
+        < 0) {
+        return fail(std::format("sysctl {}={}: {}", sysctlName, name,
+                      std::strerror(errno)),
+          errno);
       }
       auto actual = readSysctlString(sysctlName);
       if (!actual) {
         return std::unexpected(actual.error());
       }
       if (*actual != name) {
-        return fail(
-          std::format("sysctl {} is '{}' after setting it to '{}'", sysctlName, *actual, name));
+        return fail(std::format("sysctl {} is '{}' after setting it to '{}'",
+          sysctlName, *actual, name));
       }
       return {};
     } catch (const std::exception& e) {
@@ -559,8 +586,11 @@ namespace stelleri::kernel {
   Result<bool> routeMultipath() {
     unsigned int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0) < 0) {
-      return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno), errno);
+    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0)
+      < 0) {
+      return fail(
+        std::string("sysctl net.route.multipath: ") + std::strerror(errno),
+        errno);
     }
     if (length != sizeof(value)) {
       return fail("sysctl net.route.multipath returned an unexpected size");
@@ -570,16 +600,21 @@ namespace stelleri::kernel {
 
   Result<> setRouteMultipath(bool enabled) {
     unsigned int value = enabled ? 1 : 0;
-    if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value, sizeof(value)) < 0) {
-      return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno), errno);
+    if (::sysctlbyname(
+          "net.route.multipath", nullptr, nullptr, &value, sizeof(value))
+      < 0) {
+      return fail(
+        std::string("sysctl net.route.multipath: ") + std::strerror(errno),
+        errno);
     }
     auto actual = routeMultipath();
     if (!actual) {
       return std::unexpected(actual.error());
     }
     if (*actual != enabled) {
-      return fail(std::format("net.route.multipath is {} after setting it to {}",
-        *actual ? "1" : "0", enabled ? "1" : "0"));
+      return fail(
+        std::format("net.route.multipath is {} after setting it to {}",
+          *actual ? "1" : "0", enabled ? "1" : "0"));
     }
     return {};
   }

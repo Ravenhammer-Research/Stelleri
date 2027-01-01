@@ -50,7 +50,8 @@ namespace stelleri::netconf {
   /// Any missing or unresolvable piece is an error naming it. The
   /// caller decides about bootstrap fallback; this function never
   /// substitutes other material.
-  Result<DtlsMaterialPaths> materializeDtlsMaterial(const std::optional<libyang::DataNode>& config,
+  Result<DtlsMaterialPaths> materializeDtlsMaterial(
+    const std::optional<libyang::DataNode>& config,
     const libyang::DataNode& tlsServerParameters,
     const std::filesystem::path& dir,
     const std::string& endpointName);
@@ -85,7 +86,8 @@ namespace stelleri::netconf {
   /// commit/validate-time check; edit-config to candidate is not
   /// checked, so an endpoint and its keystore material can be built
   /// up over several edits.
-  Result<> validateDtlsEndpoints(const std::optional<libyang::DataNode>& config,
+  Result<> validateDtlsEndpoints(
+    const std::optional<libyang::DataNode>& config,
     bool hasMaterialDir,
     const std::vector<DtlsBootstrapEndpoint>& bootstrap);
 
@@ -97,6 +99,7 @@ namespace stelleri::netconf {
   /// PEM for a cleartext private key in the named
   /// ietf-crypto-types format identity (with or without module
   /// prefix). Exposed for tests.
-  Result<std::string> privateKeyPem(const std::string& der, const std::string& formatIdentity);
+  Result<std::string> privateKeyPem(
+    const std::string& der, const std::string& formatIdentity);
 
 } // namespace stelleri::netconf

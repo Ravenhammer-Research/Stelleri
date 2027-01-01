@@ -313,7 +313,8 @@ namespace stelleri::kernel {
     std::string description;
     bool operator==(const WlanIoctlOp&) const = default;
   };
-  Result<std::vector<WlanIoctlOp>> planWlanLongTail(const WlanLongTailConfig& config);
+  Result<std::vector<WlanIoctlOp>> planWlanLongTail(
+    const WlanLongTailConfig& config);
 
   /// Apply the complete desired long-tail config to one VAP.
   /// Validates first (nothing is touched on a validation error);
@@ -324,7 +325,8 @@ namespace stelleri::kernel {
   /// transaction), which the plugin reports as a commit error
   /// with the interface left at the partially applied state --
   /// same contract as the rest of applyWireless.
-  Result<> applyWlanLongTail(const std::string& interface, const WlanLongTailConfig& config);
+  Result<> applyWlanLongTail(
+    const std::string& interface, const WlanLongTailConfig& config);
 
   /// Best-effort operational readback (see WlanLongTailState).
   /// Errors only when the interface does not answer net80211
@@ -333,7 +335,8 @@ namespace stelleri::kernel {
 
   /// mac:kick -- deauthenticate one station (IEEE80211_IOC_MLME,
   /// MLME_DEAUTH / REASON_AUTH_EXPIRE). An action, not config.
-  Result<> kickWlanStation(const std::string& interface, const std::string& macAddress);
+  Result<> kickWlanStation(
+    const std::string& interface, const std::string& macAddress);
   /// mac:flush -- empty the MAC ACL database (MACCMD_FLUSH).
   Result<> flushWlanMacAcl(const std::string& interface);
   /// Mesh routing-table flush (MESH_RTCMD_FLUSH).
@@ -351,7 +354,9 @@ namespace stelleri::kernel {
   int wlanWmeAcIndex(const std::string& ac);
   /// Chanlist bit vector (32 bytes, setbit numbering) for a
   /// channel list; inverse decoder for readback.
-  Result<std::array<std::uint8_t, 32>> encodeChanList(const std::vector<std::uint32_t>& channels);
-  std::vector<std::uint32_t> decodeChanList(const std::array<std::uint8_t, 32>& bits);
+  Result<std::array<std::uint8_t, 32>> encodeChanList(
+    const std::vector<std::uint32_t>& channels);
+  std::vector<std::uint32_t> decodeChanList(
+    const std::array<std::uint8_t, 32>& bits);
 
 } // namespace stelleri::kernel

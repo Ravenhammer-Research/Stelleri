@@ -63,7 +63,9 @@ namespace stelleri {
 
       HostnameBackend()
         : get([] { return kernel::hostname(); })
-        , set([](const std::string& name) { return kernel::setHostname(name); }) {}
+        , set([](const std::string& name) {
+          return kernel::setHostname(name);
+        }) {}
     };
 
     /// Daemon-socket backend, injectable so unit tests never talk
@@ -71,11 +73,15 @@ namespace stelleri {
     /// socket clients with the plugin's SystemPaths (bound at
     /// construction; see SystemPlugin.cpp).
     struct DaemonBackend {
-      std::function<Result<>(const std::vector<std::string>&)> applyDnsForwarders;
+      std::function<Result<>(const std::vector<std::string>&)>
+        applyDnsForwarders;
       std::function<Result<std::vector<std::string>>()> readDnsForwarders;
-      std::function<Result<>(const std::vector<kernel::NtpServer>&)> applyNtpSources;
-      std::function<Result<std::vector<kernel::ChronySource>>()> readNtpSources;
-      std::function<Result<>(const std::vector<std::string>&, const std::vector<std::string>&)>
+      std::function<Result<>(const std::vector<kernel::NtpServer>&)>
+        applyNtpSources;
+      std::function<Result<std::vector<kernel::ChronySource>>()>
+        readNtpSources;
+      std::function<Result<>(
+        const std::vector<std::string>&, const std::vector<std::string>&)>
         applyGpsDevices;
       std::function<Result<kernel::GpsFix>()> readGpsFix;
     };
@@ -98,8 +104,10 @@ namespace stelleri {
     /// Ask sparverius to restart/shut down the system on behalf of
     /// the authenticated NETCONF `user`/`sessionId`. Success means
     /// sparverius accepted and owns the sequencing from there.
-    Result<> requestRestart(const std::string& user, std::uint32_t sessionId) const;
-    Result<> requestShutdown(const std::string& user, std::uint32_t sessionId) const;
+    Result<> requestRestart(
+      const std::string& user, std::uint32_t sessionId) const;
+    Result<> requestShutdown(
+      const std::string& user, std::uint32_t sessionId) const;
 
     std::string name() const override { return "system"; }
     std::vector<std::string> roots() const override;
@@ -127,7 +135,8 @@ namespace stelleri {
       /// gpsd device source names, in list order.
       std::optional<std::vector<std::string>> gpsDevices;
     };
-    static Settings desiredSettings(const std::optional<libyang::DataNode>& candidate);
+    static Settings desiredSettings(
+      const std::optional<libyang::DataNode>& candidate);
 
     /// Everything apply() refuses, checked before the host is touched.
     Result<> validateSettings(const Settings& settings) const;

@@ -136,11 +136,13 @@ namespace stelleri {
       DatastoreType type, const std::string& xpath = "/") const;
 
     /// Running configuration merged with operational data (legacy <get>).
-    Result<std::optional<libyang::DataNode>> getData(const std::string& xpath = "/");
+    Result<std::optional<libyang::DataNode>> getData(
+      const std::string& xpath = "/");
 
     /// Operational datastore: stored operational data merged with state from
     /// the plugins.
-    Result<std::optional<libyang::DataNode>> getOperational(const std::string& xpath = "/");
+    Result<std::optional<libyang::DataNode>> getOperational(
+      const std::string& xpath = "/");
 
     /// Apply an NMDA edit-data payload (a libyang data forest) to the
     /// operational datastore. Atomic and validated; operational
@@ -162,8 +164,8 @@ namespace stelleri {
 
     /// Cancel a pending confirmed commit and restore the previous
     /// configuration. A persistent commit requires the matching persist-id.
-    Result<> cancelCommit(
-      SessionId session, const std::optional<std::string>& persistId = std::nullopt);
+    Result<> cancelCommit(SessionId session,
+      const std::optional<std::string>& persistId = std::nullopt);
 
     /// Perform deferred work: confirmed-commit expiry first (so a failing
     /// migration cannot starve it), then schema-mount context migration,
@@ -190,7 +192,8 @@ namespace stelleri {
     /// commit is pending). A startup target is persisted and an operational
     /// target is split and persisted, with the previous content restored
     /// when persisting fails.
-    Result<> copyConfig(SessionId session, DatastoreType from, DatastoreType to);
+    Result<> copyConfig(
+      SessionId session, DatastoreType from, DatastoreType to);
 
     /// Delete a configuration datastore (NETCONF <delete-config>,
     /// RFC 6241 section 7.4): the target tree becomes empty. Only the
@@ -264,7 +267,8 @@ namespace stelleri {
 
     /// Subscriptions interested in `info` (changed Write modules only), in
     /// delivery order. An XPath filter that cannot be evaluated is an error.
-    Result<std::vector<ChangeSubscriptionEntry>> matchingSubscriptions(const ModInfo& info) const;
+    Result<std::vector<ChangeSubscriptionEntry>> matchingSubscriptions(
+      const ModInfo& info) const;
 
     /// Deliver one event to the subscriptions that listen to it. `delivered`
     /// collects the ids that saw Change so Abort can be sent to them.
@@ -282,7 +286,8 @@ namespace stelleri {
       const std::optional<libyang::DataNode>& before,
       const std::optional<libyang::DataNode>& next) const;
 
-    Transaction makeTransactionLocked(std::vector<PreparedChange> changes) const;
+    Transaction makeTransactionLocked(
+      std::vector<PreparedChange> changes) const;
 
     /// Deliver Update/Change, run `applyLocked` under the lock (after
     /// re-checking the generation and `lockChecks` for `session`), then
@@ -298,7 +303,8 @@ namespace stelleri {
     Result<> checkMigrationLocked() const;
     Result<> reconcileLocked(const std::optional<libyang::DataNode>& desired,
       const std::optional<libyang::DataNode>& previous);
-    Result<> applyPluginsLocked(const std::optional<libyang::DataNode>& desired,
+    Result<> applyPluginsLocked(
+      const std::optional<libyang::DataNode>& desired,
       const std::optional<libyang::DataNode>& previous,
       bool forceAll);
 
@@ -333,15 +339,17 @@ namespace stelleri {
       std::optional<libyang::DataNode>& target,
       bool validate,
       bool configOnly);
-    Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
-    Result<> writeTree(
-      const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
+    Result<> applyEditNode(
+      const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
+    Result<> writeTree(const std::optional<libyang::DataNode>& tree,
+      const std::filesystem::path& path);
     void splitOperationalModules();
     std::optional<libyang::DataNode> consolidateOperational(
       const std::map<std::string, libyang::DataNode>& modules) const;
     Result<> saveOperationalLocked();
     std::optional<libyang::DataNode> subtree(
-      const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
+      const std::optional<libyang::DataNode>& forest,
+      const std::string& xpath) const;
 
     SchemaContext& m_schema;
     std::vector<Plugin*> m_plugins;

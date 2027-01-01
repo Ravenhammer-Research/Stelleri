@@ -26,7 +26,8 @@ namespace stelleri::localyang {
       if (node.schema().name() != name) {
         continue;
       }
-      if (std::string_view(node.schema().module().name()).starts_with("stelleri")) {
+      if (std::string_view(node.schema().module().name())
+            .starts_with("stelleri")) {
         return node;
       }
       if (!fallback) {
@@ -41,14 +42,16 @@ namespace stelleri::localyang {
     std::vector<libyang::DataNode> result;
     for (auto node : parent.immediateChildren()) {
       if (node.schema().name() == name
-        && std::string_view(node.schema().module().name()).starts_with("stelleri")) {
+        && std::string_view(node.schema().module().name())
+          .starts_with("stelleri")) {
         result.push_back(node);
       }
     }
     return result;
   }
 
-  inline std::optional<std::string> value(const libyang::DataNode& parent, std::string_view name) {
+  inline std::optional<std::string> value(
+    const libyang::DataNode& parent, std::string_view name) {
     auto node = child(parent, name);
     if (!node || !node->isTerm()) {
       return std::nullopt;
@@ -56,7 +59,8 @@ namespace stelleri::localyang {
     return node->asTerm().valueStr();
   }
 
-  inline std::vector<std::string> values(const libyang::DataNode& parent, std::string_view name) {
+  inline std::vector<std::string> values(
+    const libyang::DataNode& parent, std::string_view name) {
     std::vector<std::string> result;
     for (auto node : children(parent, name)) {
       if (node.isTerm()) {
@@ -66,7 +70,8 @@ namespace stelleri::localyang {
     return result;
   }
 
-  inline std::optional<bool> boolean(const libyang::DataNode& parent, std::string_view name) {
+  inline std::optional<bool> boolean(
+    const libyang::DataNode& parent, std::string_view name) {
     auto text = value(parent, name);
     if (!text) {
       return std::nullopt;
@@ -74,7 +79,8 @@ namespace stelleri::localyang {
     return *text == "true";
   }
 
-  inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent, std::string_view name) {
+  inline std::optional<std::uint32_t> u32(
+    const libyang::DataNode& parent, std::string_view name) {
     auto text = value(parent, name);
     if (!text) {
       return std::nullopt;
@@ -91,7 +97,8 @@ namespace stelleri::localyang {
     }
   }
 
-  inline std::optional<std::uint16_t> u16(const libyang::DataNode& parent, std::string_view name) {
+  inline std::optional<std::uint16_t> u16(
+    const libyang::DataNode& parent, std::string_view name) {
     auto number = u32(parent, name);
     if (!number || *number > 0xffff) {
       return std::nullopt;
@@ -136,9 +143,10 @@ namespace stelleri::localyang {
     for (const auto& module : modules) {
       try {
         auto created = update
-          ? parent.newPath(std::format("{}:{}", module, relativePath), leafValue,
-              libyang::CreationOptions::Update)
-          : parent.newPath(std::format("{}:{}", module, relativePath), leafValue);
+          ? parent.newPath(std::format("{}:{}", module, relativePath),
+              leafValue, libyang::CreationOptions::Update)
+          : parent.newPath(
+              std::format("{}:{}", module, relativePath), leafValue);
         if (created) {
           return true;
         }
@@ -157,10 +165,12 @@ namespace stelleri::localyang {
     libyang::DataNode node;
   };
 
-  inline std::vector<MountedRoot> mountedRoots(const libyang::DataNode& instance) {
+  inline std::vector<MountedRoot> mountedRoots(
+    const libyang::DataNode& instance) {
     std::vector<MountedRoot> result;
     for (const char* rootName : {"vrf-root", "vsi-root", "vv-root"}) {
-      if (auto root = yang::child(instance, rootName, "ietf-network-instance")) {
+      if (auto root =
+            yang::child(instance, rootName, "ietf-network-instance")) {
         result.push_back(MountedRoot{rootName, *root});
       }
     }
@@ -181,11 +191,13 @@ namespace stelleri::localyang {
     const std::string& rootName, bool layer3, const std::string& what) {
     if (rootName == "vsi-root" && layer3) {
       return fail(std::format(
-        "{} is layer-3 configuration below a vsi-root (L2-only) network instance", what));
+        "{} is layer-3 configuration below a vsi-root (L2-only) network instance",
+        what));
     }
     if (rootName == "vrf-root" && !layer3) {
       return fail(std::format(
-        "{} is layer-2 configuration below a vrf-root (L3-only) network instance", what));
+        "{} is layer-2 configuration below a vrf-root (L3-only) network instance",
+        what));
     }
     return {};
   }

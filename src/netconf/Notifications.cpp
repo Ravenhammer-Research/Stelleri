@@ -31,8 +31,10 @@ namespace stelleri::netconf {
       return std::nullopt;
     }
 
-    bool excluded(const std::vector<std::string>& excludedChange, std::string_view type) {
-      return std::find(excludedChange.begin(), excludedChange.end(), type) != excludedChange.end();
+    bool excluded(
+      const std::vector<std::string>& excludedChange, std::string_view type) {
+      return std::find(excludedChange.begin(), excludedChange.end(), type)
+        != excludedChange.end();
     }
 
     void collectChanges(const libyang::DataNode& node,
@@ -63,19 +65,20 @@ namespace stelleri::netconf {
           if (!excluded(excludedChange, operation)) {
             changes.push_back({operation, node.path(),
               operation == "create"
-                ? std::optional(node.duplicate(libyang::DuplicationOptions::Recursive))
+                ? std::optional(
+                    node.duplicate(libyang::DuplicationOptions::Recursive))
                 : std::nullopt});
           }
         } else if (!excluded(excludedChange, "replace")) {
-          changes.push_back(
-            {"replace", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
+          changes.push_back({"replace", node.path(),
+            node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
       }
       if (operation == "create") {
         if (!excluded(excludedChange, "create")) {
-          changes.push_back(
-            {"create", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
+          changes.push_back({"create", node.path(),
+            node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
       }
@@ -87,8 +90,8 @@ namespace stelleri::netconf {
       }
       if (operation == "replace" && node.isTerm()) {
         if (!excluded(excludedChange, "replace")) {
-          changes.push_back(
-            {"replace", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
+          changes.push_back({"replace", node.path(),
+            node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
       }
@@ -106,16 +109,18 @@ namespace stelleri::netconf {
       const std::optional<libyang::DataNode>& value) {
       lyd_node* forest = nullptr;
       if (value) {
-        if (lyd_dup_siblings(getRawNode(*value), nullptr, LYD_DUP_RECURSIVE, &forest)
+        if (lyd_dup_siblings(
+              getRawNode(*value), nullptr, LYD_DUP_RECURSIVE, &forest)
           != LY_SUCCESS) {
           return false;
         }
       }
       lyd_node* any = nullptr;
-      const auto* schemaModule = ly_ctx_get_module_implemented(retrieveContext(ctx), module);
+      const auto* schemaModule =
+        ly_ctx_get_module_implemented(retrieveContext(ctx), module);
       if (!schemaModule
-        || lyd_new_any(getRawNode(parent), schemaModule, name, forest, nullptr, 0,
-             LYD_NEW_ANY_USE_VALUE, &any)
+        || lyd_new_any(getRawNode(parent), schemaModule, name, forest, nullptr,
+             0, LYD_NEW_ANY_USE_VALUE, &any)
           != LY_SUCCESS) {
         lyd_free_siblings(forest);
         return false;
@@ -132,7 +137,9 @@ namespace stelleri::netconf {
       }
     }
 
-    bool setLeaf(libyang::DataNode& node, const std::string& path, const std::string& value) {
+    bool setLeaf(libyang::DataNode& node,
+      const std::string& path,
+      const std::string& value) {
       try {
         node.newPath(path, value, libyang::CreationOptions::Update);
         return true;
@@ -143,13 +150,14 @@ namespace stelleri::netconf {
 
   } // namespace
 
-  std::vector<PushChange> datastoreChanges(const std::optional<libyang::DataNode>& before,
+  std::vector<PushChange> datastoreChanges(
+    const std::optional<libyang::DataNode>& before,
     const std::optional<libyang::DataNode>& after,
     const std::vector<std::string>& excludedChange) {
     std::vector<PushChange> changes;
     lyd_node* diff = nullptr;
-    if (lyd_diff_siblings(
-          before ? getRawNode(*before) : nullptr, after ? getRawNode(*after) : nullptr, 0, &diff)
+    if (lyd_diff_siblings(before ? getRawNode(*before) : nullptr,
+          after ? getRawNode(*after) : nullptr, 0, &diff)
         != LY_SUCCESS
       || !diff) {
       return changes;
@@ -166,13 +174,16 @@ namespace stelleri::netconf {
     const std::optional<libyang::DataNode>& contents,
     bool incomplete) {
     auto notification = makeNotification(ctx, "/ietf-yang-push:push-update");
-    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))
-      || !setAnydata(ctx, *notification, "ietf-yang-push", "datastore-contents", contents)) {
+    if (!notification
+      || !setLeaf(*notification, "id", std::to_string(subscriptionId))
+      || !setAnydata(ctx, *notification, "ietf-yang-push",
+        "datastore-contents", contents)) {
       return std::nullopt;
     }
     if (incomplete) {
       try {
-        notification->newPath("incomplete-update", std::nullopt, libyang::CreationOptions::Update);
+        notification->newPath(
+          "incomplete-update", std::nullopt, libyang::CreationOptions::Update);
       } catch (const std::exception&) {
         return std::nullopt;
       }
@@ -184,26 +195,33 @@ namespace stelleri::netconf {
     std::uint32_t subscriptionId,
     const std::vector<PushChange>& changes,
     bool incomplete) {
-    auto notification = makeNotification(ctx, "/ietf-yang-push:push-change-update");
-    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))) {
+    auto notification =
+      makeNotification(ctx, "/ietf-yang-push:push-change-update");
+    if (!notification
+      || !setLeaf(*notification, "id", std::to_string(subscriptionId))) {
       return std::nullopt;
     }
     try {
       notification->newPath("datastore-changes/yang-patch");
       auto patchNode = notification->findPath("datastore-changes/yang-patch");
-      if (!patchNode || !setLeaf(*patchNode, "patch-id", std::to_string(subscriptionId))) {
+      if (!patchNode
+        || !setLeaf(*patchNode, "patch-id", std::to_string(subscriptionId))) {
         return std::nullopt;
       }
       std::size_t index = 0;
       for (const auto& change : changes) {
         const auto editId = std::format("edit-{}", ++index);
-        patchNode->newPath(std::format("edit[edit-id='{}']/operation", editId), change.operation);
-        auto edit = patchNode->findPath(std::format("edit[edit-id='{}']", editId));
+        patchNode->newPath(std::format("edit[edit-id='{}']/operation", editId),
+          change.operation);
+        auto edit =
+          patchNode->findPath(std::format("edit[edit-id='{}']", editId));
         // "value" comes from the ietf-yang-patch grouping used by
         // ietf-yang-push, so its schema node is in the ietf-yang-push
         // module namespace.
         if (!edit || !setLeaf(*edit, "target", change.target)
-          || (change.value && !setAnydata(ctx, *edit, "ietf-yang-push", "value", change.value))) {
+          || (change.value
+            && !setAnydata(
+              ctx, *edit, "ietf-yang-push", "value", change.value))) {
           return std::nullopt;
         }
       }
@@ -212,7 +230,8 @@ namespace stelleri::netconf {
     }
     if (incomplete) {
       try {
-        notification->newPath("incomplete-update", std::nullopt, libyang::CreationOptions::Update);
+        notification->newPath(
+          "incomplete-update", std::nullopt, libyang::CreationOptions::Update);
       } catch (const std::exception&) {
         return std::nullopt;
       }
@@ -221,12 +240,15 @@ namespace stelleri::netconf {
   }
 
   std::optional<libyang::DataNode> subscriptionTerminated(
-    libyang::Context& ctx, std::uint32_t subscriptionId, const std::string& reason) {
-    auto notification =
-      makeNotification(ctx, "/ietf-subscribed-notifications:subscription-terminated");
-    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))
-      || !setLeaf(
-        *notification, "reason", std::format("ietf-subscribed-notifications:{}", reason))) {
+    libyang::Context& ctx,
+    std::uint32_t subscriptionId,
+    const std::string& reason) {
+    auto notification = makeNotification(
+      ctx, "/ietf-subscribed-notifications:subscription-terminated");
+    if (!notification
+      || !setLeaf(*notification, "id", std::to_string(subscriptionId))
+      || !setLeaf(*notification, "reason",
+        std::format("ietf-subscribed-notifications:{}", reason))) {
       return std::nullopt;
     }
     return notification;
@@ -234,8 +256,10 @@ namespace stelleri::netconf {
 
   std::optional<libyang::DataNode> replayCompleted(
     libyang::Context& ctx, std::uint32_t subscriptionId) {
-    auto notification = makeNotification(ctx, "/ietf-subscribed-notifications:replay-completed");
-    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))) {
+    auto notification =
+      makeNotification(ctx, "/ietf-subscribed-notifications:replay-completed");
+    if (!notification
+      || !setLeaf(*notification, "id", std::to_string(subscriptionId))) {
       return std::nullopt;
     }
     return notification;
@@ -245,7 +269,8 @@ namespace stelleri::netconf {
     const std::string& username,
     std::uint32_t sessionId,
     const std::string& sourceHost) {
-    auto notification = makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-start");
+    auto notification = makeNotification(
+      ctx, "/ietf-netconf-notifications:netconf-session-start");
     if (!notification || !setLeaf(*notification, "username", username)
       || !setLeaf(*notification, "session-id", std::to_string(sessionId))) {
       return std::nullopt;
@@ -255,7 +280,8 @@ namespace stelleri::netconf {
     // the optional leaf instead of failing the whole
     // notification (and logging a libyang error per session).
     if (!sourceHost.empty() && sourceHost.find('/') == std::string::npos) {
-      [[maybe_unused]] auto set = setLeaf(*notification, "source-host", sourceHost);
+      [[maybe_unused]] auto set =
+        setLeaf(*notification, "source-host", sourceHost);
     }
     return notification;
   }
@@ -265,13 +291,15 @@ namespace stelleri::netconf {
     std::uint32_t sessionId,
     std::optional<std::uint32_t> killedBy,
     const std::string& reason) {
-    auto notification = makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-end");
+    auto notification =
+      makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-end");
     if (!notification || !setLeaf(*notification, "username", username)
       || !setLeaf(*notification, "session-id", std::to_string(sessionId))
       || !setLeaf(*notification, "termination-reason", reason)) {
       return std::nullopt;
     }
-    if (killedBy && !setLeaf(*notification, "killed-by", std::to_string(*killedBy))) {
+    if (killedBy
+      && !setLeaf(*notification, "killed-by", std::to_string(*killedBy))) {
       return std::nullopt;
     }
     return notification;

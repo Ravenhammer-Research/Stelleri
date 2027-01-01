@@ -29,7 +29,8 @@ namespace stelleri::kernel {
   /// noarp entries report "reachable"; unknown values report "incomplete"
   /// only when there is no link-layer address, else "stale" is wrong, so
   /// they are returned as-is via neighborStateName() returning nullopt.
-  std::optional<std::string> neighborStateName(std::uint16_t nudState, bool hasMac);
+  std::optional<std::string> neighborStateName(
+    std::uint16_t nudState, bool hasMac);
 
   /// ARP/NDP neighbor entries through the FreeBSD netlink route API.
   class NeighborSocket {
@@ -41,8 +42,9 @@ namespace stelleri::kernel {
     NeighborSocket(const NeighborSocket&) = delete;
     NeighborSocket& operator=(const NeighborSocket&) = delete;
 
-    Result<> add(
-      const std::string& interface, const Address& ip, const std::array<std::uint8_t, 6>& mac);
+    Result<> add(const std::string& interface,
+      const Address& ip,
+      const std::array<std::uint8_t, 6>& mac);
     Result<> remove(const std::string& interface, const Address& ip);
     Result<std::vector<NeighborEntry>> list();
 

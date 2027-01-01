@@ -65,27 +65,31 @@ namespace stelleri {
     /// Why `configured` does not match the detected component, or
     /// std::nullopt when it matches (RFC 8348: class, parent and
     /// parent-rel-pos must equal the detected values).
-    std::optional<std::string> mismatch(
-      const ConfiguredComponent& configured, const kernel::HardwareComponent& detected) {
+    std::optional<std::string> mismatch(const ConfiguredComponent& configured,
+      const kernel::HardwareComponent& detected) {
       if (configured.classIdentity
         && yang::identitySuffix(*configured.classIdentity)
           != yang::identitySuffix(classIdentity(detected.hardwareClass))) {
-        return std::format("class {} does not match detected {}", *configured.classIdentity,
-          classIdentity(detected.hardwareClass));
+        return std::format("class {} does not match detected {}",
+          *configured.classIdentity, classIdentity(detected.hardwareClass));
       }
       if (configured.parent && configured.parent != detected.parent) {
-        return std::format("parent {} does not match detected parent {}", *configured.parent,
-          detected.parent.value_or("(none)"));
+        return std::format("parent {} does not match detected parent {}",
+          *configured.parent, detected.parent.value_or("(none)"));
       }
-      if (configured.parentRelPos && configured.parentRelPos != detected.parentRelPos) {
-        return std::format("parent-rel-pos {} does not match detected parent-rel-pos {}",
+      if (configured.parentRelPos
+        && configured.parentRelPos != detected.parentRelPos) {
+        return std::format(
+          "parent-rel-pos {} does not match detected parent-rel-pos {}",
           *configured.parentRelPos,
-          detected.parentRelPos ? std::to_string(*detected.parentRelPos) : std::string("(none)"));
+          detected.parentRelPos ? std::to_string(*detected.parentRelPos)
+                                : std::string("(none)"));
       }
       return std::nullopt;
     }
 
-    std::string fingerprint(const std::vector<kernel::HardwareComponent>& inventory) {
+    std::string fingerprint(
+      const std::vector<kernel::HardwareComponent>& inventory) {
       std::string result;
       for (const auto& component : inventory) {
         result += component.name;
@@ -96,7 +100,9 @@ namespace stelleri {
         result += '\x1f';
         result += component.parent.value_or("");
         result += '\x1f';
-        result += component.parentRelPos ? std::to_string(*component.parentRelPos) : "";
+        result += component.parentRelPos
+          ? std::to_string(*component.parentRelPos)
+          : "";
         result += '\x1e';
       }
       return result;
@@ -117,7 +123,8 @@ namespace stelleri {
     return {kRootPath};
   }
 
-  Result<> HardwarePlugin::apply(const std::optional<libyang::DataNode>& candidate,
+  Result<> HardwarePlugin::apply(
+    const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& /*running*/) {
     // alias/asset-id/uri are stored configuration only; there is no
     // hardware state to reconcile. The only refusal is a configured
@@ -165,7 +172,8 @@ namespace stelleri {
         m_lastChange = kernel::formatDateTime(m_backend.now());
       }
 
-      std::optional<libyang::DataNode> hardware = yang::subtree(root, kRootPath);
+      std::optional<libyang::DataNode> hardware =
+        yang::subtree(root, kRootPath);
       if (!hardware) {
         auto created = ctx.newPath(kRootPath);
         if (!root) {
@@ -197,7 +205,8 @@ namespace stelleri {
           byName.emplace(entry.name, &entry);
         }
         for (auto entry : yang::children(*hardware, "component", kModule)) {
-          const auto entryName = yang::value(entry, "name", kModule).value_or("");
+          const auto entryName =
+            yang::value(entry, "name", kModule).value_or("");
           auto found = detected.find(entryName);
           if (found == detected.end()) {
             entry.unlink();
@@ -212,7 +221,8 @@ namespace stelleri {
         }
       }
 
-      const auto update = [](libyang::DataNode& parent, const std::string& path,
+      const auto update = [](libyang::DataNode& parent,
+                            const std::string& path,
                             const std::string& value) {
         parent.newPath(path, value, libyang::CreationOptions::Update);
       };
@@ -222,12 +232,15 @@ namespace stelleri {
         if (found == entries.end()) {
           // Detected names come from the kernel (chassis, cpuN,
           // memory, interface names) and contain no quote.
-          hardware->newPath(std::format("component[name='{}']/class", component.name),
-            classIdentity(component.hardwareClass), libyang::CreationOptions::Update);
-          auto created =
-            yang::subtree(root, std::format("{}/component[name='{}']", kRootPath, component.name));
+          hardware->newPath(
+            std::format("component[name='{}']/class", component.name),
+            classIdentity(component.hardwareClass),
+            libyang::CreationOptions::Update);
+          auto created = yang::subtree(root,
+            std::format("{}/component[name='{}']", kRootPath, component.name));
           if (!created) {
-            return fail(std::format("cannot create ietf-hardware component '{}'", component.name));
+            return fail(std::format(
+              "cannot create ietf-hardware component '{}'", component.name));
           }
           found = entries.emplace(component.name, *created).first;
         }
@@ -239,7 +252,8 @@ namespace stelleri {
           unlinkChildren(entry, "parent");
         }
         if (component.parentRelPos) {
-          update(entry, "parent-rel-pos", std::to_string(*component.parentRelPos));
+          update(
+            entry, "parent-rel-pos", std::to_string(*component.parentRelPos));
         } else {
           unlinkChildren(entry, "parent-rel-pos");
         }

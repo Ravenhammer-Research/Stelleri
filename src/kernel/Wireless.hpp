@@ -178,17 +178,21 @@ namespace stelleri::kernel {
     std::optional<std::string> dppConfiguratorConnectivity;
     std::optional<std::string> dppMudUrl;
     bool empty() const {
-      return !channel && hwMode.empty() && !ieee80211n && !ieee80211ac && !ieee80211ax
-        && htCapab.empty() && vhtCapab.empty() && !maxNumSta && !apIsolate && !ignoreBroadcastSsid
-        && !bridge && !wpaGroupRekeySeconds && !radiusAuthServer && !radiusAuthPort
-        && !radiusAuthSecret && !radiusAuthSecretKeystoreRef && !eapServer && !eapUserFile
-        && !eapCaCertificate && !eapServerCertificate && !eapPrivateKey && !eapPrivateKeyPassphrase
-        && !eapServerId && !eapAsymmetricKeyRef && !eapCertificateRef && !eapCaTruststoreRef
-        && !eapPrivateKeyPassphraseKeystoreRef && !eapCaPem && !eapServerCertificatePem
-        && !eapPrivateKeyPem && !mobilityDomain && !nasIdentifier && !r0KeyLifetimeMinutes
-        && !r1KeyHolder && !reassociationDeadlineMs && !ftOverDs && !ftPskGenerateLocal
-        && !pmkR1Push && r0kh.empty() && r1kh.empty() && !filsRealm && !filsCacheId && !filsDhGroup
-        && !dppConfiguratorConnectivity && !dppMudUrl;
+      return !channel && hwMode.empty() && !ieee80211n && !ieee80211ac
+        && !ieee80211ax && htCapab.empty() && vhtCapab.empty() && !maxNumSta
+        && !apIsolate && !ignoreBroadcastSsid && !bridge
+        && !wpaGroupRekeySeconds && !radiusAuthServer && !radiusAuthPort
+        && !radiusAuthSecret && !radiusAuthSecretKeystoreRef && !eapServer
+        && !eapUserFile && !eapCaCertificate && !eapServerCertificate
+        && !eapPrivateKey && !eapPrivateKeyPassphrase && !eapServerId
+        && !eapAsymmetricKeyRef && !eapCertificateRef && !eapCaTruststoreRef
+        && !eapPrivateKeyPassphraseKeystoreRef && !eapCaPem
+        && !eapServerCertificatePem && !eapPrivateKeyPem && !mobilityDomain
+        && !nasIdentifier && !r0KeyLifetimeMinutes && !r1KeyHolder
+        && !reassociationDeadlineMs && !ftOverDs && !ftPskGenerateLocal
+        && !pmkR1Push && r0kh.empty() && r1kh.empty() && !filsRealm
+        && !filsCacheId && !filsDhGroup && !dppConfiguratorConnectivity
+        && !dppMudUrl;
     }
     bool operator==(const WirelessHostapConfig&) const = default;
   };
@@ -224,7 +228,8 @@ namespace stelleri::kernel {
     std::optional<std::int32_t> bgscanThresholdDb;
     std::optional<std::uint32_t> bgscanShortIntervalSeconds;
     std::optional<std::uint32_t> bgscanLongIntervalSeconds;
-    std::optional<std::int32_t> relativeRssi; // SET relative_rssi (0..100, -1 = disable)
+    std::optional<std::int32_t>
+      relativeRssi; // SET relative_rssi (0..100, -1 = disable)
     /// auto / manual / device; empty = manual when networks exist.
     std::string roaming;
     std::optional<bool> powerSave;
@@ -240,9 +245,10 @@ namespace stelleri::kernel {
     WlanLongTailConfig longTail;
 
     bool empty() const {
-      return mode.empty() && !parentDevice && !macAddress && !uniqueBssid && !vapBssid && !beacons
-        && !country && roaming.empty() && !powerSave && !backgroundScan && !scanIntervalSeconds
-        && !bgscanThresholdDb && !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds
+      return mode.empty() && !parentDevice && !macAddress && !uniqueBssid
+        && !vapBssid && !beacons && !country && roaming.empty() && !powerSave
+        && !backgroundScan && !scanIntervalSeconds && !bgscanThresholdDb
+        && !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds
         && !relativeRssi && !hostap && networks.empty() && longTail.empty();
     }
     bool operator==(const WirelessConfig&) const = default;
@@ -380,7 +386,9 @@ namespace stelleri::kernel {
     /// channels flagged REQ_ECM are included only when true.
     std::optional<bool> ecm;
     std::optional<double> txPowerMaxDb; // dBm, .5 dB resolution
-    bool empty() const { return !country && !regdomain && !location && !ecm && !txPowerMaxDb; }
+    bool empty() const {
+      return !country && !regdomain && !location && !ecm && !txPowerMaxDb;
+    }
     bool operator==(const WirelessRadioConfig&) const = default;
   };
 
@@ -393,7 +401,8 @@ namespace stelleri::kernel {
   /// tx-power range/resolution). No I/O; applyWirelessRadio runs it
   /// first, and the plugin runs it before touching VAPs so a bad
   /// radio leaf fails before a same-commit VAP is cloned.
-  Result<> validateWirelessRadioConfig(const std::string& name, const WirelessRadioConfig& config);
+  Result<> validateWirelessRadioConfig(
+    const std::string& name, const WirelessRadioConfig& config);
 
   /// Reconcile one parent radio with `config` (see
   /// WirelessRadioConfig for what is applied vs checked). An empty
@@ -409,7 +418,8 @@ namespace stelleri::kernel {
   /// freshly cloned VAP starts at the kernel default cap). Fails
   /// when the radio has no VAP to carry the per-VAP cap; callers
   /// that accept pending config check for a VAP first.
-  Result<> applyWirelessRadioTxPower(const std::string& name, double txPowerMaxDb);
+  Result<> applyWirelessRadioTxPower(
+    const std::string& name, double txPowerMaxDb);
 
   /// True when `name` answers net80211 ioctls (i.e. is a wireless VAP).
   bool isWirelessInterface(const std::string& name);
@@ -460,8 +470,8 @@ namespace stelleri::kernel {
   /// PIN when `pin` is empty (wpa_supplicant picks one); the
   /// resulting credential arrives as a new wpa_supplicant network,
   /// it is NOT written back into YANG configuration by stelleri.
-  Result<std::string> wpsPushButton(
-    const std::string& interface, const std::optional<std::string>& bssid = std::nullopt);
+  Result<std::string> wpsPushButton(const std::string& interface,
+    const std::optional<std::string>& bssid = std::nullopt);
   Result<std::string> wpsPin(const std::string& interface,
     const std::optional<std::string>& bssid,
     const std::optional<std::string>& pin);
@@ -470,7 +480,8 @@ namespace stelleri::kernel {
   /// DPP_NFC_URI / DPP_PKEX. Only the QR-code enrollee path is
   /// exposed; configurator role (issuing connectors) is a gap: it
   /// needs persistent DPP key/connector state stelleri does not own.
-  Result<> dppBootstrapQrCode(const std::string& interface, const std::string& uri);
+  Result<> dppBootstrapQrCode(
+    const std::string& interface, const std::string& uri);
 
   /// One named wpa_supplicant configuration blob to install with
   /// SET blob <name> <hexdump> before the network fields that
@@ -486,7 +497,8 @@ namespace stelleri::kernel {
   /// blobs are <prefix>-ca / -client-cert / -private-key, and
   /// wpaNetworkFields() references exactly those names when
   /// handed this prefix. Pure.
-  std::string wpaBlobPrefix(const std::string& interface, std::size_t networkIndex);
+  std::string wpaBlobPrefix(
+    const std::string& interface, std::size_t networkIndex);
 
   /// The credential blobs one interface configuration needs
   /// (resolved keystore/truststore PEM), in network order. Pure;
@@ -543,7 +555,8 @@ namespace stelleri::kernel {
   /// both configure them; BSSs on different radios (or with no
   /// parent configured, so the radio is unknown here) are not
   /// compared. Pure.
-  Result<> validateHostapBssSet(const std::vector<std::pair<std::string, WirelessConfig>>& configs);
+  Result<> validateHostapBssSet(
+    const std::vector<std::pair<std::string, WirelessConfig>>& configs);
 
   /// hostapd control-socket directory (/var/run/hostapd).
   std::string hostapdControlDir();
@@ -555,7 +568,9 @@ namespace stelleri::kernel {
   /// scan-done event for `interfaceIndex` (if_nametoindex).
   /// Pure; the ioctl scan path waits on this instead of polling
   /// the scan cache when the routing socket opens.
-  bool isRouteScanEvent(const std::uint8_t* data, std::size_t length, std::uint32_t interfaceIndex);
+  bool isRouteScanEvent(const std::uint8_t* data,
+    std::size_t length,
+    std::uint32_t interfaceIndex);
 
   /// The on-air SSID bytes of a network: ssidOctets when set, else
   /// the UTF-8 ssid. Pure.
@@ -594,8 +609,9 @@ namespace stelleri::kernel {
   /// wpa_supplicant, when networks are configured but no
   /// wpa_supplicant answers for the interface: stelleri does not start
   /// wpa_supplicant itself yet (see cmake/WpaSupplicant.cmake).
-  Result<> applyWireless(
-    const std::string& interface, const WirelessConfig& config, const WirelessConfig& previous);
+  Result<> applyWireless(const std::string& interface,
+    const WirelessConfig& config,
+    const WirelessConfig& previous);
 
   /// Association + scan-cache state. Best-effort per source: a missing
   /// wpa_supplicant or an empty scan cache yields the fields that do
@@ -625,7 +641,8 @@ namespace stelleri::kernel {
 
   /// Parse a wpa_supplicant SCAN_RESULTS reply (tab-separated rows
   /// under a header line: bssid, frequency, signal level, flags, ssid).
-  Result<std::vector<WirelessScanResult>> parseWpaScanResults(const std::string& reply);
+  Result<std::vector<WirelessScanResult>> parseWpaScanResults(
+    const std::string& reply);
 
   /// Parse one net80211 scan-cache record buffer (the variable-length
   /// ieee80211req_scan_result records IEEE80211_IOC_SCAN_RESULTS
@@ -639,7 +656,9 @@ namespace stelleri::kernel {
   /// bit. Returns {"", {}} when nothing maps (open without privacy is
   /// OPEN; privacy without RSN/WPA is unmapped, e.g. WEP).
   std::pair<std::string, std::vector<std::string>> securityFromIes(
-    bool privacy, const std::vector<std::uint8_t>& rsnIe, const std::vector<std::uint8_t>& wpaIe);
+    bool privacy,
+    const std::vector<std::uint8_t>& rsnIe,
+    const std::vector<std::uint8_t>& wpaIe);
 
   /// IEEE channel number for a center frequency in MHz (0 = unknown).
   std::uint32_t channelForFrequency(std::uint32_t frequencyMhz);
@@ -663,7 +682,8 @@ namespace stelleri::kernel {
   /// reported alongside in WirelessRadioState. Pure.
   std::vector<std::string> wirelessSupportedModes(std::uint32_t driverCaps);
   std::vector<std::string> wirelessCapabilities(std::uint32_t driverCaps);
-  std::vector<std::string> wirelessCryptoCapabilities(std::uint32_t cryptoCaps);
+  std::vector<std::string> wirelessCryptoCapabilities(
+    std::uint32_t cryptoCaps);
 
   /// Quote a value the way wpa_supplicant's config parser expects for
   /// string fields: double quotes, backslash-escaping quotes,

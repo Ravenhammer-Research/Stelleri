@@ -44,43 +44,54 @@ namespace stelleri::client {
       return Error{std::format("{}: {}", action, exception.what())};
     }
 
-    std::string leaf(
-      const libyang::DataNode& parent, std::string_view name, std::string_view module) {
+    std::string leaf(const libyang::DataNode& parent,
+      std::string_view name,
+      std::string_view module) {
       return yang::value(parent, name, module).value_or("");
     }
 
-    std::uint32_t number(
-      const libyang::DataNode& parent, std::string_view name, std::string_view module) {
+    std::uint32_t number(const libyang::DataNode& parent,
+      std::string_view name,
+      std::string_view module) {
       const auto text = leaf(parent, name, module);
-      return text.empty() ? 0 : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+      return text.empty()
+        ? 0
+        : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
     }
 
-    std::uint64_t number64(
-      const libyang::DataNode& parent, std::string_view name, std::string_view module) {
+    std::uint64_t number64(const libyang::DataNode& parent,
+      std::string_view name,
+      std::string_view module) {
       const auto text = leaf(parent, name, module);
       return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
     }
 
     // libyang-cpp does not bind metadata creation, so marking a node for
     // deletion uses the C API here (see AGENTS.md).
-    Result<> markOperation(
-      libyang::Context& ctx, const libyang::DataNode& node, const std::string& operation) {
+    Result<> markOperation(libyang::Context& ctx,
+      const libyang::DataNode& node,
+      const std::string& operation) {
       ly_ctx* rawCtx = retrieveContext(ctx);
-      const lys_module* module = ly_ctx_get_module(rawCtx, "ietf-netconf", nullptr);
+      const lys_module* module =
+        ly_ctx_get_module(rawCtx, "ietf-netconf", nullptr);
       if (!module) {
         module = ly_ctx_load_module(rawCtx, "ietf-netconf", nullptr, nullptr);
       }
       if (!module) {
-        return fail("the ietf-netconf module is not loaded in the client context");
+        return fail(
+          "the ietf-netconf module is not loaded in the client context");
       }
-      if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation", operation.c_str(), 0, nullptr)
+      if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation",
+            operation.c_str(), 0, nullptr)
         != LY_SUCCESS) {
-        return fail(std::format("cannot mark the edit node with operation {}", operation));
+        return fail(std::format(
+          "cannot mark the edit node with operation {}", operation));
       }
       return {};
     }
 
-    Result<> markOperationDelete(libyang::Context& ctx, const libyang::DataNode& node) {
+    Result<> markOperationDelete(
+      libyang::Context& ctx, const libyang::DataNode& node) {
       return markOperation(ctx, node, "delete");
     }
 
@@ -112,8 +123,8 @@ namespace stelleri::client {
           if (topLevelOf(tree.path()) == top) {
             existingTree = &tree;
             std::optional<libyang::DataNode> optionalTree = tree;
-            node = createPathAcrossMount(
-              ctx, optionalTree, path, value, libyang::CreationOptions::Update);
+            node = createPathAcrossMount(ctx, optionalTree, path, value,
+              libyang::CreationOptions::Update);
             tree = *optionalTree;
             break;
           }
@@ -148,7 +159,8 @@ namespace stelleri::client {
         }
         return {};
       } catch (const std::exception& exception) {
-        return fail(std::format("cannot build the edit for {}: {}", path, exception.what()));
+        return fail(std::format(
+          "cannot build the edit for {}: {}", path, exception.what()));
       }
     }
 
@@ -174,7 +186,8 @@ namespace stelleri::client {
             // an opaque node when the last node's value is invalid.
             std::optional<libyang::DataNode> optionalTree = tree;
             node = createPathAcrossMount(ctx, optionalTree, path, value,
-              value ? libyang::CreationOptions::Update : libyang::CreationOptions::Opaque);
+              value ? libyang::CreationOptions::Update
+                    : libyang::CreationOptions::Opaque);
             tree = *optionalTree;
             break;
           }
@@ -182,7 +195,8 @@ namespace stelleri::client {
         if (!existingTree) {
           std::optional<libyang::DataNode> optionalTree;
           node = createPathAcrossMount(ctx, optionalTree, path, value,
-            value ? std::nullopt : std::make_optional(libyang::CreationOptions::Opaque));
+            value ? std::nullopt
+                  : std::make_optional(libyang::CreationOptions::Opaque));
           trees.push_back(treeRoot(*optionalTree));
         }
         if (operation == "merge") {
@@ -205,12 +219,14 @@ namespace stelleri::client {
         }
         return markOperation(ctx, *target, operation);
       } catch (const std::exception& exception) {
-        return fail(std::format("cannot build the edit for {}: {}", path, exception.what()));
+        return fail(std::format(
+          "cannot build the edit for {}: {}", path, exception.what()));
       }
     }
 
-    std::vector<std::string> leafList(
-      const libyang::DataNode& parent, std::string_view name, std::string_view module) {
+    std::vector<std::string> leafList(const libyang::DataNode& parent,
+      std::string_view name,
+      std::string_view module) {
       std::vector<std::string> result;
       for (auto node : yang::children(parent, name, module)) {
         if (node.isTerm()) {
@@ -222,7 +238,9 @@ namespace stelleri::client {
 
     // Top-level data trees are siblings; find one by schema name.
     std::optional<libyang::DataNode> findTopLevel(
-      const libyang::DataNode& start, std::string_view name, std::string_view module) {
+      const libyang::DataNode& start,
+      std::string_view name,
+      std::string_view module) {
       for (auto sibling : start.siblings()) {
         if (!sibling.isOpaque() && sibling.schema().name() == name
           && sibling.schema().module().name() == module) {
@@ -270,8 +288,9 @@ namespace stelleri::client {
           }
           searchPath += candidate.string();
         }
-        context.emplace(
-          searchPath.empty() ? std::nullopt : std::make_optional(std::filesystem::path(searchPath)),
+        context.emplace(searchPath.empty()
+            ? std::nullopt
+            : std::make_optional(std::filesystem::path(searchPath)),
           libyang::ContextOptions::DisableSearchCwd);
         // Preload the modules the client builds RPC/edit trees for, with
         // the features it uses, before any data tree exists (implementing
@@ -286,7 +305,8 @@ namespace stelleri::client {
           // server-configuration modules libnetconf2 loads, so edit
           // trees for every configurable leaf can be built here.
           {"ietf-netconf",
-            {"candidate", "startup", "validate", "xpath", "confirmed-commit", "writable-running"}},
+            {"candidate", "startup", "validate", "xpath", "confirmed-commit",
+              "writable-running"}},
           {"ietf-netconf-nmda", {"origin", "with-defaults"}},
           {"ietf-netconf-with-defaults", {}},
           {"ietf-netconf-acm", {}},
@@ -302,16 +322,18 @@ namespace stelleri::client {
           {"ietf-ipv6-unicast-routing", {}},
           {"ietf-network-instance", {}},
           {"ietf-access-control-list",
-            {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6", "match-on-tcp", "match-on-udp",
-              "match-on-icmp", "match-on-eth", "eth", "mixed-eth-ipv4", "mixed-eth-ipv6",
-              "mixed-eth-ipv4-ipv6", "acl-aggregate-stats", "interface-attachment"}},
+            {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6", "match-on-tcp",
+              "match-on-udp", "match-on-icmp", "match-on-eth", "eth",
+              "mixed-eth-ipv4", "mixed-eth-ipv6", "mixed-eth-ipv4-ipv6",
+              "acl-aggregate-stats", "interface-attachment"}},
           {"ietf-system", {"timezone-name", "ntp"}},
           {"ietf-hardware", {}},
           {"iana-hardware", {}},
           {"openconfig-interfaces", {}},
           {"openconfig-lldp-types", {}},
           {"openconfig-lldp", {}},
-          {"ietf-subscribed-notifications", {"encode-xml", "replay", "subtree", "xpath"}},
+          {"ietf-subscribed-notifications",
+            {"encode-xml", "replay", "subtree", "xpath"}},
           {"ietf-yang-push", {"on-change"}},
           {"stelleri-interfaces", {}},
           {"stelleri-routing", {}},
@@ -338,12 +360,14 @@ namespace stelleri::client {
           // rather than at the server), truststore certificates
           // only (no public-key bags).
           {"ietf-crypto-types",
-            {"cleartext-symmetric-keys", "cleartext-private-keys", "one-asymmetric-key-format"}},
+            {"cleartext-symmetric-keys", "cleartext-private-keys",
+              "one-asymmetric-key-format"}},
           {"ietf-keystore",
-            {"central-keystore-supported", "inline-definitions-supported", "asymmetric-keys",
-              "symmetric-keys"}},
+            {"central-keystore-supported", "inline-definitions-supported",
+              "asymmetric-keys", "symmetric-keys"}},
           {"ietf-truststore",
-            {"central-truststore-supported", "inline-definitions-supported", "certificates"}},
+            {"central-truststore-supported", "inline-definitions-supported",
+              "certificates"}},
           // DTLS-over-SCTP endpoint tree: stelleri-sctp-server
           // augments ietf-netconf-server and instantiates the
           // ietf-tls-server grouping, whose server-identity
@@ -357,7 +381,8 @@ namespace stelleri::client {
           // then cannot be built or parsed here at all.
           {"ietf-tls-common", {"tls12"}},
           {"ietf-tls-server",
-            {"server-ident-x509-cert", "client-auth-supported", "client-auth-x509-cert"}},
+            {"server-ident-x509-cert", "client-auth-supported",
+              "client-auth-x509-cert"}},
           {"ietf-netconf-server", {"central-netconf-server-supported"}},
           {"stelleri-sctp-server", {"sctp-listen"}},
           {"libnetconf2-netconf-server", {"unix-socket-path"}},
@@ -380,7 +405,8 @@ namespace stelleri::client {
         // connects, and mounted data then fails to parse loudly.
         try {
           installSchemaMountCallback(*context);
-          if (provisionSchemaMountOperational(*context, result.mountOperational)) {
+          if (provisionSchemaMountOperational(
+                *context, result.mountOperational)) {
             [[maybe_unused]] auto created =
               createSharedMountContexts(*context, result.mountOperational);
           }
@@ -394,12 +420,14 @@ namespace stelleri::client {
       return pw != nullptr ? pw->pw_name : "";
     }
 
-    std::string anyLeaf(const libyang::DataNode& parent, std::string_view name) {
+    std::string anyLeaf(
+      const libyang::DataNode& parent, std::string_view name) {
       // Envelope leaves (eventTime) live on opaque nodes; match by name
       // without requiring schema (yang::value throws on opaque children).
       for (auto child : parent.immediateChildren()) {
-        const std::string childName =
-          child.isOpaque() ? child.asOpaque().name().name : child.schema().name();
+        const std::string childName = child.isOpaque()
+          ? child.asOpaque().name().name
+          : child.schema().name();
         if (childName != name) {
           continue;
         }
@@ -420,7 +448,8 @@ namespace stelleri::client {
       }
       for (auto child : node.childrenDfs()) {
         if (child.isTerm() && child.path() != node.path()) {
-          entries.push_back(ConfigEntry{child.path(), child.asTerm().valueStr()});
+          entries.push_back(
+            ConfigEntry{child.path(), child.asTerm().valueStr()});
         }
       }
       return entries;
@@ -446,12 +475,14 @@ namespace stelleri::client {
           continue;
         }
         auto parent = node.parent();
-        if (!parent || parent->isOpaque() || parent->schema().name() != "ribs") {
+        if (!parent || parent->isOpaque()
+          || parent->schema().name() != "ribs") {
           continue;
         }
         std::string instanceName;
         std::uint32_t instanceFib = 0;
-        for (auto ancestor = node.parent(); ancestor; ancestor = ancestor->parent()) {
+        for (auto ancestor = node.parent(); ancestor;
+          ancestor = ancestor->parent()) {
           if (ancestor->schema().name() == "network-instance"
             && ancestor->schema().module().name() == "ietf-network-instance") {
             instanceName = leaf(*ancestor, "name", "ietf-network-instance");
@@ -460,7 +491,8 @@ namespace stelleri::client {
           }
         }
         const std::string ribName = leaf(node, "name", "ietf-routing");
-        const std::string addressFamily = leaf(node, "address-family", "ietf-routing");
+        const std::string addressFamily =
+          leaf(node, "address-family", "ietf-routing");
         const auto ribFib = yang::value(node, "fib", "stelleri-routing");
         auto routes = yang::child(node, "routes", "ietf-routing");
         if (!routes) {
@@ -471,21 +503,22 @@ namespace stelleri::client {
           route.rib = ribName;
           route.addressFamily = addressFamily;
           route.networkInstance = instanceName;
-          route.fib = ribFib
-            ? static_cast<std::uint32_t>(std::strtoul(ribFib->c_str(), nullptr, 10))
-            : instanceFib;
+          route.fib = ribFib ? static_cast<std::uint32_t>(
+                                 std::strtoul(ribFib->c_str(), nullptr, 10))
+                             : instanceFib;
           route.destinationPrefix = anyLeaf(entry, "destination-prefix");
           const auto slash = route.destinationPrefix.rfind('/');
           if (slash != std::string::npos) {
             route.destination = route.destinationPrefix.substr(0, slash);
-            route.prefixLength = static_cast<std::uint8_t>(
-              std::strtoul(route.destinationPrefix.c_str() + slash + 1, nullptr, 10));
+            route.prefixLength = static_cast<std::uint8_t>(std::strtoul(
+              route.destinationPrefix.c_str() + slash + 1, nullptr, 10));
           } else {
             route.destination = route.destinationPrefix;
-            route.prefixLength = route.destination.find(':') != std::string::npos ? 128 : 32;
+            route.prefixLength =
+              route.destination.find(':') != std::string::npos ? 128 : 32;
             if (!route.destination.empty()) {
-              route.destinationPrefix =
-                std::format("{}/{}", route.destination, std::to_string(route.prefixLength));
+              route.destinationPrefix = std::format("{}/{}", route.destination,
+                std::to_string(route.prefixLength));
             }
           }
           if (addressFamily.find("ipv6") != std::string::npos
@@ -494,16 +527,20 @@ namespace stelleri::client {
           } else if (!route.destination.empty()) {
             route.family = "ipv4";
           }
-          route.sourceProtocol = leaf(entry, "source-protocol", "ietf-routing");
-          if (auto preference = yang::value(entry, "route-preference", "ietf-routing")) {
-            route.routePreference =
-              static_cast<std::uint32_t>(std::strtoul(preference->c_str(), nullptr, 10));
+          route.sourceProtocol =
+            leaf(entry, "source-protocol", "ietf-routing");
+          if (auto preference =
+                yang::value(entry, "route-preference", "ietf-routing")) {
+            route.routePreference = static_cast<std::uint32_t>(
+              std::strtoul(preference->c_str(), nullptr, 10));
           }
           route.flags = number(entry, "flags", "stelleri-routing");
           if (auto nextHop = yang::child(entry, "next-hop", "ietf-routing")) {
-            route.specialNextHop = leaf(*nextHop, "special-next-hop", "ietf-routing");
+            route.specialNextHop =
+              leaf(*nextHop, "special-next-hop", "ietf-routing");
             const std::string address = anyLeaf(*nextHop, "next-hop-address");
-            const std::string outgoing = leaf(*nextHop, "outgoing-interface", "ietf-routing");
+            const std::string outgoing =
+              leaf(*nextHop, "outgoing-interface", "ietf-routing");
             if (!address.empty()) {
               route.gateway = address;
               route.nextHops.push_back(address);
@@ -512,13 +549,16 @@ namespace stelleri::client {
               route.interface = outgoing;
               route.nextHops.push_back(outgoing);
             }
-            if (auto list = yang::child(*nextHop, "next-hop-list", "ietf-routing")) {
-              for (auto hop : yang::children(*list, "next-hop", "ietf-routing")) {
+            if (auto list =
+                  yang::child(*nextHop, "next-hop-list", "ietf-routing")) {
+              for (auto hop :
+                yang::children(*list, "next-hop", "ietf-routing")) {
                 std::string hopAddress = anyLeaf(hop, "address");
                 if (hopAddress.empty()) {
                   hopAddress = anyLeaf(hop, "next-hop-address");
                 }
-                const std::string hopInterface = leaf(hop, "outgoing-interface", "ietf-routing");
+                const std::string hopInterface =
+                  leaf(hop, "outgoing-interface", "ietf-routing");
                 if (!hopAddress.empty()) {
                   if (route.gateway.empty()) {
                     route.gateway = hopAddress;
@@ -539,9 +579,12 @@ namespace stelleri::client {
           }
           bool duplicate = false;
           for (const auto& seen : result) {
-            if (seen.networkInstance == route.networkInstance && seen.rib == route.rib
-              && seen.destinationPrefix == route.destinationPrefix && seen.gateway == route.gateway
-              && seen.interface == route.interface && seen.specialNextHop == route.specialNextHop) {
+            if (seen.networkInstance == route.networkInstance
+              && seen.rib == route.rib
+              && seen.destinationPrefix == route.destinationPrefix
+              && seen.gateway == route.gateway
+              && seen
+                   .interface == route.interface && seen.specialNextHop == route.specialNextHop) {
               duplicate = true;
               break;
             }
@@ -555,22 +598,28 @@ namespace stelleri::client {
     return result;
   }
 
-  std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data) {
+  std::vector<NetworkInstance> parseNetworkInstances(
+    const libyang::DataNode& data) {
     std::vector<NetworkInstance> result;
-    auto instances = findTopLevel(data, "network-instances", "ietf-network-instance");
+    auto instances =
+      findTopLevel(data, "network-instances", "ietf-network-instance");
     if (!instances) {
       return result;
     }
-    for (auto node : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+    for (auto node : yang::children(
+           *instances, "network-instance", "ietf-network-instance")) {
       NetworkInstance instance;
       instance.name = leaf(node, "name", "ietf-network-instance");
       instance.fib = number(node, "fib", "stelleri-fib");
-      instance.description = leaf(node, "description", "ietf-network-instance");
-      if (auto enabled = yang::boolean(node, "enabled", "ietf-network-instance")) {
+      instance.description =
+        leaf(node, "description", "ietf-network-instance");
+      if (auto enabled =
+            yang::boolean(node, "enabled", "ietf-network-instance")) {
         instance.enabled = *enabled;
       }
       if (auto set = yang::value(node, "firewall-set", "stelleri-ipfw")) {
-        instance.firewallSet = static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
+        instance.firewallSet =
+          static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
       }
       for (const auto* root : {"vrf-root", "vsi-root", "vv-root"}) {
         for (auto child : node.immediateChildren()) {
@@ -600,7 +649,8 @@ namespace stelleri::client {
     config.location = leaf(*system, "location", "ietf-system");
     if (auto clock = yang::child(*system, "clock", "ietf-system")) {
       config.timezoneName = leaf(*clock, "timezone-name", "ietf-system");
-      if (auto offset = yang::value(*clock, "timezone-utc-offset", "ietf-system")) {
+      if (auto offset =
+            yang::value(*clock, "timezone-utc-offset", "ietf-system")) {
         config.timezoneUtcOffset =
           static_cast<std::int32_t>(std::strtol(offset->c_str(), nullptr, 10));
       }
@@ -686,7 +736,8 @@ namespace stelleri::client {
     return state;
   }
 
-  NetconfSession::NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
+  NetconfSession::NetconfSession(
+    std::unique_ptr<libnetconf::client::Session> session,
     std::optional<libyang::Context> context,
     nc_session* rawSession,
     std::optional<libyang::DataNode> mountOperational)
@@ -753,18 +804,20 @@ namespace stelleri::client {
       // the loop never ends. Suppress logging while connecting and
       // restore the caller's options afterwards.
       const uint32_t previousLogOptions = ly_log_options(0);
-      nc_session* raw =
-        nc_connect_unix(path.c_str(), context ? retrieveContext(*context) : nullptr);
+      nc_session* raw = nc_connect_unix(
+        path.c_str(), context ? retrieveContext(*context) : nullptr);
       ly_log_options(previousLogOptions);
       if (!raw) {
-        return fail(std::format("cannot connect to NETCONF socket '{}'", path));
+        return fail(
+          std::format("cannot connect to NETCONF socket '{}'", path));
       }
       auto session = std::make_unique<libnetconf::client::Session>(raw);
-      return NetconfSession(
-        std::move(session), std::move(context), raw, std::move(mountOperational));
+      return NetconfSession(std::move(session), std::move(context), raw,
+        std::move(mountOperational));
     } catch (const std::exception& exception) {
       return std::unexpected(
-        wrap(std::format("cannot connect to NETCONF socket '{}'", path), exception));
+        wrap(std::format("cannot connect to NETCONF socket '{}'", path),
+          exception));
     }
   }
 
@@ -775,7 +828,8 @@ namespace stelleri::client {
     }
     if (target.front() == '[') {
       const auto close = target.find(']');
-      if (close == std::string::npos || close + 2 > target.size() || target[close + 1] != ':') {
+      if (close == std::string::npos || close + 2 > target.size()
+        || target[close + 1] != ':') {
         return fail(std::format("invalid IPv6 host:port '{}'", target));
       }
       const auto host = target.substr(1, close - 1);
@@ -810,20 +864,24 @@ namespace stelleri::client {
     return std::pair{host, static_cast<std::uint16_t>(port)};
   }
 
-  Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& options) {
+  Result<NetconfSession> NetconfSession::connectSctpDtls(
+    const DtlsSctpOptions& options) {
     // Plain SCTP does not exist and SSH never will: refuse to connect
     // without DTLS certificate material instead of falling back.
     if (options.host.empty() || options.port == 0) {
       return fail("DTLS/SCTP connect requires a host and a nonzero port");
     }
-    for (const auto& [label, path] : {std::pair{"certificate", options.certPath},
-           std::pair{"key", options.keyPath}, std::pair{"CA", options.caPath}}) {
+    for (const auto& [label, path] :
+      {std::pair{"certificate", options.certPath},
+        std::pair{"key", options.keyPath}, std::pair{"CA", options.caPath}}) {
       if (path.empty()) {
-        return fail(
-          std::format("DTLS/SCTP connect requires a {} path (plain SCTP is not supported)", label));
+        return fail(std::format(
+          "DTLS/SCTP connect requires a {} path (plain SCTP is not supported)",
+          label));
       }
       if (!std::filesystem::exists(path)) {
-        return fail(std::format("DTLS/SCTP {} file does not exist: {}", label, path));
+        return fail(
+          std::format("DTLS/SCTP {} file does not exist: {}", label, path));
       }
     }
     if (options.host.find_first_of(" \t\r\n") != std::string::npos) {
@@ -831,8 +889,10 @@ namespace stelleri::client {
                   "the server certificate");
     }
     try {
-      const std::string user = options.username.empty() ? currentUsername() : options.username;
-      if (user.empty() || user.size() > 64 || user.find_first_of("\r\n") != std::string::npos) {
+      const std::string user =
+        options.username.empty() ? currentUsername() : options.username;
+      if (user.empty() || user.size() > 64
+        || user.find_first_of("\r\n") != std::string::npos) {
         return fail("DTLS/SCTP username must be 1..64 characters on one line "
                     "(the client certificate must name it)");
       }
@@ -848,24 +908,28 @@ namespace stelleri::client {
       auto mountOperational = std::move(clientContext.mountOperational);
 
       const uint32_t previousLogOptions = ly_log_options(0);
-      nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
-        options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(), user.c_str(),
+      nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(),
+        options.port, options.certPath.c_str(), options.keyPath.c_str(),
+        options.caPath.c_str(), user.c_str(),
         options.password.empty() ? nullptr : options.password.c_str(),
         context ? retrieveContext(*context) : nullptr);
       ly_log_options(previousLogOptions);
       if (!raw) {
-        return fail(std::format("cannot connect over DTLS/SCTP to '{}'", options.host));
+        return fail(
+          std::format("cannot connect over DTLS/SCTP to '{}'", options.host));
       }
       auto session = std::make_unique<libnetconf::client::Session>(raw);
-      return NetconfSession(
-        std::move(session), std::move(context), raw, std::move(mountOperational));
+      return NetconfSession(std::move(session), std::move(context), raw,
+        std::move(mountOperational));
     } catch (const std::exception& exception) {
-      return std::unexpected(
-        wrap(std::format("cannot connect over DTLS/SCTP to '{}'", options.host), exception));
+      return std::unexpected(wrap(
+        std::format("cannot connect over DTLS/SCTP to '{}'", options.host),
+        exception));
     }
   }
 
-  Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host,
+  Result<NetconfSession> NetconfSession::connectSctpDtls(
+    const std::string& host,
     std::uint16_t port,
     const std::string& certPath,
     const std::string& keyPath,
@@ -888,7 +952,8 @@ namespace stelleri::client {
   Result<std::vector<Interface>> NetconfSession::interfaces() {
     auto scope = mountScope();
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       std::vector<Interface> result;
       if (!data) {
         return result;
@@ -897,55 +962,78 @@ namespace stelleri::client {
       if (!interfaces) {
         return result;
       }
-      for (auto node : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+      for (auto node :
+        yang::children(*interfaces, "interface", "ietf-interfaces")) {
         Interface interface;
         interface.name = leaf(node, "name", "ietf-interfaces");
         interface.type = leaf(node, "type", "ietf-interfaces");
         interface.operStatus = leaf(node, "oper-status", "ietf-interfaces");
         interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
         interface.ifIndex = number(node, "if-index", "ietf-interfaces");
-        interface.speed =
-          std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
+        interface.speed = std::strtoull(
+          leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
         interface.media = leaf(node, "media-state", "stelleri-interfaces");
-        interface.networkInstance = leaf(node, "bind-ni-name", "ietf-network-instance");
-        if (auto mediaState = yang::child(node, "media-state", "stelleri-interfaces")) {
-          interface.media = yang::value(*mediaState, "current", "stelleri-interfaces").value_or("");
+        interface.networkInstance =
+          leaf(node, "bind-ni-name", "ietf-network-instance");
+        if (auto mediaState =
+              yang::child(node, "media-state", "stelleri-interfaces")) {
+          interface.media =
+            yang::value(*mediaState, "current", "stelleri-interfaces")
+              .value_or("");
           interface.mediaActive =
-            yang::value(*mediaState, "active", "stelleri-interfaces").value_or("");
-          interface.mediaSupported = leafList(*mediaState, "supported", "stelleri-interfaces");
+            yang::value(*mediaState, "active", "stelleri-interfaces")
+              .value_or("");
+          interface.mediaSupported =
+            leafList(*mediaState, "supported", "stelleri-interfaces");
         }
-        if (auto capabilityState = yang::child(node, "capability-state", "stelleri-interfaces")) {
+        if (auto capabilityState =
+              yang::child(node, "capability-state", "stelleri-interfaces")) {
           interface.capabilitiesEnabled =
             leafList(*capabilityState, "enabled", "stelleri-interfaces");
           interface.capabilitiesSupported =
             leafList(*capabilityState, "supported", "stelleri-interfaces");
         }
-        if (auto statistics = yang::child(node, "statistics", "ietf-interfaces")) {
-          interface.inOctets = number64(*statistics, "in-octets", "ietf-interfaces");
-          interface.outOctets = number64(*statistics, "out-octets", "ietf-interfaces");
-          interface.inPackets = number64(*statistics, "in-unicast-pkts", "ietf-interfaces");
-          interface.outPackets = number64(*statistics, "out-unicast-pkts", "ietf-interfaces");
-          interface.inMulticast = number64(*statistics, "in-multicast-pkts", "ietf-interfaces");
-          interface.outMulticast = number64(*statistics, "out-multicast-pkts", "ietf-interfaces");
-          interface.inErrors = number64(*statistics, "in-errors", "ietf-interfaces");
-          interface.outErrors = number64(*statistics, "out-errors", "ietf-interfaces");
-          interface.inDrops = number64(*statistics, "in-discards", "ietf-interfaces");
-          interface.outDrops = number64(*statistics, "out-discards", "ietf-interfaces");
+        if (auto statistics =
+              yang::child(node, "statistics", "ietf-interfaces")) {
+          interface.inOctets =
+            number64(*statistics, "in-octets", "ietf-interfaces");
+          interface.outOctets =
+            number64(*statistics, "out-octets", "ietf-interfaces");
+          interface.inPackets =
+            number64(*statistics, "in-unicast-pkts", "ietf-interfaces");
+          interface.outPackets =
+            number64(*statistics, "out-unicast-pkts", "ietf-interfaces");
+          interface.inMulticast =
+            number64(*statistics, "in-multicast-pkts", "ietf-interfaces");
+          interface.outMulticast =
+            number64(*statistics, "out-multicast-pkts", "ietf-interfaces");
+          interface.inErrors =
+            number64(*statistics, "in-errors", "ietf-interfaces");
+          interface.outErrors =
+            number64(*statistics, "out-errors", "ietf-interfaces");
+          interface.inDrops =
+            number64(*statistics, "in-discards", "ietf-interfaces");
+          interface.outDrops =
+            number64(*statistics, "out-discards", "ietf-interfaces");
         }
-        const auto managed = yang::value(node, "managed", "stelleri-interfaces");
+        const auto managed =
+          yang::value(node, "managed", "stelleri-interfaces");
         interface.managed = !managed || *managed != "false";
         for (const auto* family : {"ipv4", "ipv6"}) {
           auto addresses = yang::child(node, family, "ietf-ip");
           if (!addresses) {
             continue;
           }
-          for (auto address : yang::children(*addresses, "address", "ietf-ip")) {
+          for (auto address :
+            yang::children(*addresses, "address", "ietf-ip")) {
             auto ip = yang::value(address, "ip", "ietf-ip");
             if (!ip) {
               continue;
             }
-            const auto prefix = yang::value(address, "prefix-length", "ietf-ip");
-            interface.addresses.push_back(prefix ? std::format("{}/{}", *ip, *prefix) : *ip);
+            const auto prefix =
+              yang::value(address, "prefix-length", "ietf-ip");
+            interface.addresses.push_back(
+              prefix ? std::format("{}/{}", *ip, *prefix) : *ip);
           }
         }
         interface.description = leaf(node, "description", "ietf-interfaces");
@@ -953,23 +1041,34 @@ namespace stelleri::client {
         interface.enabled = yang::boolean(node, "enabled", "ietf-interfaces")
                               .value_or(interface.adminStatus != "down");
         interface.cloneType = leaf(node, "clone-type", "stelleri-interfaces");
-        interface.parentInterface = leaf(node, "parent-interface", "stelleri-interfaces");
+        interface.parentInterface =
+          leaf(node, "parent-interface", "stelleri-interfaces");
         if (auto vlan = yang::value(node, "vlan-id", "stelleri-interfaces")) {
-          interface.vlanId = static_cast<std::uint32_t>(std::strtoul(vlan->c_str(), nullptr, 10));
+          interface.vlanId = static_cast<std::uint32_t>(
+            std::strtoul(vlan->c_str(), nullptr, 10));
         }
-        interface.memberInterfaces = leafList(node, "member-interfaces", "stelleri-interfaces");
-        interface.laggProtocol = leaf(node, "lagg-protocol", "stelleri-interfaces");
-        interface.tunnelSource = leaf(node, "tunnel-source", "stelleri-interfaces");
-        interface.tunnelDestination = leaf(node, "tunnel-destination", "stelleri-interfaces");
-        interface.tunnelNetworkInstance = leaf(node, "bind-tunnel-ni-name", "stelleri-interfaces");
-        if (auto kernelState = yang::child(node, "kernel-state", "stelleri-interfaces")) {
-          if (auto fib = yang::value(*kernelState, "tunnel-fib", "stelleri-interfaces")) {
-            interface.tunnelFib =
-              static_cast<std::uint32_t>(std::strtoul(fib->c_str(), nullptr, 10));
+        interface.memberInterfaces =
+          leafList(node, "member-interfaces", "stelleri-interfaces");
+        interface.laggProtocol =
+          leaf(node, "lagg-protocol", "stelleri-interfaces");
+        interface.tunnelSource =
+          leaf(node, "tunnel-source", "stelleri-interfaces");
+        interface.tunnelDestination =
+          leaf(node, "tunnel-destination", "stelleri-interfaces");
+        interface.tunnelNetworkInstance =
+          leaf(node, "bind-tunnel-ni-name", "stelleri-interfaces");
+        if (auto kernelState =
+              yang::child(node, "kernel-state", "stelleri-interfaces")) {
+          if (auto fib = yang::value(
+                *kernelState, "tunnel-fib", "stelleri-interfaces")) {
+            interface.tunnelFib = static_cast<std::uint32_t>(
+              std::strtoul(fib->c_str(), nullptr, 10));
           }
         }
-        interface.mediaOptions = leafList(node, "media-options", "stelleri-interfaces");
-        interface.capabilities = leafList(node, "capabilities", "stelleri-interfaces");
+        interface.mediaOptions =
+          leafList(node, "media-options", "stelleri-interfaces");
+        interface.capabilities =
+          leafList(node, "capabilities", "stelleri-interfaces");
         for (const auto& entry : flattenEntries(node)) {
           interface.entries.emplace_back(entry.path, entry.value);
         }
@@ -986,7 +1085,8 @@ namespace stelleri::client {
   Result<std::vector<Route>> NetconfSession::routes() {
     auto scope = mountScope();
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       if (!data) {
         return std::vector<Route>{};
       }
@@ -999,7 +1099,8 @@ namespace stelleri::client {
   Result<std::vector<NetworkInstance>> NetconfSession::networkInstances() {
     auto scope = mountScope();
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       if (!data) {
         return std::vector<NetworkInstance>{};
       }
@@ -1011,7 +1112,8 @@ namespace stelleri::client {
 
   Result<std::vector<Neighbor>> NetconfSession::neighbors() {
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       std::vector<Neighbor> result;
       if (!data) {
         return result;
@@ -1020,7 +1122,8 @@ namespace stelleri::client {
       if (!ifaces) {
         return result;
       }
-      for (auto iface : yang::children(*ifaces, "interface", "ietf-interfaces")) {
+      for (auto iface :
+        yang::children(*ifaces, "interface", "ietf-interfaces")) {
         const auto ifName = leaf(iface, "name", "ietf-interfaces");
         for (const auto* family : {"ipv4", "ipv6"}) {
           auto ip = yang::child(iface, family, "ietf-ip");
@@ -1055,49 +1158,61 @@ namespace stelleri::client {
     const auto any = [](const libyang::DataNode& parent, const char* name) {
       return yang::value(parent, name).value_or("");
     };
-    for (auto node : yang::children(*aclsNode, "acl", "ietf-access-control-list")) {
+    for (auto node :
+      yang::children(*aclsNode, "acl", "ietf-access-control-list")) {
       Acl acl;
       acl.name = leaf(node, "name", "ietf-access-control-list");
       acl.type = leaf(node, "type", "ietf-access-control-list");
       const auto setText = leaf(node, "ipfw-set", "stelleri-ipfw");
       if (!setText.empty()) {
-        acl.ipfwSet = static_cast<std::uint16_t>(std::strtoul(setText.c_str(), nullptr, 10));
+        acl.ipfwSet = static_cast<std::uint16_t>(
+          std::strtoul(setText.c_str(), nullptr, 10));
       }
       if (auto aces = yang::child(node, "aces", "ietf-access-control-list")) {
-        for (auto aceNode : yang::children(*aces, "ace", "ietf-access-control-list")) {
+        for (auto aceNode :
+          yang::children(*aces, "ace", "ietf-access-control-list")) {
           Ace ace;
           ace.name = leaf(aceNode, "name", "ietf-access-control-list");
           if (ace.name.empty()) {
             continue;
           }
           acl.aces.push_back(ace.name);
-          if (auto matches = yang::child(aceNode, "matches", "ietf-access-control-list")) {
+          if (auto matches =
+                yang::child(aceNode, "matches", "ietf-access-control-list")) {
             for (const auto* fam : {"ipv4", "ipv6"}) {
-              if (auto match = yang::child(*matches, fam, "ietf-access-control-list")) {
+              if (auto match =
+                    yang::child(*matches, fam, "ietf-access-control-list")) {
                 ace.family = fam;
                 ace.protocol = any(*match, "protocol");
-                ace.sourceNetwork = any(*match, std::format("source-{}-network", fam).c_str());
-                ace.destinationNetwork =
-                  any(*match, std::format("destination-{}-network", fam).c_str());
+                ace.sourceNetwork =
+                  any(*match, std::format("source-{}-network", fam).c_str());
+                ace.destinationNetwork = any(
+                  *match, std::format("destination-{}-network", fam).c_str());
               }
             }
-            if (auto eth = yang::child(*matches, "eth", "ietf-access-control-list")) {
+            if (auto eth =
+                  yang::child(*matches, "eth", "ietf-access-control-list")) {
               ace.ethSourceMac = any(*eth, "source-mac-address");
               ace.ethSourceMacMask = any(*eth, "source-mac-address-mask");
               ace.ethDestinationMac = any(*eth, "destination-mac-address");
-              ace.ethDestinationMacMask = any(*eth, "destination-mac-address-mask");
+              ace.ethDestinationMacMask =
+                any(*eth, "destination-mac-address-mask");
               ace.ethertype = any(*eth, "ethertype");
               if (ace.family.empty()) {
                 ace.family = "eth";
               }
             }
           }
-          if (auto actions = yang::child(aceNode, "actions", "ietf-access-control-list")) {
-            ace.forwarding = leaf(*actions, "forwarding", "ietf-access-control-list");
+          if (auto actions =
+                yang::child(aceNode, "actions", "ietf-access-control-list")) {
+            ace.forwarding =
+              leaf(*actions, "forwarding", "ietf-access-control-list");
             if (ace.forwarding.empty()) {
               for (const auto* action : {"nat-instance", "pipe", "queue"}) {
-                if (auto value = yang::value(*actions, action, "stelleri-ipfw")) {
-                  ace.forwarding = std::format("{}={}", std::string(action), *value);
+                if (auto value =
+                      yang::value(*actions, action, "stelleri-ipfw")) {
+                  ace.forwarding =
+                    std::format("{}={}", std::string(action), *value);
                 }
               }
             }
@@ -1105,20 +1220,22 @@ namespace stelleri::client {
           const auto dash = [](const std::string& value) {
             return value.empty() ? std::string("-") : value;
           };
-          const auto withMask = [](const std::string& mac, const std::string& mask) {
+          const auto withMask = [](const std::string& mac,
+                                  const std::string& mask) {
             if (mac.empty()) {
               return std::string("-");
             }
             return std::format("{}/{}", mask.empty() ? mac : mac, mask);
           };
-          std::string summary =
-            std::format("{} {} {} {} {} {}", ace.name, dash(ace.family), dash(ace.protocol),
-              dash(ace.sourceNetwork), dash(ace.destinationNetwork), dash(ace.forwarding));
+          std::string summary = std::format("{} {} {} {} {} {}", ace.name,
+            dash(ace.family), dash(ace.protocol), dash(ace.sourceNetwork),
+            dash(ace.destinationNetwork), dash(ace.forwarding));
           if (!ace.ethSourceMac.empty() || !ace.ethDestinationMac.empty()
             || !ace.ethertype.empty()) {
-            summary +=
-              std::format(" eth {} {} {}", withMask(ace.ethSourceMac, ace.ethSourceMacMask),
-                withMask(ace.ethDestinationMac, ace.ethDestinationMacMask), dash(ace.ethertype));
+            summary += std::format(" eth {} {} {}",
+              withMask(ace.ethSourceMac, ace.ethSourceMacMask),
+              withMask(ace.ethDestinationMac, ace.ethDestinationMacMask),
+              dash(ace.ethertype));
           }
           acl.aceSummaries.push_back(std::move(summary));
           acl.aceDetails.push_back(std::move(ace));
@@ -1151,7 +1268,8 @@ namespace stelleri::client {
       return yang::child(parent, name).has_value();
     }
 
-    std::string anyLeafValue(const libyang::DataNode& parent, const char* name) {
+    std::string anyLeafValue(
+      const libyang::DataNode& parent, const char* name) {
       return yang::value(parent, name).value_or("");
     }
 
@@ -1174,8 +1292,10 @@ namespace stelleri::client {
     if (!keystore) {
       return result;
     }
-    if (auto symmetric = yang::child(*keystore, "symmetric-keys", "ietf-keystore")) {
-      for (auto node : yang::children(*symmetric, "symmetric-key", "ietf-keystore")) {
+    if (auto symmetric =
+          yang::child(*keystore, "symmetric-keys", "ietf-keystore")) {
+      for (auto node :
+        yang::children(*symmetric, "symmetric-key", "ietf-keystore")) {
         SymmetricKey key;
         key.name = leaf(node, "name", "ietf-keystore");
         if (key.name.empty()) {
@@ -1186,16 +1306,19 @@ namespace stelleri::client {
           key.keyType = "cleartext";
         } else if (hasLeaf(node, "hidden-symmetric-key")) {
           key.keyType = "hidden";
-        } else if (auto encrypted = yang::child(node, "encrypted-symmetric-key")) {
+        } else if (auto encrypted =
+                     yang::child(node, "encrypted-symmetric-key")) {
           key.keyType = "encrypted";
-          parseEncryptedBy(*encrypted, key.encryptedValueFormat, key.encryptedBySymmetricKeyRef,
-            key.encryptedByAsymmetricKeyRef);
+          parseEncryptedBy(*encrypted, key.encryptedValueFormat,
+            key.encryptedBySymmetricKeyRef, key.encryptedByAsymmetricKeyRef);
         }
         result.symmetricKeys.push_back(std::move(key));
       }
     }
-    if (auto asymmetric = yang::child(*keystore, "asymmetric-keys", "ietf-keystore")) {
-      for (auto node : yang::children(*asymmetric, "asymmetric-key", "ietf-keystore")) {
+    if (auto asymmetric =
+          yang::child(*keystore, "asymmetric-keys", "ietf-keystore")) {
+      for (auto node :
+        yang::children(*asymmetric, "asymmetric-key", "ietf-keystore")) {
         AsymmetricKey key;
         key.name = leaf(node, "name", "ietf-keystore");
         if (key.name.empty()) {
@@ -1208,10 +1331,11 @@ namespace stelleri::client {
           key.privateKeyType = "cleartext";
         } else if (hasLeaf(node, "hidden-private-key")) {
           key.privateKeyType = "hidden";
-        } else if (auto encrypted = yang::child(node, "encrypted-private-key")) {
+        } else if (auto encrypted =
+                     yang::child(node, "encrypted-private-key")) {
           key.privateKeyType = "encrypted";
-          parseEncryptedBy(*encrypted, key.encryptedValueFormat, key.encryptedBySymmetricKeyRef,
-            key.encryptedByAsymmetricKeyRef);
+          parseEncryptedBy(*encrypted, key.encryptedValueFormat,
+            key.encryptedBySymmetricKeyRef, key.encryptedByAsymmetricKeyRef);
         }
         if (auto certificates = yang::child(node, "certificates")) {
           for (auto cert : yang::children(*certificates, "certificate")) {
@@ -1233,12 +1357,16 @@ namespace stelleri::client {
     if (!truststore) {
       return result;
     }
-    if (auto bags = yang::child(*truststore, "certificate-bags", "ietf-truststore")) {
-      for (auto bag : yang::children(*bags, "certificate-bag", "ietf-truststore")) {
+    if (auto bags =
+          yang::child(*truststore, "certificate-bags", "ietf-truststore")) {
+      for (auto bag :
+        yang::children(*bags, "certificate-bag", "ietf-truststore")) {
         const std::string bagName = leaf(bag, "name", "ietf-truststore");
-        const std::string description = leaf(bag, "description", "ietf-truststore");
+        const std::string description =
+          leaf(bag, "description", "ietf-truststore");
         bool anyCert = false;
-        for (auto node : yang::children(bag, "certificate", "ietf-truststore")) {
+        for (auto node :
+          yang::children(bag, "certificate", "ietf-truststore")) {
           TruststoreCertificate cert;
           cert.bag = bagName;
           cert.bagDescription = description;
@@ -1251,16 +1379,21 @@ namespace stelleri::client {
         }
         if (!anyCert && !bagName.empty()) {
           // An empty bag still exists; report it bag-only.
-          result.certificates.push_back(TruststoreCertificate{bagName, description, "", false});
+          result.certificates.push_back(
+            TruststoreCertificate{bagName, description, "", false});
         }
       }
     }
-    if (auto bags = yang::child(*truststore, "public-key-bags", "ietf-truststore")) {
-      for (auto bag : yang::children(*bags, "public-key-bag", "ietf-truststore")) {
+    if (auto bags =
+          yang::child(*truststore, "public-key-bags", "ietf-truststore")) {
+      for (auto bag :
+        yang::children(*bags, "public-key-bag", "ietf-truststore")) {
         const std::string bagName = leaf(bag, "name", "ietf-truststore");
-        const std::string description = leaf(bag, "description", "ietf-truststore");
+        const std::string description =
+          leaf(bag, "description", "ietf-truststore");
         bool anyKey = false;
-        for (auto node : yang::children(bag, "public-key", "ietf-truststore")) {
+        for (auto node :
+          yang::children(bag, "public-key", "ietf-truststore")) {
           TruststorePublicKey key;
           key.bag = bagName;
           key.bagDescription = description;
@@ -1273,7 +1406,8 @@ namespace stelleri::client {
           }
         }
         if (!anyKey && !bagName.empty()) {
-          result.publicKeys.push_back(TruststorePublicKey{bagName, description, "", "", false});
+          result.publicKeys.push_back(
+            TruststorePublicKey{bagName, description, "", "", false});
         }
       }
     }
@@ -1320,7 +1454,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<TruststoreCertificate>> NetconfSession::truststoreCertificates() {
+  Result<std::vector<TruststoreCertificate>>
+  NetconfSession::truststoreCertificates() {
     auto store = truststore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1328,7 +1463,8 @@ namespace stelleri::client {
     return store->certificates;
   }
 
-  Result<std::vector<TruststorePublicKey>> NetconfSession::truststorePublicKeys() {
+  Result<std::vector<TruststorePublicKey>>
+  NetconfSession::truststorePublicKeys() {
     auto store = truststore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1341,7 +1477,8 @@ namespace stelleri::client {
       // The reply is a libyang data tree (parsed by libnetconf2-cpp from
       // the server's serialization); read leaves off the nodes. Never
       // build or parse XML text here.
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       LldpState result;
       if (!data) {
         return result;
@@ -1352,20 +1489,25 @@ namespace stelleri::client {
       }
       result.available = true;
       if (auto state = yang::child(*lldp, "state", "openconfig-lldp")) {
-        if (auto enabled = yang::boolean(*state, "enabled", "openconfig-lldp")) {
+        if (auto enabled =
+              yang::boolean(*state, "enabled", "openconfig-lldp")) {
           result.enabled = *enabled;
         }
         result.helloTimer = number(*state, "hello-timer", "openconfig-lldp");
         result.ttl = number(*state, "ttl", "openconfig-lldp");
         result.systemName = leaf(*state, "system-name", "openconfig-lldp");
-        result.systemDescription = leaf(*state, "system-description", "openconfig-lldp");
+        result.systemDescription =
+          leaf(*state, "system-description", "openconfig-lldp");
       }
-      if (auto interfaces = yang::child(*lldp, "interfaces", "openconfig-lldp")) {
-        for (auto node : yang::children(*interfaces, "interface", "openconfig-lldp")) {
+      if (auto interfaces =
+            yang::child(*lldp, "interfaces", "openconfig-lldp")) {
+        for (auto node :
+          yang::children(*interfaces, "interface", "openconfig-lldp")) {
           LldpInterfaceState interface;
           interface.name = leaf(node, "name", "openconfig-lldp");
           if (auto state = yang::child(node, "state", "openconfig-lldp")) {
-            if (auto enabled = yang::boolean(*state, "enabled", "openconfig-lldp")) {
+            if (auto enabled =
+                  yang::boolean(*state, "enabled", "openconfig-lldp")) {
               interface.enabled = *enabled;
             }
           }
@@ -1382,7 +1524,8 @@ namespace stelleri::client {
 
   Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors() {
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       std::vector<LldpNeighbor> result;
       if (!data) {
         return result;
@@ -1395,40 +1538,49 @@ namespace stelleri::client {
       if (!interfaces) {
         return result;
       }
-      for (auto iface : yang::children(*interfaces, "interface", "openconfig-lldp")) {
+      for (auto iface :
+        yang::children(*interfaces, "interface", "openconfig-lldp")) {
         const auto ifName = leaf(iface, "name", "openconfig-lldp");
         auto neighbors = yang::child(iface, "neighbors", "openconfig-lldp");
         if (!neighbors) {
           continue;
         }
-        for (auto node : yang::children(*neighbors, "neighbor", "openconfig-lldp")) {
+        for (auto node :
+          yang::children(*neighbors, "neighbor", "openconfig-lldp")) {
           LldpNeighbor n;
           n.interface = ifName;
           n.id = leaf(node, "id", "openconfig-lldp");
           if (auto state = yang::child(node, "state", "openconfig-lldp")) {
             if (n.id.empty()) n.id = leaf(*state, "id", "openconfig-lldp");
             n.portId = leaf(*state, "port-id", "openconfig-lldp");
-            n.portDescription = leaf(*state, "port-description", "openconfig-lldp");
+            n.portDescription =
+              leaf(*state, "port-description", "openconfig-lldp");
             n.chassisId = leaf(*state, "chassis-id", "openconfig-lldp");
             n.systemName = leaf(*state, "system-name", "openconfig-lldp");
-            n.systemDescription = leaf(*state, "system-description", "openconfig-lldp");
+            n.systemDescription =
+              leaf(*state, "system-description", "openconfig-lldp");
             n.ttl = number(*state, "ttl", "openconfig-lldp");
             n.age = number(*state, "age", "openconfig-lldp");
-            if (auto address = leaf(*state, "management-address", "openconfig-lldp");
+            if (auto address =
+                  leaf(*state, "management-address", "openconfig-lldp");
               !address.empty()) {
               n.managementAddresses.push_back(address);
             }
           }
-          if (auto addresses = yang::child(node, "mgmt-addresses", "openconfig-lldp")) {
-            for (auto entry : yang::children(*addresses, "mgmt-address", "openconfig-lldp")) {
+          if (auto addresses =
+                yang::child(node, "mgmt-addresses", "openconfig-lldp")) {
+            for (auto entry :
+              yang::children(*addresses, "mgmt-address", "openconfig-lldp")) {
               std::string address = leaf(entry, "address", "openconfig-lldp");
               if (address.empty()) {
-                if (auto state = yang::child(entry, "state", "openconfig-lldp")) {
+                if (auto state =
+                      yang::child(entry, "state", "openconfig-lldp")) {
                   address = leaf(*state, "address", "openconfig-lldp");
                 }
               }
               if (!address.empty()
-                && std::find(n.managementAddresses.begin(), n.managementAddresses.end(), address)
+                && std::find(n.managementAddresses.begin(),
+                     n.managementAddresses.end(), address)
                   == n.managementAddresses.end()) {
                 n.managementAddresses.push_back(address);
               }
@@ -1485,7 +1637,8 @@ namespace stelleri::client {
       }
       return result;
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot read the running configuration", exception));
+      return std::unexpected(
+        wrap("cannot read the running configuration", exception));
     }
   }
 
@@ -1497,13 +1650,15 @@ namespace stelleri::client {
       }
       return parseSystemConfig(*data);
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot read the system configuration", exception));
+      return std::unexpected(
+        wrap("cannot read the system configuration", exception));
     }
   }
 
   Result<SystemState> NetconfSession::systemState() {
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       if (!data) {
         return SystemState{};
       }
@@ -1524,7 +1679,8 @@ namespace stelleri::client {
         // EmptyContainers: explicitly created empty containers (e.g. a
         // vrf-root mount point) must survive serialization to the edit.
         auto one = tree.printStr(libyang::DataFormat::XML,
-          libyang::PrintFlags::Siblings | libyang::PrintFlags::EmptyContainers);
+          libyang::PrintFlags::Siblings
+            | libyang::PrintFlags::EmptyContainers);
         if (!one) {
           return fail("cannot serialize the edit");
         }
@@ -1533,8 +1689,9 @@ namespace stelleri::client {
         }
         serialized += *one;
       }
-      session_->editConfig(libnetconf::Datastore::Candidate, libnetconf::EditDefaultOp::Merge,
-        libnetconf::EditTestOpt::TestSet, libnetconf::EditErrorOpt::Stop, serialized);
+      session_->editConfig(libnetconf::Datastore::Candidate,
+        libnetconf::EditDefaultOp::Merge, libnetconf::EditTestOpt::TestSet,
+        libnetconf::EditErrorOpt::Stop, serialized);
       if (commit) {
         session_->commit();
       }
@@ -1551,7 +1708,8 @@ namespace stelleri::client {
           // Best effort; the original error is the one reported.
         }
       }
-      return std::unexpected(wrap("cannot apply the configuration", exception));
+      return std::unexpected(
+        wrap("cannot apply the configuration", exception));
     }
   }
 
@@ -1617,10 +1775,11 @@ namespace stelleri::client {
       };
 
       for (const auto& edit : edits) {
-        const std::string base =
-          std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.name);
+        const std::string base = std::format(
+          "/ietf-interfaces:interfaces/interface[name='{}']", edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", base), edit.name, true);
             !res) {
             return res;
           }
@@ -1647,19 +1806,21 @@ namespace stelleri::client {
         } else {
           desiredType = typeOf(edit.name);
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/type", base), desiredType); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/type", base), desiredType);
+          !res) {
           return res;
         }
         if (edit.description) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/description", base), *edit.description);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/description", base), *edit.description);
             !res) {
             return res;
           }
         }
         if (edit.enabled) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/enabled", base), *edit.enabled ? "true" : "false");
+          if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", base),
+                *edit.enabled ? "true" : "false");
             !res) {
             return res;
           }
@@ -1669,42 +1830,48 @@ namespace stelleri::client {
           if (*edit.mtu > 65535) {
             return fail("mtu out of range for ietf-ip ipv4 (0..65535)");
           }
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/ietf-ip:ipv4/mtu", base), std::to_string(*edit.mtu));
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/ietf-ip:ipv4/mtu", base),
+                  std::to_string(*edit.mtu));
             !res) {
             return res;
           }
         }
         if (edit.media) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/stelleri-interfaces:media", base), *edit.media);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:media", base),
+                *edit.media);
             !res) {
             return res;
           }
         }
         for (const auto& option : edit.mediaOptions) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/stelleri-interfaces:media-options", base), option);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:media-options", base),
+                option);
             !res) {
             return res;
           }
         }
         for (const auto& capability : edit.capabilities) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/stelleri-interfaces:capabilities", base), capability);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:capabilities", base),
+                capability);
             !res) {
             return res;
           }
         }
         if (edit.networkInstance) {
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/ietf-network-instance:bind-ni-name", base), *edit.networkInstance);
+                std::format("{}/ietf-network-instance:bind-ni-name", base),
+                *edit.networkInstance);
             !res) {
             return res;
           }
         }
         if (edit.managed) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:managed", base),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:managed", base),
                 *edit.managed ? "true" : "false");
             !res) {
             return res;
@@ -1712,7 +1879,8 @@ namespace stelleri::client {
         }
         if (edit.cloneType) {
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/stelleri-interfaces:clone-type", base), *edit.cloneType);
+                std::format("{}/stelleri-interfaces:clone-type", base),
+                *edit.cloneType);
             !res) {
             return res;
           }
@@ -1723,13 +1891,14 @@ namespace stelleri::client {
             if (*edit.vlanId < 1 || *edit.vlanId > 4094) {
               return fail("vlan-id out of range (1..4094)");
             }
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:parent-interface", base),
-                    *edit.parentInterface);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/stelleri-interfaces:parent-interface", base),
+                  *edit.parentInterface);
               !res) {
               return res;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:vlan-id", base),
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/stelleri-interfaces:vlan-id", base),
                   std::to_string(*edit.vlanId));
               !res) {
               return res;
@@ -1739,77 +1908,111 @@ namespace stelleri::client {
           return fail("parent-interface/vlan-id require clone-type vlan");
         }
         {
-          const auto booleanLeaf = [&](const std::string& path,
-                                     const std::optional<bool>& value) -> Result<> {
-            return value ? setLeaf(ctx, forest, path, *value ? "true" : "false") : Result<>{};
+          const auto booleanLeaf =
+            [&](const std::string& path,
+              const std::optional<bool>& value) -> Result<> {
+            return value
+              ? setLeaf(ctx, forest, path, *value ? "true" : "false")
+              : Result<>{};
           };
-          const auto textLeaf = [&](const std::string& path,
-                                  const std::optional<std::string>& value) -> Result<> {
+          const auto textLeaf =
+            [&](const std::string& path,
+              const std::optional<std::string>& value) -> Result<> {
             return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
           };
-          const auto numberLeaf = [&](const std::string& path,
-                                    const std::optional<std::uint32_t>& value) -> Result<> {
-            return value ? setLeaf(ctx, forest, path, std::to_string(*value)) : Result<>{};
+          const auto numberLeaf =
+            [&](const std::string& path,
+              const std::optional<std::uint32_t>& value) -> Result<> {
+            return value ? setLeaf(ctx, forest, path, std::to_string(*value))
+                         : Result<>{};
           };
           for (const auto& member : edit.memberInterfaces) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/stelleri-interfaces:member-interfaces", base), member);
+                  std::format(
+                    "{}/stelleri-interfaces:member-interfaces", base),
+                  member);
               !res) {
               return res;
             }
           }
           for (const auto& member : edit.removeMemberInterfaces) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/stelleri-interfaces:member-interfaces", base), member, true);
+                  std::format(
+                    "{}/stelleri-interfaces:member-interfaces", base),
+                  member, true);
               !res) {
               return res;
             }
           }
           const std::pair<std::string, Result<>> extra[] = {
             {"link-up-down-trap-enable",
-              booleanLeaf(
-                std::format("{}/link-up-down-trap-enable", base), edit.linkUpDownTrapEnable)},
+              booleanLeaf(std::format("{}/link-up-down-trap-enable", base),
+                edit.linkUpDownTrapEnable)},
             {"lagg-protocol",
               textLeaf(
-                std::format("{}/stelleri-interfaces:lagg-protocol", base), edit.laggProtocol)},
+                std::format("{}/stelleri-interfaces:lagg-protocol", base),
+                edit.laggProtocol)},
             {"tunnel-source",
               textLeaf(
-                std::format("{}/stelleri-interfaces:tunnel-source", base), edit.tunnelSource)},
+                std::format("{}/stelleri-interfaces:tunnel-source", base),
+                edit.tunnelSource)},
             {"tunnel-destination",
-              textLeaf(std::format("{}/stelleri-interfaces:tunnel-destination", base),
+              textLeaf(
+                std::format("{}/stelleri-interfaces:tunnel-destination", base),
                 edit.tunnelDestination)},
             {"tunnel-network-instance",
-              textLeaf(std::format("{}/stelleri-interfaces:bind-tunnel-ni-name", base),
+              textLeaf(std::format(
+                         "{}/stelleri-interfaces:bind-tunnel-ni-name", base),
                 edit.tunnelNetworkInstance)},
             {"ipv4-enabled",
-              booleanLeaf(std::format("{}/ietf-ip:ipv4/enabled", base), edit.ipv4Enabled)},
+              booleanLeaf(std::format("{}/ietf-ip:ipv4/enabled", base),
+                edit.ipv4Enabled)},
             {"ipv4-forwarding",
-              booleanLeaf(std::format("{}/ietf-ip:ipv4/forwarding", base), edit.ipv4Forwarding)},
+              booleanLeaf(std::format("{}/ietf-ip:ipv4/forwarding", base),
+                edit.ipv4Forwarding)},
             {"ipv6-enabled",
-              booleanLeaf(std::format("{}/ietf-ip:ipv6/enabled", base), edit.ipv6Enabled)},
+              booleanLeaf(std::format("{}/ietf-ip:ipv6/enabled", base),
+                edit.ipv6Enabled)},
             {"ipv6-forwarding",
-              booleanLeaf(std::format("{}/ietf-ip:ipv6/forwarding", base), edit.ipv6Forwarding)},
-            {"ipv6-mtu", numberLeaf(std::format("{}/ietf-ip:ipv6/mtu", base), edit.ipv6Mtu)},
+              booleanLeaf(std::format("{}/ietf-ip:ipv6/forwarding", base),
+                edit.ipv6Forwarding)},
+            {"ipv6-mtu",
+              numberLeaf(
+                std::format("{}/ietf-ip:ipv6/mtu", base), edit.ipv6Mtu)},
             {"ipv4-network-instance",
-              textLeaf(std::format("{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name", base),
+              textLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name", base),
                 edit.ipv4NetworkInstance)},
             {"ipv6-network-instance",
-              textLeaf(std::format("{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name", base),
+              textLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name", base),
                 edit.ipv6NetworkInstance)},
             {"dup-addr-detect-transmits",
-              numberLeaf(std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits", base),
+              numberLeaf(
+                std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits", base),
                 edit.dupAddrDetectTransmits)},
             {"autoconf-create-global-addresses",
-              booleanLeaf(std::format("{}/ietf-ip:ipv6/autoconf/create-global-addresses", base),
+              booleanLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv6/autoconf/create-global-addresses", base),
                 edit.autoconfCreateGlobalAddresses)},
             {"autoconf-create-temporary-addresses",
-              booleanLeaf(std::format("{}/ietf-ip:ipv6/autoconf/create-temporary-addresses", base),
+              booleanLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv6/autoconf/create-temporary-addresses", base),
                 edit.autoconfCreateTemporaryAddresses)},
             {"temporary-valid-lifetime",
-              numberLeaf(std::format("{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime", base),
+              numberLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime", base),
                 edit.temporaryValidLifetime)},
             {"temporary-preferred-lifetime",
-              numberLeaf(std::format("{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime", base),
+              numberLeaf(
+                std::format(
+                  "{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime",
+                  base),
                 edit.temporaryPreferredLifetime)},
           };
           for (const auto& [name, result] : extra) {
@@ -1817,28 +2020,31 @@ namespace stelleri::client {
               return result;
             }
           }
-          if (edit.tunnelSource.has_value() != edit.tunnelDestination.has_value()) {
-            return fail("tunnel-source and tunnel-destination must be set together");
+          if (edit.tunnelSource.has_value()
+            != edit.tunnelDestination.has_value()) {
+            return fail(
+              "tunnel-source and tunnel-destination must be set together");
           }
         }
         for (const auto& [path, value] : edit.localLeaves) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path), value);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:{}", base, path), value);
             !res) {
             return res;
           }
         }
         for (const auto& [path, values] : edit.localLeafLists) {
           for (const auto& value : values) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path), value);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/stelleri-interfaces:{}", base, path), value);
               !res) {
               return res;
             }
           }
         }
         for (const auto& [path, placeholder] : edit.removeLocalLeaves) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:{}", base, path),
                 placeholder, true);
             !res) {
             return res;
@@ -1846,8 +2052,9 @@ namespace stelleri::client {
         }
         for (const auto& [path, values] : edit.removeLocalLeafLists) {
           for (const auto& value : values) {
-            if (auto res = setLeaf(
-                  ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path), value, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/stelleri-interfaces:{}", base, path), value,
+                  true);
               !res) {
               return res;
             }
@@ -1855,14 +2062,16 @@ namespace stelleri::client {
         }
         for (const auto& option : edit.removeMediaOptions) {
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/stelleri-interfaces:media-options", base), option, true);
+                std::format("{}/stelleri-interfaces:media-options", base),
+                option, true);
             !res) {
             return res;
           }
         }
         for (const auto& capability : edit.removeCapabilities) {
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/stelleri-interfaces:capabilities", base), capability, true);
+                std::format("{}/stelleri-interfaces:capabilities", base),
+                capability, true);
             !res) {
             return res;
           }
@@ -1874,39 +2083,69 @@ namespace stelleri::client {
             {"description", std::format("{}/description|", base)},
             {"enabled", std::format("{}/enabled|false", base)},
             {"mtu", std::format("{}/ietf-ip:ipv4/mtu|0", base)},
-            {"media", std::format("{}/stelleri-interfaces:media|autoselect", base)},
+            {"media",
+              std::format("{}/stelleri-interfaces:media|autoselect", base)},
             {"network-instance",
-              std::format("{}/ietf-network-instance:bind-ni-name|default", base)},
-            {"managed", std::format("{}/stelleri-interfaces:managed|true", base)},
-            {"clone-type", std::format("{}/stelleri-interfaces:clone-type|vlan", base)},
-            {"parent-interface", std::format("{}/stelleri-interfaces:parent-interface|lo0", base)},
+              std::format(
+                "{}/ietf-network-instance:bind-ni-name|default", base)},
+            {"managed",
+              std::format("{}/stelleri-interfaces:managed|true", base)},
+            {"clone-type",
+              std::format("{}/stelleri-interfaces:clone-type|vlan", base)},
+            {"parent-interface",
+              std::format(
+                "{}/stelleri-interfaces:parent-interface|lo0", base)},
             {"vlan-id", std::format("{}/stelleri-interfaces:vlan-id|1", base)},
-            {"link-up-down-trap-enable", std::format("{}/link-up-down-trap-enable|true", base)},
-            {"lagg-protocol", std::format("{}/stelleri-interfaces:lagg-protocol|failover", base)},
-            {"tunnel-source", std::format("{}/stelleri-interfaces:tunnel-source|192.0.2.1", base)},
+            {"link-up-down-trap-enable",
+              std::format("{}/link-up-down-trap-enable|true", base)},
+            {"lagg-protocol",
+              std::format(
+                "{}/stelleri-interfaces:lagg-protocol|failover", base)},
+            {"tunnel-source",
+              std::format(
+                "{}/stelleri-interfaces:tunnel-source|192.0.2.1", base)},
             {"tunnel-destination",
-              std::format("{}/stelleri-interfaces:tunnel-destination|192.0.2.2", base)},
+              std::format(
+                "{}/stelleri-interfaces:tunnel-destination|192.0.2.2", base)},
             {"tunnel-network-instance",
-              std::format("{}/stelleri-interfaces:bind-tunnel-ni-name|default", base)},
-            {"ipv4-enabled", std::format("{}/ietf-ip:ipv4/enabled|true", base)},
-            {"ipv4-forwarding", std::format("{}/ietf-ip:ipv4/forwarding|false", base)},
-            {"ipv6-enabled", std::format("{}/ietf-ip:ipv6/enabled|true", base)},
-            {"ipv6-forwarding", std::format("{}/ietf-ip:ipv6/forwarding|false", base)},
+              std::format(
+                "{}/stelleri-interfaces:bind-tunnel-ni-name|default", base)},
+            {"ipv4-enabled",
+              std::format("{}/ietf-ip:ipv4/enabled|true", base)},
+            {"ipv4-forwarding",
+              std::format("{}/ietf-ip:ipv4/forwarding|false", base)},
+            {"ipv6-enabled",
+              std::format("{}/ietf-ip:ipv6/enabled|true", base)},
+            {"ipv6-forwarding",
+              std::format("{}/ietf-ip:ipv6/forwarding|false", base)},
             {"ipv6-mtu", std::format("{}/ietf-ip:ipv6/mtu|1280", base)},
             {"ipv4-network-instance",
-              std::format("{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name|default", base)},
+              std::format(
+                "{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name|default",
+                base)},
             {"ipv6-network-instance",
-              std::format("{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name|default", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name|default",
+                base)},
             {"dup-addr-detect-transmits",
-              std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits|1", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/dup-addr-detect-transmits|1", base)},
             {"autoconf-create-global-addresses",
-              std::format("{}/ietf-ip:ipv6/autoconf/create-global-addresses|true", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/autoconf/create-global-addresses|true",
+                base)},
             {"autoconf-create-temporary-addresses",
-              std::format("{}/ietf-ip:ipv6/autoconf/create-temporary-addresses|false", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/autoconf/create-temporary-addresses|false",
+                base)},
             {"temporary-valid-lifetime",
-              std::format("{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime|604800", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime|604800",
+                base)},
             {"temporary-preferred-lifetime",
-              std::format("{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime|86400", base)},
+              std::format(
+                "{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime|86400",
+                base)},
           };
           bool known = false;
           for (const auto& [name, spec] : targets) {
@@ -1915,13 +2154,15 @@ namespace stelleri::client {
             }
             known = true;
             const auto bar = spec.rfind('|');
-            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
+            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
+                  spec.substr(bar + 1), true);
               !res) {
               return res;
             }
           }
           if (!known) {
-            return fail(std::format("unknown interface field to remove: {}", field));
+            return fail(
+              std::format("unknown interface field to remove: {}", field));
           }
         }
       }
@@ -1971,14 +2212,16 @@ namespace stelleri::client {
       for (const auto& edit : edits) {
         if (edit.interface.empty() || edit.ip.empty()
           || (edit.family != "ipv4" && edit.family != "ipv6")) {
-          return fail("address edit requires interface, ip, and family ipv4/ipv6");
+          return fail(
+            "address edit requires interface, ip, and family ipv4/ipv6");
         }
-        const std::string base =
-          std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.interface);
-        const std::string addrBase =
-          std::format("{}/ietf-ip:{}/address[ip='{}']", base, edit.family, edit.ip);
+        const std::string base = std::format(
+          "/ietf-interfaces:interfaces/interface[name='{}']", edit.interface);
+        const std::string addrBase = std::format(
+          "{}/ietf-ip:{}/address[ip='{}']", base, edit.family, edit.ip);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/ip", addrBase), edit.ip, true);
             !res) {
             return res;
           }
@@ -1990,21 +2233,26 @@ namespace stelleri::client {
         if (edit.family == "ipv6" && edit.prefixLength > 128) {
           return fail("ipv6 prefix-length out of range (0..128)");
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/type", base), typeOf(edit.interface));
+        if (auto res = setLeaf(ctx, forest, std::format("{}/type", base),
+              typeOf(edit.interface));
           !res) {
           return res;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip);
+          !res) {
           return res;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/prefix-length", addrBase),
-              std::to_string(edit.prefixLength));
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/prefix-length", addrBase),
+                std::to_string(edit.prefixLength));
           !res) {
           return res;
         }
         for (const auto& [leaf, value] : edit.localLeaves) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/stelleri-interfaces:{}", addrBase, leaf), value);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-interfaces:{}", addrBase, leaf),
+                value);
             !res) {
             return res;
           }
@@ -2015,7 +2263,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyAddressEdits(const std::vector<AddressEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyAddressEdits(
+    const std::vector<AddressEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -2048,116 +2297,131 @@ namespace stelleri::client {
           return fail(
             "static route edit requires protocol name, destination-prefix, and family ipv4/ipv6");
         }
-        const std::string familyModule =
-          edit.family == "ipv4" ? "ietf-ipv4-unicast-routing" : "ietf-ipv6-unicast-routing";
+        const std::string familyModule = edit.family == "ipv4"
+          ? "ietf-ipv4-unicast-routing"
+          : "ietf-ipv6-unicast-routing";
         const std::string protoBase = std::format(
           "/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='{}']",
           edit.protocolName);
         const std::string routeBase =
-          std::format("{}/static-routes/{}:{}/route[destination-prefix='{}']", protoBase,
-            familyModule, edit.family, edit.destinationPrefix);
+          std::format("{}/static-routes/{}:{}/route[destination-prefix='{}']",
+            protoBase, familyModule, edit.family, edit.destinationPrefix);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/destination-prefix", routeBase),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/destination-prefix", routeBase),
                 edit.destinationPrefix, true);
             !res) {
             return res;
           }
           continue;
         }
-        if (auto res =
-              setLeaf(ctx, forest, std::format("{}/type", protoBase), "ietf-routing:static");
+        if (auto res = setLeaf(ctx, forest, std::format("{}/type", protoBase),
+              "ietf-routing:static");
           !res) {
           return res;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", protoBase), edit.protocolName);
+        if (auto res = setLeaf(ctx, forest, std::format("{}/name", protoBase),
+              edit.protocolName);
           !res) {
           return res;
         }
         if (edit.networkInstance) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/stelleri-routing:network-instance", protoBase),
-                  *edit.networkInstance);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-routing:network-instance", protoBase),
+                *edit.networkInstance);
             !res) {
             return res;
           }
         }
-        if (auto res = setLeaf(
-              ctx, forest, std::format("{}/destination-prefix", routeBase), edit.destinationPrefix);
+        if (auto res = setLeaf(ctx, forest,
+              std::format("{}/destination-prefix", routeBase),
+              edit.destinationPrefix);
           !res) {
           return res;
         }
         if (edit.protocolDescription) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/description", protoBase), *edit.protocolDescription);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/description", protoBase),
+                  *edit.protocolDescription);
             !res) {
             return res;
           }
         }
         if (edit.description) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/description", routeBase), *edit.description);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/description", routeBase), *edit.description);
             !res) {
             return res;
           }
         }
         if (!edit.nextHops.empty()) {
           if (edit.specialNextHop || edit.gateway || edit.outgoingInterface) {
-            return fail("next-hop-list cannot combine with a simple/special next-hop");
+            return fail(
+              "next-hop-list cannot combine with a simple/special next-hop");
           }
           std::uint32_t index = 1;
           for (const auto& [gateway, outgoing] : edit.nextHops) {
             const std::string hopBase =
-              std::format("{}/next-hop/next-hop-list/next-hop[index='{}']", routeBase, index++);
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/index", hopBase), std::to_string(index - 1));
+              std::format("{}/next-hop/next-hop-list/next-hop[index='{}']",
+                routeBase, index++);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/index", hopBase), std::to_string(index - 1));
               !res) {
               return res;
             }
             if (gateway) {
-              if (auto res =
-                    setLeaf(ctx, forest, std::format("{}/next-hop-address", hopBase), *gateway);
+              if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/next-hop-address", hopBase), *gateway);
                 !res) {
                 return res;
               }
             }
             if (outgoing) {
               if (auto res = setLeaf(ctx, forest,
-                    std::format("{}/ietf-routing:outgoing-interface", hopBase), *outgoing);
+                    std::format("{}/ietf-routing:outgoing-interface", hopBase),
+                    *outgoing);
                 !res) {
                 return res;
               }
             }
             if (!gateway && !outgoing) {
-              return fail("next-hop-list entry needs a gateway or outgoing interface");
+              return fail(
+                "next-hop-list entry needs a gateway or outgoing interface");
             }
           }
           continue;
         }
         if (edit.specialNextHop) {
-          if (*edit.specialNextHop != "blackhole" && *edit.specialNextHop != "unreachable"
+          if (*edit.specialNextHop != "blackhole"
+            && *edit.specialNextHop != "unreachable"
             && *edit.specialNextHop != "prohibit") {
-            return fail(std::format("unsupported special-next-hop '{}'", *edit.specialNextHop));
+            return fail(std::format(
+              "unsupported special-next-hop '{}'", *edit.specialNextHop));
           }
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/next-hop/special-next-hop", routeBase), *edit.specialNextHop);
+                std::format("{}/next-hop/special-next-hop", routeBase),
+                *edit.specialNextHop);
             !res) {
             return res;
           }
           continue;
         }
         if (!edit.gateway && !edit.outgoingInterface) {
-          return fail("static route edit requires a next-hop or special-next-hop");
+          return fail(
+            "static route edit requires a next-hop or special-next-hop");
         }
         if (edit.gateway) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/next-hop/next-hop-address", routeBase), *edit.gateway);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/next-hop/next-hop-address", routeBase),
+                *edit.gateway);
             !res) {
             return res;
           }
         }
         if (edit.outgoingInterface) {
           if (auto res = setLeaf(ctx, forest,
-                std::format("{}/next-hop/ietf-routing:outgoing-interface", routeBase),
+                std::format(
+                  "{}/next-hop/ietf-routing:outgoing-interface", routeBase),
                 *edit.outgoingInterface);
             !res) {
             return res;
@@ -2196,9 +2460,11 @@ namespace stelleri::client {
           return fail("network-instance edit requires a name");
         }
         const std::string base = std::format(
-          "/ietf-network-instance:network-instances/network-instance[name='{}']", edit.name);
+          "/ietf-network-instance:network-instances/network-instance[name='{}']",
+          edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", base), edit.name, true);
             !res) {
             return res;
           }
@@ -2207,11 +2473,15 @@ namespace stelleri::client {
         std::string container;
         if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
           || edit.rootType == "vv-root") {
-          container = std::format("{}/ietf-network-instance:{}", base, edit.rootType);
+          container =
+            std::format("{}/ietf-network-instance:{}", base, edit.rootType);
         } else {
-          return fail(std::format("unsupported network-instance root-type '{}'", edit.rootType));
+          return fail(std::format(
+            "unsupported network-instance root-type '{}'", edit.rootType));
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", base), edit.name);
+          !res) {
           return res;
         }
         // The name leaf created the entry/tree; now create the
@@ -2223,7 +2493,8 @@ namespace stelleri::client {
         // explicit case selection.
         bool created = false;
         for (auto& tree : forest) {
-          if (topLevelOf(tree.path()) == topLevelOf(std::format("{}/name", base))) {
+          if (topLevelOf(tree.path())
+            == topLevelOf(std::format("{}/name", base))) {
             if (auto node = tree.newPath(container)) {
               getRawNode(*node)->flags &= ~LYD_DEFAULT;
               created = true;
@@ -2232,33 +2503,36 @@ namespace stelleri::client {
           }
         }
         if (!created) {
-          return fail(
-            std::format("cannot create root-type container for network instance {}", edit.name));
+          return fail(std::format(
+            "cannot create root-type container for network instance {}",
+            edit.name));
         }
         if (edit.fib) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/stelleri-fib:fib", base), std::to_string(*edit.fib));
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/stelleri-fib:fib", base),
+                  std::to_string(*edit.fib));
             !res) {
             return res;
           }
         }
         if (edit.firewallSet) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-ipfw:firewall-set", base),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-ipfw:firewall-set", base),
                 std::to_string(*edit.firewallSet));
             !res) {
             return res;
           }
         }
         if (edit.enabled) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/enabled", base), *edit.enabled ? "true" : "false");
+          if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", base),
+                *edit.enabled ? "true" : "false");
             !res) {
             return res;
           }
         }
         if (edit.description) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/description", base), *edit.description);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/description", base), *edit.description);
             !res) {
             return res;
           }
@@ -2266,7 +2540,8 @@ namespace stelleri::client {
         for (const auto& field : edit.removeFields) {
           const std::pair<std::string, std::string> targets[] = {
             {"fib", std::format("{}/stelleri-fib:fib|0", base)},
-            {"firewall-set", std::format("{}/stelleri-ipfw:firewall-set|0", base)},
+            {"firewall-set",
+              std::format("{}/stelleri-ipfw:firewall-set|0", base)},
             {"enabled", std::format("{}/enabled|true", base)},
             {"description", std::format("{}/description|", base)},
           };
@@ -2277,13 +2552,15 @@ namespace stelleri::client {
             }
             known = true;
             const auto bar = spec.rfind('|');
-            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
+            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
+                  spec.substr(bar + 1), true);
               !res) {
               return res;
             }
           }
           if (!known) {
-            return fail(std::format("unknown network-instance field to remove: {}", field));
+            return fail(std::format(
+              "unknown network-instance field to remove: {}", field));
           }
         }
       }
@@ -2328,143 +2605,171 @@ namespace stelleri::client {
       for (const auto& edit : edits) {
         if (edit.interfaceName) {
           const auto& name = *edit.interfaceName;
-          const std::string base =
-            std::format("/openconfig-lldp:lldp/interfaces/interface[name='{}']/config", name);
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), name); !res) {
+          const std::string base = std::format(
+            "/openconfig-lldp:lldp/interfaces/interface[name='{}']/config",
+            name);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/name", base), name);
+            !res) {
             return res;
           }
           if (edit.interfaceEnabled) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", base),
-                  *edit.interfaceEnabled ? "true" : "false", edit.remove);
+            if (auto res =
+                  setLeaf(ctx, forest, std::format("{}/enabled", base),
+                    *edit.interfaceEnabled ? "true" : "false", edit.remove);
               !res) {
               return res;
             }
           }
           if (edit.interfacePortDescription) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/port-description", base),
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/port-description", base),
                   *edit.interfacePortDescription, edit.remove);
               !res) {
               return res;
             }
           }
           for (const auto& tlv : edit.interfaceCustomTlvNames) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv);
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/custom-tlv-names", base), tlv);
               !res) {
               return res;
             }
           }
           for (const auto& tlv : edit.removeInterfaceCustomTlvNames) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/custom-tlv-names", base), tlv, true);
               !res) {
               return res;
             }
           }
-          const std::string ocBase =
-            std::format("/openconfig-interfaces:interfaces/interface[name='{}']/config", name);
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", ocBase), name); !res) {
+          const std::string ocBase = std::format(
+            "/openconfig-interfaces:interfaces/interface[name='{}']/config",
+            name);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/name", ocBase), name);
+            !res) {
             return res;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/type", ocBase), typeOf(name)); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/type", ocBase), typeOf(name));
+            !res) {
             return res;
           }
           continue;
         }
         if (edit.enabled) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", globalBase),
-                *edit.enabled ? "true" : "false", edit.remove);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/enabled", globalBase),
+                  *edit.enabled ? "true" : "false", edit.remove);
             !res) {
             return res;
           }
         }
         if (edit.systemName) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/system-name", globalBase),
-                *edit.systemName, edit.remove);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/system-name", globalBase),
+                  *edit.systemName, edit.remove);
             !res) {
             return res;
           }
         }
         if (edit.systemDescription) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/system-description", globalBase),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/system-description", globalBase),
                 *edit.systemDescription, edit.remove);
             !res) {
             return res;
           }
         }
         if (edit.helloTimer) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/hello-timer", globalBase),
-                std::to_string(*edit.helloTimer), edit.remove);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/hello-timer", globalBase),
+                  std::to_string(*edit.helloTimer), edit.remove);
             !res) {
             return res;
           }
         }
         if (edit.ttl) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/ttl", globalBase),
-                std::to_string(*edit.ttl), edit.remove);
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/ttl", globalBase),
+                  std::to_string(*edit.ttl), edit.remove);
             !res) {
             return res;
           }
         }
-        const std::pair<std::optional<std::string>, const char*> globalText[] = {
-          {edit.chassisId, "/chassis-id"},
-          {edit.chassisIdType, "/chassis-id-type"},
-          {edit.managementInterface, "/management-interface"},
+        const std::pair<std::optional<std::string>, const char*> globalText[] =
+          {
+            {edit.chassisId, "/chassis-id"},
+            {edit.chassisIdType, "/chassis-id-type"},
+            {edit.managementInterface, "/management-interface"},
         };
         for (const auto& [value, leafName] : globalText) {
           if (value) {
-            if (auto res = setLeaf(ctx, forest, globalBase + leafName, *value, edit.remove); !res) {
+            if (auto res = setLeaf(
+                  ctx, forest, globalBase + leafName, *value, edit.remove);
+              !res) {
               return res;
             }
           }
         }
         for (const auto& tlv : edit.suppressTlvAdvertisement) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/suppress-tlv-advertisement", globalBase), tlv);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/suppress-tlv-advertisement", globalBase), tlv);
             !res) {
             return res;
           }
         }
         for (const auto& tlv : edit.removeSuppressTlvAdvertisement) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/suppress-tlv-advertisement", globalBase), tlv, true);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/suppress-tlv-advertisement", globalBase), tlv,
+                true);
             !res) {
             return res;
           }
         }
         for (const auto& tlv : edit.customTlvs) {
-          const std::string tlvBase =
-            std::format("/openconfig-lldp:lldp/custom-tlvs/tlv[name='{}']/config", tlv.name);
+          const std::string tlvBase = std::format(
+            "/openconfig-lldp:lldp/custom-tlvs/tlv[name='{}']/config",
+            tlv.name);
           if (tlv.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", tlvBase), tlv.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", tlvBase), tlv.name, true);
               !res) {
               return res;
             }
             continue;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", tlvBase), tlv.name); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", tlvBase), tlv.name);
+            !res) {
             return res;
           }
           if (tlv.type) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/type", tlvBase), std::to_string(*tlv.type));
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/type", tlvBase), std::to_string(*tlv.type));
               !res) {
               return res;
             }
           }
           if (tlv.oui) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/oui", tlvBase), *tlv.oui); !res) {
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/oui", tlvBase), *tlv.oui);
+              !res) {
               return res;
             }
           }
           if (tlv.ouiSubtype) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/oui-subtype", tlvBase),
-                  std::to_string(*tlv.ouiSubtype));
+            if (auto res =
+                  setLeaf(ctx, forest, std::format("{}/oui-subtype", tlvBase),
+                    std::to_string(*tlv.ouiSubtype));
               !res) {
               return res;
             }
           }
           if (tlv.value) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/value", tlvBase), *tlv.value);
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/value", tlvBase), *tlv.value);
               !res) {
               return res;
             }
@@ -2476,7 +2781,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyLldpEdits(const std::vector<LldpEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyLldpEdits(
+    const std::vector<LldpEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -2514,23 +2820,29 @@ namespace stelleri::client {
       for (const auto& edit : edits) {
         if (edit.interface.empty() || edit.ip.empty()
           || (edit.family != "ipv4" && edit.family != "ipv6")) {
-          return fail("neighbor edit requires interface, ip, and family ipv4/ipv6");
+          return fail(
+            "neighbor edit requires interface, ip, and family ipv4/ipv6");
         }
         const std::string base = std::format(
           "/ietf-interfaces:interfaces/interface[name='{}']/ietf-ip:{}/neighbor[ip='{}']",
           edit.interface, edit.family, edit.ip);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/ip", base), edit.ip, true); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/ip", base), edit.ip, true);
+            !res) {
             return res;
           }
           continue;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/ip", base), edit.ip); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/ip", base), edit.ip);
+          !res) {
           return res;
         }
         if (edit.linkLayerAddress) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/link-layer-address", base), *edit.linkLayerAddress);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/link-layer-address", base),
+                *edit.linkLayerAddress);
             !res) {
             return res;
           }
@@ -2541,7 +2853,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyNeighborEdits(const std::vector<NeighborEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyNeighborEdits(
+    const std::vector<NeighborEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -2571,16 +2884,19 @@ namespace stelleri::client {
         if (edit.name.empty()) {
           return fail("ACL edit requires a name");
         }
-        const std::string base =
-          std::format("/ietf-access-control-list:acls/acl[name='{}']", edit.name);
+        const std::string base = std::format(
+          "/ietf-access-control-list:acls/acl[name='{}']", edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", base), edit.name, true);
             !res) {
             return res;
           }
           continue;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", base), edit.name);
+          !res) {
           return res;
         }
         if (edit.type) {
@@ -2591,7 +2907,8 @@ namespace stelleri::client {
           }
         }
         if (edit.ipfwSet) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-ipfw:ipfw-set", base),
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/stelleri-ipfw:ipfw-set", base),
                 std::to_string(*edit.ipfwSet));
             !res) {
             return res;
@@ -2599,63 +2916,77 @@ namespace stelleri::client {
         }
         for (const auto& ace : edit.aces) {
           if (ace.name.empty()
-            || (ace.family != "ipv4" && ace.family != "ipv6" && ace.family != "eth")) {
+            || (ace.family != "ipv4" && ace.family != "ipv6"
+              && ace.family != "eth")) {
             return fail("ACE edit requires a name and family ipv4/ipv6/eth");
           }
-          const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask || ace.ethDestinationMac
-            || ace.ethDestinationMacMask || ace.ethertype;
+          const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask
+            || ace.ethDestinationMac || ace.ethDestinationMacMask
+            || ace.ethertype;
           if (ace.family == "eth"
-            && (ace.protocol || ace.sourceNetwork || ace.destinationNetwork || ace.dscp || ace.ecn
-              || ace.length || ace.ttl || ace.flowLabel || ace.ihl || ace.ipv4Flags || ace.offset
-              || ace.identification || ace.sourcePort || ace.destinationPort || ace.icmpType
+            && (ace.protocol || ace.sourceNetwork || ace.destinationNetwork
+              || ace.dscp || ace.ecn || ace.length || ace.ttl || ace.flowLabel
+              || ace.ihl || ace.ipv4Flags || ace.offset || ace.identification
+              || ace.sourcePort || ace.destinationPort || ace.icmpType
               || ace.icmpCode)) {
             return fail(std::format(
               "eth ACE '{}' carries IP/L4 match fields; use family ipv4/ipv6 for a mixed eth+IP ACE",
               ace.name));
           }
           if (ace.ethSourceMacMask && !ace.ethSourceMac) {
-            return fail(
-              std::format("ACE '{}' source-mac-address-mask without source-mac-address", ace.name));
-          }
-          if (ace.ethDestinationMacMask && !ace.ethDestinationMac) {
-            return fail(std::format("ACE '{}' destination-mac-address-mask without "
-                                    "destination-mac-address",
+            return fail(std::format(
+              "ACE '{}' source-mac-address-mask without source-mac-address",
               ace.name));
           }
-          if (hasEth && edit.type && edit.type->find("eth") == std::string::npos) {
+          if (ace.ethDestinationMacMask && !ace.ethDestinationMac) {
             return fail(
-              std::format("ACE '{}' has eth matches but ACL type '{}' is not an eth/mixed-eth type",
-                ace.name, *edit.type));
+              std::format("ACE '{}' destination-mac-address-mask without "
+                          "destination-mac-address",
+                ace.name));
           }
-          const std::string aceBase = std::format("{}/aces/ace[name='{}']", base, ace.name);
+          if (hasEth && edit.type
+            && edit.type->find("eth") == std::string::npos) {
+            return fail(std::format(
+              "ACE '{}' has eth matches but ACL type '{}' is not an eth/mixed-eth type",
+              ace.name, *edit.type));
+          }
+          const std::string aceBase =
+            std::format("{}/aces/ace[name='{}']", base, ace.name);
           if (ace.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", aceBase), ace.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", aceBase), ace.name, true);
               !res) {
               return res;
             }
             continue;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", aceBase), ace.name); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", aceBase), ace.name);
+            !res) {
             return res;
           }
-          const std::string matchBase = std::format("{}/matches/{}", aceBase, ace.family);
+          const std::string matchBase =
+            std::format("{}/matches/{}", aceBase, ace.family);
           if (ace.protocol) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/protocol", matchBase),
-                  std::to_string(*ace.protocol));
+            if (auto res =
+                  setLeaf(ctx, forest, std::format("{}/protocol", matchBase),
+                    std::to_string(*ace.protocol));
               !res) {
               return res;
             }
           }
           if (ace.sourceNetwork) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/source-{}-network", matchBase, ace.family), *ace.sourceNetwork);
+                  std::format("{}/source-{}-network", matchBase, ace.family),
+                  *ace.sourceNetwork);
               !res) {
               return res;
             }
           }
           if (ace.destinationNetwork) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/destination-{}-network", matchBase, ace.family),
+                  std::format(
+                    "{}/destination-{}-network", matchBase, ace.family),
                   *ace.destinationNetwork);
               !res) {
               return res;
@@ -2663,17 +2994,18 @@ namespace stelleri::client {
           }
           {
             const std::string ethBase = std::format("{}/matches/eth", aceBase);
-            const std::pair<const char*, const std::optional<std::string>*> ethFields[] = {
-              {"source-mac-address", &ace.ethSourceMac},
-              {"source-mac-address-mask", &ace.ethSourceMacMask},
-              {"destination-mac-address", &ace.ethDestinationMac},
-              {"destination-mac-address-mask", &ace.ethDestinationMacMask},
-              {"ethertype", &ace.ethertype},
+            const std::pair<const char*, const std::optional<std::string>*>
+              ethFields[] = {
+                {"source-mac-address", &ace.ethSourceMac},
+                {"source-mac-address-mask", &ace.ethSourceMacMask},
+                {"destination-mac-address", &ace.ethDestinationMac},
+                {"destination-mac-address-mask", &ace.ethDestinationMacMask},
+                {"ethertype", &ace.ethertype},
             };
             for (const auto& [leafName, value] : ethFields) {
               if (value != nullptr && value->has_value()) {
-                if (auto res =
-                      setLeaf(ctx, forest, std::format("{}/{}", ethBase, leafName), **value);
+                if (auto res = setLeaf(ctx, forest,
+                      std::format("{}/{}", ethBase, leafName), **value);
                   !res) {
                   return res;
                 }
@@ -2683,22 +3015,26 @@ namespace stelleri::client {
           if (ace.forwarding) {
             if (*ace.forwarding != "accept" && *ace.forwarding != "drop"
               && *ace.forwarding != "reject") {
-              return fail(std::format("unsupported forwarding action '{}'", *ace.forwarding));
+              return fail(std::format(
+                "unsupported forwarding action '{}'", *ace.forwarding));
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/actions/forwarding", aceBase),
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/actions/forwarding", aceBase),
                   qualified(*ace.forwarding, "ietf-access-control-list"));
               !res) {
               return res;
             }
           }
-          const int ipfwActions =
-            (ace.natInstance ? 1 : 0) + (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
+          const int ipfwActions = (ace.natInstance ? 1 : 0)
+            + (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
           if (ipfwActions > 1) {
-            return fail("ACE edit sets more than one of nat-instance/pipe/queue");
+            return fail(
+              "ACE edit sets more than one of nat-instance/pipe/queue");
           }
           if (ace.natInstance) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/actions/stelleri-ipfw:nat-instance", aceBase),
+                  std::format(
+                    "{}/actions/stelleri-ipfw:nat-instance", aceBase),
                   std::to_string(*ace.natInstance));
               !res) {
               return res;
@@ -2706,35 +3042,42 @@ namespace stelleri::client {
           }
           if (ace.pipe) {
             if (auto res = setLeaf(ctx, forest,
-                  std::format("{}/actions/stelleri-ipfw:pipe", aceBase), std::to_string(*ace.pipe));
+                  std::format("{}/actions/stelleri-ipfw:pipe", aceBase),
+                  std::to_string(*ace.pipe));
               !res) {
               return res;
             }
           }
           if (ace.queue) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/actions/stelleri-ipfw:queue", aceBase),
-                    std::to_string(*ace.queue));
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/actions/stelleri-ipfw:queue", aceBase),
+                  std::to_string(*ace.queue));
               !res) {
               return res;
             }
           }
           {
-            const auto num = [&](const std::string& path,
-                               const std::optional<std::uint32_t>& value) -> Result<> {
-              return value ? setLeaf(ctx, forest, path, std::to_string(*value)) : Result<>{};
+            const auto num =
+              [&](const std::string& path,
+                const std::optional<std::uint32_t>& value) -> Result<> {
+              return value ? setLeaf(ctx, forest, path, std::to_string(*value))
+                           : Result<>{};
             };
-            const auto text = [&](const std::string& path,
-                                const std::optional<std::string>& value) -> Result<> {
+            const auto text =
+              [&](const std::string& path,
+                const std::optional<std::string>& value) -> Result<> {
               return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
             };
             const std::string matches = std::format("{}/matches", aceBase);
             const Result<> fields[] = {
-              ace.logging ? setLeaf(ctx, forest, std::format("{}/actions/logging", aceBase),
+              ace.logging ? setLeaf(ctx, forest,
+                              std::format("{}/actions/logging", aceBase),
                               *ace.logging ? "true" : "false")
                           : Result<>{},
-              text(std::format("{}/ingress-interface", matches), ace.ingressInterface),
-              text(std::format("{}/egress-interface", matches), ace.egressInterface),
+              text(std::format("{}/ingress-interface", matches),
+                ace.ingressInterface),
+              text(std::format("{}/egress-interface", matches),
+                ace.egressInterface),
               num(std::format("{}/dscp", matchBase), ace.dscp),
               num(std::format("{}/ecn", matchBase), ace.ecn),
               num(std::format("{}/length", matchBase), ace.length),
@@ -2743,63 +3086,77 @@ namespace stelleri::client {
               num(std::format("{}/ihl", matchBase), ace.ihl),
               text(std::format("{}/flags", matchBase), ace.ipv4Flags),
               num(std::format("{}/offset", matchBase), ace.offset),
-              num(std::format("{}/identification", matchBase), ace.identification),
+              num(std::format("{}/identification", matchBase),
+                ace.identification),
             };
             for (const auto& result : fields) {
               if (!result) {
                 return result;
               }
             }
-            const auto port = [&](const std::string& container,
-                                const std::optional<std::string>& value) -> Result<> {
+            const auto port =
+              [&](const std::string& container,
+                const std::optional<std::string>& value) -> Result<> {
               if (!value) {
                 return {};
               }
               const auto dash = value->find('-');
               const auto colon = value->find(':');
               if (colon != std::string::npos) {
-                if (auto res = setLeaf(
-                      ctx, forest, std::format("{}/operator", container), value->substr(0, colon));
+                if (auto res = setLeaf(ctx, forest,
+                      std::format("{}/operator", container),
+                      value->substr(0, colon));
                   !res) {
                   return res;
                 }
-                return setLeaf(
-                  ctx, forest, std::format("{}/port", container), value->substr(colon + 1));
+                return setLeaf(ctx, forest, std::format("{}/port", container),
+                  value->substr(colon + 1));
               }
               if (dash == std::string::npos) {
-                return fail(
-                  std::format("port match must be lower-upper or operator:port, not '{}'", *value));
+                return fail(std::format(
+                  "port match must be lower-upper or operator:port, not '{}'",
+                  *value));
               }
-              if (auto res = setLeaf(
-                    ctx, forest, std::format("{}/lower-port", container), value->substr(0, dash));
+              if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/lower-port", container),
+                    value->substr(0, dash));
                 !res) {
                 return res;
               }
-              return setLeaf(
-                ctx, forest, std::format("{}/upper-port", container), value->substr(dash + 1));
+              return setLeaf(ctx, forest,
+                std::format("{}/upper-port", container),
+                value->substr(dash + 1));
             };
             if (ace.l4 != "tcp" && ace.l4 != "udp" && ace.l4 != "icmp") {
-              return fail(std::format("ACE l4 must be tcp, udp or icmp, not '{}'", ace.l4));
+              return fail(std::format(
+                "ACE l4 must be tcp, udp or icmp, not '{}'", ace.l4));
             }
             const std::string l4Base = std::format("{}/{}", matches, ace.l4);
-            if (auto res = port(std::format("{}/source-port", l4Base), ace.sourcePort); !res) {
+            if (auto res =
+                  port(std::format("{}/source-port", l4Base), ace.sourcePort);
+              !res) {
               return res;
             }
-            if (auto res = port(std::format("{}/destination-port", l4Base), ace.destinationPort);
+            if (auto res = port(std::format("{}/destination-port", l4Base),
+                  ace.destinationPort);
               !res) {
               return res;
             }
             const Result<> l4Fields[] = {
               num(std::format("{}/type", l4Base), ace.icmpType),
               num(std::format("{}/code", l4Base), ace.icmpCode),
-              num(std::format("{}/rest-of-header", l4Base), ace.icmpRestOfHeader),
-              num(std::format("{}/sequence-number", l4Base), ace.tcpSequenceNumber),
-              num(std::format("{}/acknowledgement-number", l4Base), ace.tcpAcknowledgementNumber),
+              num(std::format("{}/rest-of-header", l4Base),
+                ace.icmpRestOfHeader),
+              num(std::format("{}/sequence-number", l4Base),
+                ace.tcpSequenceNumber),
+              num(std::format("{}/acknowledgement-number", l4Base),
+                ace.tcpAcknowledgementNumber),
               num(std::format("{}/data-offset", l4Base), ace.tcpDataOffset),
               num(std::format("{}/reserved", l4Base), ace.tcpReserved),
               text(std::format("{}/flags", l4Base), ace.tcpFlags),
               num(std::format("{}/window-size", l4Base), ace.tcpWindowSize),
-              num(std::format("{}/urgent-pointer", l4Base), ace.tcpUrgentPointer),
+              num(std::format("{}/urgent-pointer", l4Base),
+                ace.tcpUrgentPointer),
               text(std::format("{}/options", l4Base), ace.tcpOptions),
               num(std::format("{}/length", l4Base), ace.udpLength),
             };
@@ -2816,7 +3173,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyAclEdits(const std::vector<AclEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyAclEdits(
+    const std::vector<AclEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -2840,14 +3198,20 @@ namespace stelleri::client {
         bool remove = false) const {
         return value ? setLeaf(ctx, forest, path, *value, remove) : Result<>{};
       }
-      Result<> boolean(
-        const std::string& path, const std::optional<bool>& value, bool remove = false) const {
-        return value ? setLeaf(ctx, forest, path, *value ? "true" : "false", remove) : Result<>{};
+      Result<> boolean(const std::string& path,
+        const std::optional<bool>& value,
+        bool remove = false) const {
+        return value
+          ? setLeaf(ctx, forest, path, *value ? "true" : "false", remove)
+          : Result<>{};
       }
       template <typename Number>
-      Result<> number(
-        const std::string& path, const std::optional<Number>& value, bool remove = false) const {
-        return value ? setLeaf(ctx, forest, path, std::to_string(*value), remove) : Result<>{};
+      Result<> number(const std::string& path,
+        const std::optional<Number>& value,
+        bool remove = false) const {
+        return value
+          ? setLeaf(ctx, forest, path, std::to_string(*value), remove)
+          : Result<>{};
       }
       Result<> removeFields(const std::vector<std::string>& fields,
         const std::vector<std::pair<std::string, std::string>>& targets,
@@ -2860,13 +3224,15 @@ namespace stelleri::client {
             }
             known = true;
             const auto bar = spec.rfind('|');
-            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
+            if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
+                  spec.substr(bar + 1), true);
               !res) {
               return res;
             }
           }
           if (!known) {
-            return fail(std::format("unknown {} field to remove: {}", what, field));
+            return fail(
+              std::format("unknown {} field to remove: {}", what, field));
           }
         }
         return {};
@@ -2874,12 +3240,14 @@ namespace stelleri::client {
     };
 
     bool isDatastoreName(const std::string& name) {
-      return name == "running" || name == "candidate" || name == "startup" || name == "operational";
+      return name == "running" || name == "candidate" || name == "startup"
+        || name == "operational";
     }
 
     std::string datastoreSuffix(const std::string& datastore) {
       const auto colon = datastore.rfind(':');
-      return colon == std::string::npos ? datastore : datastore.substr(colon + 1);
+      return colon == std::string::npos ? datastore
+                                        : datastore.substr(colon + 1);
     }
 
   } // namespace
@@ -2907,8 +3275,10 @@ namespace stelleri::client {
           set.text(std::format("{}/contact", base), edit.contact),
           set.text(std::format("{}/hostname", base), edit.hostname),
           set.text(std::format("{}/location", base), edit.location),
-          set.text(std::format("{}/clock/timezone-name", base), edit.timezoneName),
-          set.number(std::format("{}/clock/timezone-utc-offset", base), edit.timezoneUtcOffset),
+          set.text(
+            std::format("{}/clock/timezone-name", base), edit.timezoneName),
+          set.number(std::format("{}/clock/timezone-utc-offset", base),
+            edit.timezoneUtcOffset),
           set.boolean(std::format("{}/ntp/enabled", base), edit.ntpEnabled),
         };
         for (const auto& result : fields) {
@@ -2917,22 +3287,27 @@ namespace stelleri::client {
           }
         }
         if (edit.timezoneName && edit.timezoneUtcOffset) {
-          return fail("timezone-name and timezone-utc-offset are alternatives");
+          return fail(
+            "timezone-name and timezone-utc-offset are alternatives");
         }
         for (const auto& server : edit.ntpServers) {
-          const std::string serverBase = std::format("{}/ntp/server[name='{}']", base, server.name);
+          const std::string serverBase =
+            std::format("{}/ntp/server[name='{}']", base, server.name);
           if (server.remove) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", serverBase), server.name, true);
               !res) {
               return res;
             }
             continue;
           }
           const Result<> serverFields[] = {
-            setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name),
-            set.text(std::format("{}/udp/address", serverBase), server.address),
-            set.text(std::format("{}/association-type", serverBase), server.associationType),
+            setLeaf(
+              ctx, forest, std::format("{}/name", serverBase), server.name),
+            set.text(
+              std::format("{}/udp/address", serverBase), server.address),
+            set.text(std::format("{}/association-type", serverBase),
+              server.associationType),
             set.boolean(std::format("{}/iburst", serverBase), server.iburst),
             set.boolean(std::format("{}/prefer", serverBase), server.prefer),
           };
@@ -2943,39 +3318,41 @@ namespace stelleri::client {
           }
         }
         for (const auto& search : edit.removeDnsSearch) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/dns-resolver/search", base), search, true);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/dns-resolver/search", base), search, true);
             !res) {
             return res;
           }
         }
         for (const auto& server : edit.dnsServers) {
-          const std::string serverBase =
-            std::format("{}/dns-resolver/server[name='{}']", base, server.name);
+          const std::string serverBase = std::format(
+            "{}/dns-resolver/server[name='{}']", base, server.name);
           if (server.remove) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", serverBase), server.name, true);
               !res) {
               return res;
             }
             continue;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", serverBase), server.name);
             !res) {
             return res;
           }
           if (auto res =
-                set.text(std::format("{}/udp-and-tcp/address", serverBase), server.address);
+                set.text(std::format("{}/udp-and-tcp/address", serverBase),
+                  server.address);
             !res) {
             return res;
           }
         }
         for (const auto& device : edit.gpsDevices) {
-          const std::string deviceBase =
-            std::format("{}/stelleri-system:gps/device[name='{}']", base, device.name);
+          const std::string deviceBase = std::format(
+            "{}/stelleri-system:gps/device[name='{}']", base, device.name);
           if (device.remove) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/name", deviceBase), device.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", deviceBase), device.name, true);
               !res) {
               return res;
             }
@@ -2987,11 +3364,14 @@ namespace stelleri::client {
               "gps device '{}' needs a path without whitespace (device path or gpsd URL)",
               device.name));
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", deviceBase), device.name);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", deviceBase), device.name);
             !res) {
             return res;
           }
-          if (auto res = set.text(std::format("{}/path", deviceBase), device.path); !res) {
+          if (auto res =
+                set.text(std::format("{}/path", deviceBase), device.path);
+            !res) {
             return res;
           }
         }
@@ -2999,11 +3379,15 @@ namespace stelleri::client {
               {{"contact", std::format("{}/contact|", base)},
                 {"hostname", std::format("{}/hostname|host", base)},
                 {"location", std::format("{}/location|", base)},
-                {"timezone-name", std::format("{}/clock/timezone-name|UTC", base)},
-                {"timezone-utc-offset", std::format("{}/clock/timezone-utc-offset|0", base)},
+                {"timezone-name",
+                  std::format("{}/clock/timezone-name|UTC", base)},
+                {"timezone-utc-offset",
+                  std::format("{}/clock/timezone-utc-offset|0", base)},
                 {"ntp-enabled", std::format("{}/ntp/enabled|true", base)},
-                {"dns-timeout", std::format("{}/dns-resolver/options/timeout|5", base)},
-                {"dns-attempts", std::format("{}/dns-resolver/options/attempts|2", base)}},
+                {"dns-timeout",
+                  std::format("{}/dns-resolver/options/timeout|5", base)},
+                {"dns-attempts",
+                  std::format("{}/dns-resolver/options/attempts|2", base)}},
               "system");
           !res) {
           return res;
@@ -3014,7 +3398,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applySystemEdits(const std::vector<SystemEdit>& edits, bool commit) {
+  Result<> NetconfSession::applySystemEdits(
+    const std::vector<SystemEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -3043,96 +3428,118 @@ namespace stelleri::client {
           set.text(std::format("{}/read-default", base), edit.readDefault),
           set.text(std::format("{}/write-default", base), edit.writeDefault),
           set.text(std::format("{}/exec-default", base), edit.execDefault),
-          set.boolean(std::format("{}/enable-external-groups", base), edit.enableExternalGroups),
+          set.boolean(std::format("{}/enable-external-groups", base),
+            edit.enableExternalGroups),
         };
         for (const auto& result : fields) {
           if (!result) {
             return result;
           }
         }
-        for (const auto* value : {&edit.readDefault, &edit.writeDefault, &edit.execDefault}) {
+        for (const auto* value :
+          {&edit.readDefault, &edit.writeDefault, &edit.execDefault}) {
           if (*value && **value != "permit" && **value != "deny") {
-            return fail(
-              std::format("NACM default action must be permit or deny, not '{}'", **value));
+            return fail(std::format(
+              "NACM default action must be permit or deny, not '{}'",
+              **value));
           }
         }
         for (const auto& group : edit.groups) {
-          const std::string groupBase = std::format("{}/groups/group[name='{}']", base, group.name);
+          const std::string groupBase =
+            std::format("{}/groups/group[name='{}']", base, group.name);
           if (group.remove) {
-            if (auto res =
-                  setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", groupBase), group.name, true);
               !res) {
               return res;
             }
             continue;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", groupBase), group.name);
             !res) {
             return res;
           }
           for (const auto& user : group.userNames) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user);
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/user-name", groupBase), user);
               !res) {
               return res;
             }
           }
           for (const auto& user : group.removeUserNames) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/user-name", groupBase), user, true);
               !res) {
               return res;
             }
           }
         }
         for (const auto& list : edit.ruleLists) {
-          const std::string listBase = std::format("{}/rule-list[name='{}']", base, list.name);
+          const std::string listBase =
+            std::format("{}/rule-list[name='{}']", base, list.name);
           if (list.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", listBase), list.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", listBase), list.name, true);
               !res) {
               return res;
             }
             continue;
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", listBase), list.name); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", listBase), list.name);
+            !res) {
             return res;
           }
           for (const auto& group : list.groups) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group); !res) {
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/group", listBase), group);
+              !res) {
               return res;
             }
           }
           for (const auto& group : list.removeGroups) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group, true);
+            if (auto res = setLeaf(
+                  ctx, forest, std::format("{}/group", listBase), group, true);
               !res) {
               return res;
             }
           }
           for (const auto& rule : list.rules) {
-            const std::string ruleBase = std::format("{}/rule[name='{}']", listBase, rule.name);
+            const std::string ruleBase =
+              std::format("{}/rule[name='{}']", listBase, rule.name);
             if (rule.remove) {
-              if (auto res =
-                    setLeaf(ctx, forest, std::format("{}/name", ruleBase), rule.name, true);
+              if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/name", ruleBase), rule.name, true);
                 !res) {
                 return res;
               }
               continue;
             }
-            const int kinds =
-              (rule.rpcName ? 1 : 0) + (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
+            const int kinds = (rule.rpcName ? 1 : 0)
+              + (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
             if (kinds > 1) {
               return fail(std::format(
-                "NACM rule '{}' sets more than one of rpc-name/notification-name/path", rule.name));
+                "NACM rule '{}' sets more than one of rpc-name/notification-name/path",
+                rule.name));
             }
-            if (rule.action && *rule.action != "permit" && *rule.action != "deny") {
-              return fail(
-                std::format("NACM rule action must be permit or deny, not '{}'", *rule.action));
+            if (rule.action && *rule.action != "permit"
+              && *rule.action != "deny") {
+              return fail(std::format(
+                "NACM rule action must be permit or deny, not '{}'",
+                *rule.action));
             }
             const Result<> ruleFields[] = {
-              setLeaf(ctx, forest, std::format("{}/name", ruleBase), rule.name),
-              set.text(std::format("{}/module-name", ruleBase), rule.moduleName),
+              setLeaf(
+                ctx, forest, std::format("{}/name", ruleBase), rule.name),
+              set.text(
+                std::format("{}/module-name", ruleBase), rule.moduleName),
               set.text(std::format("{}/rpc-name", ruleBase), rule.rpcName),
-              set.text(std::format("{}/notification-name", ruleBase), rule.notificationName),
+              set.text(std::format("{}/notification-name", ruleBase),
+                rule.notificationName),
               set.text(std::format("{}/path", ruleBase), rule.path),
-              set.text(std::format("{}/access-operations", ruleBase), rule.accessOperations),
+              set.text(std::format("{}/access-operations", ruleBase),
+                rule.accessOperations),
               set.text(std::format("{}/action", ruleBase), rule.action),
               set.text(std::format("{}/comment", ruleBase), rule.comment),
             };
@@ -3148,7 +3555,8 @@ namespace stelleri::client {
                 {"read-default", std::format("{}/read-default|permit", base)},
                 {"write-default", std::format("{}/write-default|deny", base)},
                 {"exec-default", std::format("{}/exec-default|deny", base)},
-                {"enable-external-groups", std::format("{}/enable-external-groups|true", base)}},
+                {"enable-external-groups",
+                  std::format("{}/enable-external-groups|true", base)}},
               "nacm");
           !res) {
           return res;
@@ -3159,7 +3567,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyNacmEdits(const std::vector<NacmEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyNacmEdits(
+    const std::vector<NacmEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -3184,10 +3593,11 @@ namespace stelleri::client {
       const std::string base = "/stelleri-ipfw:ipfw";
       for (const auto& edit : edits) {
         for (const auto& instance : edit.nat44) {
-          const std::string instanceBase =
-            std::format("{}/nat44/instance[instance='{}']", base, instance.instance);
+          const std::string instanceBase = std::format(
+            "{}/nat44/instance[instance='{}']", base, instance.instance);
           if (instance.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/instance", instanceBase),
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/instance", instanceBase),
                   std::to_string(instance.instance), true);
               !res) {
               return res;
@@ -3195,13 +3605,16 @@ namespace stelleri::client {
             continue;
           }
           if (instance.address.has_value() == instance.interface.has_value()) {
-            return fail("NAT44 instance needs exactly one of address/interface (alias)");
+            return fail(
+              "NAT44 instance needs exactly one of address/interface (alias)");
           }
           const Result<> fields[] = {
             setLeaf(ctx, forest, std::format("{}/instance", instanceBase),
               std::to_string(instance.instance)),
-            set.text(std::format("{}/address", instanceBase), instance.address),
-            set.text(std::format("{}/interface", instanceBase), instance.interface),
+            set.text(
+              std::format("{}/address", instanceBase), instance.address),
+            set.text(
+              std::format("{}/interface", instanceBase), instance.interface),
           };
           for (const auto& result : fields) {
             if (!result) {
@@ -3210,26 +3623,33 @@ namespace stelleri::client {
           }
         }
         for (const auto& pipe : edit.pipes) {
-          const std::string pipeBase = std::format("{}/dummynet/pipe[pipe='{}']", base, pipe.pipe);
+          const std::string pipeBase =
+            std::format("{}/dummynet/pipe[pipe='{}']", base, pipe.pipe);
           if (pipe.remove) {
-            if (auto res = setLeaf(
-                  ctx, forest, std::format("{}/pipe", pipeBase), std::to_string(pipe.pipe), true);
+            if (auto res =
+                  setLeaf(ctx, forest, std::format("{}/pipe", pipeBase),
+                    std::to_string(pipe.pipe), true);
               !res) {
               return res;
             }
             continue;
           }
           if (pipe.queueSlots && pipe.queueBytes) {
-            return fail("dummynet pipe queue-size is slots or bytes, not both");
+            return fail(
+              "dummynet pipe queue-size is slots or bytes, not both");
           }
           const Result<> fields[] = {
-            setLeaf(ctx, forest, std::format("{}/pipe", pipeBase), std::to_string(pipe.pipe)),
+            setLeaf(ctx, forest, std::format("{}/pipe", pipeBase),
+              std::to_string(pipe.pipe)),
             set.number(std::format("{}/bandwidth", pipeBase), pipe.bandwidth),
             set.number(std::format("{}/delay", pipeBase), pipe.delay),
             set.number(std::format("{}/burst", pipeBase), pipe.burst),
-            set.number(std::format("{}/queue-slots", pipeBase), pipe.queueSlots),
-            set.number(std::format("{}/queue-bytes", pipeBase), pipe.queueBytes),
-            set.text(std::format("{}/packet-loss-rate", pipeBase), pipe.packetLossRate),
+            set.number(
+              std::format("{}/queue-slots", pipeBase), pipe.queueSlots),
+            set.number(
+              std::format("{}/queue-bytes", pipeBase), pipe.queueBytes),
+            set.text(std::format("{}/packet-loss-rate", pipeBase),
+              pipe.packetLossRate),
             set.boolean(std::format("{}/noerror", pipeBase), pipe.noerror),
           };
           for (const auto& result : fields) {
@@ -3243,7 +3663,8 @@ namespace stelleri::client {
                   {"burst", std::format("{}/burst|0", pipeBase)},
                   {"queue-slots", std::format("{}/queue-slots|0", pipeBase)},
                   {"queue-bytes", std::format("{}/queue-bytes|0", pipeBase)},
-                  {"packet-loss-rate", std::format("{}/packet-loss-rate|0", pipeBase)},
+                  {"packet-loss-rate",
+                    std::format("{}/packet-loss-rate|0", pipeBase)},
                   {"noerror", std::format("{}/noerror|false", pipeBase)}},
                 "dummynet pipe");
             !res) {
@@ -3254,22 +3675,27 @@ namespace stelleri::client {
           const std::string queueBase =
             std::format("{}/dummynet/queue[queue='{}']", base, queue.queue);
           if (queue.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/queue", queueBase),
-                  std::to_string(queue.queue), true);
+            if (auto res =
+                  setLeaf(ctx, forest, std::format("{}/queue", queueBase),
+                    std::to_string(queue.queue), true);
               !res) {
               return res;
             }
             continue;
           }
           if (queue.queueSlots && queue.queueBytes) {
-            return fail("dummynet queue queue-size is slots or bytes, not both");
+            return fail(
+              "dummynet queue queue-size is slots or bytes, not both");
           }
           const Result<> fields[] = {
-            setLeaf(ctx, forest, std::format("{}/queue", queueBase), std::to_string(queue.queue)),
+            setLeaf(ctx, forest, std::format("{}/queue", queueBase),
+              std::to_string(queue.queue)),
             set.number(std::format("{}/pipe", queueBase), queue.pipe),
             set.number(std::format("{}/weight", queueBase), queue.weight),
-            set.number(std::format("{}/queue-slots", queueBase), queue.queueSlots),
-            set.number(std::format("{}/queue-bytes", queueBase), queue.queueBytes),
+            set.number(
+              std::format("{}/queue-slots", queueBase), queue.queueSlots),
+            set.number(
+              std::format("{}/queue-bytes", queueBase), queue.queueBytes),
             set.number(std::format("{}/buckets", queueBase), queue.buckets),
           };
           for (const auto& result : fields) {
@@ -3293,7 +3719,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<> NetconfSession::applyIpfwEdits(const std::vector<IpfwEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyIpfwEdits(
+    const std::vector<IpfwEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
@@ -3317,13 +3744,14 @@ namespace stelleri::client {
       for (const auto& edit : edits) {
         if (edit.interface.empty() || edit.aclName.empty()
           || (edit.direction != "ingress" && edit.direction != "egress")) {
-          return fail("ACL attachment needs interface, acl name and ingress/egress");
+          return fail(
+            "ACL attachment needs interface, acl name and ingress/egress");
         }
         const std::string base = std::format(
           "/ietf-access-control-list:acls/attachment-points/interface[interface-id='{}']/{}/acl-sets/acl-set[name='{}']",
           edit.interface, edit.direction, edit.aclName);
-        if (auto res =
-              setLeaf(ctx, forest, std::format("{}/name", base), edit.aclName, edit.remove);
+        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base),
+              edit.aclName, edit.remove);
           !res) {
           return res;
         }
@@ -3362,23 +3790,29 @@ namespace stelleri::client {
       const std::optional<std::string>& asymmetricRef,
       const std::string& what) {
       if (!encryptedValueFormat) {
-        return fail(std::format("{} encrypted value requires encrypted-value-format", what));
+        return fail(std::format(
+          "{} encrypted value requires encrypted-value-format", what));
       }
       if (symmetricRef.has_value() == asymmetricRef.has_value()) {
-        return fail(std::format("{} encrypted value requires exactly one encrypted-by reference "
-                                "(symmetric-key-ref or asymmetric-key-ref)",
+        return fail(std::format(
+          "{} encrypted value requires exactly one encrypted-by reference "
+          "(symmetric-key-ref or asymmetric-key-ref)",
           what));
       }
       const Result<> fields[] = {
-        setLeaf(ctx, forest, std::format("{}/encrypted-value-format", containerBase),
+        setLeaf(ctx, forest,
+          std::format("{}/encrypted-value-format", containerBase),
           qualifyIdentity(*encryptedValueFormat, "ietf-crypto-types")),
-        setLeaf(ctx, forest, std::format("{}/encrypted-value", containerBase), *encryptedValue),
+        setLeaf(ctx, forest, std::format("{}/encrypted-value", containerBase),
+          *encryptedValue),
         symmetricRef
-          ? setLeaf(ctx, forest, std::format("{}/encrypted-by/symmetric-key-ref", containerBase),
+          ? setLeaf(ctx, forest,
+              std::format("{}/encrypted-by/symmetric-key-ref", containerBase),
               *symmetricRef)
           : Result<>{},
         asymmetricRef
-          ? setLeaf(ctx, forest, std::format("{}/encrypted-by/asymmetric-key-ref", containerBase),
+          ? setLeaf(ctx, forest,
+              std::format("{}/encrypted-by/asymmetric-key-ref", containerBase),
               *asymmetricRef)
           : Result<>{},
       };
@@ -3397,58 +3831,69 @@ namespace stelleri::client {
         if (edit.name.empty()) {
           return fail("symmetric key edit requires a name");
         }
-        const std::string base =
-          std::format("/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='{}']", edit.name);
+        const std::string base = std::format(
+          "/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='{}']",
+          edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", base), edit.name, true);
             !res) {
             return res;
           }
           continue;
         }
-        const int types =
-          (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0) + (edit.encryptedValue ? 1 : 0);
+        const int types = (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0)
+          + (edit.encryptedValue ? 1 : 0);
         if (types > 1) {
           return fail(std::format(
-            "symmetric key '{}' sets more than one of cleartext/hidden/encrypted", edit.name));
+            "symmetric key '{}' sets more than one of cleartext/hidden/encrypted",
+            edit.name));
         }
         if (edit.hidden && edit.keyFormat) {
           return fail(std::format(
-            "hidden symmetric key '{}' must not carry key-format (schema must)", edit.name));
+            "hidden symmetric key '{}' must not carry key-format (schema must)",
+            edit.name));
         }
         if ((edit.cleartextKey || edit.encryptedValue) && !edit.keyFormat) {
           return fail(std::format(
-            "symmetric key '{}' cleartext/encrypted value requires key-format", edit.name));
+            "symmetric key '{}' cleartext/encrypted value requires key-format",
+            edit.name));
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", base), edit.name);
+          !res) {
           return res;
         }
         if (edit.keyFormat) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/key-format", base),
-                qualifyIdentity(*edit.keyFormat, "ietf-crypto-types"));
+          if (auto res =
+                setLeaf(ctx, forest, std::format("{}/key-format", base),
+                  qualifyIdentity(*edit.keyFormat, "ietf-crypto-types"));
             !res) {
             return res;
           }
         }
         if (edit.cleartextKey) {
-          if (auto res = setLeaf(
-                ctx, forest, std::format("{}/cleartext-symmetric-key", base), *edit.cleartextKey);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/cleartext-symmetric-key", base),
+                *edit.cleartextKey);
             !res) {
             return res;
           }
         }
         if (edit.hidden) {
-          if (auto res =
-                setNode(ctx, forest, std::format("{}/hidden-symmetric-key", base), std::nullopt);
+          if (auto res = setNode(ctx, forest,
+                std::format("{}/hidden-symmetric-key", base), std::nullopt);
             !res) {
             return res;
           }
         }
         if (edit.encryptedValue) {
-          if (auto res =
-                buildEncryptedValue(ctx, forest, std::format("{}/encrypted-symmetric-key", base),
-                  edit.encryptedValue, edit.encryptedValueFormat, edit.encryptedBySymmetricKeyRef,
-                  edit.encryptedByAsymmetricKeyRef, std::format("symmetric key '{}'", edit.name));
+          if (auto res = buildEncryptedValue(ctx, forest,
+                std::format("{}/encrypted-symmetric-key", base),
+                edit.encryptedValue, edit.encryptedValueFormat,
+                edit.encryptedBySymmetricKeyRef,
+                edit.encryptedByAsymmetricKeyRef,
+                std::format("symmetric key '{}'", edit.name));
             !res) {
             return res;
           }
@@ -3465,9 +3910,11 @@ namespace stelleri::client {
           return fail("asymmetric key edit requires a name");
         }
         const std::string base = std::format(
-          "/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='{}']", edit.name);
+          "/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='{}']",
+          edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", base), edit.name, true);
             !res) {
             return res;
           }
@@ -3475,39 +3922,51 @@ namespace stelleri::client {
         }
         if (edit.publicKey.has_value() != edit.publicKeyFormat.has_value()) {
           return fail(std::format(
-            "asymmetric key '{}' public-key and public-key-format go together", edit.name));
+            "asymmetric key '{}' public-key and public-key-format go together",
+            edit.name));
         }
-        const int types = (edit.cleartextPrivateKey ? 1 : 0) + (edit.hiddenPrivateKey ? 1 : 0)
+        const int types = (edit.cleartextPrivateKey ? 1 : 0)
+          + (edit.hiddenPrivateKey ? 1 : 0)
           + (edit.encryptedPrivateKey ? 1 : 0);
         if (types > 1) {
-          return fail(
-            std::format("asymmetric key '{}' sets more than one private-key type", edit.name));
+          return fail(std::format(
+            "asymmetric key '{}' sets more than one private-key type",
+            edit.name));
         }
         if (edit.hiddenPrivateKey && edit.privateKeyFormat) {
           return fail(std::format(
-            "hidden private key '{}' must not carry private-key-format (schema must)", edit.name));
+            "hidden private key '{}' must not carry private-key-format (schema must)",
+            edit.name));
         }
-        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey) && !edit.privateKeyFormat) {
+        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey)
+          && !edit.privateKeyFormat) {
           return fail(std::format(
             "asymmetric key '{}' cleartext/encrypted private key requires private-key-format",
             edit.name));
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", base), edit.name);
+          !res) {
           return res;
         }
-        const auto identity = [&](
-                                const std::string& path, const std::optional<std::string>& value) {
-          return value ? setLeaf(ctx, forest, path, qualifyIdentity(*value, "ietf-crypto-types"))
+        const auto identity = [&](const std::string& path,
+                                const std::optional<std::string>& value) {
+          return value ? setLeaf(ctx, forest, path,
+                           qualifyIdentity(*value, "ietf-crypto-types"))
                        : Result<>{};
         };
-        const auto text = [&](const std::string& path, const std::optional<std::string>& value) {
+        const auto text = [&](const std::string& path,
+                            const std::optional<std::string>& value) {
           return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
         };
         const Result<> fields[] = {
-          identity(std::format("{}/public-key-format", base), edit.publicKeyFormat),
+          identity(
+            std::format("{}/public-key-format", base), edit.publicKeyFormat),
           text(std::format("{}/public-key", base), edit.publicKey),
-          identity(std::format("{}/private-key-format", base), edit.privateKeyFormat),
-          text(std::format("{}/cleartext-private-key", base), edit.cleartextPrivateKey),
+          identity(
+            std::format("{}/private-key-format", base), edit.privateKeyFormat),
+          text(std::format("{}/cleartext-private-key", base),
+            edit.cleartextPrivateKey),
         };
         for (const auto& result : fields) {
           if (!result) {
@@ -3515,29 +3974,33 @@ namespace stelleri::client {
           }
         }
         if (edit.hiddenPrivateKey) {
-          if (auto res =
-                setNode(ctx, forest, std::format("{}/hidden-private-key", base), std::nullopt);
+          if (auto res = setNode(ctx, forest,
+                std::format("{}/hidden-private-key", base), std::nullopt);
             !res) {
             return res;
           }
         }
         if (edit.encryptedPrivateKey) {
           if (auto res = buildEncryptedValue(ctx, forest,
-                std::format("{}/encrypted-private-key", base), edit.encryptedPrivateKey,
-                edit.encryptedValueFormat, edit.encryptedBySymmetricKeyRef,
-                edit.encryptedByAsymmetricKeyRef, std::format("asymmetric key '{}'", edit.name));
+                std::format("{}/encrypted-private-key", base),
+                edit.encryptedPrivateKey, edit.encryptedValueFormat,
+                edit.encryptedBySymmetricKeyRef,
+                edit.encryptedByAsymmetricKeyRef,
+                std::format("asymmetric key '{}'", edit.name));
             !res) {
             return res;
           }
         }
         for (const auto& cert : edit.certificates) {
           if (cert.name.empty()) {
-            return fail(std::format("asymmetric key '{}' certificate requires a name", edit.name));
+            return fail(std::format(
+              "asymmetric key '{}' certificate requires a name", edit.name));
           }
-          const std::string certBase =
-            std::format("{}/certificates/certificate[name='{}']", base, cert.name);
+          const std::string certBase = std::format(
+            "{}/certificates/certificate[name='{}']", base, cert.name);
           if (cert.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name, true);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}/name", certBase), cert.name, true);
               !res) {
               return res;
             }
@@ -3548,11 +4011,13 @@ namespace stelleri::client {
               "certificate '{}' of asymmetric key '{}' requires cert-data (mandatory in schema)",
               cert.name, edit.name));
           }
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name); !res) {
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", certBase), cert.name);
+            !res) {
             return res;
           }
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/cert-data", certBase), *cert.certData);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/cert-data", certBase), *cert.certData);
             !res) {
             return res;
           }
@@ -3566,23 +4031,28 @@ namespace stelleri::client {
       std::vector<libyang::DataNode>& forest) {
       for (const auto& edit : edits) {
         if (edit.bag.empty()) {
-          return fail("truststore certificate edit requires a certificate-bag name");
+          return fail(
+            "truststore certificate edit requires a certificate-bag name");
         }
         const std::string bagBase = std::format(
-          "/ietf-truststore:truststore/certificate-bags/certificate-bag[name='{}']", edit.bag);
+          "/ietf-truststore:truststore/certificate-bags/certificate-bag[name='{}']",
+          edit.bag);
         if (edit.removeBag) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
             !res) {
             return res;
           }
           continue;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag);
+          !res) {
           return res;
         }
         if (edit.bagDescription) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/description", bagBase), *edit.bagDescription);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/description", bagBase), *edit.bagDescription);
             !res) {
             return res;
           }
@@ -3590,9 +4060,11 @@ namespace stelleri::client {
         if (edit.name.empty()) {
           continue; // bag-only edit
         }
-        const std::string certBase = std::format("{}/certificate[name='{}']", bagBase, edit.name);
+        const std::string certBase =
+          std::format("{}/certificate[name='{}']", bagBase, edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), edit.name, true);
+          if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase),
+                edit.name, true);
             !res) {
             return res;
           }
@@ -3603,10 +4075,13 @@ namespace stelleri::client {
             "truststore certificate '{}' in bag '{}' requires cert-data (mandatory in schema)",
             edit.name, edit.bag));
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), edit.name); !res) {
+        if (auto res = setLeaf(
+              ctx, forest, std::format("{}/name", certBase), edit.name);
+          !res) {
           return res;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/cert-data", certBase), *edit.certData);
+        if (auto res = setLeaf(ctx, forest,
+              std::format("{}/cert-data", certBase), *edit.certData);
           !res) {
           return res;
         }
@@ -3619,23 +4094,28 @@ namespace stelleri::client {
       std::vector<libyang::DataNode>& forest) {
       for (const auto& edit : edits) {
         if (edit.bag.empty()) {
-          return fail("truststore public-key edit requires a public-key-bag name");
+          return fail(
+            "truststore public-key edit requires a public-key-bag name");
         }
         const std::string bagBase = std::format(
-          "/ietf-truststore:truststore/public-key-bags/public-key-bag[name='{}']", edit.bag);
+          "/ietf-truststore:truststore/public-key-bags/public-key-bag[name='{}']",
+          edit.bag);
         if (edit.removeBag) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
             !res) {
             return res;
           }
           continue;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag); !res) {
+        if (auto res =
+              setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag);
+          !res) {
           return res;
         }
         if (edit.bagDescription) {
-          if (auto res =
-                setLeaf(ctx, forest, std::format("{}/description", bagBase), *edit.bagDescription);
+          if (auto res = setLeaf(ctx, forest,
+                std::format("{}/description", bagBase), *edit.bagDescription);
             !res) {
             return res;
           }
@@ -3643,9 +4123,11 @@ namespace stelleri::client {
         if (edit.name.empty()) {
           continue; // bag-only edit
         }
-        const std::string keyBase = std::format("{}/public-key[name='{}']", bagBase, edit.name);
+        const std::string keyBase =
+          std::format("{}/public-key[name='{}']", bagBase, edit.name);
         if (edit.remove) {
-          if (auto res = setLeaf(ctx, forest, std::format("{}/name", keyBase), edit.name, true);
+          if (auto res = setLeaf(
+                ctx, forest, std::format("{}/name", keyBase), edit.name, true);
             !res) {
             return res;
           }
@@ -3660,7 +4142,8 @@ namespace stelleri::client {
           setLeaf(ctx, forest, std::format("{}/name", keyBase), edit.name),
           setLeaf(ctx, forest, std::format("{}/public-key-format", keyBase),
             qualifyIdentity(*edit.publicKeyFormat, "ietf-crypto-types")),
-          setLeaf(ctx, forest, std::format("{}/public-key", keyBase), *edit.publicKey),
+          setLeaf(ctx, forest, std::format("{}/public-key", keyBase),
+            *edit.publicKey),
         };
         for (const auto& result : fields) {
           if (!result) {
@@ -3706,7 +4189,8 @@ namespace stelleri::client {
     }
     auto ctx = session_->libyangContext();
     std::vector<libyang::DataNode> forest;
-    if (auto built = buildTruststoreCertificateForest(ctx, edits, forest); !built) {
+    if (auto built = buildTruststoreCertificateForest(ctx, edits, forest);
+      !built) {
       return built;
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest, commit);
@@ -3719,7 +4203,8 @@ namespace stelleri::client {
     }
     auto ctx = session_->libyangContext();
     std::vector<libyang::DataNode> forest;
-    if (auto built = buildTruststorePublicKeyForest(ctx, edits, forest); !built) {
+    if (auto built = buildTruststorePublicKeyForest(ctx, edits, forest);
+      !built) {
       return built;
     }
     return forest.empty() ? Result<>{} : applyEditForest(forest, commit);
@@ -3730,15 +4215,17 @@ namespace stelleri::client {
       if (edit.path.size() < 2 || edit.path.front() != '/'
         || edit.path.find(':') == std::string::npos
         || edit.path.find_first_of("<> \t\n") != std::string::npos) {
-        return fail(std::format("leaf edit path must be an absolute module-qualified data path "
-                                "(no XML, no spaces): '{}'",
+        return fail(std::format(
+          "leaf edit path must be an absolute module-qualified data path "
+          "(no XML, no spaces): '{}'",
           edit.path));
       }
-      if (edit.operation != "merge" && edit.operation != "replace" && edit.operation != "create"
-        && edit.operation != "delete" && edit.operation != "remove") {
-        return fail(
-          std::format("leaf edit operation must be merge/replace/create/delete/remove, not '{}'",
-            edit.operation));
+      if (edit.operation != "merge" && edit.operation != "replace"
+        && edit.operation != "create" && edit.operation != "delete"
+        && edit.operation != "remove") {
+        return fail(std::format(
+          "leaf edit operation must be merge/replace/create/delete/remove, not '{}'",
+          edit.operation));
       }
     }
     return {};
@@ -3757,7 +4244,8 @@ namespace stelleri::client {
       }
       for (const auto& edit : edits) {
         std::optional<std::string> value = edit.value;
-        if (!value && (edit.operation == "delete" || edit.operation == "remove")) {
+        if (!value
+          && (edit.operation == "delete" || edit.operation == "remove")) {
           // Placeholder from the current value so the edit tree can
           // carry the leaf being deleted.
           for (const auto& entry : current) {
@@ -3767,7 +4255,9 @@ namespace stelleri::client {
             }
           }
         }
-        if (auto res = setNode(context, forest, edit.path, value, edit.operation); !res) {
+        if (auto res =
+              setNode(context, forest, edit.path, value, edit.operation);
+          !res) {
           return res;
         }
       }
@@ -3776,17 +4266,20 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& context,
+  Result<std::vector<libyang::DataNode>> buildLeafEditForest(
+    libyang::Context& context,
     const std::vector<LeafEdit>& edits,
     const std::vector<ConfigEntry>& current) {
     std::vector<libyang::DataNode> forest;
-    if (auto built = buildLeafEditsInto(context, edits, current, forest); !built) {
+    if (auto built = buildLeafEditsInto(context, edits, current, forest);
+      !built) {
       return std::unexpected(built.error());
     }
     return forest;
   }
 
-  Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& context,
+  Result<std::vector<libyang::DataNode>> buildEditBatchForest(
+    libyang::Context& context,
     const EditBatch& batch,
     const std::vector<Interface>& knownInterfaces,
     const std::vector<ConfigEntry>& current) {
@@ -3849,8 +4342,10 @@ namespace stelleri::client {
       buildIpfwForest(context, batch.ipfw, forest),
       buildSymmetricKeyForest(context, batch.symmetricKeys, forest),
       buildAsymmetricKeyForest(context, batch.asymmetricKeys, forest),
-      buildTruststoreCertificateForest(context, batch.truststoreCertificates, forest),
-      buildTruststorePublicKeyForest(context, batch.truststorePublicKeys, forest),
+      buildTruststoreCertificateForest(
+        context, batch.truststoreCertificates, forest),
+      buildTruststorePublicKeyForest(
+        context, batch.truststorePublicKeys, forest),
       buildLeafEditsInto(context, batch.leaves, current, forest),
     };
     for (const auto& result : rest) {
@@ -3861,13 +4356,15 @@ namespace stelleri::client {
     return forest;
   }
 
-  Result<> NetconfSession::applyLeafEdits(const std::vector<LeafEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyLeafEdits(
+    const std::vector<LeafEdit>& edits, bool commit) {
     if (edits.empty()) {
       return {};
     }
     std::vector<ConfigEntry> current;
     for (const auto& edit : edits) {
-      if (!edit.value && (edit.operation == "delete" || edit.operation == "remove")) {
+      if (!edit.value
+        && (edit.operation == "delete" || edit.operation == "remove")) {
         if (auto running = runningConfig()) {
           current = std::move(*running);
         }
@@ -3886,7 +4383,8 @@ namespace stelleri::client {
     return applyLeafEdits(edits, false);
   }
 
-  Result<> NetconfSession::applyEditBatch(const EditBatch& batch, bool commit) {
+  Result<> NetconfSession::applyEditBatch(
+    const EditBatch& batch, bool commit) {
     if (batch.empty()) {
       return {};
     }
@@ -3909,8 +4407,9 @@ namespace stelleri::client {
     std::vector<ConfigEntry> current;
     bool needCurrent = false;
     for (const auto& edit : batch.leaves) {
-      needCurrent =
-        needCurrent || (!edit.value && (edit.operation == "delete" || edit.operation == "remove"));
+      needCurrent = needCurrent
+        || (!edit.value
+          && (edit.operation == "delete" || edit.operation == "remove"));
     }
     // Epair a-jail/b-jail deletions likewise carry no value; the
     // placeholder is the running jail name.
@@ -3938,16 +4437,19 @@ namespace stelleri::client {
     return applyEditForest(*forest, commit);
   }
 
-  Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(const std::string& module,
+  Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(
+    const std::string& module,
     const std::string& name,
-    const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves) {
+    const std::vector<std::pair<std::string, std::optional<std::string>>>&
+      leaves) {
     if (!session_) {
       return fail("the session is closed");
     }
     auto ctx = session_->libyangContext();
     if (!ctx.getModuleLatest(module)) {
       return fail(std::format(
-        "the {} module is not loaded in the client context (check the yang directory)", module));
+        "the {} module is not loaded in the client context (check the yang directory)",
+        module));
     }
     const std::string base = std::format("/{}:{}", module, name);
     try {
@@ -3956,15 +4458,19 @@ namespace stelleri::client {
         root = treeRoot(ctx.newPath(base));
       }
       for (const auto& [path, value] : leaves) {
-        const std::string full = path.starts_with("/") ? path : std::format("{}/{}", base, path);
+        const std::string full =
+          path.starts_with("/") ? path : std::format("{}/{}", base, path);
         if (!root) {
-          root = treeRoot(value ? ctx.newPath(full, *value) : ctx.newPath(full));
+          root =
+            treeRoot(value ? ctx.newPath(full, *value) : ctx.newPath(full));
         } else if (value) {
           if (!root->newPath(full, *value, libyang::CreationOptions::Update)) {
-            return fail(std::format("cannot build the {} RPC input for {}", name, full));
+            return fail(
+              std::format("cannot build the {} RPC input for {}", name, full));
           }
         } else if (!root->newPath(full)) {
-          return fail(std::format("cannot build the {} RPC input for {}", name, full));
+          return fail(
+            std::format("cannot build the {} RPC input for {}", name, full));
         }
       }
       if (!root) {
@@ -3972,13 +4478,15 @@ namespace stelleri::client {
       }
       return sendRpc(*root);
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap(std::format("cannot build the {} RPC input", name), exception));
+      return std::unexpected(
+        wrap(std::format("cannot build the {} RPC input", name), exception));
     }
   }
 
   Result<> NetconfSession::sendNetconfRpcOk(const std::string& module,
     const std::string& name,
-    const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves) {
+    const std::vector<std::pair<std::string, std::optional<std::string>>>&
+      leaves) {
     auto output = sendNetconfRpc(module, name, leaves);
     if (!output) {
       return std::unexpected(output.error());
@@ -3988,7 +4496,8 @@ namespace stelleri::client {
 
   namespace {
 
-    std::vector<ConfigEntry> flattenRpcData(const std::optional<libyang::DataNode>& output) {
+    std::vector<ConfigEntry> flattenRpcData(
+      const std::optional<libyang::DataNode>& output) {
       std::vector<ConfigEntry> result;
       if (!output) {
         return result;
@@ -3997,7 +4506,8 @@ namespace stelleri::client {
       // container); flatten every term leaf below it. Anydata children
       // keep their real data paths.
       for (const auto& entry : flattenEntries(*output)) {
-        if (entry.path.find(":data") != std::string::npos && entry.path.ends_with(":data")) {
+        if (entry.path.find(":data") != std::string::npos
+          && entry.path.ends_with(":data")) {
           continue;
         }
         result.push_back(entry);
@@ -4005,12 +4515,14 @@ namespace stelleri::client {
       return result;
     }
 
-    Result<> checkWithDefaults(const std::optional<std::string>& withDefaults) {
-      if (withDefaults && *withDefaults != "report-all" && *withDefaults != "report-all-tagged"
-        && *withDefaults != "trim" && *withDefaults != "explicit") {
-        return fail(
-          std::format("with-defaults must be report-all/report-all-tagged/trim/explicit, not '{}'",
-            *withDefaults));
+    Result<> checkWithDefaults(
+      const std::optional<std::string>& withDefaults) {
+      if (withDefaults && *withDefaults != "report-all"
+        && *withDefaults != "report-all-tagged" && *withDefaults != "trim"
+        && *withDefaults != "explicit") {
+        return fail(std::format(
+          "with-defaults must be report-all/report-all-tagged/trim/explicit, not '{}'",
+          *withDefaults));
       }
       return {};
     }
@@ -4025,7 +4537,8 @@ namespace stelleri::client {
     }
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves;
     if (withDefaults) {
-      leaves.emplace_back("ietf-netconf-with-defaults:with-defaults", *withDefaults);
+      leaves.emplace_back(
+        "ietf-netconf-with-defaults:with-defaults", *withDefaults);
     }
     auto output = sendNetconfRpc("ietf-netconf", "get", leaves);
     if (!output) {
@@ -4035,7 +4548,8 @@ namespace stelleri::client {
   }
 
   Result<std::vector<ConfigEntry>> NetconfSession::getConfig(
-    const std::string& datastore, const std::optional<std::string>& withDefaults) {
+    const std::string& datastore,
+    const std::optional<std::string>& withDefaults) {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name) || name == "operational") {
@@ -4049,7 +4563,8 @@ namespace stelleri::client {
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves;
     leaves.emplace_back(std::format("source/{}", name), std::nullopt);
     if (withDefaults) {
-      leaves.emplace_back("ietf-netconf-with-defaults:with-defaults", *withDefaults);
+      leaves.emplace_back(
+        "ietf-netconf-with-defaults:with-defaults", *withDefaults);
     }
     auto output = sendNetconfRpc("ietf-netconf", "get-config", leaves);
     if (!output) {
@@ -4058,7 +4573,8 @@ namespace stelleri::client {
     return flattenRpcData(*output);
   }
 
-  Result<std::vector<ConfigEntry>> NetconfSession::getData(const std::string& datastore,
+  Result<std::vector<ConfigEntry>> NetconfSession::getData(
+    const std::string& datastore,
     const std::optional<std::string>& xpathFilter,
     const std::optional<std::string>& withDefaults,
     const std::optional<bool>& configFilter,
@@ -4070,7 +4586,8 @@ namespace stelleri::client {
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name)) {
       return fail(std::format(
-        "get-data datastore must be running/candidate/startup/operational, not '{}'", datastore));
+        "get-data datastore must be running/candidate/startup/operational, not '{}'",
+        datastore));
     }
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
       return std::unexpected(valid.error());
@@ -4087,10 +4604,12 @@ namespace stelleri::client {
       leaves.emplace_back("config-filter", *configFilter ? "true" : "false");
     }
     for (const auto& origin : originFilter) {
-      leaves.emplace_back("origin-filter", qualifyIdentity(origin, "ietf-origin"));
+      leaves.emplace_back(
+        "origin-filter", qualifyIdentity(origin, "ietf-origin"));
     }
     for (const auto& origin : negatedOriginFilter) {
-      leaves.emplace_back("negated-origin-filter", qualifyIdentity(origin, "ietf-origin"));
+      leaves.emplace_back(
+        "negated-origin-filter", qualifyIdentity(origin, "ietf-origin"));
     }
     if (maxDepth) {
       leaves.emplace_back("max-depth", *maxDepth);
@@ -4099,7 +4618,8 @@ namespace stelleri::client {
       leaves.emplace_back("with-origin", std::nullopt);
     }
     if (withDefaults) {
-      leaves.emplace_back("ietf-netconf-with-defaults:with-defaults", *withDefaults);
+      leaves.emplace_back(
+        "ietf-netconf-with-defaults:with-defaults", *withDefaults);
     }
     auto output = sendNetconfRpc("ietf-netconf-nmda", "get-data", leaves);
     if (!output) {
@@ -4108,9 +4628,11 @@ namespace stelleri::client {
     return flattenRpcData(*output);
   }
 
-  Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(const std::string& datastore) {
+  Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(
+    const std::string& datastore) {
     auto scope = mountScope();
-    return datastoreSuffix(datastore) == "operational" ? getData(datastore) : getConfig(datastore);
+    return datastoreSuffix(datastore) == "operational" ? getData(datastore)
+                                                       : getConfig(datastore);
   }
 
   Result<> NetconfSession::editData(
@@ -4119,7 +4641,8 @@ namespace stelleri::client {
     const std::string name = datastoreSuffix(datastore);
     if (name != "candidate" && name != "operational") {
       return fail(std::format(
-        "edit-data supports the candidate and operational datastores, not '{}'", datastore));
+        "edit-data supports the candidate and operational datastores, not '{}'",
+        datastore));
     }
     auto ctx = session_->libyangContext();
     auto forest = buildLeafEditForest(ctx, edits);
@@ -4131,12 +4654,15 @@ namespace stelleri::client {
     // one call uses the C API here (see AGENTS.md), mirroring
     // src/netconf/Notifications.cpp. No XML text is assembled.
     try {
-      auto root = treeRoot(ctx.newPath(
-        "/ietf-netconf-nmda:edit-data/datastore", qualifyIdentity(name, "ietf-datastores")));
+      auto root =
+        treeRoot(ctx.newPath("/ietf-netconf-nmda:edit-data/datastore",
+          qualifyIdentity(name, "ietf-datastores")));
       lyd_node* forestRaw = nullptr;
       for (const auto& tree : *forest) {
         lyd_node* copy = nullptr;
-        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy) != LY_SUCCESS) {
+        if (lyd_dup_siblings(
+              getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy)
+          != LY_SUCCESS) {
           lyd_free_siblings(forestRaw);
           return fail("cannot build the edit-data payload");
         }
@@ -4151,11 +4677,12 @@ namespace stelleri::client {
           copy->prev = last;
         }
       }
-      const auto* module = ly_ctx_get_module_implemented(retrieveContext(ctx), "ietf-netconf-nmda");
+      const auto* module = ly_ctx_get_module_implemented(
+        retrieveContext(ctx), "ietf-netconf-nmda");
       lyd_node* any = nullptr;
       if (!module
-        || lyd_new_any(
-             getRawNode(root), module, "config", forestRaw, nullptr, 0, LYD_NEW_ANY_USE_VALUE, &any)
+        || lyd_new_any(getRawNode(root), module, "config", forestRaw, nullptr,
+             0, LYD_NEW_ANY_USE_VALUE, &any)
           != LY_SUCCESS) {
         lyd_free_siblings(forestRaw);
         return fail("cannot build the edit-data payload");
@@ -4166,34 +4693,39 @@ namespace stelleri::client {
       }
       return {};
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot build the edit-data RPC input", exception));
+      return std::unexpected(
+        wrap("cannot build the edit-data RPC input", exception));
     }
   }
 
   Result<> NetconfSession::deleteConfig(const std::string& target) {
     const std::string name = datastoreSuffix(target);
     if (name != "startup") {
-      return fail(std::format("delete-config target must be startup, not '{}'", target));
+      return fail(
+        std::format("delete-config target must be startup, not '{}'", target));
     }
-    return sendNetconfRpcOk("ietf-netconf", "delete-config", {{"target/startup", std::nullopt}});
+    return sendNetconfRpcOk(
+      "ietf-netconf", "delete-config", {{"target/startup", std::nullopt}});
   }
 
   Result<> NetconfSession::lock(const std::string& target) {
     const std::string name = datastoreSuffix(target);
     if (!isDatastoreName(name) || name == "operational") {
-      return fail(std::format("lock target must be running/candidate/startup, not '{}'", target));
+      return fail(std::format(
+        "lock target must be running/candidate/startup, not '{}'", target));
     }
-    return sendNetconfRpcOk(
-      "ietf-netconf", "lock", {{std::format("target/{}", name), std::nullopt}});
+    return sendNetconfRpcOk("ietf-netconf", "lock",
+      {{std::format("target/{}", name), std::nullopt}});
   }
 
   Result<> NetconfSession::unlock(const std::string& target) {
     const std::string name = datastoreSuffix(target);
     if (!isDatastoreName(name) || name == "operational") {
-      return fail(std::format("unlock target must be running/candidate/startup, not '{}'", target));
+      return fail(std::format(
+        "unlock target must be running/candidate/startup, not '{}'", target));
     }
-    return sendNetconfRpcOk(
-      "ietf-netconf", "unlock", {{std::format("target/{}", name), std::nullopt}});
+    return sendNetconfRpcOk("ietf-netconf", "unlock",
+      {{std::format("target/{}", name), std::nullopt}});
   }
 
   Result<> validateCommitRequest(const CommitRequest& request) {
@@ -4218,7 +4750,8 @@ namespace stelleri::client {
       leaves.emplace_back("confirmed", std::nullopt);
     }
     if (request.confirmTimeout) {
-      leaves.emplace_back("confirm-timeout", std::to_string(*request.confirmTimeout));
+      leaves.emplace_back(
+        "confirm-timeout", std::to_string(*request.confirmTimeout));
     }
     if (request.persist) {
       leaves.emplace_back("persist", *request.persist);
@@ -4229,7 +4762,8 @@ namespace stelleri::client {
     return sendNetconfRpcOk("ietf-netconf", "commit", leaves);
   }
 
-  Result<> NetconfSession::cancelCommit(const std::optional<std::string>& persistId) {
+  Result<> NetconfSession::cancelCommit(
+    const std::optional<std::string>& persistId) {
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves;
     if (persistId) {
       leaves.emplace_back("persist-id", *persistId);
@@ -4240,19 +4774,20 @@ namespace stelleri::client {
   Result<> NetconfSession::validate(const std::string& source) {
     const std::string name = datastoreSuffix(source);
     if (!isDatastoreName(name) || name == "operational") {
-      return fail(
-        std::format("validate source must be running/candidate/startup, not '{}'", source));
+      return fail(std::format(
+        "validate source must be running/candidate/startup, not '{}'",
+        source));
     }
-    return sendNetconfRpcOk(
-      "ietf-netconf", "validate", {{std::format("source/{}", name), std::nullopt}});
+    return sendNetconfRpcOk("ietf-netconf", "validate",
+      {{std::format("source/{}", name), std::nullopt}});
   }
 
   Result<> NetconfSession::killSession(std::uint32_t sessionId) {
     if (sessionId == 0) {
       return fail("kill-session requires a nonzero session-id");
     }
-    return sendNetconfRpcOk(
-      "ietf-netconf", "kill-session", {{"session-id", std::to_string(sessionId)}});
+    return sendNetconfRpcOk("ietf-netconf", "kill-session",
+      {{"session-id", std::to_string(sessionId)}});
   }
 
   Result<> NetconfSession::closeSession() {
@@ -4278,7 +4813,8 @@ namespace stelleri::client {
     if (format) {
       leaves.emplace_back("format", *format);
     }
-    auto output = sendNetconfRpc("ietf-netconf-monitoring", "get-schema", leaves);
+    auto output =
+      sendNetconfRpc("ietf-netconf-monitoring", "get-schema", leaves);
     if (!output) {
       return std::unexpected(output.error());
     }
@@ -4303,7 +4839,8 @@ namespace stelleri::client {
           return node.asTerm().valueStr();
         }
         char* text = nullptr;
-        if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS && text) {
+        if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS
+          && text) {
           std::string schema(text);
           std::free(text);
           return schema;
@@ -4320,7 +4857,8 @@ namespace stelleri::client {
       data = session_->getData(libnetconf::NmdaDatastore::Operational,
         std::optional<std::string>("/ietf-yang-library:yang-library"));
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot read the server yang-library", exception));
+      return std::unexpected(
+        wrap("cannot read the server yang-library", exception));
     }
     if (!data) {
       return fail("the server returned no yang-library");
@@ -4330,10 +4868,12 @@ namespace stelleri::client {
       return fail("the server yang-library is absent from operational data");
     }
     std::vector<SchemaModuleInfo> result;
-    for (auto moduleSet : yang::children(*library, "module-set", "ietf-yang-library")) {
+    for (auto moduleSet :
+      yang::children(*library, "module-set", "ietf-yang-library")) {
       for (const bool implemented : {true, false}) {
         const char* listName = implemented ? "module" : "import-only-module";
-        for (auto module : yang::children(moduleSet, listName, "ietf-yang-library")) {
+        for (auto module :
+          yang::children(moduleSet, listName, "ietf-yang-library")) {
           SchemaModuleInfo info;
           info.name = leaf(module, "name", "ietf-yang-library");
           info.revision = leaf(module, "revision", "ietf-yang-library");
@@ -4374,19 +4914,23 @@ namespace stelleri::client {
     // values (boolean/enumeration/identityref, through unions and
     // leafrefs) are read from the compiled schema through the C API
     // here (see AGENTS.md).
-    void collectDerivedIdentities(const lysc_ident* ident, std::vector<std::string>& values) {
+    void collectDerivedIdentities(
+      const lysc_ident* ident, std::vector<std::string>& values) {
       LYA_COUNT_T u;
       LYA_FOR(ident->derived, u) {
         const lysc_ident* derived = ident->derived[u];
-        if (!derived || !derived->name || !derived->module || !derived->module->name) {
+        if (!derived || !derived->name || !derived->module
+          || !derived->module->name) {
           continue;
         }
-        values.push_back(std::format("{}:{}", derived->module->name, derived->name));
+        values.push_back(
+          std::format("{}:{}", derived->module->name, derived->name));
         collectDerivedIdentities(derived, values);
       }
     }
 
-    void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values) {
+    void collectSchemaValues(
+      const lysc_type* type, std::vector<std::string>& values) {
       if (!type) {
         return;
       }
@@ -4398,7 +4942,8 @@ namespace stelleri::client {
           break;
         case LY_TYPE_ENUM:
           {
-            const auto* enumType = reinterpret_cast<const lysc_type_enum*>(type);
+            const auto* enumType =
+              reinterpret_cast<const lysc_type_enum*>(type);
             LYA_FOR(enumType->enums, u) {
               if (enumType->enums[u].name) {
                 values.emplace_back(enumType->enums[u].name);
@@ -4408,7 +4953,8 @@ namespace stelleri::client {
           }
         case LY_TYPE_BITS:
           {
-            const auto* bitsType = reinterpret_cast<const lysc_type_bits*>(type);
+            const auto* bitsType =
+              reinterpret_cast<const lysc_type_bits*>(type);
             LYA_FOR(bitsType->bits, u) {
               if (bitsType->bits[u].name) {
                 values.emplace_back(bitsType->bits[u].name);
@@ -4418,7 +4964,8 @@ namespace stelleri::client {
           }
         case LY_TYPE_IDENT:
           {
-            const auto* identType = reinterpret_cast<const lysc_type_identityref*>(type);
+            const auto* identType =
+              reinterpret_cast<const lysc_type_identityref*>(type);
             LYA_FOR(identType->bases, u) {
               if (identType->bases[u]) {
                 collectDerivedIdentities(identType->bases[u], values);
@@ -4428,7 +4975,8 @@ namespace stelleri::client {
           }
         case LY_TYPE_UNION:
           {
-            const auto* unionType = reinterpret_cast<const lysc_type_union*>(type);
+            const auto* unionType =
+              reinterpret_cast<const lysc_type_union*>(type);
             LYA_FOR(unionType->types, u) {
               collectSchemaValues(unionType->types[u], values);
             }
@@ -4436,7 +4984,8 @@ namespace stelleri::client {
           }
         case LY_TYPE_LEAFREF:
           {
-            const auto* leafrefType = reinterpret_cast<const lysc_type_leafref*>(type);
+            const auto* leafrefType =
+              reinterpret_cast<const lysc_type_leafref*>(type);
             collectSchemaValues(leafrefType->realtype, values);
             break;
           }
@@ -4481,7 +5030,8 @@ namespace stelleri::client {
       std::vector<SchemaNodeInfo>& result) {
       const auto type = node.nodeType();
       if (type == libyang::NodeType::Choice || type == libyang::NodeType::Case
-        || type == libyang::NodeType::Input || type == libyang::NodeType::Output) {
+        || type == libyang::NodeType::Input
+        || type == libyang::NodeType::Output) {
         // Transparent for completion: children complete directly
         // under the parent path.
         for (auto child : node.immediateChildren()) {
@@ -4504,7 +5054,8 @@ namespace stelleri::client {
         // RPC/action/notification nodes have no config statement.
         info.config = false;
       }
-      if (type == libyang::NodeType::Leaf || type == libyang::NodeType::Leaflist) {
+      if (type == libyang::NodeType::Leaf
+        || type == libyang::NodeType::Leaflist) {
         if (const lysc_node* schemaNode =
               lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
           const lysc_type* valueType = type == libyang::NodeType::Leaf
@@ -4513,7 +5064,9 @@ namespace stelleri::client {
           info.type = schemaTypeName(valueType);
           collectSchemaValues(valueType, info.values);
           std::sort(info.values.begin(), info.values.end());
-          info.values.erase(std::unique(info.values.begin(), info.values.end()), info.values.end());
+          info.values.erase(
+            std::unique(info.values.begin(), info.values.end()),
+            info.values.end());
         }
       } else if (type == libyang::NodeType::List) {
         for (const auto& key : node.asList().keys()) {
@@ -4545,8 +5098,8 @@ namespace stelleri::client {
       // over NETCONF; the enumeration is the server's, never a
       // local directory listing.
       auto module = context_->getModuleImplemented(info.name);
-      auto schema =
-        getSchema(info.name, info.revision.empty() ? std::nullopt : std::optional(info.revision));
+      auto schema = getSchema(info.name,
+        info.revision.empty() ? std::nullopt : std::optional(info.revision));
       if (!schema && !module) {
         // Neither servable by the server (e.g. a module that
         // only exists inside a schema mount) nor known to
@@ -4595,19 +5148,23 @@ namespace stelleri::client {
     // Rebuild under the kill-subscription name: same id leaf.
     try {
       auto kill = treeRoot(
-        context.newPath("/ietf-subscribed-notifications:kill-subscription/id", std::to_string(id)));
+        context.newPath("/ietf-subscribed-notifications:kill-subscription/id",
+          std::to_string(id)));
       auto output = sendRpc(kill);
       if (!output) {
         return std::unexpected(output.error());
       }
       return {};
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot build the kill-subscription RPC input", exception));
+      return std::unexpected(
+        wrap("cannot build the kill-subscription RPC input", exception));
     }
   }
 
-  Result<> NetconfSession::copyConfig(const std::string& source, const std::string& target) {
-    const auto map = [](const std::string& name) -> std::optional<libnetconf::Datastore> {
+  Result<> NetconfSession::copyConfig(
+    const std::string& source, const std::string& target) {
+    const auto map =
+      [](const std::string& name) -> std::optional<libnetconf::Datastore> {
       if (name == "running") {
         return libnetconf::Datastore::Running;
       }
@@ -4637,19 +5194,22 @@ namespace stelleri::client {
       session_->discard();
       return {};
     } catch (const std::exception& exception) {
-      return std::unexpected(wrap("cannot discard the candidate configuration", exception));
+      return std::unexpected(
+        wrap("cannot discard the candidate configuration", exception));
     }
   }
 
   namespace {
 
-    Result<> validateSubtreeFilter(const std::vector<SubtreeFilterNode>& filter, const char* what) {
+    Result<> validateSubtreeFilter(
+      const std::vector<SubtreeFilterNode>& filter, const char* what) {
       for (const auto& node : filter) {
         if (node.path.size() < 2 || node.path.front() != '/'
           || node.path.find(':') == std::string::npos
           || node.path.find_first_of("<> \t\n") != std::string::npos) {
-          return fail(std::format("{} node path must be an absolute module-qualified data path "
-                                  "(no XML, no spaces): '{}'",
+          return fail(std::format(
+            "{} node path must be an absolute module-qualified data path "
+            "(no XML, no spaces): '{}'",
             std::string(what), node.path));
         }
         if (node.value && node.value->empty()) {
@@ -4680,9 +5240,12 @@ namespace stelleri::client {
       lyd_node* forestRaw = nullptr;
       for (const auto& tree : forest) {
         lyd_node* copy = nullptr;
-        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy) != LY_SUCCESS) {
+        if (lyd_dup_siblings(
+              getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy)
+          != LY_SUCCESS) {
           lyd_free_siblings(forestRaw);
-          return fail(std::format("{}{} filter", std::string("cannot build the "), name));
+          return fail(std::format(
+            "{}{} filter", std::string("cannot build the "), name));
         }
         if (!forestRaw) {
           forestRaw = copy;
@@ -4695,24 +5258,28 @@ namespace stelleri::client {
           copy->prev = last;
         }
       }
-      const auto* schemaModule = ly_ctx_get_module_implemented(retrieveContext(context), module);
+      const auto* schemaModule =
+        ly_ctx_get_module_implemented(retrieveContext(context), module);
       lyd_node* any = nullptr;
       if (!schemaModule
-        || lyd_new_any(getRawNode(parent), schemaModule, name, forestRaw, nullptr, 0,
-             LYD_NEW_ANY_USE_VALUE, &any)
+        || lyd_new_any(getRawNode(parent), schemaModule, name, forestRaw,
+             nullptr, 0, LYD_NEW_ANY_USE_VALUE, &any)
           != LY_SUCCESS) {
         lyd_free_siblings(forestRaw);
-        return fail(std::format("{}{} filter (is the subtree feature/module loaded?)",
-          std::string("cannot build the "), name));
+        return fail(
+          std::format("{}{} filter (is the subtree feature/module loaded?)",
+            std::string("cannot build the "), name));
       }
       return {};
     }
 
   } // namespace
 
-  Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool modify) {
+  Result<> validateSubscriptionRequest(
+    const SubscriptionRequest& request, bool modify) {
     if (request.stream.has_value() == request.datastore.has_value()) {
-      return fail("subscription requires exactly one of a stream or datastore target");
+      return fail(
+        "subscription requires exactly one of a stream or datastore target");
     }
     if (request.stream) {
       if (request.stream->empty()) {
@@ -4721,15 +5288,18 @@ namespace stelleri::client {
       if (request.datastoreXpathFilter || request.selectionFilterRef
         || !request.datastoreSubtreeFilter.empty()
         || request.trigger.kind != YangPushTrigger::Kind::None) {
-        return fail("datastore filters and yang-push triggers need a datastore target");
+        return fail(
+          "datastore filters and yang-push triggers need a datastore target");
       }
       const int streamFilters = (request.streamFilterName ? 1 : 0)
-        + (request.streamXpathFilter ? 1 : 0) + (request.streamSubtreeFilter.empty() ? 0 : 1);
+        + (request.streamXpathFilter ? 1 : 0)
+        + (request.streamSubtreeFilter.empty() ? 0 : 1);
       if (streamFilters > 1) {
         return fail("stream-filter-name, stream-xpath-filter and "
                     "stream-subtree-filter are alternatives");
       }
-      if (auto valid = validateSubtreeFilter(request.streamSubtreeFilter, "stream-subtree-filter");
+      if (auto valid = validateSubtreeFilter(
+            request.streamSubtreeFilter, "stream-subtree-filter");
         !valid) {
         return valid;
       }
@@ -4738,55 +5308,60 @@ namespace stelleri::client {
       if (request.datastore->empty()) {
         return fail("subscription datastore must not be empty");
       }
-      if (request.replayStartTime || request.streamFilterName || request.streamXpathFilter
-        || !request.streamSubtreeFilter.empty()) {
+      if (request.replayStartTime || request.streamFilterName
+        || request.streamXpathFilter || !request.streamSubtreeFilter.empty()) {
         return fail("stream filters and replay need a stream target");
       }
       const int datastoreFilters = (request.selectionFilterRef ? 1 : 0)
-        + (request.datastoreXpathFilter ? 1 : 0) + (request.datastoreSubtreeFilter.empty() ? 0 : 1);
+        + (request.datastoreXpathFilter ? 1 : 0)
+        + (request.datastoreSubtreeFilter.empty() ? 0 : 1);
       if (datastoreFilters > 1) {
         return fail("selection-filter-ref, datastore-xpath-filter and "
                     "datastore-subtree-filter are alternatives");
       }
-      if (auto valid =
-            validateSubtreeFilter(request.datastoreSubtreeFilter, "datastore-subtree-filter");
+      if (auto valid = validateSubtreeFilter(
+            request.datastoreSubtreeFilter, "datastore-subtree-filter");
         !valid) {
         return valid;
       }
       const auto& trigger = request.trigger;
       if (trigger.kind == YangPushTrigger::Kind::Periodic) {
         if (!trigger.periodCentiseconds || *trigger.periodCentiseconds == 0) {
-          return fail("periodic yang-push requires a nonzero period (centiseconds)");
+          return fail(
+            "periodic yang-push requires a nonzero period (centiseconds)");
         }
         if (trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
           || !trigger.excludedChanges.empty()) {
-          return fail("dampening/sync/excluded-change are on-change parameters");
+          return fail(
+            "dampening/sync/excluded-change are on-change parameters");
         }
       } else if (trigger.kind == YangPushTrigger::Kind::OnChange) {
         if (trigger.periodCentiseconds || trigger.anchorTime) {
           return fail("period/anchor-time are periodic parameters");
         }
         for (const auto& change : trigger.excludedChanges) {
-          if (change != "create" && change != "delete" && change != "insert" && change != "move"
-            && change != "replace") {
+          if (change != "create" && change != "delete" && change != "insert"
+            && change != "move" && change != "replace") {
             return fail(std::format("unknown excluded-change '{}'", change));
           }
         }
       } else if (trigger.periodCentiseconds || trigger.anchorTime
         || trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
         || !trigger.excludedChanges.empty()) {
-        return fail("yang-push trigger parameters require a periodic or on-change trigger");
+        return fail(
+          "yang-push trigger parameters require a periodic or on-change trigger");
       }
     }
     if (modify) {
       // modify-subscription carries neither encoding/qos nor the
       // establish-only on-change sync parameters in the schema.
-      if (request.encoding || request.dscp || request.weighting || request.dependency
-        || request.replayStartTime) {
+      if (request.encoding || request.dscp || request.weighting
+        || request.dependency || request.replayStartTime) {
         return fail("encoding/dscp/weighting/dependency/replay-start-time "
                     "cannot be modified; delete and re-establish instead");
       }
-      if (request.trigger.syncOnStart || !request.trigger.excludedChanges.empty()) {
+      if (request.trigger.syncOnStart
+        || !request.trigger.excludedChanges.empty()) {
         return fail("sync-on-start/excluded-change cannot be modified; "
                     "delete and re-establish instead");
       }
@@ -4799,7 +5374,8 @@ namespace stelleri::client {
     std::optional<std::uint32_t> id,
     const SubscriptionRequest& request) {
     const bool modify = rpcName == "modify-subscription";
-    const bool idOnly = rpcName == "delete-subscription" || rpcName == "resync-subscription";
+    const bool idOnly =
+      rpcName == "delete-subscription" || rpcName == "resync-subscription";
     if (!idOnly && rpcName != "establish-subscription" && !modify) {
       return fail(std::format("unknown subscription RPC '{}'", rpcName));
     }
@@ -4811,16 +5387,18 @@ namespace stelleri::client {
         return std::unexpected(valid.error());
       }
     }
-    const char* module =
-      rpcName == "resync-subscription" ? "ietf-yang-push" : "ietf-subscribed-notifications";
+    const char* module = rpcName == "resync-subscription"
+      ? "ietf-yang-push"
+      : "ietf-subscribed-notifications";
     if (!context.getModuleLatest(module)) {
-      return fail(
-        std::format("{}{} module is not loaded in the client context (check the yang directory)",
-          std::string("the "), module));
+      return fail(std::format(
+        "{}{} module is not loaded in the client context (check the yang directory)",
+        std::string("the "), module));
     }
     if (request.datastore && !context.getModuleLatest("ietf-yang-push")) {
-      return fail("the ietf-yang-push module is not loaded in the client context "
-                  "(check the yang directory)");
+      return fail(
+        "the ietf-yang-push module is not loaded in the client context "
+        "(check the yang directory)");
     }
     const std::string base = std::format("/{}:{}", module, rpcName);
     std::vector<std::pair<std::string, std::string>> leaves;
@@ -4835,71 +5413,81 @@ namespace stelleri::client {
         if (!modify) {
           leaves.emplace_back(std::format("{}/stream", base), *request.stream);
           if (request.replayStartTime) {
-            leaves.emplace_back(
-              std::format("{}/replay-start-time", base), *request.replayStartTime);
+            leaves.emplace_back(std::format("{}/replay-start-time", base),
+              *request.replayStartTime);
           }
         }
         if (request.streamFilterName) {
-          leaves.emplace_back(
-            std::format("{}/stream-filter-name", base), *request.streamFilterName);
+          leaves.emplace_back(std::format("{}/stream-filter-name", base),
+            *request.streamFilterName);
         }
         if (request.streamXpathFilter) {
-          leaves.emplace_back(
-            std::format("{}/stream-xpath-filter", base), *request.streamXpathFilter);
+          leaves.emplace_back(std::format("{}/stream-xpath-filter", base),
+            *request.streamXpathFilter);
         }
       }
       if (request.datastore) {
         leaves.emplace_back(std::format("{}/ietf-yang-push:datastore", base),
           qualifyIdentity(*request.datastore, "ietf-datastores"));
         if (request.selectionFilterRef) {
-          leaves.emplace_back(std::format("{}/ietf-yang-push:selection-filter-ref", base),
+          leaves.emplace_back(
+            std::format("{}/ietf-yang-push:selection-filter-ref", base),
             *request.selectionFilterRef);
         }
         if (request.datastoreXpathFilter) {
-          leaves.emplace_back(std::format("{}/ietf-yang-push:datastore-xpath-filter", base),
+          leaves.emplace_back(
+            std::format("{}/ietf-yang-push:datastore-xpath-filter", base),
             *request.datastoreXpathFilter);
         }
         const auto& trigger = request.trigger;
         if (trigger.kind == YangPushTrigger::Kind::Periodic) {
-          leaves.emplace_back(std::format("{}/ietf-yang-push:periodic/period", base),
+          leaves.emplace_back(
+            std::format("{}/ietf-yang-push:periodic/period", base),
             std::to_string(*trigger.periodCentiseconds));
           if (trigger.anchorTime) {
             leaves.emplace_back(
-              std::format("{}/ietf-yang-push:periodic/anchor-time", base), *trigger.anchorTime);
+              std::format("{}/ietf-yang-push:periodic/anchor-time", base),
+              *trigger.anchorTime);
           }
         } else if (trigger.kind == YangPushTrigger::Kind::OnChange) {
           // The on-change container must exist even when every
           // parameter is defaulted; dampening-period carries it.
-          leaves.emplace_back(std::format("{}/ietf-yang-push:on-change/dampening-period", base),
+          leaves.emplace_back(
+            std::format("{}/ietf-yang-push:on-change/dampening-period", base),
             std::to_string(trigger.dampeningPeriodCentiseconds.value_or(0)));
           if (trigger.syncOnStart) {
-            leaves.emplace_back(std::format("{}/ietf-yang-push:on-change/sync-on-start", base),
+            leaves.emplace_back(
+              std::format("{}/ietf-yang-push:on-change/sync-on-start", base),
               *trigger.syncOnStart ? "true" : "false");
           }
           for (const auto& change : trigger.excludedChanges) {
             leaves.emplace_back(
-              std::format("{}/ietf-yang-push:on-change/excluded-change", base), change);
+              std::format("{}/ietf-yang-push:on-change/excluded-change", base),
+              change);
           }
         }
       }
       if (request.stopTime) {
-        leaves.emplace_back(std::format("{}/stop-time", base), *request.stopTime);
+        leaves.emplace_back(
+          std::format("{}/stop-time", base), *request.stopTime);
       }
       if (!modify) {
         if (request.encoding) {
           leaves.emplace_back(std::format("{}/encoding", base),
-            qualifyIdentity(*request.encoding, "ietf-subscribed-notifications"));
+            qualifyIdentity(
+              *request.encoding, "ietf-subscribed-notifications"));
         }
         if (request.dscp) {
-          leaves.emplace_back(std::format("{}/dscp", base), std::to_string(*request.dscp));
+          leaves.emplace_back(
+            std::format("{}/dscp", base), std::to_string(*request.dscp));
         }
         if (request.weighting) {
-          leaves.emplace_back(
-            std::format("{}/weighting", base), std::to_string(*request.weighting));
+          leaves.emplace_back(std::format("{}/weighting", base),
+            std::to_string(*request.weighting));
         }
         if (request.dependency) {
-          leaves.emplace_back(
-            std::format("{}/dependency", base), std::to_string(*request.dependency));
+          leaves.emplace_back(std::format("{}/dependency", base),
+            std::to_string(*request.dependency));
         }
       }
     }
@@ -4908,8 +5496,10 @@ namespace stelleri::client {
       for (const auto& [path, value] : leaves) {
         if (!root) {
           root = treeRoot(context.newPath(path, value));
-        } else if (!root->newPath(path, value, libyang::CreationOptions::Update)) {
-          return fail(std::format("cannot build the {} RPC input for {}", rpcName, path));
+        } else if (!root->newPath(
+                     path, value, libyang::CreationOptions::Update)) {
+          return fail(std::format(
+            "cannot build the {} RPC input for {}", rpcName, path));
         }
       }
       if (!root) {
@@ -4920,27 +5510,30 @@ namespace stelleri::client {
       // ietf-subscribed-notifications, datastore target in the
       // ietf-yang-push augment). Modify carries them too.
       if (!idOnly && !request.streamSubtreeFilter.empty()) {
-        if (auto attached = attachSubtreeFilter(context, *root, "ietf-subscribed-notifications",
-              "stream-subtree-filter", request.streamSubtreeFilter);
+        if (auto attached = attachSubtreeFilter(context, *root,
+              "ietf-subscribed-notifications", "stream-subtree-filter",
+              request.streamSubtreeFilter);
           !attached) {
           return std::unexpected(attached.error());
         }
       }
       if (!idOnly && !request.datastoreSubtreeFilter.empty()) {
-        if (auto attached = attachSubtreeFilter(context, *root, "ietf-yang-push",
-              "datastore-subtree-filter", request.datastoreSubtreeFilter);
+        if (auto attached =
+              attachSubtreeFilter(context, *root, "ietf-yang-push",
+                "datastore-subtree-filter", request.datastoreSubtreeFilter);
           !attached) {
           return std::unexpected(attached.error());
         }
       }
       return *root;
     } catch (const std::exception& exception) {
-      return std::unexpected(
-        wrap(std::format("cannot build the {} RPC input", rpcName), exception));
+      return std::unexpected(wrap(
+        std::format("cannot build the {} RPC input", rpcName), exception));
     }
   }
 
-  Notification parseNotification(const libyang::DataNode& data, const std::string& eventTime) {
+  Notification parseNotification(
+    const libyang::DataNode& data, const std::string& eventTime) {
     Notification notification;
     if (data.isOpaque()) {
       // Unknown notification (its module is not in the client context):
@@ -4961,8 +5554,10 @@ namespace stelleri::client {
         static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
     }
     notification.reason = anyLeaf(data, "reason");
-    notification.incompleteUpdate = yang::child(data, "incomplete-update").has_value();
-    if (auto changes = yang::child(data, "datastore-changes", "ietf-yang-push")) {
+    notification.incompleteUpdate =
+      yang::child(data, "incomplete-update").has_value();
+    if (auto changes =
+          yang::child(data, "datastore-changes", "ietf-yang-push")) {
       // datastore-changes uses the ietf-yang-patch grouping:
       // datastore-changes/yang-patch/edit[...]. Grouping nodes take
       // the namespace of the using module (ietf-yang-push).
@@ -4982,7 +5577,8 @@ namespace stelleri::client {
     return notification;
   }
 
-  Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::DataNode& rpc) {
+  Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(
+    const libyang::DataNode& rpc) {
     auto scope = mountScope();
     if (!rawSession_) {
       return fail("the session has no raw NETCONF handle for generic RPCs");
@@ -4991,7 +5587,8 @@ namespace stelleri::client {
     // RPCs (establish/modify/delete-subscription, resync) go through the
     // C API here, isolated to this wrapper. The RPC input is a libyang
     // data tree built by the caller, never XML text.
-    nc_rpc* rpcObject = nc_rpc_act_generic(getRawNode(rpc), NC_PARAMTYPE_CONST);
+    nc_rpc* rpcObject =
+      nc_rpc_act_generic(getRawNode(rpc), NC_PARAMTYPE_CONST);
     if (!rpcObject) {
       return fail("cannot create the RPC object");
     }
@@ -5007,8 +5604,8 @@ namespace stelleri::client {
     for (;;) {
       lyd_node* envelope = nullptr;
       lyd_node* output = nullptr;
-      const NC_MSG_TYPE type =
-        nc_recv_reply(rawSession_, rpcObject, messageId, 10000, &envelope, &output);
+      const NC_MSG_TYPE type = nc_recv_reply(
+        rawSession_, rpcObject, messageId, 10000, &envelope, &output);
       if (type == NC_MSG_REPLY) {
         std::optional<libyang::DataNode> envelopeNode;
         std::optional<libyang::DataNode> result;
@@ -5020,14 +5617,15 @@ namespace stelleri::client {
         }
         // An rpc-error is delivered as NC_MSG_REPLY; surface it as a failure.
         std::string detail;
-        auto extractErrors = [&](const std::optional<libyang::DataNode>& node) {
+        auto extractErrors = [&](
+                               const std::optional<libyang::DataNode>& node) {
           if (!node) {
             return;
           }
           for (const auto& entry : flattenEntries(*node)) {
             if (entry.path.find("rpc-error") != std::string::npos) {
-              detail +=
-                (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+              detail += (detail.empty() ? "" : "; ")
+                + std::format("{}={}", entry.path, entry.value);
             }
           }
         };
@@ -5056,22 +5654,24 @@ namespace stelleri::client {
         auto envelopeNode = libyang::wrapRawNode(envelope);
         for (const auto& entry : flattenEntries(envelopeNode)) {
           if (entry.path.find("rpc-error") != std::string::npos) {
-            detail += (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+            detail += (detail.empty() ? "" : "; ")
+              + std::format("{}={}", entry.path, entry.value);
           }
         }
       }
       if (output) {
         lyd_free_all(output);
       }
-      return fail(std::format(
-        "the RPC failed{}", (detail.empty() ? std::string{} : std::format(": {}", detail))));
+      return fail(std::format("the RPC failed{}",
+        (detail.empty() ? std::string{} : std::format(": {}", detail))));
     }
   }
 
   namespace {
 
     std::string subscriptionError(
-      const std::optional<libyang::DataNode>& output, const std::string& rpcName) {
+      const std::optional<libyang::DataNode>& output,
+      const std::string& rpcName) {
       if (!output) {
         return "";
       }
@@ -5080,7 +5680,8 @@ namespace stelleri::client {
           || child.schema().name().find("error") != std::string::npos) {
           std::string detail;
           for (const auto& entry : flattenEntries(child)) {
-            detail += (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+            detail += (detail.empty() ? "" : "; ")
+              + std::format("{}={}", entry.path, entry.value);
           }
           return std::format("{} rejected by the server{}", rpcName,
             (detail.empty() ? std::string{} : std::format(": {}", detail)));
@@ -5094,7 +5695,8 @@ namespace stelleri::client {
   Result<SubscriptionEstablished> NetconfSession::establishSubscription(
     const SubscriptionRequest& request) {
     auto context = session_->libyangContext();
-    auto rpc = buildSubscriptionRpc(context, "establish-subscription", std::nullopt, request);
+    auto rpc = buildSubscriptionRpc(
+      context, "establish-subscription", std::nullopt, request);
     if (!rpc) {
       return std::unexpected(rpc.error());
     }
@@ -5102,16 +5704,19 @@ namespace stelleri::client {
     if (!output) {
       return std::unexpected(output.error());
     }
-    if (auto error = subscriptionError(*output, "establish-subscription"); !error.empty()) {
+    if (auto error = subscriptionError(*output, "establish-subscription");
+      !error.empty()) {
       return fail(error);
     }
     SubscriptionEstablished established;
     if (*output) {
-      if (auto id = yang::value(**output, "id", "ietf-subscribed-notifications")) {
-        established.id = static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
+      if (auto id =
+            yang::value(**output, "id", "ietf-subscribed-notifications")) {
+        established.id =
+          static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
       }
-      established.replayStartTimeRevision =
-        leaf(**output, "replay-start-time-revision", "ietf-subscribed-notifications");
+      established.replayStartTimeRevision = leaf(**output,
+        "replay-start-time-revision", "ietf-subscribed-notifications");
     }
     if (established.id == 0) {
       return fail("establish-subscription reply carried no subscription id");
@@ -5122,7 +5727,8 @@ namespace stelleri::client {
   Result<> NetconfSession::modifySubscription(
     std::uint32_t id, const SubscriptionRequest& request) {
     auto context = session_->libyangContext();
-    auto rpc = buildSubscriptionRpc(context, "modify-subscription", id, request);
+    auto rpc =
+      buildSubscriptionRpc(context, "modify-subscription", id, request);
     if (!rpc) {
       return std::unexpected(rpc.error());
     }
@@ -5130,7 +5736,8 @@ namespace stelleri::client {
     if (!output) {
       return std::unexpected(output.error());
     }
-    if (auto error = subscriptionError(*output, "modify-subscription"); !error.empty()) {
+    if (auto error = subscriptionError(*output, "modify-subscription");
+      !error.empty()) {
       return fail(error);
     }
     return {};
@@ -5146,7 +5753,8 @@ namespace stelleri::client {
     if (!output) {
       return std::unexpected(output.error());
     }
-    if (auto error = subscriptionError(*output, "delete-subscription"); !error.empty()) {
+    if (auto error = subscriptionError(*output, "delete-subscription");
+      !error.empty()) {
       return fail(error);
     }
     return {};
@@ -5162,7 +5770,8 @@ namespace stelleri::client {
     if (!output) {
       return std::unexpected(output.error());
     }
-    if (auto error = subscriptionError(*output, "resync-subscription"); !error.empty()) {
+    if (auto error = subscriptionError(*output, "resync-subscription");
+      !error.empty()) {
       return fail(error);
     }
     return {};
@@ -5170,28 +5779,32 @@ namespace stelleri::client {
 
   Result<std::vector<SubscriptionInfo>> NetconfSession::subscriptions() {
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       std::vector<SubscriptionInfo> result;
       if (!data) {
         return result;
       }
-      auto subscriptions = findTopLevel(*data, "subscriptions", "ietf-subscribed-notifications");
+      auto subscriptions =
+        findTopLevel(*data, "subscriptions", "ietf-subscribed-notifications");
       if (!subscriptions) {
         return result;
       }
-      for (auto node :
-        yang::children(*subscriptions, "subscription", "ietf-subscribed-notifications")) {
+      for (auto node : yang::children(*subscriptions, "subscription",
+             "ietf-subscribed-notifications")) {
         SubscriptionInfo info;
         info.id = number(node, "id", "ietf-subscribed-notifications");
         info.stream = leaf(node, "stream", "ietf-subscribed-notifications");
         info.datastore = leaf(node, "datastore", "ietf-yang-push");
-        info.streamXpathFilter = leaf(node, "stream-xpath-filter", "ietf-subscribed-notifications");
-        info.datastoreXpathFilter = leaf(node, "datastore-xpath-filter", "ietf-yang-push");
+        info.streamXpathFilter =
+          leaf(node, "stream-xpath-filter", "ietf-subscribed-notifications");
+        info.datastoreXpathFilter =
+          leaf(node, "datastore-xpath-filter", "ietf-yang-push");
         for (const auto& [name, module, target] :
-          {std::tuple{
-             "stream-subtree-filter", "ietf-subscribed-notifications", &info.streamSubtreeFilter},
-            std::tuple{
-              "datastore-subtree-filter", "ietf-yang-push", &info.datastoreSubtreeFilter}}) {
+          {std::tuple{"stream-subtree-filter", "ietf-subscribed-notifications",
+             &info.streamSubtreeFilter},
+            std::tuple{"datastore-subtree-filter", "ietf-yang-push",
+              &info.datastoreSubtreeFilter}}) {
           if (auto filter = yang::child(node, name, module)) {
             *target = flattenEntries(*filter);
             if (target->empty()) {
@@ -5200,8 +5813,10 @@ namespace stelleri::client {
             }
           }
         }
-        info.stopTime = leaf(node, "stop-time", "ietf-subscribed-notifications");
-        info.encoding = leaf(node, "encoding", "ietf-subscribed-notifications");
+        info.stopTime =
+          leaf(node, "stop-time", "ietf-subscribed-notifications");
+        info.encoding =
+          leaf(node, "encoding", "ietf-subscribed-notifications");
         info.entries = flattenEntries(node);
         result.push_back(std::move(info));
       }
@@ -5211,7 +5826,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::optional<Notification>> NetconfSession::pollNotification(int timeoutMs) {
+  Result<std::optional<Notification>> NetconfSession::pollNotification(
+    int timeoutMs) {
     if (!pendingNotifications_.empty()) {
       auto notification = std::move(pendingNotifications_.front());
       pendingNotifications_.erase(pendingNotifications_.begin());
@@ -5223,7 +5839,8 @@ namespace stelleri::client {
     lyd_node* notification = nullptr;
     lyd_node* envelope = nullptr;
     // nc_recv_notif() takes the envelope pointer before the content pointer.
-    const NC_MSG_TYPE type = nc_recv_notif(rawSession_, timeoutMs, &envelope, &notification);
+    const NC_MSG_TYPE type =
+      nc_recv_notif(rawSession_, timeoutMs, &envelope, &notification);
     if (type == NC_MSG_WOULDBLOCK) {
       return std::optional<Notification>{};
     }
@@ -5244,7 +5861,8 @@ namespace stelleri::client {
     try {
       return parseNotification(libyang::wrapRawNode(notification), eventTime);
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot parse the notification: ") + exception.what());
+      return fail(
+        std::string("cannot parse the notification: ") + exception.what());
     }
   }
 

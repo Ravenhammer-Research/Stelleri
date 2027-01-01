@@ -23,7 +23,8 @@ namespace stelleri {
     // ly_ctx_set_searchdir() are too late for them. The creation
     // search path is a PATH_SEPARATOR (':') separated list, so pass
     // every bundled directory up front, in canonical order.
-    std::filesystem::path yangSearchPath(const std::filesystem::path& yangDir) {
+    std::filesystem::path yangSearchPath(
+      const std::filesystem::path& yangDir) {
       std::string path;
       for (const auto* subdirectory :
         {"ietf", "iana", "libnetconf2", "openconfig", "", "libyang"}) {
@@ -106,8 +107,8 @@ namespace stelleri {
 
     std::vector<std::string> featuresFor(std::string_view module) {
       if (module == "ietf-netconf") {
-        return {
-          "candidate", "startup", "validate", "xpath", "confirmed-commit", "writable-running"};
+        return {"candidate", "startup", "validate", "xpath",
+          "confirmed-commit", "writable-running"};
       }
       if (module == "ietf-netconf-nmda") {
         return {"origin", "with-defaults"};
@@ -121,22 +122,24 @@ namespace stelleri {
         // (PKCS#8) private keys materialize to PEM; the
         // one-symmetric-key-format (OneSymmetricKey) identity is
         // not unwrapped -- wireless secrets are raw octet strings.
-        return {"cleartext-symmetric-keys", "cleartext-private-keys", "one-asymmetric-key-format"};
+        return {"cleartext-symmetric-keys", "cleartext-private-keys",
+          "one-asymmetric-key-format"};
       }
       if (module == "ietf-keystore") {
         // Central keystore with both key kinds, plus the inline
         // definitions the ietf-tls-server groupings offer for the
         // DTLS server identity. Encrypted keys inside it are
         // gated by the ietf-crypto-types features above.
-        return {"central-keystore-supported", "inline-definitions-supported", "asymmetric-keys",
-          "symmetric-keys"};
+        return {"central-keystore-supported", "inline-definitions-supported",
+          "asymmetric-keys", "symmetric-keys"};
       }
       if (module == "ietf-truststore") {
         // Central truststore certificate bags (DTLS client CA /
         // pinned EE certificates), plus inline definitions.
         // public-keys is not advertised: raw-public-key client
         // authentication is not resolved.
-        return {"central-truststore-supported", "inline-definitions-supported", "certificates"};
+        return {"central-truststore-supported", "inline-definitions-supported",
+          "certificates"};
       }
       if (module == "ietf-tls-common") {
         // DTLS 1.2 is the floor the libnetconf2 delta enforces.
@@ -150,7 +153,8 @@ namespace stelleri {
         // authentication, exactly the DTLS-over-SCTP transport.
         // Raw public keys, TLS 1.2/1.3 PSK identities and
         // keepalives are not implemented.
-        return {"server-ident-x509-cert", "client-auth-supported", "client-auth-x509-cert"};
+        return {"server-ident-x509-cert", "client-auth-supported",
+          "client-auth-x509-cert"};
       }
       if (module == "ietf-netconf-server") {
         // The central container exists so the stelleri-sctp-server
@@ -170,9 +174,10 @@ namespace stelleri {
         return {"multiple-ribs"};
       }
       if (module == "ietf-access-control-list") {
-        return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6", "match-on-tcp", "match-on-udp",
-          "match-on-icmp", "match-on-eth", "eth", "mixed-eth-ipv4", "mixed-eth-ipv6",
-          "mixed-eth-ipv4-ipv6", "acl-aggregate-stats", "interface-attachment"};
+        return {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6",
+          "match-on-tcp", "match-on-udp", "match-on-icmp", "match-on-eth",
+          "eth", "mixed-eth-ipv4", "mixed-eth-ipv6", "mixed-eth-ipv4-ipv6",
+          "acl-aggregate-stats", "interface-attachment"};
       }
       if (module == "ietf-system") {
         // Hostname/timezone/DNS/NTP are implemented by SystemPlugin.
@@ -213,7 +218,8 @@ namespace stelleri {
   } // namespace
 
   SchemaContext::SchemaContext(std::filesystem::path yangDir)
-    : m_context(yangSearchPath(yangDir), libyang::ContextOptions::DisableSearchCwd) {
+    : m_context(
+        yangSearchPath(yangDir), libyang::ContextOptions::DisableSearchCwd) {
     // Search-directory order is the duplicate-module resolution rule:
     // several modules exist in more than one bundled directory
     // (ietf-yang-library, ietf-yang-schema-mount, ietf-datastores,
@@ -241,7 +247,8 @@ namespace stelleri {
     // libnetconf2-netconf-server) keep its own features.
     ly_ctx* rawContext = retrieveContext(m_context);
     if (nc_server_config_load_modules(&rawContext) != 0) {
-      throw std::runtime_error("cannot load NETCONF server configuration modules");
+      throw std::runtime_error(
+        "cannot load NETCONF server configuration modules");
     }
 
     m_loaded.reserve(kModules.size());
@@ -269,24 +276,28 @@ namespace stelleri {
     // is already implemented by nc_server_config_load_modules(),
     // and setImplemented() on an implemented module does not
     // enable features.
-    m_context.loadModule(
-      "libnetconf2-netconf-server", std::nullopt, std::vector<std::string>{"unix-socket-path"});
+    m_context.loadModule("libnetconf2-netconf-server", std::nullopt,
+      std::vector<std::string>{"unix-socket-path"});
     if (auto module = m_context.getModuleLatest("libnetconf2-netconf-server");
       module && !module->implemented()) {
       module->setImplemented({"unix-socket-path"});
     }
-    for (const auto* name : {"ietf-subscribed-notifications", "ietf-yang-patch", "ietf-yang-push",
-           "ietf-system-capabilities", "ietf-notification-capabilities", "ietf-system",
-           "ietf-hardware", "iana-hardware", "openconfig-lldp-types",
-           // Keystore/truststore/tls/netconf-server before the
-           // modules that leafref/augment into them, so the
-           // central containers and the sctp-dtls transport case
-           // exist in data trees.
-           "ietf-crypto-types", "ietf-keystore", "ietf-truststore", "ietf-tls-common",
-           "ietf-tls-server", "ietf-netconf-server", "stelleri-sctp-server",
-           "openconfig-wifi-types", "stelleri-wireless", "stelleri-netgraph", "stelleri-zfs",
-           "stelleri-jail", "stelleri-vm", "stelleri-vnet", "stelleri-system"}) {
-      if (auto module = m_context.getModuleLatest(name); module && !module->implemented()) {
+    for (const auto* name :
+      {"ietf-subscribed-notifications", "ietf-yang-patch", "ietf-yang-push",
+        "ietf-system-capabilities", "ietf-notification-capabilities",
+        "ietf-system", "ietf-hardware", "iana-hardware",
+        "openconfig-lldp-types",
+        // Keystore/truststore/tls/netconf-server before the
+        // modules that leafref/augment into them, so the
+        // central containers and the sctp-dtls transport case
+        // exist in data trees.
+        "ietf-crypto-types", "ietf-keystore", "ietf-truststore",
+        "ietf-tls-common", "ietf-tls-server", "ietf-netconf-server",
+        "stelleri-sctp-server", "openconfig-wifi-types", "stelleri-wireless",
+        "stelleri-netgraph", "stelleri-zfs", "stelleri-jail", "stelleri-vm",
+        "stelleri-vnet", "stelleri-system"}) {
+      if (auto module = m_context.getModuleLatest(name);
+        module && !module->implemented()) {
         module->setImplemented();
       }
     }

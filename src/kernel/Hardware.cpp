@@ -20,7 +20,8 @@ namespace stelleri::kernel {
 
     std::optional<std::string> sysctlString(const char* name) {
       std::size_t length = 0;
-      if (::sysctlbyname(name, nullptr, &length, nullptr, 0) < 0 || length == 0) {
+      if (::sysctlbyname(name, nullptr, &length, nullptr, 0) < 0
+        || length == 0) {
         return std::nullopt;
       }
       std::string value(length, '\0');
@@ -40,7 +41,8 @@ namespace stelleri::kernel {
     std::optional<int> sysctlInt(const char* name) {
       int value = 0;
       std::size_t length = sizeof(value);
-      if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0 || length != sizeof(value)) {
+      if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0
+        || length != sizeof(value)) {
         return std::nullopt;
       }
       return value;
@@ -74,7 +76,8 @@ namespace stelleri::kernel {
       static Result<DevinfoSnapshot> open() {
         if (::devinfo_init() != 0) {
           const int code = errno;
-          return fail(std::string("devinfo_init: ") + std::strerror(code), code);
+          return fail(
+            std::string("devinfo_init: ") + std::strerror(code), code);
         }
         return DevinfoSnapshot{};
       }
@@ -108,7 +111,9 @@ namespace stelleri::kernel {
         std::set<devinfo_handle_t> visited;
       };
 
-      static std::string text(const char* value) { return value != nullptr ? value : ""; }
+      static std::string text(const char* value) {
+        return value != nullptr ? value : "";
+      }
 
       static int collectChild(struct devinfo_dev* child, void* arg) {
         auto& walk = *static_cast<Walk*>(arg);
@@ -138,7 +143,8 @@ namespace stelleri::kernel {
 
     bool endsWithNumber(const std::string& name, std::size_t& digitsBegin) {
       digitsBegin = name.size();
-      while (digitsBegin > 0 && name[digitsBegin - 1] >= '0' && name[digitsBegin - 1] <= '9') {
+      while (digitsBegin > 0 && name[digitsBegin - 1] >= '0'
+        && name[digitsBegin - 1] <= '9') {
         --digitsBegin;
       }
       return digitsBegin < name.size();
@@ -151,7 +157,8 @@ namespace stelleri::kernel {
       std::size_t bDigits = 0;
       const bool aNumbered = endsWithNumber(a, aDigits);
       const bool bNumbered = endsWithNumber(b, bDigits);
-      if (aNumbered && bNumbered && a.compare(0, aDigits, b, 0, bDigits) == 0) {
+      if (aNumbered && bNumbered
+        && a.compare(0, aDigits, b, 0, bDigits) == 0) {
         const auto aValue = std::stoull(a.substr(aDigits));
         const auto bValue = std::stoull(b.substr(bDigits));
         if (aValue != bValue) {
@@ -163,7 +170,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& facts) {
+  std::vector<HardwareComponent> assembleHardwareInventory(
+    const HardwareFacts& facts) {
     std::vector<HardwareComponent> components;
 
     HardwareComponent chassis;
@@ -196,12 +204,14 @@ namespace stelleri::kernel {
         cpus.push_back(std::move(cpu));
       }
     }
-    std::sort(cpus.begin(), cpus.end(), [](const HardwareComponent& a, const HardwareComponent& b) {
-      return naturalLess(a.name, b.name);
-    });
-    cpus.erase(
-      std::unique(cpus.begin(), cpus.end(),
-        [](const HardwareComponent& a, const HardwareComponent& b) { return a.name == b.name; }),
+    std::sort(cpus.begin(), cpus.end(),
+      [](const HardwareComponent& a, const HardwareComponent& b) {
+        return naturalLess(a.name, b.name);
+      });
+    cpus.erase(std::unique(cpus.begin(), cpus.end(),
+                 [](const HardwareComponent& a, const HardwareComponent& b) {
+                   return a.name == b.name;
+                 }),
       cpus.end());
 
     std::vector<HardwareComponent> rest;
@@ -209,7 +219,8 @@ namespace stelleri::kernel {
       HardwareComponent memory;
       memory.name = "memory";
       memory.hardwareClass = HardwareClass::Memory;
-      memory.description = std::format("{} bytes of physical memory", *facts.physicalMemoryBytes);
+      memory.description =
+        std::format("{} bytes of physical memory", *facts.physicalMemoryBytes);
       rest.push_back(std::move(memory));
     }
 
@@ -229,19 +240,20 @@ namespace stelleri::kernel {
       }
       ports.push_back(std::move(port));
     }
-    std::sort(
-      ports.begin(), ports.end(), [](const HardwareComponent& a, const HardwareComponent& b) {
+    std::sort(ports.begin(), ports.end(),
+      [](const HardwareComponent& a, const HardwareComponent& b) {
         return naturalLess(a.name, b.name);
       });
-    ports.erase(
-      std::unique(ports.begin(), ports.end(),
-        [](const HardwareComponent& a, const HardwareComponent& b) { return a.name == b.name; }),
+    ports.erase(std::unique(ports.begin(), ports.end(),
+                  [](const HardwareComponent& a, const HardwareComponent& b) {
+                    return a.name == b.name;
+                  }),
       ports.end());
 
-    rest.insert(
-      rest.end(), std::make_move_iterator(cpus.begin()), std::make_move_iterator(cpus.end()));
-    rest.insert(
-      rest.end(), std::make_move_iterator(ports.begin()), std::make_move_iterator(ports.end()));
+    rest.insert(rest.end(), std::make_move_iterator(cpus.begin()),
+      std::make_move_iterator(cpus.end()));
+    rest.insert(rest.end(), std::make_move_iterator(ports.begin()),
+      std::make_move_iterator(ports.end()));
 
     // Parent and sibling position. The device-tree parent (a bus such
     // as pci0 or acpi0) is not itself a reported component, so every
@@ -258,8 +270,12 @@ namespace stelleri::kernel {
       component.parent = "chassis";
       switch (component.hardwareClass) {
         case HardwareClass::Cpu: component.parentRelPos = cpuPos++; break;
-        case HardwareClass::Memory: component.parentRelPos = memoryPos++; break;
-        case HardwareClass::NetworkPort: component.parentRelPos = portPos++; break;
+        case HardwareClass::Memory:
+          component.parentRelPos = memoryPos++;
+          break;
+        case HardwareClass::NetworkPort:
+          component.parentRelPos = portPos++;
+          break;
         case HardwareClass::Chassis: break;
       }
       components.front().containsChild.push_back(component.name);

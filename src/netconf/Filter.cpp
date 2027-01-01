@@ -49,7 +49,8 @@ namespace stelleri::netconf {
       return result;
     }
 
-    bool matches(const libyang::DataNode& data, const libyang::DataNode& filter) {
+    bool matches(
+      const libyang::DataNode& data, const libyang::DataNode& filter) {
       if (nodeName(data) != nodeName(filter)) {
         return false;
       }
@@ -83,7 +84,8 @@ namespace stelleri::netconf {
 
     /// Remove children of `data` that are not selected by `filter`. An empty
     /// filter node is a containment node and keeps the whole subtree.
-    void pruneChildren(libyang::DataNode& data, const libyang::DataNode& filter) {
+    void pruneChildren(
+      libyang::DataNode& data, const libyang::DataNode& filter) {
       const auto filterChildren = children(filter);
       if (filterChildren.empty() || data.isTerm()) {
         return;
@@ -118,9 +120,11 @@ namespace stelleri::netconf {
       // subtree filter are the selection itself (<vrf-root/>).
       // Print the child tree with LYD_PRINT_EMPTY_CONT.
       char* value = nullptr;
-      const auto* any = reinterpret_cast<const lyd_node_any*>(getRawNode(filter));
+      const auto* any =
+        reinterpret_cast<const lyd_node_any*>(getRawNode(filter));
       const LY_ERR printed = any->child
-        ? lyd_print_mem(&value, any->child, LYD_XML, LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
+        ? lyd_print_mem(&value, any->child, LYD_XML,
+            LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
         : lyd_any_value_str(getRawNode(filter), LYD_XML, &value);
       if (printed != LY_SUCCESS || !value) {
         return std::nullopt;
@@ -138,8 +142,8 @@ namespace stelleri::netconf {
         // A notification filter starts with a notification node, which
         // cannot be parsed as ordinary data.
         try {
-          auto parsed =
-            ctx.parseOp(xml, libyang::DataFormat::XML, libyang::OperationType::NotificationYang);
+          auto parsed = ctx.parseOp(xml, libyang::DataFormat::XML,
+            libyang::OperationType::NotificationYang);
           return parsed.tree;
         } catch (const std::exception&) {
           return std::nullopt;
@@ -152,13 +156,14 @@ namespace stelleri::netconf {
   FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc) {
     // NMDA get-data and RFC 8639/8641 subscriptions use dedicated
     // leaves/anydata instead of the ietf-netconf filter element.
-    for (const auto* leaf : {"xpath-filter", "stream-xpath-filter", "datastore-xpath-filter"}) {
+    for (const auto* leaf :
+      {"xpath-filter", "stream-xpath-filter", "datastore-xpath-filter"}) {
       if (auto xpath = yang::value(rpc, leaf)) {
         return {*xpath, std::nullopt};
       }
     }
-    for (const auto* leaf :
-      {"subtree-filter", "stream-subtree-filter", "datastore-subtree-filter"}) {
+    for (const auto* leaf : {"subtree-filter", "stream-subtree-filter",
+           "datastore-subtree-filter"}) {
       if (auto subtree = yang::child(rpc, leaf)) {
         return {"", *subtree};
       }
@@ -176,7 +181,9 @@ namespace stelleri::netconf {
   }
 
   Result<std::optional<libyang::DataNode>> applyXPathFilter(
-    const std::optional<libyang::DataNode>& data, const std::string& xpath, libyang::Context& ctx) {
+    const std::optional<libyang::DataNode>& data,
+    const std::string& xpath,
+    libyang::Context& ctx) {
     if (!data || xpath.empty()) {
       return data;
     }
@@ -184,13 +191,15 @@ namespace stelleri::netconf {
     try {
       std::optional<libyang::DataNode> result;
       for (auto node : data->findXPath(xpath)) {
-        auto chain = node.isTerm() ? ctx.newPath(node.path(), node.asTerm().valueStr())
-                                   : ctx.newPath(node.path());
+        auto chain = node.isTerm()
+          ? ctx.newPath(node.path(), node.asTerm().valueStr())
+          : ctx.newPath(node.path());
         if (!node.isTerm()) {
           auto target = chain.findPath(node.path());
           if (target) {
             for (auto child : node.immediateChildren()) {
-              target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+              target->insertChild(
+                child.duplicate(libyang::DuplicationOptions::Recursive));
             }
           }
         }
@@ -208,7 +217,9 @@ namespace stelleri::netconf {
   }
 
   Result<std::optional<libyang::DataNode>> applyFilter(
-    const std::optional<libyang::DataNode>& data, const FilterSpec& filter, libyang::Context& ctx) {
+    const std::optional<libyang::DataNode>& data,
+    const FilterSpec& filter,
+    libyang::Context& ctx) {
     if (filter.subtree) {
       return applySubtreeFilter(data, *filter.subtree, ctx);
     }
@@ -218,10 +229,11 @@ namespace stelleri::netconf {
     return data;
   }
 
-  Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpath) {
+  Result<> validateNotificationXPath(
+    libyang::Context& ctx, const std::string& xpath) {
     ly_set* set = nullptr;
-    const LY_ERR rc = lys_find_xpath_atoms(
-      retrieveContext(ctx), nullptr, xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
+    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr,
+      xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     bool found = false;
     if (set) {
       for (uint32_t i = 0; i < set->count; ++i) {
@@ -237,19 +249,22 @@ namespace stelleri::netconf {
       return fail(std::format("invalid XPath filter '{}'", xpath));
     }
     if (!found) {
-      return fail(std::format("XPath filter '{}' does not select any notification", xpath));
+      return fail(std::format(
+        "XPath filter '{}' does not select any notification", xpath));
     }
     return {};
   }
 
-  Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath) {
+  Result<> validateDatastoreXPath(
+    libyang::Context& ctx, const std::string& xpath) {
     ly_set* set = nullptr;
-    const LY_ERR rc = lys_find_xpath_atoms(
-      retrieveContext(ctx), nullptr, xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
+    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr,
+      xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     bool found = false;
     if (set) {
       for (uint32_t i = 0; i < set->count; ++i) {
-        if (set->snodes[i]->nodetype & (LYS_CONTAINER | LYS_LIST | LYS_LEAF | LYS_LEAFLIST)) {
+        if (set->snodes[i]->nodetype
+          & (LYS_CONTAINER | LYS_LIST | LYS_LEAF | LYS_LEAFLIST)) {
           found = true;
           break;
         }
@@ -261,13 +276,15 @@ namespace stelleri::netconf {
       return fail(std::format("invalid XPath filter '{}'", xpath));
     }
     if (!found) {
-      return fail(std::format("XPath filter '{}' does not select any data node", xpath));
+      return fail(
+        std::format("XPath filter '{}' does not select any data node", xpath));
     }
     return {};
   }
 
-  Result<bool> matchesFilter(
-    const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx) {
+  Result<bool> matchesFilter(const libyang::DataNode& notification,
+    const FilterSpec& filter,
+    libyang::Context& ctx) {
     if (filter.subtree) {
       auto res = applySubtreeFilter(notification, *filter.subtree, ctx);
       if (!res) {
@@ -279,7 +296,8 @@ namespace stelleri::netconf {
       try {
         return !notification.findXPath(filter.xpath).empty();
       } catch (const std::exception& e) {
-        return fail(std::string("XPath filter evaluation failed: ") + e.what());
+        return fail(
+          std::string("XPath filter evaluation failed: ") + e.what());
       }
     }
     return true;
@@ -314,10 +332,12 @@ namespace stelleri::netconf {
     }
     if (filterNodes.empty()) {
       // An empty filter selects everything.
-      return data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+      return data->duplicateWithSiblings(
+        libyang::DuplicationOptions::Recursive);
     }
 
-    auto result = data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+    auto result =
+      data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
 
     std::vector<libyang::DataNode> kept;
     std::vector<libyang::DataNode> remove;

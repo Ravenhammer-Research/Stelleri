@@ -17,8 +17,10 @@ namespace stelleri {
 
   namespace {
 
-    thread_local const std::optional<libyang::DataNode>* g_operational = nullptr;
-    std::atomic<const std::optional<libyang::DataNode>*> g_globalOperational{nullptr};
+    thread_local const std::optional<libyang::DataNode>* g_operational =
+      nullptr;
+    std::atomic<const std::optional<libyang::DataNode>*> g_globalOperational{
+      nullptr};
     thread_local bool inCallback = false;
     thread_local const char* g_extDataStage = "";
     /// Mount instances whose yang-library was auto-provisioned in an ext-data
@@ -28,9 +30,11 @@ namespace stelleri {
     // These are C API calls with no libyang-cpp equivalent: extension-data
     // callbacks, yang-library data generation and module-scoped validation.
 
-    const SchemaMountPoint* findMountPoint(const char* module, const char* label) {
+    const SchemaMountPoint* findMountPoint(
+      const char* module, const char* label) {
       for (const auto& point : schemaMountPoints()) {
-        if (std::strcmp(point.module, module) == 0 && std::strcmp(point.label, label) == 0) {
+        if (std::strcmp(point.module, module) == 0
+          && std::strcmp(point.label, label) == 0) {
           return &point;
         }
       }
@@ -38,13 +42,16 @@ namespace stelleri {
     }
 
     std::string mountPointEntryPath(const SchemaMountPoint& point) {
-      return std::string("/ietf-yang-schema-mount:schema-mounts/mount-point[module='")
+      return std::string(
+               "/ietf-yang-schema-mount:schema-mounts/mount-point[module='")
         + point.module + "'][label='" + point.label + "']";
     }
 
     bool isMountRootName(const char* name) {
-      return std::strcmp(name, "vrf-root") == 0 || std::strcmp(name, "vsi-root") == 0
-        || std::strcmp(name, "vv-root") == 0 || std::strcmp(name, "vnet-root") == 0;
+      return std::strcmp(name, "vrf-root") == 0
+        || std::strcmp(name, "vsi-root") == 0
+        || std::strcmp(name, "vv-root") == 0
+        || std::strcmp(name, "vnet-root") == 0;
     }
 
     /// Insert a yang-library below `target` in an ext-data copy: copied
@@ -54,7 +61,8 @@ namespace stelleri {
     /// not an inline schema: the schema-mounts entry in operational data
     /// already says shared-schema, and the generated tree is recorded
     /// so the Datastore persists it into the operational datastore.
-    LY_ERR insertYangLibrary(lyd_node* operational, lyd_node* target, const ly_ctx* rawCtx) {
+    LY_ERR insertYangLibrary(
+      lyd_node* operational, lyd_node* target, const ly_ctx* rawCtx) {
       // Generate from the parent context rather than duplicating
       // another instance's mounted yang-library: that node lives in
       // a mounted context, and duplicating it below a freshly
@@ -64,13 +72,15 @@ namespace stelleri {
       // yang-library. The operational tree argument is kept for
       // signature symmetry with provisionMissingInstance.
       [[maybe_unused]] const auto& unused = operational;
-      auto ctx = libyang::createUnmanagedContext(const_cast<ly_ctx*>(rawCtx), nullptr);
+      auto ctx =
+        libyang::createUnmanagedContext(const_cast<ly_ctx*>(rawCtx), nullptr);
       auto generated = generateYangLibrary(ctx);
       if (!generated) {
         return LY_EINT;
       }
       lyd_node* duplicate = nullptr;
-      return lyd_dup_single(libyang::getRawNode(*generated), target, LYD_DUP_RECURSIVE, &duplicate);
+      return lyd_dup_single(libyang::getRawNode(*generated), target,
+        LYD_DUP_RECURSIVE, &duplicate);
     }
 
     /// Find the mount root node for `instancePath` by walking siblings
@@ -78,8 +88,9 @@ namespace stelleri {
     /// on a tree containing mounted data can return LY_ERECOMPILE
     /// after the parent context recompiled, even for a node that was
     /// just merged in; walking does not recompile paths.
-    lyd_node* findMountRootByWalk(
-      lyd_node* root, const SchemaMountPoint& point, const std::string& instancePath) {
+    lyd_node* findMountRootByWalk(lyd_node* root,
+      const SchemaMountPoint& point,
+      const std::string& instancePath) {
       // Instance name from the [name='...'] predicate, if any.
       std::string instanceName;
       const auto pred = instancePath.find("[name='");
@@ -102,15 +113,18 @@ namespace stelleri {
             }
             for (lyd_node* ancestor = lyd_parent(current); ancestor;
               ancestor = lyd_parent(ancestor)) {
-              for (lyd_node* child = lyd_child(ancestor); child; child = child->next) {
-                if (std::strcmp(LYD_NAME(child), "name") == 0 && lyd_get_value(child)
+              for (lyd_node* child = lyd_child(ancestor); child;
+                child = child->next) {
+                if (std::strcmp(LYD_NAME(child), "name") == 0
+                  && lyd_get_value(child)
                   && instanceName == lyd_get_value(child)) {
                   return current;
                 }
               }
             }
           }
-          for (lyd_node* child = lyd_child(current); child; child = child->next) {
+          for (lyd_node* child = lyd_child(current); child;
+            child = child->next) {
             stack.push_back(child);
           }
         }
@@ -159,7 +173,8 @@ namespace stelleri {
         // already does, do not add a skeleton instance (and do not
         // duplicate its mounted yang-library into one).
         ly_set* set = nullptr;
-        rc = lyd_find_xpath(*operational, "//ietf-yang-library:yang-library", &set);
+        rc = lyd_find_xpath(
+          *operational, "//ietf-yang-library:yang-library", &set);
         if (rc == LY_SUCCESS) {
           bool present = false;
           for (uint32_t i = 0; i < set->count; ++i) {
@@ -199,8 +214,8 @@ namespace stelleri {
         // The instance is not in operational data yet; add its mount chain.
         lyd_node* created = nullptr;
         g_extDataStage = "provision-new-path";
-        rc =
-          lyd_new_path(nullptr, LYD_CTX(*operational), instancePath.c_str(), nullptr, 0, &created);
+        rc = lyd_new_path(nullptr, LYD_CTX(*operational), instancePath.c_str(),
+          nullptr, 0, &created);
         if (rc != LY_SUCCESS) {
           return rc;
         }
@@ -227,7 +242,8 @@ namespace stelleri {
       target->flags &= ~LYD_DEFAULT;
       lyd_node* existing = nullptr;
       g_extDataStage = "provision-find-yang-library";
-      rc = lyd_find_path(target, "ietf-yang-library:yang-library", 0, &existing);
+      rc =
+        lyd_find_path(target, "ietf-yang-library:yang-library", 0, &existing);
       if (rc == LY_SUCCESS) {
         return LY_SUCCESS; // already provisioned in operational data
       }
@@ -237,7 +253,8 @@ namespace stelleri {
       g_extDataStage = "provision-insert-yang-library";
       rc = insertYangLibrary(*operational, target, rawCtx);
       if (rc == LY_SUCCESS && parent
-        && std::find(g_provisionedInstances.begin(), g_provisionedInstances.end(), instancePath)
+        && std::find(g_provisionedInstances.begin(),
+             g_provisionedInstances.end(), instancePath)
           == g_provisionedInstances.end()) {
         g_provisionedInstances.push_back(instancePath);
       }
@@ -259,11 +276,13 @@ namespace stelleri {
         || std::strcmp(ext->def->name, "mount-point")) {
         return LY_EINVAL;
       }
-      const SchemaMountPoint* point = findMountPoint(ext->module->name, ext->argument);
+      const SchemaMountPoint* point =
+        findMountPoint(ext->module->name, ext->argument);
       if (!point) {
         return LY_EINVAL;
       }
-      const auto* operational = g_operational ? g_operational : g_globalOperational.load();
+      const auto* operational =
+        g_operational ? g_operational : g_globalOperational.load();
       if (!operational || !*operational) {
         // No operational data in scope: absent schema-mount
         // operational data is a hard parse failure. There is no
@@ -284,7 +303,8 @@ namespace stelleri {
       for (int attempt = 0; attempt < 2; ++attempt) {
         result = nullptr;
         g_extDataStage = "dup";
-        rc = lyd_dup_siblings(getRawNode(**operational), nullptr, LYD_DUP_RECURSIVE, &result);
+        rc = lyd_dup_siblings(
+          getRawNode(**operational), nullptr, LYD_DUP_RECURSIVE, &result);
         if (rc == LY_SUCCESS) {
           // The top-level yang-library/modules-state are the
           // parent context's RFC 8525 state, not mount data.
@@ -307,18 +327,20 @@ namespace stelleri {
             node = next;
           }
           g_extDataStage = "provision";
-          rc = provisionMissingInstance(&result, *point, parent, ext->module->ctx);
+          rc = provisionMissingInstance(
+            &result, *point, parent, ext->module->ctx);
         }
         if (rc == LY_SUCCESS) {
-          const lys_module* schemaMount =
-            ly_ctx_get_module_implemented(ext->module->ctx, "ietf-yang-schema-mount");
+          const lys_module* schemaMount = ly_ctx_get_module_implemented(
+            ext->module->ctx, "ietf-yang-schema-mount");
           if (!schemaMount) {
             rc = LY_EINT;
           } else {
             // Validate only the schema-mount module: full operational
             // validation would demand every mandatory state node.
             g_extDataStage = "validate";
-            rc = lyd_validate_module(&result, schemaMount, LYD_VALIDATE_OPERATIONAL, nullptr);
+            rc = lyd_validate_module(
+              &result, schemaMount, LYD_VALIDATE_OPERATIONAL, nullptr);
           }
         }
         if (rc != LY_ERECOMPILE) {
@@ -345,12 +367,13 @@ namespace stelleri {
     template <typename Callback>
     void forEachMountPoint(libyang::Context& context, Callback callback) {
       ly_ctx* ctx = retrieveContext(context);
-      for (const char* mountPath : {
-             "/ietf-network-instance:network-instances/network-instance/vrf-root",
-             "/ietf-network-instance:network-instances/network-instance/vsi-root",
-             "/ietf-network-instance:network-instances/network-instance/vv-root",
-             "/stelleri-jail:jails/jail/stelleri-vnet:vnet-root",
-           }) {
+      for (const char* mountPath :
+        {
+          "/ietf-network-instance:network-instances/network-instance/vrf-root",
+          "/ietf-network-instance:network-instances/network-instance/vsi-root",
+          "/ietf-network-instance:network-instances/network-instance/vv-root",
+          "/stelleri-jail:jails/jail/stelleri-vnet:vnet-root",
+        }) {
         const lysc_node* node = lys_find_path(ctx, nullptr, mountPath, 0);
         if (!node) {
           continue;
@@ -370,9 +393,11 @@ namespace stelleri {
     /// Whether operational data already has a mount instance carrying a
     /// yang-library for `label`, so its shared context can be created
     /// from real data instead of the bootstrap skeleton.
-    bool hasInstanceYangLibrary(const libyang::DataNode& operational, const char* label) {
+    bool hasInstanceYangLibrary(
+      const libyang::DataNode& operational, const char* label) {
       try {
-        for (auto node : operational.findXPath("//ietf-yang-library:yang-library")) {
+        for (auto node :
+          operational.findXPath("//ietf-yang-library:yang-library")) {
           auto owner = node.parent();
           if (owner && owner->schema().name() == label) {
             return true;
@@ -421,7 +446,8 @@ namespace stelleri {
     return points;
   }
 
-  OperationalScope::OperationalScope(const std::optional<libyang::DataNode>& data)
+  OperationalScope::OperationalScope(
+    const std::optional<libyang::DataNode>& data)
     : m_previous(g_operational) {
     g_operational = &data;
   }
@@ -455,7 +481,8 @@ namespace stelleri {
     return isMountRootName(node.schema().name().c_str());
   }
 
-  std::optional<libyang::DataNode> mountRootAncestor(const libyang::DataNode& node) {
+  std::optional<libyang::DataNode> mountRootAncestor(
+    const libyang::DataNode& node) {
     for (auto parent = node.parent(); parent; parent = parent->parent()) {
       if (isMountRoot(*parent)) {
         return parent;
@@ -465,7 +492,8 @@ namespace stelleri {
   }
 
   void installSchemaMountCallback(libyang::Context& context) {
-    ly_ctx_set_ext_data_clb(retrieveContext(context), schemaMountExtData, nullptr);
+    ly_ctx_set_ext_data_clb(
+      retrieveContext(context), schemaMountExtData, nullptr);
   }
 
   Result<bool> provisionSchemaMountOperational(
@@ -475,7 +503,8 @@ namespace stelleri {
     OperationalScope scope(operational);
     try {
       bool changed = false;
-      auto ensurePath = [&](const std::string& path, const std::optional<std::string>& value) {
+      auto ensurePath = [&](const std::string& path,
+                          const std::optional<std::string>& value) {
         // parent-reference is a leaf-list: findPath on it
         // without a predicate is LY_EVALID, and existence is
         // per value (checked by the caller), so skip the
@@ -485,19 +514,22 @@ namespace stelleri {
           return;
         }
         if (!operational) {
-          operational = value ? context.newPath(path, *value) : context.newPath(path);
-        } else if (value && path.find("parent-reference") != std::string::npos) {
+          operational =
+            value ? context.newPath(path, *value) : context.newPath(path);
+        } else if (value
+          && path.find("parent-reference") != std::string::npos) {
           // Leaf-list entry: lyd_new_path adds an entry;
           // CreationOptions::Update would replace the first.
-          if (lyd_new_path(getRawNode(*operational), retrieveContext(context), path.c_str(),
-                value->c_str(), 0, nullptr)
+          if (lyd_new_path(getRawNode(*operational), retrieveContext(context),
+                path.c_str(), value->c_str(), 0, nullptr)
             != LY_SUCCESS) {
             throw std::runtime_error("cannot add parent-reference " + *value);
           }
         } else if (value) {
           operational->newPath(path, *value, libyang::CreationOptions::Update);
         } else {
-          operational->newPath(path, std::nullopt, libyang::CreationOptions::Update);
+          operational->newPath(
+            path, std::nullopt, libyang::CreationOptions::Update);
         }
         operational = operational->firstSibling();
         changed = true;
@@ -519,8 +551,10 @@ namespace stelleri {
         ensurePath(entry + "/shared-schema", std::nullopt);
         for (const char* reference : point.parentReferences) {
           // Leaf-list: existence is per value, not per path.
-          const std::string leafList = entry + "/shared-schema/parent-reference";
-          if (operational && operational->findPath(leafList + "[.='" + reference + "']")) {
+          const std::string leafList =
+            entry + "/shared-schema/parent-reference";
+          if (operational
+            && operational->findPath(leafList + "[.='" + reference + "']")) {
             continue;
           }
           ensurePath(leafList, reference);
@@ -531,12 +565,13 @@ namespace stelleri {
       // tree. One generated tree, duplicated: identical content-id
       // at every instance of every mount point.
       std::optional<libyang::DataNode> yangLibrary;
-      for (const char* rootPath : {
-             "//ietf-network-instance:network-instances/network-instance/vrf-root",
-             "//ietf-network-instance:network-instances/network-instance/vsi-root",
-             "//ietf-network-instance:network-instances/network-instance/vv-root",
-             "//stelleri-jail:jails/jail/stelleri-vnet:vnet-root",
-           }) {
+      for (const char* rootPath :
+        {
+          "//ietf-network-instance:network-instances/network-instance/vrf-root",
+          "//ietf-network-instance:network-instances/network-instance/vsi-root",
+          "//ietf-network-instance:network-instances/network-instance/vv-root",
+          "//stelleri-jail:jails/jail/stelleri-vnet:vnet-root",
+        }) {
         std::vector<libyang::DataNode> roots;
         for (auto root : operational->findXPath(rootPath)) {
           roots.push_back(root);
@@ -555,10 +590,12 @@ namespace stelleri {
           if (!yangLibrary) {
             yangLibrary = generateYangLibrary(context);
             if (!yangLibrary) {
-              return fail("cannot generate yang-library for schema-mount provisioning");
+              return fail(
+                "cannot generate yang-library for schema-mount provisioning");
             }
           }
-          root.insertChild(yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
+          root.insertChild(
+            yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
           changed = true;
         }
       }
@@ -568,11 +605,13 @@ namespace stelleri {
       // implicitly and then requires the mandatory content-id.
       // It is also the server's RFC 8525 yang-library, which
       // operational reads serve.
-      if (!operational->findPath("/ietf-yang-library:yang-library/content-id")) {
+      if (!operational->findPath(
+            "/ietf-yang-library:yang-library/content-id")) {
         if (!yangLibrary) {
           yangLibrary = generateYangLibrary(context);
           if (!yangLibrary) {
-            return fail("cannot generate yang-library for schema-mount provisioning");
+            return fail(
+              "cannot generate yang-library for schema-mount provisioning");
           }
         }
         operational->mergeWithSiblings(
@@ -587,11 +626,13 @@ namespace stelleri {
       // or mounted) fails Present/full validation without it.
       // Provision it with the yang-library content-id, which
       // changes exactly when the module set changes.
-      if (!operational->findPath("/ietf-yang-library:modules-state/module-set-id")) {
+      if (!operational->findPath(
+            "/ietf-yang-library:modules-state/module-set-id")) {
         if (!yangLibrary) {
           yangLibrary = generateYangLibrary(context);
           if (!yangLibrary) {
-            return fail("cannot generate yang-library for schema-mount provisioning");
+            return fail(
+              "cannot generate yang-library for schema-mount provisioning");
           }
         }
         std::string contentId;
@@ -603,17 +644,21 @@ namespace stelleri {
         if (contentId.empty()) {
           return fail("generated yang-library has no content-id");
         }
-        ensurePath("/ietf-yang-library:modules-state/module-set-id", contentId);
+        ensurePath(
+          "/ietf-yang-library:modules-state/module-set-id", contentId);
       }
       return changed;
     } catch (const std::exception& e) {
-      return fail(std::string("cannot provision schema-mount operational data: ") + e.what());
+      return fail(
+        std::string("cannot provision schema-mount operational data: ")
+        + e.what());
     }
   }
 
-  Result<> createSharedMountContexts(
-    libyang::Context& context, const std::optional<libyang::DataNode>& operational) {
-    if (!operational || !operational->findPath("/ietf-yang-schema-mount:schema-mounts")) {
+  Result<> createSharedMountContexts(libyang::Context& context,
+    const std::optional<libyang::DataNode>& operational) {
+    if (!operational
+      || !operational->findPath("/ietf-yang-schema-mount:schema-mounts")) {
       return fail("schema-mount operational data is not provisioned; "
                   "refusing to parse mounted data without it");
     }
@@ -626,68 +671,78 @@ namespace stelleri {
       for (auto root : operational->siblings()) {
         for (auto node : root.childrenDfs()) {
           if (node.schema().name() == "yang-library"
-            && node.schema().module().name() == "ietf-yang-library" && node.parent()
+            && node.schema().module().name() == "ietf-yang-library"
+            && node.parent()
             && isMountRootName(node.parent()->schema().name().c_str())
             && !yangLibraryContentIdMatches(node)) {
-            return fail(std::format("yang-library below {} does not match its content-id; "
-                                    "refusing to create shared schema-mount contexts from it",
+            return fail(std::format(
+              "yang-library below {} does not match its content-id; "
+              "refusing to create shared schema-mount contexts from it",
               node.parent()->path()));
           }
         }
       }
     } catch (const std::exception& e) {
-      return fail(std::string("cannot validate yang-library content-id: ") + e.what());
+      return fail(
+        std::string("cannot validate yang-library content-id: ") + e.what());
     }
 
     OperationalScope scope(operational);
     std::optional<Error> failure;
-    forEachMountPoint(context, [&failure, &operational, &context](lysc_ext_instance* ext) {
-      const std::string label = ext->argument ? ext->argument : "<unknown>";
-      const SchemaMountPoint* point = findMountPoint(ext->module->name, label.c_str());
-      if (!point || failure) {
-        return;
-      }
-      // Only create shared contexts for mount points explicitly configured
-      // as shared-schema in operational data (sysrepo-style); an
-      // operator-configured inline entry stands and gets none.
-      const std::string mpPath = std::format(
-        "/ietf-yang-schema-mount:schema-mounts/mount-point[module='{}'][label='{}']/shared-schema",
-        ext->module->name, label);
-      if (lyd_find_path(getRawNode(*operational), mpPath.c_str(), 0, nullptr) != LY_SUCCESS) {
-        return;
-      }
-      // Pre-create the contexts production parses through (vrf-root,
-      // vnet-root) and any mount point that already has a real
-      // instance yang-library. vsi-root/vv-root are registered but
-      // not implemented by plugins; their shared context is created
-      // by libyang on first use from the provisioned operational
-      // data, or here once an instance exists.
-      const bool implemented =
-        std::strcmp(point->label, "vrf-root") == 0 || std::strcmp(point->label, "vnet-root") == 0;
-      if (!implemented && !hasInstanceYangLibrary(*operational, point->label)) {
-        return;
-      }
-      void* extData = nullptr;
-      ly_bool extDataFree = 0;
-      LY_ERR rc = schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree);
-      const char* stage = g_extDataStage;
-      if (rc == LY_SUCCESS && !extData) {
-        rc = LY_EINT;
-      }
-      if (rc == LY_SUCCESS) {
-        stage = "create-shared-context";
-        rc = lyplg_ext_schema_mount_create_shared_context(ext, static_cast<lyd_node*>(extData));
-      }
-      if (extDataFree) {
-        lyd_free_all(static_cast<lyd_node*>(extData));
-      }
-      if (rc != LY_SUCCESS && !failure) {
-        const ly_err_item* last = ly_err_last(retrieveContext(context));
-        failure = Error(std::format(
-          "cannot create shared schema-mount context for '{}' at {} (libyang error {}: {})", label,
-          stage, static_cast<int>(rc), last && last->msg ? last->msg : "no detail"));
-      }
-    });
+    forEachMountPoint(
+      context, [&failure, &operational, &context](lysc_ext_instance* ext) {
+        const std::string label = ext->argument ? ext->argument : "<unknown>";
+        const SchemaMountPoint* point =
+          findMountPoint(ext->module->name, label.c_str());
+        if (!point || failure) {
+          return;
+        }
+        // Only create shared contexts for mount points explicitly configured
+        // as shared-schema in operational data (sysrepo-style); an
+        // operator-configured inline entry stands and gets none.
+        const std::string mpPath = std::format(
+          "/ietf-yang-schema-mount:schema-mounts/mount-point[module='{}'][label='{}']/shared-schema",
+          ext->module->name, label);
+        if (lyd_find_path(getRawNode(*operational), mpPath.c_str(), 0, nullptr)
+          != LY_SUCCESS) {
+          return;
+        }
+        // Pre-create the contexts production parses through (vrf-root,
+        // vnet-root) and any mount point that already has a real
+        // instance yang-library. vsi-root/vv-root are registered but
+        // not implemented by plugins; their shared context is created
+        // by libyang on first use from the provisioned operational
+        // data, or here once an instance exists.
+        const bool implemented = std::strcmp(point->label, "vrf-root") == 0
+          || std::strcmp(point->label, "vnet-root") == 0;
+        if (!implemented
+          && !hasInstanceYangLibrary(*operational, point->label)) {
+          return;
+        }
+        void* extData = nullptr;
+        ly_bool extDataFree = 0;
+        LY_ERR rc =
+          schemaMountExtData(ext, nullptr, nullptr, &extData, &extDataFree);
+        const char* stage = g_extDataStage;
+        if (rc == LY_SUCCESS && !extData) {
+          rc = LY_EINT;
+        }
+        if (rc == LY_SUCCESS) {
+          stage = "create-shared-context";
+          rc = lyplg_ext_schema_mount_create_shared_context(
+            ext, static_cast<lyd_node*>(extData));
+        }
+        if (extDataFree) {
+          lyd_free_all(static_cast<lyd_node*>(extData));
+        }
+        if (rc != LY_SUCCESS && !failure) {
+          const ly_err_item* last = ly_err_last(retrieveContext(context));
+          failure = Error(std::format(
+            "cannot create shared schema-mount context for '{}' at {} (libyang error {}: {})",
+            label, stage, static_cast<int>(rc),
+            last && last->msg ? last->msg : "no detail"));
+        }
+      });
     if (failure) {
       return std::unexpected(*failure);
     }
@@ -700,9 +755,11 @@ namespace stelleri {
     return result;
   }
 
-  void recordProvisionedMountInstances(const std::vector<std::string>& instances) {
+  void recordProvisionedMountInstances(
+    const std::vector<std::string>& instances) {
     for (const auto& instance : instances) {
-      if (std::find(g_provisionedInstances.begin(), g_provisionedInstances.end(), instance)
+      if (std::find(g_provisionedInstances.begin(),
+            g_provisionedInstances.end(), instance)
         == g_provisionedInstances.end()) {
         g_provisionedInstances.push_back(instance);
       }
@@ -710,8 +767,9 @@ namespace stelleri {
   }
 
   void destroySharedMountContexts(libyang::Context& context) {
-    forEachMountPoint(
-      context, [](lysc_ext_instance* ext) { lyplg_ext_schema_mount_destroy_shared_contexts(ext); });
+    forEachMountPoint(context, [](lysc_ext_instance* ext) {
+      lyplg_ext_schema_mount_destroy_shared_contexts(ext);
+    });
   }
 
   namespace {
@@ -776,7 +834,8 @@ namespace stelleri {
 
   } // namespace
 
-  std::optional<libyang::DataNode> createPathAcrossMount(libyang::Context& context,
+  std::optional<libyang::DataNode> createPathAcrossMount(
+    libyang::Context& context,
     std::optional<libyang::DataNode>& tree,
     const std::string& path,
     const std::optional<std::string>& value,
@@ -797,13 +856,15 @@ namespace stelleri {
         tree = treeRootOf(created);
         return created;
       }
-      auto created = tree->newPath(path, value, options.value_or(libyang::CreationOptions::Update));
+      auto created = tree->newPath(
+        path, value, options.value_or(libyang::CreationOptions::Update));
       tree = treeRootOf(*tree);
       return created;
     }
 
     const std::string head = joinSegments(segments, 0, mount + 2, true);
-    const std::string tail = joinSegments(segments, mount + 2, segments.size(), false);
+    const std::string tail =
+      joinSegments(segments, mount + 2, segments.size(), false);
     if (!tree) {
       tree = treeRootOf(context.newPath(head));
     } else {
@@ -814,8 +875,8 @@ namespace stelleri {
     if (!mountedTop) {
       throw std::runtime_error("cannot create mounted node " + head);
     }
-    auto created =
-      mountedTop->newPath(tail, value, options.value_or(libyang::CreationOptions::Update));
+    auto created = mountedTop->newPath(
+      tail, value, options.value_or(libyang::CreationOptions::Update));
     tree = treeRootOf(*tree);
     return created;
   }

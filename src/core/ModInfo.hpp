@@ -34,7 +34,8 @@ namespace stelleri {
   };
 
   constexpr ModInfoState operator|(ModInfoState a, ModInfoState b) {
-    return static_cast<ModInfoState>(static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
+    return static_cast<ModInfoState>(
+      static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
   }
 
   constexpr ModInfoState& operator|=(ModInfoState& a, ModInfoState b) {
@@ -42,7 +43,8 @@ namespace stelleri {
   }
 
   constexpr ModInfoState operator&(ModInfoState a, ModInfoState b) {
-    return static_cast<ModInfoState>(static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
+    return static_cast<ModInfoState>(
+      static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
   }
 
   constexpr ModInfoState operator~(ModInfoState a) {
@@ -92,7 +94,8 @@ namespace stelleri {
 
     /// Add a module, optionally with an XPath selecting its needed data. Only
     /// the XPath is added when the module is already present (sr_modinfo_add).
-    void add(const std::string& module, std::optional<std::string> xpath = std::nullopt);
+    void add(const std::string& module,
+      std::optional<std::string> xpath = std::nullopt);
 
     /// Add the modules selected by an XPath (sr_modinfo_collect_xpath).
     /// `hasSessionChanges` may report modules whose whole data are needed
@@ -102,7 +105,8 @@ namespace stelleri {
     Result<> collectXpath(libyang::Context& ctx,
       const std::string& xpath,
       DatastoreType ds,
-      const std::function<bool(const std::string& module)>& hasSessionChanges = {});
+      const std::function<bool(const std::string& module)>& hasSessionChanges =
+        {});
 
     /// Add dependency modules of the collected ones, transitively: imports
     /// (including submodule imports) become Dep, modules importing a changed
@@ -113,7 +117,9 @@ namespace stelleri {
     const std::vector<ModInfoModule>& modules() const { return m_mods; }
     ModInfoModule* find(const std::string& module);
     const ModInfoModule* find(const std::string& module) const;
-    bool contains(const std::string& module) const { return find(module) != nullptr; }
+    bool contains(const std::string& module) const {
+      return find(module) != nullptr;
+    }
 
     /// Data tree of the operation (the new datastore content).
     std::optional<libyang::DataNode>& data() { return m_data; }
@@ -122,12 +128,16 @@ namespace stelleri {
     /// Diff with the previous datastore content including implicit defaults
     /// (sysrepo's ds_diff); used for internal change detection.
     std::optional<libyang::DataNode>& datastoreDiff() { return m_dsDiff; }
-    const std::optional<libyang::DataNode>& datastoreDiff() const { return m_dsDiff; }
+    const std::optional<libyang::DataNode>& datastoreDiff() const {
+      return m_dsDiff;
+    }
 
     /// Diff of explicit changes only, delivered to change subscribers and
     /// used for config-change notifications (sysrepo's notify_diff).
     std::optional<libyang::DataNode>& notifyDiff() { return m_notifyDiff; }
-    const std::optional<libyang::DataNode>& notifyDiff() const { return m_notifyDiff; }
+    const std::optional<libyang::DataNode>& notifyDiff() const {
+      return m_notifyDiff;
+    }
 
     /// Compute datastoreDiff() (with defaults) and notifyDiff() (explicit
     /// changes only) between `previous` and data(), and mark the already

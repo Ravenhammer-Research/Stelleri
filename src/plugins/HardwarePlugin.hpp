@@ -46,7 +46,8 @@ namespace stelleri {
     /// Inventory and clock backends, injectable so unit tests never
     /// depend on the hardware of the machine running them.
     struct Backend {
-      std::function<Result<std::vector<kernel::HardwareComponent>>()> inventory;
+      std::function<Result<std::vector<kernel::HardwareComponent>>()>
+        inventory;
       std::function<std::time_t()> now;
 
       Backend()

@@ -115,8 +115,9 @@ namespace stelleri {
 
     /// Check write access for every node of an edit tree. Returns the first
     /// denied path.
-    static Result<> checkWritable(
-      const libyang::DataNode& edit, const libyang::DataNode& nacm, const NacmSubject& subject);
+    static Result<> checkWritable(const libyang::DataNode& edit,
+      const libyang::DataNode& nacm,
+      const NacmSubject& subject);
 
     /// True when the nacm subtree contains actual configuration rather than
     /// only libyang-created defaults.

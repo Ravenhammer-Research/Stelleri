@@ -53,13 +53,15 @@ namespace stelleri::kernel {
   };
 
   /// Read a whole file. std::nullopt when it does not exist.
-  Result<std::optional<std::string>> readFileIfExists(const std::filesystem::path& path);
+  Result<std::optional<std::string>> readFileIfExists(
+    const std::filesystem::path& path);
 
   /// Atomically replace `path` with `content` (mode applied to the new file).
   /// A symlink at `path` is replaced, not followed. Only the timezone
   /// code below uses this; daemon configuration goes over sockets.
-  Result<> writeFileAtomic(
-    const std::filesystem::path& path, std::string_view content, int mode = 0644);
+  Result<> writeFileAtomic(const std::filesystem::path& path,
+    std::string_view content,
+    int mode = 0644);
 
   /// Remove `path` if present, fsyncing the directory afterwards.
   Result<> removeFileIfExists(const std::filesystem::path& path);
@@ -144,7 +146,8 @@ namespace stelleri::kernel {
     std::uint32_t sequence{0};
     std::vector<std::uint8_t> payload;
   };
-  Result<ChronyReply> parseChronyReply(const std::vector<std::uint8_t>& packet);
+  Result<ChronyReply> parseChronyReply(
+    const std::vector<std::uint8_t>& packet);
 
   /// True when the chronyd command socket exists.
   bool chronyAvailable(const SystemPaths& paths);
@@ -152,7 +155,8 @@ namespace stelleri::kernel {
   /// Sources chronyd currently has. Error (not empty) when chronyd
   /// is not reachable: callers must not read "no daemon" as "no
   /// sources configured".
-  Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths);
+  Result<std::vector<ChronySource>> chronyListSources(
+    const SystemPaths& paths);
 
   /// Reconcile chronyd's NTP sources to exactly `servers` over the
   /// command socket: delete non-refclock sources that are not
@@ -166,7 +170,8 @@ namespace stelleri::kernel {
   /// the source once instead of silently doing nothing. A server
   /// and a pool with the same address cannot be told apart in
   /// chronyd at all and are refused by SystemPlugin validation.
-  Result<> chronyReconcileSources(const SystemPaths& paths, const std::vector<NtpServer>& servers);
+  Result<> chronyReconcileSources(
+    const SystemPaths& paths, const std::vector<NtpServer>& servers);
 
   /// Encode one unbound-control command line ("UBCT1 <command>\n",
   /// UNBOUND_CONTROL_VERSION 1). Pure, for tests.
@@ -174,15 +179,16 @@ namespace stelleri::kernel {
 
   /// Parse `list_forwards` output ("<zone> IN forward [+i] <addr>...")
   /// into zone -> addresses. Pure, for tests.
-  Result<std::vector<std::pair<std::string, std::vector<std::string>>>> parseUnboundForwards(
-    std::string_view reply);
+  Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
+  parseUnboundForwards(std::string_view reply);
 
   /// True when the unbound control socket exists.
   bool unboundAvailable(const SystemPaths& paths);
 
   /// Addresses of unbound's root (".") forward zone, empty when
   /// unbound recurses from the root hints itself.
-  Result<std::vector<std::string>> unboundRootForwarders(const SystemPaths& paths);
+  Result<std::vector<std::string>> unboundRootForwarders(
+    const SystemPaths& paths);
 
   /// Reconcile unbound's root forward zone to exactly `servers`
   /// (forward_remove + forward_add over the control socket); an
@@ -238,7 +244,8 @@ namespace stelleri::kernel {
   /// Idempotent: gpsd replies {"class":"ERROR"} both for adding an
   /// already-active device and removing an absent one, so the pool
   /// is listed first and an already-satisfied request is a no-op.
-  Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add);
+  Result<> gpsdSetDevice(
+    const SystemPaths& paths, std::string_view device, bool add);
 
   /// Desired-vs-pool reconcile plan for gpsd devices. `pool` is
   /// gpsdListDevices() output (credentialed ntrip:// names in
@@ -289,7 +296,8 @@ namespace stelleri::kernel {
   Result<> setTimezone(const SystemPaths& paths, std::string_view name);
 
   /// Put back a snapshot taken with readTimezoneState().
-  Result<> restoreTimezoneState(const SystemPaths& paths, const TimezoneState& state);
+  Result<> restoreTimezoneState(
+    const SystemPaths& paths, const TimezoneState& state);
 
   /// utsname(3) fields for ietf-system:system-state/platform.
   struct PlatformInfo {
@@ -336,7 +344,8 @@ namespace stelleri::kernel {
   /// Default sparverius control socket. The daemon's
   /// --sparverius-socket flag overrides it; --no-sparverius-socket
   /// disables the IPC, in which case restart/shutdown are refused.
-  inline constexpr std::string_view kDefaultSparveriusSocket = "/var/run/sparverius/control.sock";
+  inline constexpr std::string_view kDefaultSparveriusSocket =
+    "/var/run/sparverius/control.sock";
 
   /// Encode one sparverius request line, including its trailing LF.
   /// `user` is the
@@ -360,7 +369,8 @@ namespace stelleri::kernel {
   /// reboot(2) or a shell. Sends the request once and waits at most
   /// `timeoutMs` for the reply; it never retries, because a request
   /// whose reply was lost may already have been accepted.
-  Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
+  Result<> requestSparveriusPowerAction(
+    const std::filesystem::path& socketPath,
     SystemPowerAction action,
     std::string_view user,
     std::uint32_t sessionId,

@@ -30,13 +30,15 @@ namespace stelleri {
     }
 
     bool destroyOnRemove(const libyang::DataNode& entry) {
-      return yang::boolean(entry, "destroy-on-remove", kModule).value_or(false);
+      return yang::boolean(entry, "destroy-on-remove", kModule)
+        .value_or(false);
     }
 
     Result<> validatePool(const std::string& name,
       const libyang::DataNode& pool,
       const std::optional<libyang::DataNode>& previousPool) {
-      const bool create = yang::boolean(pool, "create", kModule).value_or(false);
+      const bool create =
+        yang::boolean(pool, "create", kModule).value_or(false);
       const auto vdevs = yang::children(pool, "vdev", kModule);
       if (create && vdevs.empty()) {
         return fail(std::format(
@@ -44,21 +46,25 @@ namespace stelleri {
           name));
       }
       for (auto vdev : vdevs) {
-        const std::string type = yang::value(vdev, "type", kModule).value_or("");
+        const std::string type =
+          yang::value(vdev, "type", kModule).value_or("");
         const auto devices = yang::values(vdev, "device", kModule);
         const std::size_t minimum = type == "mirror" || type == "raidz1" ? 2
           : type == "raidz2"                                             ? 3
           : type == "raidz3"                                             ? 4
                                                                          : 1;
         if (devices.size() < minimum) {
-          return fail(std::format("zfs pool '{}' vdev '{}' ({}) needs at least {} devices, has {}",
-            name, yang::value(vdev, "name", kModule).value_or(""), type, minimum, devices.size()));
+          return fail(std::format(
+            "zfs pool '{}' vdev '{}' ({}) needs at least {} devices, has {}",
+            name, yang::value(vdev, "name", kModule).value_or(""), type,
+            minimum, devices.size()));
         }
         std::set<std::string> seen;
         for (const auto& device : devices) {
           if (!seen.insert(device).second) {
-            return fail(
-              std::format("zfs pool '{}': device '{}' is listed twice in one vdev", name, device));
+            return fail(std::format(
+              "zfs pool '{}': device '{}' is listed twice in one vdev", name,
+              device));
           }
         }
       }
@@ -74,31 +80,37 @@ namespace stelleri {
           }
           return fields;
         };
-        if (vdevSpec(pool) != vdevSpec(*previousPool) && !vdevSpec(*previousPool).empty()) {
+        if (vdevSpec(pool) != vdevSpec(*previousPool)
+          && !vdevSpec(*previousPool).empty()) {
           return fail(std::format(
             "zfs pool '{}': changing the vdev layout of an existing pool is not a configuration edit stelleri applies (pool topology changes are explicit zpool add/attach operations, not modeled); refusing rather than silently ignoring the new layout",
             name));
         }
       }
       for (const auto& [datasetName, dataset] : subEntries(pool, "dataset")) {
-        if (datasetName != name && !datasetName.starts_with(std::format("{}/", name))) {
+        if (datasetName != name
+          && !datasetName.starts_with(std::format("{}/", name))) {
           return fail(std::format(
             "zfs dataset '{}' is configured under pool '{}' but its name does not start with that pool",
             datasetName, name));
         }
-        const std::string type = yang::value(dataset, "type", kModule).value_or("filesystem");
+        const std::string type =
+          yang::value(dataset, "type", kModule).value_or("filesystem");
         if (type == "volume") {
-          for (const char* leaf : {"mountpoint", "exec", "setuid", "recordsize-kib"}) {
+          for (const char* leaf :
+            {"mountpoint", "exec", "setuid", "recordsize-kib"}) {
             if (yang::value(dataset, leaf, kModule)) {
               return fail(
-                std::format("zfs dataset '{}': {} does not apply to a volume", datasetName, leaf));
+                std::format("zfs dataset '{}': {} does not apply to a volume",
+                  datasetName, leaf));
             }
           }
         } else {
           for (const char* leaf : {"volsize-mib", "refreservation-mib"}) {
             if (yang::value(dataset, leaf, kModule)) {
               return fail(
-                std::format("zfs dataset '{}': {} applies only to a volume", datasetName, leaf));
+                std::format("zfs dataset '{}': {} applies only to a volume",
+                  datasetName, leaf));
             }
           }
         }
@@ -106,11 +118,13 @@ namespace stelleri {
           const std::uint32_t value = *recordsize;
           if (value == 0 || (value & (value - 1)) != 0) {
             return fail(std::format(
-              "zfs dataset '{}': recordsize-kib {} is not a power of two", datasetName, value));
+              "zfs dataset '{}': recordsize-kib {} is not a power of two",
+              datasetName, value));
           }
         }
       }
-      for (const auto& [snapshotName, snapshot] : subEntries(pool, "snapshot")) {
+      for (const auto& [snapshotName, snapshot] :
+        subEntries(pool, "snapshot")) {
         [[maybe_unused]] const auto& snapshotEntry = snapshot;
         if (!snapshotName.starts_with(std::format("{}/", name))
           && !snapshotName.starts_with(std::format("{}@", name))) {
@@ -133,8 +147,10 @@ namespace stelleri {
 
   Result<> ZfsPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running) {
-    const Entries desired = sparverius_plugin::entriesByKey(candidate, kRootPath, "pool", kModule);
-    const Entries previous = sparverius_plugin::entriesByKey(running, kRootPath, "pool", kModule);
+    const Entries desired =
+      sparverius_plugin::entriesByKey(candidate, kRootPath, "pool", kModule);
+    const Entries previous =
+      sparverius_plugin::entriesByKey(running, kRootPath, "pool", kModule);
     for (const auto& [name, pool] : desired) {
       std::optional<libyang::DataNode> before;
       if (auto it = previous.find(name); it != previous.end()) {
@@ -163,19 +179,23 @@ namespace stelleri {
       const auto desiredSnapshots = desiredPool == desired.end()
         ? std::map<std::string, libyang::DataNode>{}
         : subEntries(desiredPool->second, "snapshot");
-      for (const auto& [snapshotName, snapshot] : subEntries(previousPool, "snapshot")) {
+      for (const auto& [snapshotName, snapshot] :
+        subEntries(previousPool, "snapshot")) {
         if (!desiredSnapshots.contains(snapshotName)) {
           operations.push_back(Operation{"ZFS_SNAPSHOT_REMOVE", snapshotName,
-            {{"name", snapshotName}, {"destroy", destroyOnRemove(snapshot) ? "true" : "false"}}});
+            {{"name", snapshotName},
+              {"destroy", destroyOnRemove(snapshot) ? "true" : "false"}}});
         }
       }
       const auto desiredDatasets = desiredPool == desired.end()
         ? std::map<std::string, libyang::DataNode>{}
         : subEntries(desiredPool->second, "dataset");
-      for (const auto& [datasetName, dataset] : subEntries(previousPool, "dataset")) {
+      for (const auto& [datasetName, dataset] :
+        subEntries(previousPool, "dataset")) {
         if (!desiredDatasets.contains(datasetName)) {
           operations.push_back(Operation{"ZFS_DATASET_REMOVE", datasetName,
-            {{"name", datasetName}, {"destroy", destroyOnRemove(dataset) ? "true" : "false"}}});
+            {{"name", datasetName},
+              {"destroy", destroyOnRemove(dataset) ? "true" : "false"}}});
         }
       }
     }
@@ -190,16 +210,20 @@ namespace stelleri {
         ? std::map<std::string, libyang::DataNode>{}
         : subEntries(before->second, "dataset");
       for (const auto& [datasetName, dataset] : subEntries(pool, "dataset")) {
-        const auto rollback = yang::value(dataset, "rollback-snapshot", kModule);
+        const auto rollback =
+          yang::value(dataset, "rollback-snapshot", kModule);
         if (!rollback) {
           continue;
         }
         std::optional<std::string> previousRollback;
-        if (auto it = previousDatasets.find(datasetName); it != previousDatasets.end()) {
-          previousRollback = yang::value(it->second, "rollback-snapshot", kModule);
+        if (auto it = previousDatasets.find(datasetName);
+          it != previousDatasets.end()) {
+          previousRollback =
+            yang::value(it->second, "rollback-snapshot", kModule);
         }
         if (previousRollback != rollback) {
-          const std::string prefix = std::format("rollback.{}", rollbackIndex++);
+          const std::string prefix =
+            std::format("rollback.{}", rollbackIndex++);
           spec.emplace_back(std::format("{}.dataset", prefix), datasetName);
           spec.emplace_back(std::format("{}.snapshot", prefix), *rollback);
         }
@@ -208,12 +232,14 @@ namespace stelleri {
         && sparverius_plugin::flattenSpec(before->second) == spec) {
         continue;
       }
-      operations.push_back(Operation{"ZFS_POOL_ENSURE", name, std::move(spec)});
+      operations.push_back(
+        Operation{"ZFS_POOL_ENSURE", name, std::move(spec)});
     }
     for (const auto& [name, pool] : previous) {
       if (!desired.contains(name)) {
         operations.push_back(Operation{"ZFS_POOL_REMOVE", name,
-          {{"name", name}, {"destroy", destroyOnRemove(pool) ? "true" : "false"}}});
+          {{"name", name},
+            {"destroy", destroyOnRemove(pool) ? "true" : "false"}}});
       }
     }
     if (operations.empty()) {
@@ -233,8 +259,8 @@ namespace stelleri {
       request.fields = operation.fields;
       auto reply = m_backend.request(request);
       if (!reply) {
-        return fail(std::format(
-          "zfs '{}': {} failed: {}", operation.what, operation.verb, reply.error().message));
+        return fail(std::format("zfs '{}': {} failed: {}", operation.what,
+          operation.verb, reply.error().message));
       }
     }
     return {};
@@ -242,7 +268,8 @@ namespace stelleri {
 
   Result<> ZfsPlugin::provideOperational(
     std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
-    const Entries desired = sparverius_plugin::entriesByKey(root, kRootPath, "pool", kModule);
+    const Entries desired =
+      sparverius_plugin::entriesByKey(root, kRootPath, "pool", kModule);
     if (desired.empty()) {
       return {};
     }
@@ -261,7 +288,8 @@ namespace stelleri {
         }
       }
       for (auto pool : yang::children(*zfs, "pool", kModule)) {
-        const std::string name = yang::value(pool, "name", kModule).value_or("");
+        const std::string name =
+          yang::value(pool, "name", kModule).value_or("");
         sparverius_plugin::unlinkState(pool, "state", kModule);
         for (auto dataset : yang::children(pool, "dataset", kModule)) {
           sparverius_plugin::unlinkState(dataset, "state", kModule);
@@ -279,19 +307,24 @@ namespace stelleri {
           ? m_backend.request(request)
           : Result<kernel::SparveriusReply>(fail("no sparverius backend"));
         if (!reply) {
-          pool.newPath("state/supervisor", "unavailable", libyang::CreationOptions::Update);
-          pool.newPath("state/error", reply.error().message, libyang::CreationOptions::Update);
+          pool.newPath("state/supervisor", "unavailable",
+            libyang::CreationOptions::Update);
+          pool.newPath("state/error", reply.error().message,
+            libyang::CreationOptions::Update);
           continue;
         }
         if (!reply->field("supervisor")) {
-          pool.newPath("state/supervisor", "absent", libyang::CreationOptions::Update);
+          pool.newPath(
+            "state/supervisor", "absent", libyang::CreationOptions::Update);
         }
         sparverius_plugin::fillState(pool, "state", *reply,
-          {"supervisor", "health", "size-bytes", "allocated-bytes", "free-bytes",
-            "fragmentation-percent", "scrub-state", "scrub-percent", "snapshot-count", "error"});
+          {"supervisor", "health", "size-bytes", "allocated-bytes",
+            "free-bytes", "fragmentation-percent", "scrub-state",
+            "scrub-percent", "snapshot-count", "error"});
         // Indexed sub-state: dataset.<i>.name plus leaves,
         // snapshot.<i>.name plus leaves.
-        const auto fillIndexed = [&reply](libyang::DataNode& parent, const char* listName,
+        const auto fillIndexed = [&reply](libyang::DataNode& parent,
+                                   const char* listName,
                                    const std::string& prefix,
                                    const std::vector<std::string>& leaves) {
           std::map<std::string, libyang::DataNode> byName;
@@ -311,16 +344,19 @@ namespace stelleri {
               continue; // unconfigured: count only, not adopted
             }
             for (const auto& leaf : leaves) {
-              if (auto value = reply->field(std::format("{}.{}", base, leaf))) {
-                it->second.newPath(
-                  std::format("state/{}", leaf), *value, libyang::CreationOptions::Update);
+              if (auto value =
+                    reply->field(std::format("{}.{}", base, leaf))) {
+                it->second.newPath(std::format("state/{}", leaf), *value,
+                  libyang::CreationOptions::Update);
               }
             }
           }
         };
         fillIndexed(pool, "dataset", "dataset",
-          {"present", "used-bytes", "available-bytes", "referenced-bytes", "mounted", "error"});
-        fillIndexed(pool, "snapshot", "snapshot", {"present", "creation", "used-bytes", "error"});
+          {"present", "used-bytes", "available-bytes", "referenced-bytes",
+            "mounted", "error"});
+        fillIndexed(pool, "snapshot", "snapshot",
+          {"present", "creation", "used-bytes", "error"});
       }
       return {};
     } catch (const std::exception& e) {

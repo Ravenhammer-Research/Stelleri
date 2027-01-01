@@ -40,16 +40,20 @@ namespace stelleri {
       return groups.count(std::string(kAdminGroup)) != 0;
     }
 
-    std::set<std::string> groupsFor(const libyang::DataNode& nacm, const NacmSubject& subject) {
+    std::set<std::string> groupsFor(
+      const libyang::DataNode& nacm, const NacmSubject& subject) {
       std::set<std::string> groups;
 
-      if (auto groupsContainer = yang::child(nacm, "groups", "ietf-netconf-acm")) {
-        for (auto group : yang::children(*groupsContainer, "group", "ietf-netconf-acm")) {
+      if (auto groupsContainer =
+            yang::child(nacm, "groups", "ietf-netconf-acm")) {
+        for (auto group :
+          yang::children(*groupsContainer, "group", "ietf-netconf-acm")) {
           auto name = yang::value(group, "name", "ietf-netconf-acm");
           if (!name) {
             continue;
           }
-          for (auto user : yang::children(group, "user-name", "ietf-netconf-acm")) {
+          for (auto user :
+            yang::children(group, "user-name", "ietf-netconf-acm")) {
             if (user.asTerm().valueStr() == subject.user) {
               groups.insert(*name);
               break;
@@ -58,14 +62,18 @@ namespace stelleri {
         }
       }
 
-      if (yang::boolean(nacm, "enable-external-groups", "ietf-netconf-acm").value_or(true)) {
-        groups.insert(subject.transportGroups.begin(), subject.transportGroups.end());
+      if (yang::boolean(nacm, "enable-external-groups", "ietf-netconf-acm")
+            .value_or(true)) {
+        groups.insert(
+          subject.transportGroups.begin(), subject.transportGroups.end());
       }
       return groups;
     }
 
-    bool accessOperationsMatch(const libyang::DataNode& rule, std::string_view required) {
-      auto operations = yang::value(rule, "access-operations", "ietf-netconf-acm");
+    bool accessOperationsMatch(
+      const libyang::DataNode& rule, std::string_view required) {
+      auto operations =
+        yang::value(rule, "access-operations", "ietf-netconf-acm");
       if (!operations || *operations == "*") {
         return true;
       }
@@ -117,14 +125,17 @@ namespace stelleri {
     if (!nacm) {
       return true;
     }
-    if (!yang::boolean(*nacm, "enable-nacm", "ietf-netconf-acm").value_or(true)) {
+    if (!yang::boolean(*nacm, "enable-nacm", "ietf-netconf-acm")
+          .value_or(true)) {
       return true;
     }
 
     const auto groups = groupsFor(*nacm, subject);
-    for (auto ruleList : yang::children(*nacm, "rule-list", "ietf-netconf-acm")) {
+    for (auto ruleList :
+      yang::children(*nacm, "rule-list", "ietf-netconf-acm")) {
       bool groupMatches = false;
-      for (auto group : yang::children(ruleList, "group", "ietf-netconf-acm")) {
+      for (auto group :
+        yang::children(ruleList, "group", "ietf-netconf-acm")) {
         const auto name = group.asTerm().valueStr();
         if (name == "*" || groups.contains(name)) {
           groupMatches = true;
@@ -136,7 +147,8 @@ namespace stelleri {
       }
 
       for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
-        const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+        const auto moduleName =
+          yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
         if (!matches(moduleName, module)) {
           continue;
         }
@@ -147,7 +159,8 @@ namespace stelleri {
         if (!accessOperationsMatch(rule, "exec")) {
           continue;
         }
-        const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
+        const auto action =
+          yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
         return action == "permit";
       }
     }
@@ -158,7 +171,9 @@ namespace stelleri {
       return true;
     }
 
-    return yang::value(*nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
+    return yang::value(*nacm, "exec-default", "ietf-netconf-acm")
+             .value_or("permit")
+      == "permit";
   }
 
   bool Nacm::isConfigured(const libyang::DataNode& nacm) {
@@ -186,7 +201,8 @@ namespace stelleri {
     m_groups = groupsFor(m_nacm, m_subject);
   }
 
-  std::vector<std::string> NacmEvaluator::selectedPaths(const std::string& xpath) const {
+  std::vector<std::string> NacmEvaluator::selectedPaths(
+    const std::string& xpath) const {
     if (auto it = m_pathCache.find(xpath); it != m_pathCache.end()) {
       return it->second;
     }
@@ -204,17 +220,21 @@ namespace stelleri {
     return result;
   }
 
-  bool NacmEvaluator::check(NacmOperation operation, const libyang::DataNode& node) const {
-    return check(operation, node.schema().module().name(), node.path(), std::nullopt, std::nullopt,
-      defaultDenyFor(node));
+  bool NacmEvaluator::check(
+    NacmOperation operation, const libyang::DataNode& node) const {
+    return check(operation, node.schema().module().name(), node.path(),
+      std::nullopt, std::nullopt, defaultDenyFor(node));
   }
 
-  bool NacmEvaluator::checkNotification(const libyang::DataNode& notification) const {
-    return check(NacmOperation::Exec, notification.schema().module().name(), notification.path(),
-      std::nullopt, notification.schema().name(), defaultDenyFor(notification));
+  bool NacmEvaluator::checkNotification(
+    const libyang::DataNode& notification) const {
+    return check(NacmOperation::Exec, notification.schema().module().name(),
+      notification.path(), std::nullopt, notification.schema().name(),
+      defaultDenyFor(notification));
   }
 
-  NacmEvaluator::DefaultDeny NacmEvaluator::defaultDenyFor(const libyang::DataNode& node) {
+  NacmEvaluator::DefaultDeny NacmEvaluator::defaultDenyFor(
+    const libyang::DataNode& node) {
     const lyd_node* raw = libyang::getRawNode(node);
     if (!raw || !raw->schema) {
       return DefaultDeny::None;
@@ -225,7 +245,8 @@ namespace stelleri {
     // default-deny-all anywhere on the chain wins over
     // default-deny-write closer to the node.
     DefaultDeny result = DefaultDeny::None;
-    for (const lysc_node* schema = raw->schema; schema; schema = schema->parent) {
+    for (const lysc_node* schema = raw->schema; schema;
+      schema = schema->parent) {
       LYA_COUNT_T u;
       LYA_FOR(schema->exts, u) {
         const lysc_ext_instance* ext = &schema->exts[u];
@@ -251,7 +272,8 @@ namespace stelleri {
     const std::optional<std::string>& notificationName) const {
     // No data node, so no schema annotation is known; callers checking
     // data must use the DataNode overload.
-    return check(operation, module, path, rpcName, notificationName, DefaultDeny::None);
+    return check(
+      operation, module, path, rpcName, notificationName, DefaultDeny::None);
   }
 
   bool NacmEvaluator::check(NacmOperation operation,
@@ -263,13 +285,16 @@ namespace stelleri {
     if (!Nacm::isConfigured(m_nacm)) {
       return true;
     }
-    if (!yang::boolean(m_nacm, "enable-nacm", "ietf-netconf-acm").value_or(true)) {
+    if (!yang::boolean(m_nacm, "enable-nacm", "ietf-netconf-acm")
+          .value_or(true)) {
       return true;
     }
 
-    for (auto ruleList : yang::children(m_nacm, "rule-list", "ietf-netconf-acm")) {
+    for (auto ruleList :
+      yang::children(m_nacm, "rule-list", "ietf-netconf-acm")) {
       bool groupMatches = false;
-      for (auto group : yang::children(ruleList, "group", "ietf-netconf-acm")) {
+      for (auto group :
+        yang::children(ruleList, "group", "ietf-netconf-acm")) {
         const auto name = group.asTerm().valueStr();
         if (name == "*" || m_groups.contains(name)) {
           groupMatches = true;
@@ -281,14 +306,16 @@ namespace stelleri {
       }
 
       for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
-        const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+        const auto moduleName =
+          yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
         if (!matches(moduleName, module)) {
           continue;
         }
 
         if (operation == NacmOperation::Exec) {
           if (notificationName) {
-            auto notification = yang::value(rule, "notification-name", "ietf-netconf-acm");
+            auto notification =
+              yang::value(rule, "notification-name", "ietf-netconf-acm");
             if (!notification || !matches(*notification, *notificationName)) {
               continue;
             }
@@ -298,10 +325,12 @@ namespace stelleri {
               continue;
             }
           }
-        } else if (auto rulePath = yang::value(rule, "path", "ietf-netconf-acm")) {
+        } else if (auto rulePath =
+                     yang::value(rule, "path", "ietf-netconf-acm")) {
           bool applies = false;
           for (const auto& selected : selectedPaths(*rulePath)) {
-            if (path == selected || path.starts_with(std::format("{}/", selected))) {
+            if (path == selected
+              || path.starts_with(std::format("{}/", selected))) {
               applies = true;
               break;
             }
@@ -315,7 +344,8 @@ namespace stelleri {
           continue;
         }
 
-        auto operations = yang::value(rule, "access-operations", "ietf-netconf-acm");
+        auto operations =
+          yang::value(rule, "access-operations", "ietf-netconf-acm");
         if (operations && *operations != "*") {
           bool allowedByOperation = false;
           std::istringstream stream(*operations);
@@ -325,11 +355,14 @@ namespace stelleri {
               allowedByOperation = true;
             } else if (operation == NacmOperation::Read && token == "read") {
               allowedByOperation = true;
-            } else if (operation == NacmOperation::Create && token == "create") {
+            } else if (operation == NacmOperation::Create
+              && token == "create") {
               allowedByOperation = true;
-            } else if (operation == NacmOperation::Update && token == "update") {
+            } else if (operation == NacmOperation::Update
+              && token == "update") {
               allowedByOperation = true;
-            } else if (operation == NacmOperation::Delete && token == "delete") {
+            } else if (operation == NacmOperation::Delete
+              && token == "delete") {
               allowedByOperation = true;
             }
           }
@@ -338,7 +371,8 @@ namespace stelleri {
           }
         }
 
-        const auto action = yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
+        const auto action =
+          yang::value(rule, "action", "ietf-netconf-acm").value_or("deny");
         return action == "permit";
       }
     }
@@ -352,7 +386,8 @@ namespace stelleri {
     // cannot write them. Only an explicit matching permit rule,
     // evaluated above, allows access.
     if (defaultDeny == DefaultDeny::All
-      || (defaultDeny == DefaultDeny::Write && operation != NacmOperation::Read)) {
+      || (defaultDeny == DefaultDeny::Write
+        && operation != NacmOperation::Read)) {
       return false;
     }
 
@@ -364,15 +399,18 @@ namespace stelleri {
 
     switch (operation) {
       case NacmOperation::Exec:
-        return yang::value(m_nacm, "exec-default", "ietf-netconf-acm").value_or("permit")
+        return yang::value(m_nacm, "exec-default", "ietf-netconf-acm")
+                 .value_or("permit")
           == "permit";
       case NacmOperation::Read:
-        return yang::value(m_nacm, "read-default", "ietf-netconf-acm").value_or("permit")
+        return yang::value(m_nacm, "read-default", "ietf-netconf-acm")
+                 .value_or("permit")
           == "permit";
       case NacmOperation::Create:
       case NacmOperation::Update:
       case NacmOperation::Delete:
-        return yang::value(m_nacm, "write-default", "ietf-netconf-acm").value_or("deny")
+        return yang::value(m_nacm, "write-default", "ietf-netconf-acm")
+                 .value_or("deny")
           == "permit";
     }
     return false;
@@ -386,18 +424,21 @@ namespace stelleri {
       return std::nullopt;
     }
     if (!isConfigured(nacm)) {
-      return data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+      return data->duplicateWithSiblings(
+        libyang::DuplicationOptions::Recursive);
     }
 
     NacmEvaluator evaluator(nacm, subject, data);
-    auto result = data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
+    auto result =
+      data->duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
 
     std::vector<libyang::DataNode> siblings;
     for (auto sibling : result.siblings()) {
       siblings.push_back(sibling);
     }
 
-    std::function<bool(libyang::DataNode)> prune = [&](libyang::DataNode node) {
+    std::function<bool(libyang::DataNode)> prune = [&](
+                                                     libyang::DataNode node) {
       if (!evaluator.check(NacmOperation::Read, node)) {
         return false;
       }
@@ -427,8 +468,9 @@ namespace stelleri {
     return kept.front();
   }
 
-  Result<> Nacm::checkWritable(
-    const libyang::DataNode& edit, const libyang::DataNode& nacm, const NacmSubject& subject) {
+  Result<> Nacm::checkWritable(const libyang::DataNode& edit,
+    const libyang::DataNode& nacm,
+    const NacmSubject& subject) {
     if (!isConfigured(nacm)) {
       return {};
     }
@@ -448,9 +490,11 @@ namespace stelleri {
     };
 
     NacmEvaluator evaluator(nacm, subject, edit);
-    std::function<Result<>(libyang::DataNode)> walk = [&](libyang::DataNode node) -> Result<> {
+    std::function<Result<>(libyang::DataNode)> walk =
+      [&](libyang::DataNode node) -> Result<> {
       if (!evaluator.check(operationFor(node), node)) {
-        return fail(std::format("NACM denies write access to {}", node.path()));
+        return fail(
+          std::format("NACM denies write access to {}", node.path()));
       }
       for (auto child : node.immediateChildren()) {
         auto res = walk(child);

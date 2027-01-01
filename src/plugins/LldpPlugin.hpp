@@ -24,7 +24,8 @@ namespace stelleri {
 
     /// The lldpd settings a candidate tree asks for. Pure translation, kept
     /// separate from the daemon call so it can be unit tested.
-    static kernel::LldpSettings desiredSettings(const std::optional<libyang::DataNode>& candidate);
+    static kernel::LldpSettings desiredSettings(
+      const std::optional<libyang::DataNode>& candidate);
   };
 
 } // namespace stelleri

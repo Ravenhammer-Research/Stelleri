@@ -21,8 +21,8 @@ namespace stelleri::client {
       // returns empty results, which would look like "no neighbors".
       const std::string path(lldpcli::LldpCtl::get_default_transport());
       if (!std::filesystem::exists(path)) {
-        return std::unexpected(
-          Error{std::format("lldpd is not running (no control socket at {})", path)});
+        return std::unexpected(Error{std::format(
+          "lldpd is not running (no control socket at {})", path)});
       }
       return {};
     }
@@ -38,7 +38,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  bool looksLikeStelleri(const std::string& name, const std::string& description) {
+  bool looksLikeStelleri(
+    const std::string& name, const std::string& description) {
     return description.rfind(kStelleriDescriptionPrefix, 0) == 0
       || name.rfind(kStelleriDescriptionPrefix, 0) == 0;
   }
@@ -60,11 +61,15 @@ namespace stelleri::client {
             continue;
           }
           Instance instance;
-          instance.name = chassis->GetValue<std::string>(lldpctl_k_chassis_name).value_or("");
+          instance.name =
+            chassis->GetValue<std::string>(lldpctl_k_chassis_name)
+              .value_or("");
           instance.description =
-            chassis->GetValue<std::string>(lldpctl_k_chassis_descr).value_or("");
+            chassis->GetValue<std::string>(lldpctl_k_chassis_descr)
+              .value_or("");
           instance.chassisId =
-            hexBytes(chassis->GetValue<lldpcli::LldpAtom::vector>(lldpctl_k_chassis_id));
+            hexBytes(chassis->GetValue<lldpcli::LldpAtom::vector>(
+              lldpctl_k_chassis_id));
           if (!looksLikeStelleri(instance.name, instance.description)) {
             continue;
           }
@@ -78,7 +83,8 @@ namespace stelleri::client {
       }
       return instances;
     } catch (const std::exception& exception) {
-      return std::unexpected(Error{std::format("cannot query lldpd: {}", exception.what())});
+      return std::unexpected(
+        Error{std::format("cannot query lldpd: {}", exception.what())});
     }
   }
 

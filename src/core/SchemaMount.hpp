@@ -52,7 +52,8 @@ namespace stelleri {
   /// (lyplg_type_identity_isderived). Such changes are therefore
   /// reported at the mount root, whose path stays in the parent
   /// context.
-  std::optional<libyang::DataNode> mountRootAncestor(const libyang::DataNode& node);
+  std::optional<libyang::DataNode> mountRootAncestor(
+    const libyang::DataNode& node);
 
   /// Register the process-wide operational datastore the ext-data
   /// callback serves when no OperationalScope is active on the calling
@@ -117,8 +118,8 @@ namespace stelleri {
   /// known content-id, and destroying them while mounted data
   /// exists is a use-after-free, so callers never destroy them
   /// outside parent-context teardown.
-  Result<> createSharedMountContexts(
-    libyang::Context& context, const std::optional<libyang::DataNode>& operational);
+  Result<> createSharedMountContexts(libyang::Context& context,
+    const std::optional<libyang::DataNode>& operational);
 
   /// Drain the mount-instance paths whose yang-library was auto-provisioned
   /// in an ext-data copy on this thread since the last drain. The Datastore
@@ -127,7 +128,8 @@ namespace stelleri {
 
   /// Put drained provisioned instances back, e.g. when persisting them failed
   /// and a later operation should retry.
-  void recordProvisionedMountInstances(const std::vector<std::string>& instances);
+  void recordProvisionedMountInstances(
+    const std::vector<std::string>& instances);
 
   /// Destroy all shared mount contexts. Only safe at parent-context
   /// teardown, when no data parsed with them exists anymore.
@@ -148,7 +150,8 @@ namespace stelleri {
   /// (base->module->ctx == der->module->ctx). Building the
   /// remainder from the mounted node compiles it with the mounted
   /// context, as the data parser does.
-  std::optional<libyang::DataNode> createPathAcrossMount(libyang::Context& context,
+  std::optional<libyang::DataNode> createPathAcrossMount(
+    libyang::Context& context,
     std::optional<libyang::DataNode>& tree,
     const std::string& path,
     const std::optional<std::string>& value,

@@ -74,7 +74,8 @@ namespace stelleri {
   /// endpoint's netconf-server-parameters/client-identity-mappings,
   /// in configured (id) order.
   struct CertToNameEntry {
-    std::optional<std::string> fingerprint; ///< tls-fingerprint hex, absent = any cert
+    std::optional<std::string>
+      fingerprint; ///< tls-fingerprint hex, absent = any cert
     std::string
       mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
     std::optional<std::string> name; ///< specified only
@@ -147,7 +148,8 @@ namespace stelleri {
   /// (nc_server.h).
   class NetconfServer {
   public:
-    NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options);
+    NetconfServer(
+      SchemaContext& schema, Datastore& datastore, NetconfOptions options);
     ~NetconfServer();
 
     NetconfServer(const NetconfServer&) = delete;
@@ -196,8 +198,9 @@ namespace stelleri {
     /// subscribers (still recorded).
     void sendNotification(const libyang::DataNode& notification);
     void flushPendingNotifications();
-    void deliverLater(
-      std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
+    void deliverLater(std::uint32_t sessionId,
+      const libyang::DataNode& notification,
+      std::time_t timestamp);
     /// Hint that operational data changed (e.g. a routing-socket
     /// event): on-change yang-push subscriptions are re-evaluated on
     /// the next runOnce instead of waiting for their dampening
@@ -212,27 +215,39 @@ namespace stelleri {
     std::string usernameForSession(std::uint32_t sessionId) const;
 
     void setMaxSessions(std::uint16_t value) { m_options.maxSessions = value; }
-    void setIdleTimeout(std::uint32_t seconds) { m_options.idleTimeoutSeconds = seconds; }
+    void setIdleTimeout(std::uint32_t seconds) {
+      m_options.idleTimeoutSeconds = seconds;
+    }
 
   private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
-    nc_server_reply* handleGet(
-      lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView);
+    nc_server_reply* handleGet(lyd_node* rpcRaw,
+      const libyang::DataNode& rpc,
+      nc_session* session,
+      bool operationalView);
     nc_server_reply* handleGetConfig(
       lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
-    nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleDeleteConfig(const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleSystemPower(const std::string& name, nc_session* session);
-    nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleEditConfig(
+      const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleLock(
+      const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
+    nc_server_reply* handleCopyConfig(
+      const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleDeleteConfig(
+      const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleSystemPower(
+      const std::string& name, nc_session* session);
+    nc_server_reply* handleEditData(
+      const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEstablishSubscription(
       lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleModifySubscription(const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleModifySubscription(
+      const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleDeleteSubscription(
       const libyang::DataNode& rpc, nc_session* session, bool kill);
-    nc_server_reply* handleResyncSubscription(const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleResyncSubscription(
+      const libyang::DataNode& rpc, nc_session* session);
     void checkIdleTimeout();
 
     /// NACM subject for a session, honoring transport authentication
@@ -249,11 +264,13 @@ namespace stelleri {
     /// NACM check that the subject may read every node of `data`
     /// (copy-config source: copying unreadable data into a readable
     /// datastore would leak it).
-    Result<> checkReadAccess(const std::optional<libyang::DataNode>& data, nc_session* session);
+    Result<> checkReadAccess(
+      const std::optional<libyang::DataNode>& data, nc_session* session);
     /// NACM check that the subject may delete every node of `data`
     /// (delete-config deletes the whole tree, so a rule denying
     /// delete on any node, descendant included, blocks it).
-    Result<> checkDeleteAccess(const std::optional<libyang::DataNode>& data, nc_session* session);
+    Result<> checkDeleteAccess(
+      const std::optional<libyang::DataNode>& data, nc_session* session);
     /// NACM check for an RPC carrying nacm:default-deny-all
     /// (delete-config, system-restart, system-shutdown): when NACM
     /// is configured, only an explicit matching permit rule allows
@@ -267,11 +284,13 @@ namespace stelleri {
       const libyang::DataNode& notification,
       std::time_t timestamp,
       const std::optional<libyang::DataNode>& nacm);
-    void deliverToSession(
-      std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
+    void deliverToSession(std::uint32_t sessionId,
+      const libyang::DataNode& notification,
+      std::time_t timestamp);
     void replaySubscription(Subscription& subscription);
     void serviceSubscriptions();
-    void terminateSubscription(std::uint32_t id, const std::string& reason, bool notifyOwner);
+    void terminateSubscription(
+      std::uint32_t id, const std::string& reason, bool notifyOwner);
     void dropSessionSubscriptions(std::uint32_t sessionId);
     /// Selection- and NACM-filtered snapshot for a datastore
     /// subscription; also reports whether NACM excluded anything.
@@ -288,7 +307,8 @@ namespace stelleri {
     /// endpoints in `config` (see netconf::validateDtlsEndpoints):
     /// broken tls-server-parameters are an rpc-error naming the
     /// endpoint, not a listener that silently never binds.
-    Result<> validateSctpEndpoints(const std::optional<libyang::DataNode>& config) const;
+    Result<> validateSctpEndpoints(
+      const std::optional<libyang::DataNode>& config) const;
 
     SchemaContext& m_schema;
     Datastore& m_datastore;
@@ -314,7 +334,8 @@ namespace stelleri {
     std::set<std::string> m_warnedBootstrapEndpoints;
     std::chrono::steady_clock::time_point m_lastNetworkAttempt{};
     std::map<std::uint32_t, nc_session*> m_sessions;
-    std::map<std::uint32_t, std::chrono::steady_clock::time_point> m_lastActivity;
+    std::map<std::uint32_t, std::chrono::steady_clock::time_point>
+      m_lastActivity;
     std::map<std::uint32_t, Subscription> m_subscriptions;
     std::uint32_t m_nextSubscriptionId = 1;
     netconf::NotificationLog m_notificationLog;

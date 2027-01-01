@@ -42,8 +42,8 @@ namespace stelleri {
     /// Desired parent-radio configuration per radio name, from the
     /// /stelleri-wireless:wireless/radio list. Pure translation,
     /// unit tested like desiredConfigs.
-    static std::map<std::string, kernel::WirelessRadioConfig> desiredRadioConfigs(
-      const std::optional<libyang::DataNode>& tree);
+    static std::map<std::string, kernel::WirelessRadioConfig>
+    desiredRadioConfigs(const std::optional<libyang::DataNode>& tree);
   };
 
 } // namespace stelleri

@@ -78,27 +78,33 @@ namespace stelleri::kernel {
       return tokens;
     }
 
-    bool contains(const std::vector<std::string>& values, const std::string& value) {
+    bool contains(
+      const std::vector<std::string>& values, const std::string& value) {
       return std::find(values.begin(), values.end(), value) != values.end();
     }
 
     Result<> fsyncDirectory(const std::filesystem::path& path) {
-      const auto parent =
-        path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path();
+      const auto parent = path.parent_path().empty()
+        ? std::filesystem::path(".")
+        : path.parent_path();
       UniqueFd dir(::open(parent.c_str(), O_RDONLY | O_DIRECTORY));
       if (!dir) {
-        return errnoFail(std::format("cannot open directory {}", parent.string()));
+        return errnoFail(
+          std::format("cannot open directory {}", parent.string()));
       }
       if (::fsync(dir.get()) < 0) {
-        return errnoFail(std::format("cannot fsync directory {}", parent.string()));
+        return errnoFail(
+          std::format("cannot fsync directory {}", parent.string()));
       }
       return {};
     }
 
     std::filesystem::path tempPathFor(const std::filesystem::path& path) {
-      const auto parent =
-        path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path();
-      return parent / std::format("{}.stelleri-XXXXXX", path.filename().string());
+      const auto parent = path.parent_path().empty()
+        ? std::filesystem::path(".")
+        : path.parent_path();
+      return parent
+        / std::format("{}.stelleri-XXXXXX", path.filename().string());
     }
 
     bool isIpAddress(const std::string& text) {
@@ -110,23 +116,29 @@ namespace stelleri::kernel {
 
     // Howard Hinnant's civil-date algorithms: exact, no timezone database,
     // no timegm() portability question.
-    std::int64_t daysFromCivil(std::int64_t year, unsigned month, unsigned day) {
+    std::int64_t daysFromCivil(
+      std::int64_t year, unsigned month, unsigned day) {
       year -= month <= 2;
       const std::int64_t era = (year >= 0 ? year : year - 399) / 400;
       const unsigned yearOfEra = static_cast<unsigned>(year - era * 400);
-      const unsigned dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-      const unsigned dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+      const unsigned dayOfYear =
+        (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+      const unsigned dayOfEra =
+        yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
       return era * 146097 + static_cast<std::int64_t>(dayOfEra) - 719468;
     }
 
-    void civilFromDays(std::int64_t days, std::int64_t& year, unsigned& month, unsigned& day) {
+    void civilFromDays(
+      std::int64_t days, std::int64_t& year, unsigned& month, unsigned& day) {
       days += 719468;
       const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
       const unsigned dayOfEra = static_cast<unsigned>(days - era * 146097);
       const unsigned yearOfEra =
-        (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+        (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096)
+        / 365;
       year = static_cast<std::int64_t>(yearOfEra) + era * 400;
-      const unsigned dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+      const unsigned dayOfYear =
+        dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
       const unsigned monthPrime = (5 * dayOfYear + 2) / 153;
       day = dayOfYear - (153 * monthPrime + 2) / 5 + 1;
       month = monthPrime + (monthPrime < 10 ? 3 : -9);
@@ -135,11 +147,13 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::optional<std::string>> readFileIfExists(const std::filesystem::path& path) {
+  Result<std::optional<std::string>> readFileIfExists(
+    const std::filesystem::path& path) {
     std::error_code error;
     if (!std::filesystem::exists(path, error)) {
       if (error) {
-        return fail(std::format("cannot stat {}: {}", path.string(), error.message()));
+        return fail(
+          std::format("cannot stat {}: {}", path.string(), error.message()));
       }
       return std::nullopt;
     }
@@ -158,18 +172,21 @@ namespace stelleri::kernel {
     return content.str();
   }
 
-  Result<> writeFileAtomic(const std::filesystem::path& path, std::string_view content, int mode) {
+  Result<> writeFileAtomic(
+    const std::filesystem::path& path, std::string_view content, int mode) {
     auto temp = tempPathFor(path);
     std::string tempName = temp.string();
     UniqueFd fd(::mkstemp(tempName.data()));
     if (!fd) {
-      return errnoFail(std::format("cannot create temporary file for {}", path.string()));
+      return errnoFail(
+        std::format("cannot create temporary file for {}", path.string()));
     }
     const auto discard = [&tempName] { ::unlink(tempName.c_str()); };
 
     std::size_t written = 0;
     while (written < content.size()) {
-      const auto result = ::write(fd.get(), content.data() + written, content.size() - written);
+      const auto result =
+        ::write(fd.get(), content.data() + written, content.size() - written);
       if (result < 0) {
         if (errno == EINTR) {
           continue;
@@ -179,7 +196,8 @@ namespace stelleri::kernel {
       }
       written += static_cast<std::size_t>(result);
     }
-    if (::fchmod(fd.get(), static_cast<mode_t>(mode)) < 0 || ::fsync(fd.get()) < 0) {
+    if (::fchmod(fd.get(), static_cast<mode_t>(mode)) < 0
+      || ::fsync(fd.get()) < 0) {
       discard();
       return errnoFail(std::format("cannot finish writing {}", path.string()));
     }
@@ -249,23 +267,29 @@ namespace stelleri::kernel {
     constexpr std::uint16_t kChronyStatusNoSuchSource = 4;
     constexpr std::uint16_t kChronyStatusSourceAlreadyKnown = 11;
 
-    void putU16(std::vector<std::uint8_t>& out, std::size_t offset, std::uint16_t value) {
+    void putU16(std::vector<std::uint8_t>& out,
+      std::size_t offset,
+      std::uint16_t value) {
       const std::uint16_t net = htons(value);
       std::memcpy(out.data() + offset, &net, sizeof(net));
     }
 
-    void putU32(std::vector<std::uint8_t>& out, std::size_t offset, std::uint32_t value) {
+    void putU32(std::vector<std::uint8_t>& out,
+      std::size_t offset,
+      std::uint32_t value) {
       const std::uint32_t net = htonl(value);
       std::memcpy(out.data() + offset, &net, sizeof(net));
     }
 
-    std::uint16_t getU16(const std::vector<std::uint8_t>& in, std::size_t offset) {
+    std::uint16_t getU16(
+      const std::vector<std::uint8_t>& in, std::size_t offset) {
       std::uint16_t net = 0;
       std::memcpy(&net, in.data() + offset, sizeof(net));
       return ntohs(net);
     }
 
-    std::uint32_t getU32(const std::vector<std::uint8_t>& in, std::size_t offset) {
+    std::uint32_t getU32(
+      const std::vector<std::uint8_t>& in, std::size_t offset) {
       std::uint32_t net = 0;
       std::memcpy(&net, in.data() + offset, sizeof(net));
       return ntohl(net);
@@ -278,21 +302,25 @@ namespace stelleri::kernel {
         return 0; // zero, negative and NaN: only non-negative defaults are sent
       }
       int exponent = 0;
-      const double fraction =
-        std::frexp(x, &exponent); // x = fraction * 2^exponent, fraction in [0.5,1)
-      auto coef = static_cast<std::int64_t>(std::llround(fraction * 2.0 * (1 << 24)));
+      const double fraction = std::frexp(
+        x, &exponent); // x = fraction * 2^exponent, fraction in [0.5,1)
+      auto coef =
+        static_cast<std::int64_t>(std::llround(fraction * 2.0 * (1 << 24)));
       std::int64_t exp = exponent - 1;
       while (coef > (1 << 24)) {
         coef >>= 1;
         ++exp;
       }
-      return (static_cast<std::uint32_t>(exp) << 25) | static_cast<std::uint32_t>(coef);
+      return (static_cast<std::uint32_t>(exp) << 25)
+        | static_cast<std::uint32_t>(coef);
     }
 
     // IPAddr wire form: 16-byte address union, family (1=v4, 2=v6,
     // 0=unspec), pad. IPv4 address is stored as a network-order u32 in
     // the first four bytes.
-    bool putChronyIp(std::vector<std::uint8_t>& out, std::size_t offset, std::string_view address) {
+    bool putChronyIp(std::vector<std::uint8_t>& out,
+      std::size_t offset,
+      std::string_view address) {
       in_addr addr4{};
       in6_addr addr6{};
       const std::string text(address);
@@ -309,7 +337,8 @@ namespace stelleri::kernel {
       return false;
     }
 
-    std::string chronyIpToString(const std::vector<std::uint8_t>& in, std::size_t offset) {
+    std::string chronyIpToString(
+      const std::vector<std::uint8_t>& in, std::size_t offset) {
       const std::uint16_t family = getU16(in, offset + 16);
       std::array<char, INET6_ADDRSTRLEN> buffer{};
       if (family == 1) {
@@ -330,12 +359,14 @@ namespace stelleri::kernel {
 
     std::size_t chronyRequestLength(std::uint16_t command) {
       switch (command) {
-        case kChronyReqNSources: return 36; // 24 + 12 padding (reply is longer)
+        case kChronyReqNSources:
+          return 36; // 24 + 12 padding (reply is longer)
         case kChronyReqSourceData:
         case kChronyReqSelectData: return 76; // 28 + 48 padding
         case kChronyReqNtpSourceName: return 284; // 44 + 240 padding
         case kChronyReqDelSource: return 40;
-        case kChronyReqAddSource2: return 408; // 20 header + 388 REQ_NTP_Source (EOR offset)
+        case kChronyReqAddSource2:
+          return 408; // 20 header + 388 REQ_NTP_Source (EOR offset)
         default: return 0;
       }
     }
@@ -371,10 +402,11 @@ namespace stelleri::kernel {
       sockaddr_un server{};
       server.sun_family = AF_UNIX;
       if (paths.chronySocket.string().size() >= sizeof(server.sun_path)) {
-        return fail(
-          std::format("chronyd command socket path is too long: {}", paths.chronySocket.string()));
+        return fail(std::format("chronyd command socket path is too long: {}",
+          paths.chronySocket.string()));
       }
-      std::strncpy(server.sun_path, paths.chronySocket.c_str(), sizeof(server.sun_path) - 1);
+      std::strncpy(server.sun_path, paths.chronySocket.c_str(),
+        sizeof(server.sun_path) - 1);
 
       UniqueFd fd(::socket(AF_UNIX, SOCK_DGRAM, 0));
       if (!fd) {
@@ -386,18 +418,25 @@ namespace stelleri::kernel {
       sockaddr_un client{};
       client.sun_family = AF_UNIX;
       if (clientPath.string().size() >= sizeof(client.sun_path)) {
-        return fail(std::format("chronyd client socket path is too long: {}", clientPath.string()));
+        return fail(std::format(
+          "chronyd client socket path is too long: {}", clientPath.string()));
       }
-      std::strncpy(client.sun_path, clientPath.c_str(), sizeof(client.sun_path) - 1);
+      std::strncpy(
+        client.sun_path, clientPath.c_str(), sizeof(client.sun_path) - 1);
       ::unlink(clientPath.c_str());
-      if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&client), sizeof(client)) < 0) {
-        return errnoFail(std::format("bind chronyd client socket {}", clientPath.string()));
+      if (::bind(
+            fd.get(), reinterpret_cast<sockaddr*>(&client), sizeof(client))
+        < 0) {
+        return errnoFail(
+          std::format("bind chronyd client socket {}", clientPath.string()));
       }
       const auto cleanup = [&clientPath] { ::unlink(clientPath.c_str()); };
 
       timeval timeout{};
       timeout.tv_sec = 2;
-      if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
+      if (::setsockopt(
+            fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))
+        < 0) {
         cleanup();
         return errnoFail("setsockopt chronyd command socket");
       }
@@ -405,8 +444,8 @@ namespace stelleri::kernel {
             reinterpret_cast<sockaddr*>(&server), sizeof(server))
         != static_cast<ssize_t>(request.size())) {
         cleanup();
-        return errnoFail(
-          std::format("send to chronyd command socket {}", paths.chronySocket.string()));
+        return errnoFail(std::format(
+          "send to chronyd command socket {}", paths.chronySocket.string()));
       }
       std::vector<std::uint8_t> packet(1024);
       const auto received = ::recv(fd.get(), packet.data(), packet.size(), 0);
@@ -425,7 +464,8 @@ namespace stelleri::kernel {
       std::string_view deleteAddress = {}) {
       static std::atomic<std::uint32_t> sequence{1};
       const std::uint32_t seq = sequence.fetch_add(1);
-      auto request = encodeChronyRequest(command, seq, addSource, index, deleteAddress);
+      auto request =
+        encodeChronyRequest(command, seq, addSource, index, deleteAddress);
       if (!request) {
         return std::unexpected(request.error());
       }
@@ -434,7 +474,8 @@ namespace stelleri::kernel {
         return reply;
       }
       if (reply->command != command || reply->sequence != seq) {
-        return fail("malformed reply from chronyd command socket (command/sequence mismatch)");
+        return fail(
+          "malformed reply from chronyd command socket (command/sequence mismatch)");
       }
       return reply;
     }
@@ -445,15 +486,17 @@ namespace stelleri::kernel {
       if (reply.status == kChronyStatusSuccess || reply.status == alsoOk) {
         return {};
       }
-      return fail(std::format("{}: chronyd refused ({})", what, chronyStatusText(reply.status)));
+      return fail(std::format(
+        "{}: chronyd refused ({})", what, chronyStatusText(reply.status)));
     }
 
     // ---------------------------------------------------------------------
     // Shared stream-socket helpers (unbound control, gpsd).
     // ---------------------------------------------------------------------
 
-    Result<UniqueFd> connectUnixStream(
-      const std::filesystem::path& path, const std::string& what, int timeoutMs) {
+    Result<UniqueFd> connectUnixStream(const std::filesystem::path& path,
+      const std::string& what,
+      int timeoutMs) {
       struct stat st{};
       if (::stat(path.c_str(), &st) < 0) {
         if (errno == ENOENT || errno == ENOTDIR) {
@@ -461,17 +504,21 @@ namespace stelleri::kernel {
             "{} socket {} does not exist (the daemon is not running; the service manager owns it)",
             what, path.string()));
         }
-        return errnoFail(std::format("stat {} socket {}", what, path.string()));
+        return errnoFail(
+          std::format("stat {} socket {}", what, path.string()));
       }
       if (!S_ISSOCK(st.st_mode)) {
-        return fail(std::format("{} socket {} is not a UNIX socket", what, path.string()));
+        return fail(std::format(
+          "{} socket {} is not a UNIX socket", what, path.string()));
       }
       sockaddr_un address{};
       address.sun_family = AF_UNIX;
       if (path.string().size() >= sizeof(address.sun_path)) {
-        return fail(std::format("{} socket path is too long: {}", what, path.string()));
+        return fail(
+          std::format("{} socket path is too long: {}", what, path.string()));
       }
-      std::strncpy(address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
+      std::strncpy(
+        address.sun_path, path.c_str(), sizeof(address.sun_path) - 1);
       UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
       if (!fd) {
         return errnoFail(std::format("socket for {} connection", what));
@@ -479,12 +526,19 @@ namespace stelleri::kernel {
       timeval timeout{};
       timeout.tv_sec = timeoutMs / 1000;
       timeout.tv_usec = (timeoutMs % 1000) * 1000;
-      if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
-        || ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
+      if (::setsockopt(
+            fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))
+          < 0
+        || ::setsockopt(
+             fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))
+          < 0) {
         return errnoFail(std::format("setsockopt {} socket", what));
       }
-      if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
-        return errnoFail(std::format("connect to {} socket {}", what, path.string()));
+      if (::connect(
+            fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address))
+        < 0) {
+        return errnoFail(
+          std::format("connect to {} socket {}", what, path.string()));
       }
       return fd;
     }
@@ -493,9 +547,11 @@ namespace stelleri::kernel {
       std::size_t sent = 0;
       while (sent < data.size()) {
 #ifdef MSG_NOSIGNAL
-        const auto written = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+        const auto written =
+          ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
 #else
-        const auto written = ::send(fd, data.data() + sent, data.size() - sent, 0);
+        const auto written =
+          ::send(fd, data.data() + sent, data.size() - sent, 0);
 #endif
         if (written < 0 && errno == EINTR) {
           continue;
@@ -530,12 +586,15 @@ namespace stelleri::kernel {
       }
     }
 
-    Result<std::string> unboundCommand(const SystemPaths& paths, const std::string& command) {
-      auto fd = connectUnixStream(paths.unboundSocket, "unbound control", 5000);
+    Result<std::string> unboundCommand(
+      const SystemPaths& paths, const std::string& command) {
+      auto fd =
+        connectUnixStream(paths.unboundSocket, "unbound control", 5000);
       if (!fd) {
         return std::unexpected(fd.error());
       }
-      if (auto sent = sendAll(fd->get(), encodeUnboundCommand(command), "unbound control socket");
+      if (auto sent = sendAll(fd->get(), encodeUnboundCommand(command),
+            "unbound control socket");
         !sent) {
         return std::unexpected(sent.error());
       }
@@ -577,7 +636,8 @@ namespace stelleri::kernel {
       static std::mutex lock;
       return lock;
     }
-    std::string appliedChronyKey(const SystemPaths& paths, const std::string& name) {
+    std::string appliedChronyKey(
+      const SystemPaths& paths, const std::string& name) {
       return std::format("{}|{}", paths.chronySocket.string(), name);
     }
 
@@ -606,8 +666,8 @@ namespace stelleri::kernel {
       case kChronyReqNtpSourceName:
       case kChronyReqDelSource:
         if (!putChronyIp(packet, data, deleteAddress)) {
-          return fail(
-            std::format("chrony source address '{}' is not an IP address", deleteAddress));
+          return fail(std::format(
+            "chrony source address '{}' is not an IP address", deleteAddress));
         }
         break;
       case kChronyReqAddSource2:
@@ -624,17 +684,20 @@ namespace stelleri::kernel {
           } else if (server.associationType == "pool") {
             type = 3; // REQ_ADDSRC_POOL
           } else {
-            return fail(std::format("invalid NTP association type '{}'", server.associationType));
+            return fail(std::format(
+              "invalid NTP association type '{}'", server.associationType));
           }
           if (server.address.empty() || server.address.size() >= 256
             || server.address.find_first_of(" \t\r\n") != std::string::npos) {
-            return fail(std::format("invalid NTP server address '{}'", server.address));
+            return fail(
+              std::format("invalid NTP server address '{}'", server.address));
           }
           // REQ_NTP_Source with chrony's own defaults (srcparams.h),
           // exactly what chronyc sends for `add <type> <name>` plus
           // the iburst/prefer options ietf-system models.
           putU32(packet, data, type);
-          std::memcpy(packet.data() + data + 4, server.address.data(), server.address.size());
+          std::memcpy(packet.data() + data + 4, server.address.data(),
+            server.address.size());
           std::size_t at = data + 4 + 256;
           const auto field = [&](std::uint32_t value) {
             putU32(packet, at, value);
@@ -673,17 +736,20 @@ namespace stelleri::kernel {
           field(flags);
           break;
         }
-      default: return fail(std::format("unsupported chrony command {}", command));
+      default:
+        return fail(std::format("unsupported chrony command {}", command));
     }
     return packet;
   }
 
-  Result<ChronyReply> parseChronyReply(const std::vector<std::uint8_t>& packet) {
+  Result<ChronyReply> parseChronyReply(
+    const std::vector<std::uint8_t>& packet) {
     if (packet.size() < 28) {
       return fail("malformed reply from chronyd command socket (too short)");
     }
     if (packet[0] != 6 || packet[1] != 2) { // version, PKT_TYPE_CMD_REPLY
-      return fail("malformed reply from chronyd command socket (bad version/type)");
+      return fail(
+        "malformed reply from chronyd command socket (bad version/type)");
     }
     ChronyReply reply;
     reply.command = getU16(packet, 4);
@@ -698,7 +764,8 @@ namespace stelleri::kernel {
     return socketExists(paths.chronySocket);
   }
 
-  Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths) {
+  Result<std::vector<ChronySource>> chronyListSources(
+    const SystemPaths& paths) {
     auto count = chronyCommand(paths, kChronyReqNSources);
     if (!count) {
       return std::unexpected(count.error());
@@ -727,12 +794,17 @@ namespace stelleri::kernel {
       ChronySource source;
       source.address = chronyIpToString(data->payload, 0);
       const std::uint16_t mode = getU16(data->payload, 26);
-      source.associationType = mode == 1 ? "peer" : mode == 2 ? "refclock" : "server";
+      source.associationType = mode == 1 ? "peer"
+        : mode == 2                      ? "refclock"
+                                         : "server";
       source.name = source.address;
       if (!source.address.empty()) {
-        if (auto name = chronyCommand(paths, kChronyReqNtpSourceName, nullptr, 0, source.address);
-          name && name->status == kChronyStatusSuccess && name->payload.size() >= 256) {
-          const auto* bytes = reinterpret_cast<const char*>(name->payload.data());
+        if (auto name = chronyCommand(
+              paths, kChronyReqNtpSourceName, nullptr, 0, source.address);
+          name && name->status == kChronyStatusSuccess
+          && name->payload.size() >= 256) {
+          const auto* bytes =
+            reinterpret_cast<const char*>(name->payload.data());
           const std::size_t length = ::strnlen(bytes, 256);
           if (length > 0) {
             source.name.assign(bytes, length);
@@ -740,7 +812,8 @@ namespace stelleri::kernel {
         }
       }
       if (auto select = chronyCommand(paths, kChronyReqSelectData, nullptr, i);
-        select && select->status == kChronyStatusSuccess && select->payload.size() >= 32) {
+        select && select->status == kChronyStatusSuccess
+        && select->payload.size() >= 32) {
         // RPY_SelectData conf_options at payload offset 28;
         // RPY_SD_OPTION_PREFER is 0x2.
         source.prefer = (getU16(select->payload, 28) & 0x2) != 0;
@@ -748,7 +821,8 @@ namespace stelleri::kernel {
       if (source.associationType == "server") {
         std::lock_guard lock(appliedChronyLock());
         const auto& applied = appliedChronySources();
-        if (auto it = applied.find(appliedChronyKey(paths, source.name)); it != applied.end()) {
+        if (auto it = applied.find(appliedChronyKey(paths, source.name));
+          it != applied.end()) {
           if (it->second.associationType == "pool") {
             source.associationType = "pool";
           }
@@ -760,15 +834,18 @@ namespace stelleri::kernel {
     return sources;
   }
 
-  Result<> chronyReconcileSources(const SystemPaths& paths, const std::vector<NtpServer>& servers) {
+  Result<> chronyReconcileSources(
+    const SystemPaths& paths, const std::vector<NtpServer>& servers) {
     auto current = chronyListSources(paths);
     if (!current) {
       return std::unexpected(current.error());
     }
-    const auto desiredFor = [&servers](const ChronySource& source) -> const NtpServer* {
+    const auto desiredFor = [&servers](
+                              const ChronySource& source) -> const NtpServer* {
       for (const auto& server : servers) {
         const bool peer = server.associationType == "peer";
-        if (server.address == source.name && peer == (source.associationType == "peer")) {
+        if (server.address == source.name
+          && peer == (source.associationType == "peer")) {
           return &server;
         }
       }
@@ -784,8 +861,9 @@ namespace stelleri::kernel {
     // share the pool name and its entry.
     std::lock_guard lock(appliedChronyLock());
     auto& applied = appliedChronySources();
-    const auto appliedKey = [&paths](
-                              const std::string& name) { return appliedChronyKey(paths, name); };
+    const auto appliedKey = [&paths](const std::string& name) {
+      return appliedChronyKey(paths, name);
+    };
 
     // Delete first: undesired sources, and sources whose prefer
     // or iburst flag changed (both add-time options; there is
@@ -798,29 +876,36 @@ namespace stelleri::kernel {
         continue; // e.g. gpsd PPS: not stelleri's to delete
       }
       const NtpServer* desired = desiredFor(source);
-      const auto tracked = desired ? applied.find(appliedKey(desired->address)) : applied.end();
-      if (desired && desired->prefer == source.prefer && tracked != applied.end()
+      const auto tracked =
+        desired ? applied.find(appliedKey(desired->address)) : applied.end();
+      if (desired && desired->prefer == source.prefer
+        && tracked != applied.end()
         && tracked->second.iburst == desired->iburst
         && tracked->second.associationType == desired->associationType) {
-        keptNames.push_back(std::format("{}|{}", desired->address, desired->associationType));
+        keptNames.push_back(
+          std::format("{}|{}", desired->address, desired->associationType));
         continue;
       }
       if (source.address.empty()) {
-        return fail(
-          std::format("chronyd source '{}' has no resolved address to delete it by", source.name));
+        return fail(std::format(
+          "chronyd source '{}' has no resolved address to delete it by",
+          source.name));
       }
-      auto reply = chronyCommand(paths, kChronyReqDelSource, nullptr, 0, source.address);
+      auto reply =
+        chronyCommand(paths, kChronyReqDelSource, nullptr, 0, source.address);
       if (!reply) {
         return std::unexpected(reply.error());
       }
-      if (auto ok = chronyExpectOk(
-            *reply, std::format("delete chrony source {}", source.name), kChronyStatusNoSuchSource);
+      if (auto ok = chronyExpectOk(*reply,
+            std::format("delete chrony source {}", source.name),
+            kChronyStatusNoSuchSource);
         !ok) {
         return ok;
       }
     }
     for (const auto& server : servers) {
-      if (contains(keptNames, std::format("{}|{}", server.address, server.associationType))) {
+      if (contains(keptNames,
+            std::format("{}|{}", server.address, server.associationType))) {
         continue;
       }
       auto reply = chronyCommand(paths, kChronyReqAddSource2, &server);
@@ -831,7 +916,8 @@ namespace stelleri::kernel {
       // name chronyd already has one member of is already-known,
       // which is the desired end state.
       if (auto ok = chronyExpectOk(*reply,
-            std::format("add chrony {} {}", server.associationType, server.address),
+            std::format(
+              "add chrony {} {}", server.associationType, server.address),
             kChronyStatusSourceAlreadyKnown);
         !ok) {
         return ok;
@@ -861,8 +947,8 @@ namespace stelleri::kernel {
     return std::format("UBCT1 {}\n", std::string(command));
   }
 
-  Result<std::vector<std::pair<std::string, std::vector<std::string>>>> parseUnboundForwards(
-    std::string_view reply) {
+  Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
+  parseUnboundForwards(std::string_view reply) {
     std::vector<std::pair<std::string, std::vector<std::string>>> zones;
     for (const auto& line : splitLines(reply)) {
       const auto tokens = splitWhitespace(trim(line));
@@ -872,7 +958,8 @@ namespace stelleri::kernel {
       // "<zone> IN forward [+i] <addr>..." (daemon/remote.c
       // ssl_print_name_dp). Anything else is not a forward list.
       if (tokens.size() < 3 || tokens[1] != "IN" || tokens[2] != "forward") {
-        return fail(std::format("malformed unbound list_forwards reply line: {}", line));
+        return fail(
+          std::format("malformed unbound list_forwards reply line: {}", line));
       }
       std::vector<std::string> addresses;
       for (std::size_t i = 3; i < tokens.size(); ++i) {
@@ -890,7 +977,8 @@ namespace stelleri::kernel {
     return socketExists(paths.unboundSocket);
   }
 
-  Result<std::vector<std::string>> unboundRootForwarders(const SystemPaths& paths) {
+  Result<std::vector<std::string>> unboundRootForwarders(
+    const SystemPaths& paths) {
     auto reply = unboundCommand(paths, "list_forwards");
     if (!reply) {
       return std::unexpected(reply.error());
@@ -911,7 +999,8 @@ namespace stelleri::kernel {
     const SystemPaths& paths, const std::vector<std::string>& servers) {
     for (const auto& server : servers) {
       if (!isIpAddress(server)) {
-        return fail(std::format("dns-resolver server address '{}' is not an IP address", server));
+        return fail(std::format(
+          "dns-resolver server address '{}' is not an IP address", server));
       }
     }
     auto current = unboundRootForwarders(paths);
@@ -927,7 +1016,8 @@ namespace stelleri::kernel {
         return std::unexpected(reply.error());
       }
       if (trim(*reply) != "ok") {
-        return fail(std::format("unbound forward_remove did not confirm: {}", trim(*reply)));
+        return fail(std::format(
+          "unbound forward_remove did not confirm: {}", trim(*reply)));
       }
     }
     if (!servers.empty()) {
@@ -940,7 +1030,8 @@ namespace stelleri::kernel {
         return std::unexpected(reply.error());
       }
       if (trim(*reply) != "ok") {
-        return fail(std::format("unbound forward_add did not confirm: {}", trim(*reply)));
+        return fail(std::format(
+          "unbound forward_add did not confirm: {}", trim(*reply)));
       }
     }
     return {};
@@ -951,7 +1042,8 @@ namespace stelleri::kernel {
     // Minimal field extraction for one gpsd JSON report line. gpsd
     // reports are flat objects with scalar values; this is not a
     // general JSON parser and refuses nothing it does not need.
-    std::optional<std::string_view> gpsdField(std::string_view line, std::string_view key) {
+    std::optional<std::string_view> gpsdField(
+      std::string_view line, std::string_view key) {
       const auto q = '"';
       const std::string needle = std::format("{}{}{}:", q, key, q);
       const auto at = line.find(needle);
@@ -965,7 +1057,8 @@ namespace stelleri::kernel {
       return rest;
     }
 
-    std::optional<double> gpsdNumber(std::string_view line, std::string_view key) {
+    std::optional<double> gpsdNumber(
+      std::string_view line, std::string_view key) {
       auto rest = gpsdField(line, key);
       if (!rest) {
         return std::nullopt;
@@ -979,7 +1072,8 @@ namespace stelleri::kernel {
       return value;
     }
 
-    std::optional<std::string> gpsdString(std::string_view line, std::string_view key) {
+    std::optional<std::string> gpsdString(
+      std::string_view line, std::string_view key) {
       auto rest = gpsdField(line, key);
       if (!rest || rest->empty() || rest->front() != '"') {
         return std::nullopt;
@@ -1057,10 +1151,14 @@ namespace stelleri::kernel {
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* resolved = nullptr;
     const std::string port = std::to_string(paths.gpsdPort);
-    if (::getaddrinfo(paths.gpsdHost.c_str(), port.c_str(), &hints, &resolved) != 0 || !resolved) {
-      return fail(std::format("cannot resolve gpsd host '{}'", paths.gpsdHost));
+    if (::getaddrinfo(paths.gpsdHost.c_str(), port.c_str(), &hints, &resolved)
+        != 0
+      || !resolved) {
+      return fail(
+        std::format("cannot resolve gpsd host '{}'", paths.gpsdHost));
     }
-    UniqueFd fd(::socket(resolved->ai_family, resolved->ai_socktype, resolved->ai_protocol));
+    UniqueFd fd(::socket(
+      resolved->ai_family, resolved->ai_socktype, resolved->ai_protocol));
     if (!fd) {
       ::freeaddrinfo(resolved);
       return errnoFail("socket for gpsd client connection");
@@ -1070,24 +1168,27 @@ namespace stelleri::kernel {
     timeout.tv_usec = (timeoutMs % 1000) * 1000;
     ::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    const int connected = ::connect(fd.get(), resolved->ai_addr, resolved->ai_addrlen);
+    const int connected =
+      ::connect(fd.get(), resolved->ai_addr, resolved->ai_addrlen);
     ::freeaddrinfo(resolved);
     if (connected < 0) {
-      return errnoFail(
-        std::format("connect to gpsd at {}:{} (gpsd is not running; the service manager owns it)",
-          paths.gpsdHost, port));
+      return errnoFail(std::format(
+        "connect to gpsd at {}:{} (gpsd is not running; the service manager owns it)",
+        paths.gpsdHost, port));
     }
     // ?POLL answers with the fix gpsd already has, so the common
     // case does not wait out the receiver's report period; the
     // WATCH stream covers a gpsd that has no fix yet.
-    if (auto sent = sendAll(
-          fd.get(), "?WATCH={\"enable\":true,\"json\":true};?POLL;\n", "gpsd client socket");
+    if (auto sent =
+          sendAll(fd.get(), "?WATCH={\"enable\":true,\"json\":true};?POLL;\n",
+            "gpsd client socket");
       !sent) {
       return std::unexpected(sent.error());
     }
     // Total deadline, not a per-recv timeout: non-TPV reports
     // arriving steadily must not stretch the wait.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     std::string pending;
     std::array<char, 4096> buffer{};
     for (;;) {
@@ -1110,10 +1211,12 @@ namespace stelleri::kernel {
         }
         continue;
       }
-      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-        deadline - std::chrono::steady_clock::now());
+      const auto remaining =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+          deadline - std::chrono::steady_clock::now());
       if (remaining.count() <= 0) {
-        return fail(std::format("no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
+        return fail(std::format(
+          "no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
       }
       pollfd pfd{};
       pfd.fd = fd.get();
@@ -1126,7 +1229,8 @@ namespace stelleri::kernel {
         return errnoFail("poll on gpsd client socket");
       }
       if (ready == 0) {
-        return fail(std::format("no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
+        return fail(std::format(
+          "no TPV report from gpsd within {} ms", std::to_string(timeoutMs)));
       }
       const auto received = ::recv(fd.get(), buffer.data(), buffer.size(), 0);
       if (received < 0 && errno == EINTR) {
@@ -1149,12 +1253,15 @@ namespace stelleri::kernel {
 
     // One gpsd control-socket command, reply to EOF. gpsd handles a
     // single command per connection (gpsd.c handle_control).
-    Result<std::string> gpsdControlCommand(const SystemPaths& paths, const std::string& command) {
-      auto fd = connectUnixStream(paths.gpsdControlSocket, "gpsd control", 5000);
+    Result<std::string> gpsdControlCommand(
+      const SystemPaths& paths, const std::string& command) {
+      auto fd =
+        connectUnixStream(paths.gpsdControlSocket, "gpsd control", 5000);
       if (!fd) {
         return std::unexpected(fd.error());
       }
-      if (auto sent = sendAll(fd->get(), command, "gpsd control socket"); !sent) {
+      if (auto sent = sendAll(fd->get(), command, "gpsd control socket");
+        !sent) {
         return std::unexpected(sent.error());
       }
       ::shutdown(fd->get(), SHUT_WR);
@@ -1165,24 +1272,30 @@ namespace stelleri::kernel {
     /// configured credentialed source (ntrip://user:pass@host/...):
     /// same scheme, same suffix after the last '@', different
     /// userinfo. The mask token itself is gpsd's business.
-    bool gpsdMaskedCounterpart(std::string_view poolEntry, std::string_view configured) {
+    bool gpsdMaskedCounterpart(
+      std::string_view poolEntry, std::string_view configured) {
       const auto poolAt = poolEntry.rfind('@');
       const auto configuredAt = configured.rfind('@');
-      if (poolAt == std::string_view::npos || configuredAt == std::string_view::npos
+      if (poolAt == std::string_view::npos
+        || configuredAt == std::string_view::npos
         || poolEntry.substr(poolAt) != configured.substr(configuredAt)
         || poolEntry.substr(0, poolAt) == configured.substr(0, configuredAt)) {
         return false;
       }
       const auto poolScheme = poolEntry.find("://");
       const auto configuredScheme = configured.find("://");
-      return poolScheme != std::string_view::npos && configuredScheme != std::string_view::npos
-        && poolEntry.substr(0, poolScheme) == configured.substr(0, configuredScheme);
+      return poolScheme != std::string_view::npos
+        && configuredScheme != std::string_view::npos
+        && poolEntry.substr(0, poolScheme)
+        == configured.substr(0, configuredScheme);
     }
 
-    bool gpsdPoolHas(const std::vector<std::string>& pool, std::string_view device) {
-      return std::any_of(pool.begin(), pool.end(), [device](const std::string& name) {
-        return name == device || gpsdMaskedCounterpart(name, device);
-      });
+    bool gpsdPoolHas(
+      const std::vector<std::string>& pool, std::string_view device) {
+      return std::any_of(
+        pool.begin(), pool.end(), [device](const std::string& name) {
+          return name == device || gpsdMaskedCounterpart(name, device);
+        });
     }
 
   } // namespace
@@ -1198,8 +1311,8 @@ namespace stelleri::kernel {
     std::size_t start = 0;
     while (start < reply->size()) {
       const auto newline = reply->find('\n', start);
-      const auto line = trim(std::string_view(*reply).substr(
-        start, newline == std::string::npos ? std::string::npos : newline - start));
+      const auto line = trim(std::string_view(*reply).substr(start,
+        newline == std::string::npos ? std::string::npos : newline - start));
       if (line == "{\"class\":\"OK\"}") {
         return devices;
       }
@@ -1211,12 +1324,16 @@ namespace stelleri::kernel {
       }
       start = newline + 1;
     }
-    return fail(std::format("gpsd ?devices reply had no OK terminator: {}", trim(*reply)));
+    return fail(std::format(
+      "gpsd ?devices reply had no OK terminator: {}", trim(*reply)));
   }
 
-  Result<> gpsdSetDevice(const SystemPaths& paths, std::string_view device, bool add) {
-    if (device.empty() || device.find_first_of(" \t\r\n") != std::string_view::npos) {
-      return fail(std::format("invalid gpsd device '{}'", std::string(device)));
+  Result<> gpsdSetDevice(
+    const SystemPaths& paths, std::string_view device, bool add) {
+    if (device.empty()
+      || device.find_first_of(" \t\r\n") != std::string_view::npos) {
+      return fail(
+        std::format("invalid gpsd device '{}'", std::string(device)));
     }
     // Idempotence: gpsd answers {"class":"ERROR"} for adding an
     // already-active device and for removing an absent one, with
@@ -1246,15 +1363,16 @@ namespace stelleri::kernel {
     if (text == "{\"class\":\"ACK\"}") {
       return {};
     }
-    return fail(
-      std::format("gpsd refused to {} device '{}': {}", std::string(add ? "add" : "remove"),
-        std::string(device), (text.empty() ? "no reply" : text)));
+    return fail(std::format("gpsd refused to {} device '{}': {}",
+      std::string(add ? "add" : "remove"), std::string(device),
+      (text.empty() ? "no reply" : text)));
   }
 
   GpsdReconcilePlan gpsdReconcilePlan(const std::vector<std::string>& pool,
     const std::vector<std::string>& desired,
     const std::vector<std::string>& previous) {
-    const auto contains = [](const std::vector<std::string>& list, std::string_view value) {
+    const auto contains = [](const std::vector<std::string>& list,
+                            std::string_view value) {
       return std::find(list.begin(), list.end(), value) != list.end();
     };
     GpsdReconcilePlan plan;
@@ -1273,12 +1391,15 @@ namespace stelleri::kernel {
         continue;
       }
       const auto maskedOf = [&entry](const std::vector<std::string>& list) {
-        return std::any_of(list.begin(), list.end(),
-          [&entry](const std::string& device) { return gpsdMaskedCounterpart(entry, device); });
+        return std::any_of(
+          list.begin(), list.end(), [&entry](const std::string& device) {
+            return gpsdMaskedCounterpart(entry, device);
+          });
       };
       // Exact or masked form of an entry already scheduled for
       // removal by its configured name above: don't remove twice.
-      if (!maskedOf(desired) && !maskedOf(previous) && !gpsdPoolHas(plan.remove, entry)) {
+      if (!maskedOf(desired) && !maskedOf(previous)
+        && !gpsdPoolHas(plan.remove, entry)) {
         plan.remove.push_back(entry);
       }
     }
@@ -1320,14 +1441,16 @@ namespace stelleri::kernel {
   }
 
   bool validTimezoneName(std::string_view name) {
-    if (name.empty() || name.size() > 128 || name.front() == '/' || name.back() == '/') {
+    if (name.empty() || name.size() > 128 || name.front() == '/'
+      || name.back() == '/') {
       return false;
     }
     std::size_t start = 0;
     while (start < name.size()) {
       const auto slash = name.find('/', start);
-      const auto component = name.substr(
-        start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
+      const auto component = name.substr(start,
+        slash == std::string_view::npos ? std::string_view::npos
+                                        : slash - start);
       if (component.empty() || component == "." || component == "..") {
         return false;
       }
@@ -1337,8 +1460,9 @@ namespace stelleri::kernel {
         return false;
       }
       for (const char c : component) {
-        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-          || c == '.' || c == '_' || c == '+' || c == '-';
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '+'
+          || c == '-';
         if (!ok) {
           return false;
         }
@@ -1383,7 +1507,8 @@ namespace stelleri::kernel {
 
   Result<> validateTimezone(const SystemPaths& paths, std::string_view name) {
     if (!validTimezoneName(name)) {
-      return fail(std::format("invalid timezone name '{}'", std::string(name)));
+      return fail(
+        std::format("invalid timezone name '{}'", std::string(name)));
     }
     const auto zoneFile = paths.zoneinfoDir / std::string(name);
     auto content = readFileIfExists(zoneFile);
@@ -1391,12 +1516,12 @@ namespace stelleri::kernel {
       return std::unexpected(content.error());
     }
     if (!*content) {
-      return fail(std::format(
-        "timezone '{}' does not exist below {}", std::string(name), paths.zoneinfoDir.string()));
+      return fail(std::format("timezone '{}' does not exist below {}",
+        std::string(name), paths.zoneinfoDir.string()));
     }
     if ((*content)->size() < 4 || (*content)->compare(0, 4, "TZif") != 0) {
-      return fail(std::format(
-        "'{}' below {} is not a TZif zone file", std::string(name), paths.zoneinfoDir.string()));
+      return fail(std::format("'{}' below {} is not a TZif zone file",
+        std::string(name), paths.zoneinfoDir.string()));
     }
     return {};
   }
@@ -1407,7 +1532,8 @@ namespace stelleri::kernel {
     }
     auto zone = readFileIfExists(paths.zoneinfoDir / std::string(name));
     if (!zone || !*zone) {
-      return fail(std::format("cannot read zone file for '{}'", std::string(name)));
+      return fail(
+        std::format("cannot read zone file for '{}'", std::string(name)));
     }
     auto previous = readTimezoneState(paths);
     if (!previous) {
@@ -1417,38 +1543,45 @@ namespace stelleri::kernel {
       && *previous->localtimeContent == **zone) {
       return {};
     }
-    if (auto written = writeFileAtomic(paths.localtime, **zone, 0444); !written) {
+    if (auto written = writeFileAtomic(paths.localtime, **zone, 0444);
+      !written) {
       return written;
     }
-    if (auto written = writeFileAtomic(paths.zoneinfoDb, std::format("{}\n", name), 0644);
+    if (auto written =
+          writeFileAtomic(paths.zoneinfoDb, std::format("{}\n", name), 0644);
       !written) {
       std::string message = written.error().message;
       if (auto restored = restoreTimezoneState(paths, *previous); !restored) {
-        message += std::format(
-          "; restoring the previous timezone also failed: {}", restored.error().message);
+        message +=
+          std::format("; restoring the previous timezone also failed: {}",
+            restored.error().message);
       }
       return fail(message);
     }
     return {};
   }
 
-  Result<> restoreTimezoneState(const SystemPaths& paths, const TimezoneState& state) {
+  Result<> restoreTimezoneState(
+    const SystemPaths& paths, const TimezoneState& state) {
     if (state.localtimeSymlink) {
       auto temp = tempPathFor(paths.localtime);
       std::string tempName = temp.string();
       ::unlink(tempName.c_str());
       if (::symlink(state.localtimeSymlink->c_str(), tempName.c_str()) < 0) {
-        return errnoFail(std::format("cannot recreate symlink {}", paths.localtime.string()));
+        return errnoFail(
+          std::format("cannot recreate symlink {}", paths.localtime.string()));
       }
       if (::rename(tempName.c_str(), paths.localtime.c_str()) < 0) {
         ::unlink(tempName.c_str());
-        return errnoFail(std::format("cannot replace {}", paths.localtime.string()));
+        return errnoFail(
+          std::format("cannot replace {}", paths.localtime.string()));
       }
       if (auto synced = fsyncDirectory(paths.localtime); !synced) {
         return synced;
       }
     } else if (state.localtimeContent) {
-      if (auto written = writeFileAtomic(paths.localtime, *state.localtimeContent, 0444);
+      if (auto written =
+            writeFileAtomic(paths.localtime, *state.localtimeContent, 0444);
         !written) {
         return written;
       }
@@ -1466,7 +1599,8 @@ namespace stelleri::kernel {
     if (::uname(&info) < 0) {
       return errnoFail("uname");
     }
-    return PlatformInfo{info.sysname, info.release, info.version, info.machine};
+    return PlatformInfo{
+      info.sysname, info.release, info.version, info.machine};
   }
 
   std::string formatDateTime(std::time_t seconds) {
@@ -1482,22 +1616,26 @@ namespace stelleri::kernel {
     unsigned day = 0;
     civilFromDays(days, year, month, day);
     std::array<char, 32> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), "%04lld-%02u-%02uT%02lld:%02lld:%02lldZ",
-      static_cast<long long>(year), month, day, static_cast<long long>(daySeconds / 3600),
-      static_cast<long long>((daySeconds % 3600) / 60), static_cast<long long>(daySeconds % 60));
+    std::snprintf(buffer.data(), buffer.size(),
+      "%04lld-%02u-%02uT%02lld:%02lld:%02lldZ", static_cast<long long>(year),
+      month, day, static_cast<long long>(daySeconds / 3600),
+      static_cast<long long>((daySeconds % 3600) / 60),
+      static_cast<long long>(daySeconds % 60));
     return buffer.data();
   }
 
   Result<std::timespec> parseDateTime(std::string_view text) {
     const auto invalid = [&text] {
-      return fail(std::format("invalid date-and-time '{}'", std::string(text)));
+      return fail(
+        std::format("invalid date-and-time '{}'", std::string(text)));
     };
     // YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)
-    if (text.size() < 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':'
-      || text[16] != ':') {
+    if (text.size() < 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T'
+      || text[13] != ':' || text[16] != ':') {
       return invalid();
     }
-    const auto number = [&text](std::size_t pos, std::size_t length) -> std::optional<int> {
+    const auto number = [&text](std::size_t pos,
+                          std::size_t length) -> std::optional<int> {
       int value = 0;
       for (std::size_t i = 0; i < length; ++i) {
         const char c = text[pos + i];
@@ -1514,14 +1652,16 @@ namespace stelleri::kernel {
     const auto hour = number(11, 2);
     const auto minute = number(14, 2);
     const auto second = number(17, 2);
-    if (!year || !month || !day || !hour || !minute || !second || *month < 1 || *month > 12
-      || *day < 1 || *day > 31 || *hour > 23 || *minute > 59 || *second > 59) {
+    if (!year || !month || !day || !hour || !minute || !second || *month < 1
+      || *month > 12 || *day < 1 || *day > 31 || *hour > 23 || *minute > 59
+      || *second > 59) {
       return invalid();
     }
     static constexpr std::array<int, 12> daysInMonth{
       31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     int maxDay = daysInMonth[static_cast<std::size_t>(*month - 1)];
-    if (*month == 2 && ((*year % 4 == 0 && *year % 100 != 0) || *year % 400 == 0)) {
+    if (*month == 2
+      && ((*year % 4 == 0 && *year % 100 != 0) || *year % 400 == 0)) {
       maxDay = 29;
     }
     if (*day > maxDay) {
@@ -1553,7 +1693,8 @@ namespace stelleri::kernel {
       && text[pos + 3] == ':') {
       const auto offsetHour = number(pos + 1, 2);
       const auto offsetMinute = number(pos + 4, 2);
-      if (!offsetHour || !offsetMinute || *offsetHour > 23 || *offsetMinute > 59) {
+      if (!offsetHour || !offsetMinute || *offsetHour > 23
+        || *offsetMinute > 59) {
         return invalid();
       }
       offsetSeconds = *offsetHour * 3600 + *offsetMinute * 60;
@@ -1569,7 +1710,9 @@ namespace stelleri::kernel {
     }
 
     const std::int64_t epoch =
-      daysFromCivil(*year, static_cast<unsigned>(*month), static_cast<unsigned>(*day)) * 86400
+      daysFromCivil(
+        *year, static_cast<unsigned>(*month), static_cast<unsigned>(*day))
+        * 86400
       + *hour * 3600 + *minute * 60 + *second - offsetSeconds;
     return std::timespec{static_cast<std::time_t>(epoch), nanoseconds};
   }
@@ -1585,7 +1728,8 @@ namespace stelleri::kernel {
   Result<std::optional<std::string>> bootDateTime() {
     timeval boot{};
     std::size_t length = sizeof(boot);
-    if (::sysctlbyname("kern.boottime", &boot, &length, nullptr, 0) < 0 || length < sizeof(boot)) {
+    if (::sysctlbyname("kern.boottime", &boot, &length, nullptr, 0) < 0
+      || length < sizeof(boot)) {
       return std::nullopt;
     }
     return formatDateTime(boot.tv_sec);
@@ -1611,7 +1755,8 @@ namespace stelleri::kernel {
       std::string encoded;
       for (const unsigned char c : value) {
         const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-          || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '@' || c == '-';
+          || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '@'
+          || c == '-';
         if (plain) {
           encoded.push_back(static_cast<char>(c));
         } else {
@@ -1632,7 +1777,8 @@ namespace stelleri::kernel {
     }
 
     const char* powerActionName(SystemPowerAction action) {
-      return action == SystemPowerAction::Restart ? "system-restart" : "system-shutdown";
+      return action == SystemPowerAction::Restart ? "system-restart"
+                                                  : "system-shutdown";
     }
 
   } // namespace
@@ -1677,15 +1823,17 @@ namespace stelleri::kernel {
     return fail("malformed reply from the sparverius control socket");
   }
 
-  Result<> requestSparveriusPowerAction(const std::filesystem::path& socketPath,
+  Result<> requestSparveriusPowerAction(
+    const std::filesystem::path& socketPath,
     SystemPowerAction action,
     std::string_view user,
     std::uint32_t sessionId,
     int timeoutMs) {
     const std::string name = powerActionName(action);
     if (socketPath.empty()) {
-      return fail(std::format("{} is not available: no sparverius control socket is configured "
-                              "(PID 1 owns shutdown sequencing)",
+      return fail(std::format(
+        "{} is not available: no sparverius control socket is configured "
+        "(PID 1 owns shutdown sequencing)",
         name));
     }
     if (timeoutMs <= 0) {
@@ -1699,20 +1847,23 @@ namespace stelleri::kernel {
           "sparverius IPC is present)",
           name, socketPath.string()));
       }
-      return errnoFail(std::format("stat sparverius control socket {}", socketPath.string()));
+      return errnoFail(
+        std::format("stat sparverius control socket {}", socketPath.string()));
     }
     if (!S_ISSOCK(st.st_mode)) {
-      return fail(
-        std::format("{} is not available: {} is not a UNIX socket", name, socketPath.string()));
+      return fail(std::format("{} is not available: {} is not a UNIX socket",
+        name, socketPath.string()));
     }
 
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (socketPath.string().size() >= sizeof(address.sun_path)) {
-      return fail(std::format(
-        "{}: sparverius control socket path is too long: {}", name, socketPath.string()));
+      return fail(
+        std::format("{}: sparverius control socket path is too long: {}", name,
+          socketPath.string()));
     }
-    std::strncpy(address.sun_path, socketPath.c_str(), sizeof(address.sun_path) - 1);
+    std::strncpy(
+      address.sun_path, socketPath.c_str(), sizeof(address.sun_path) - 1);
 
     UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
     if (!fd) {
@@ -1722,9 +1873,12 @@ namespace stelleri::kernel {
     if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
       return errnoFail("fcntl sparverius control socket");
     }
-    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0
+    if (::connect(
+          fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address))
+        < 0
       && errno != EINPROGRESS) {
-      return errnoFail(std::format("connect to sparverius control socket {}", socketPath.string()));
+      return errnoFail(std::format(
+        "connect to sparverius control socket {}", socketPath.string()));
     }
     pollfd pfd{.fd = fd.get(), .events = POLLOUT, .revents = 0};
     int polled = 0;
@@ -1733,19 +1887,23 @@ namespace stelleri::kernel {
     } while (polled < 0 && errno == EINTR);
     if (polled == 0) {
       return fail(std::format(
-        "{}: timed out connecting to the sparverius control socket {}", name, socketPath.string()));
+        "{}: timed out connecting to the sparverius control socket {}", name,
+        socketPath.string()));
     }
     if (polled < 0) {
       return errnoFail("poll sparverius control socket");
     }
     int socketError = 0;
     socklen_t errorLength = sizeof(socketError);
-    if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &socketError, &errorLength) < 0) {
+    if (::getsockopt(
+          fd.get(), SOL_SOCKET, SO_ERROR, &socketError, &errorLength)
+      < 0) {
       return errnoFail("getsockopt sparverius control socket");
     }
     if (socketError != 0) {
       errno = socketError;
-      return errnoFail(std::format("connect to sparverius control socket {}", socketPath.string()));
+      return errnoFail(std::format(
+        "connect to sparverius control socket {}", socketPath.string()));
     }
     if (::fcntl(fd.get(), F_SETFL, flags) < 0) {
       return errnoFail("fcntl sparverius control socket");
@@ -1753,19 +1911,25 @@ namespace stelleri::kernel {
     timeval timeout{};
     timeout.tv_sec = timeoutMs / 1000;
     timeout.tv_usec = (timeoutMs % 1000) * 1000;
-    if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
-      || ::setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
+    if (::setsockopt(
+          fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))
+        < 0
+      || ::setsockopt(
+           fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))
+        < 0) {
       return errnoFail("setsockopt sparverius control socket");
     }
 
-    const std::string request = encodeSparveriusRequest(action, user, sessionId);
+    const std::string request =
+      encodeSparveriusRequest(action, user, sessionId);
     std::size_t sent = 0;
     while (sent < request.size()) {
 #ifdef MSG_NOSIGNAL
-      const auto written =
-        ::send(fd.get(), request.data() + sent, request.size() - sent, MSG_NOSIGNAL);
+      const auto written = ::send(
+        fd.get(), request.data() + sent, request.size() - sent, MSG_NOSIGNAL);
 #else
-      const auto written = ::send(fd.get(), request.data() + sent, request.size() - sent, 0);
+      const auto written =
+        ::send(fd.get(), request.data() + sent, request.size() - sent, 0);
 #endif
       if (written < 0 && errno == EINTR) {
         continue;
@@ -1799,7 +1963,8 @@ namespace stelleri::kernel {
       }
       reply.append(buffer.data(), static_cast<std::size_t>(received));
       if (reply.size() > kSparveriusMaxLine) {
-        return fail("malformed reply from the sparverius control socket (too long)");
+        return fail(
+          "malformed reply from the sparverius control socket (too long)");
       }
     }
     if (trim(reply).empty()) {

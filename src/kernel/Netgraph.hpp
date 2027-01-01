@@ -72,10 +72,12 @@ namespace stelleri::kernel {
   // Pure payload encoders/parsers (the binary struct layouts of
   // ng_message.h and friends), separated from the socket so they can
   // be unit tested without a kernel.
-  std::vector<std::uint8_t> encodeNetgraphMkpeer(
-    const std::string& type, const std::string& ourHook, const std::string& peerHook);
-  std::vector<std::uint8_t> encodeNetgraphConnect(
-    const std::string& peerPath, const std::string& ourHook, const std::string& peerHook);
+  std::vector<std::uint8_t> encodeNetgraphMkpeer(const std::string& type,
+    const std::string& ourHook,
+    const std::string& peerHook);
+  std::vector<std::uint8_t> encodeNetgraphConnect(const std::string& peerPath,
+    const std::string& ourHook,
+    const std::string& peerHook);
   std::vector<std::uint8_t> encodeNetgraphRmhook(const std::string& hook);
   std::vector<std::uint8_t> encodeNetgraphName(const std::string& name);
   /// struct namelist (NGM_LISTNAMES / NGM_LISTNODES reply payload).
@@ -87,12 +89,14 @@ namespace stelleri::kernel {
     NetgraphNodeInfo node;
     std::vector<NetgraphHookInfo> hooks;
   };
-  Result<NetgraphHookList> parseNetgraphHookList(std::span<const std::uint8_t> payload);
+  Result<NetgraphHookList> parseNetgraphHookList(
+    std::span<const std::uint8_t> payload);
   /// struct typelist (NGM_LISTTYPES reply payload).
   Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(
     std::span<const std::uint8_t> payload);
 
-  std::optional<std::array<std::uint8_t, 6>> parseMacAddress(const std::string& text);
+  std::optional<std::array<std::uint8_t, 6>> parseMacAddress(
+    const std::string& text);
   std::string formatMacAddress(const std::array<std::uint8_t, 6>& address);
 
   /// A socket address for ksocket bind/connect: numeric IP + port.
@@ -103,8 +107,10 @@ namespace stelleri::kernel {
     bool operator==(const NetgraphSocketAddress&) const = default;
   };
   /// struct sockaddr_in / sockaddr_in6 bytes for the address.
-  Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(const NetgraphSocketAddress& address);
-  Result<NetgraphSocketAddress> decodeNetgraphSockaddr(std::span<const std::uint8_t> payload);
+  Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(
+    const NetgraphSocketAddress& address);
+  Result<NetgraphSocketAddress> decodeNetgraphSockaddr(
+    std::span<const std::uint8_t> payload);
 
   // ---- Typed per-node-type payloads ------------------------------------
 
@@ -568,21 +574,31 @@ namespace stelleri::kernel {
     const std::vector<PppDaemonField>& fields);
 
   // Pure encoders/parsers for the typed payloads above.
-  std::vector<std::uint8_t> encodeNetgraphPppConfig(const NetgraphPppConfig& config);
-  Result<NetgraphPppConfig> parseNetgraphPppConfig(std::span<const std::uint8_t> payload);
-  std::vector<std::uint8_t> encodeNetgraphEtfFilter(const NetgraphEtfFilter& filter);
-  Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(const NetgraphCiscoConfig& config);
-  Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(std::span<const std::uint8_t> payload);
-  std::vector<std::uint8_t> encodeNetgraphL2tpSeq(const NetgraphL2tpSeqConfig& config);
-  Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphPppConfig(
+    const NetgraphPppConfig& config);
+  Result<NetgraphPppConfig> parseNetgraphPppConfig(
+    std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphEtfFilter(
+    const NetgraphEtfFilter& filter);
+  Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
+    const NetgraphCiscoConfig& config);
+  Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(
+    std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphL2tpSeq(
+    const NetgraphL2tpSeqConfig& config);
+  Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(
+    std::span<const std::uint8_t> payload);
   /// NGM_EIFACE_GET_IFADDRS payload: concatenated sockaddr entries
   /// (stride max(sa_len, sizeof(sockaddr)), as the kernel copies
   /// them); returns the AF_LINK Ethernet addresses among them.
   Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
     std::span<const std::uint8_t> payload);
-  std::vector<std::uint8_t> encodeNetgraphPipeConfig(const NetgraphPipeConfig& config);
-  Result<NetgraphPipeConfig> parseNetgraphPipeConfig(std::span<const std::uint8_t> payload);
-  std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(const NetgraphTcpmssConfig& config);
+  std::vector<std::uint8_t> encodeNetgraphPipeConfig(
+    const NetgraphPipeConfig& config);
+  Result<NetgraphPipeConfig> parseNetgraphPipeConfig(
+    std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(
+    const NetgraphTcpmssConfig& config);
 
   /// One netgraph control socket. The socket itself is a socket node;
   /// creating a node is NGM_MKPEER from ".:" (this node) and the
@@ -634,8 +650,10 @@ namespace stelleri::kernel {
     Result<> etherSetPromiscuous(const std::string& path, bool value);
     Result<> etherSetAutoSource(const std::string& path, bool value);
     Result<> etherSetAddress(const std::string& path, const std::string& mac);
-    Result<> etherAddMulticast(const std::string& path, const std::string& mac);
-    Result<> etherDeleteMulticast(const std::string& path, const std::string& mac);
+    Result<> etherAddMulticast(
+      const std::string& path, const std::string& mac);
+    Result<> etherDeleteMulticast(
+      const std::string& path, const std::string& mac);
 
     // iface (ng_iface.h)
     Result<NetgraphIfaceState> ifaceState(const std::string& path);
@@ -643,16 +661,22 @@ namespace stelleri::kernel {
 
     // bridge (ng_bridge.h)
     Result<NetgraphBridgeConfig> bridgeGetConfig(const std::string& path);
-    Result<> bridgeSetConfig(const std::string& path, const NetgraphBridgeConfig& config);
+    Result<> bridgeSetConfig(
+      const std::string& path, const NetgraphBridgeConfig& config);
     Result<> bridgeSetPersistent(const std::string& path, bool persistent);
-    Result<std::vector<NetgraphBridgeHost>> bridgeGetTable(const std::string& path);
+    Result<std::vector<NetgraphBridgeHost>> bridgeGetTable(
+      const std::string& path);
     /// Statistics for linkN (the argument is the link number).
-    Result<NetgraphBridgeLinkStats> bridgeGetLinkStats(const std::string& path, std::uint32_t link);
+    Result<NetgraphBridgeLinkStats> bridgeGetLinkStats(
+      const std::string& path, std::uint32_t link);
 
     // vlan (ng_vlan.h)
-    Result<std::vector<NetgraphVlanFilter>> vlanGetTable(const std::string& path);
-    Result<> vlanAddFilter(const std::string& path, const NetgraphVlanFilter& filter);
-    Result<> vlanDeleteFilter(const std::string& path, const NetgraphVlanFilter& filter);
+    Result<std::vector<NetgraphVlanFilter>> vlanGetTable(
+      const std::string& path);
+    Result<> vlanAddFilter(
+      const std::string& path, const NetgraphVlanFilter& filter);
+    Result<> vlanDeleteFilter(
+      const std::string& path, const NetgraphVlanFilter& filter);
     Result<std::uint32_t> vlanGetEncap(const std::string& path);
     Result<> vlanSetEncap(const std::string& path, std::uint32_t flags);
 
@@ -670,21 +694,28 @@ namespace stelleri::kernel {
     Result<> socketSetLinger(const std::string& path, bool linger);
 
     // ksocket (ng_ksocket.h)
-    Result<> ksocketBind(const std::string& path, const NetgraphSocketAddress& address);
-    Result<> ksocketConnect(const std::string& path, const NetgraphSocketAddress& address);
+    Result<> ksocketBind(
+      const std::string& path, const NetgraphSocketAddress& address);
+    Result<> ksocketConnect(
+      const std::string& path, const NetgraphSocketAddress& address);
     Result<> ksocketListen(const std::string& path, std::uint32_t backlog);
     /// NGM_KSOCKET_GETNAME / NGM_KSOCKET_GETPEERNAME; nullopt when the kernel reports no
     /// address (unbound local / unconnected peer).
-    Result<std::optional<NetgraphSocketAddress>> ksocketGetName(const std::string& path, bool peer);
+    Result<std::optional<NetgraphSocketAddress>> ksocketGetName(
+      const std::string& path, bool peer);
 
     // bpf (ng_bpf.h)
-    Result<> bpfSetProgram(const std::string& path, const NetgraphBpfProgram& program);
-    Result<NetgraphBpfProgram> bpfGetProgram(const std::string& path, const std::string& hook);
-    Result<NetgraphBpfHookStats> bpfGetStats(const std::string& path, const std::string& hook);
+    Result<> bpfSetProgram(
+      const std::string& path, const NetgraphBpfProgram& program);
+    Result<NetgraphBpfProgram> bpfGetProgram(
+      const std::string& path, const std::string& hook);
+    Result<NetgraphBpfHookStats> bpfGetStats(
+      const std::string& path, const std::string& hook);
 
     // one2many (ng_one2many.h)
     Result<NetgraphOne2manyConfig> one2manyGetConfig(const std::string& path);
-    Result<> one2manySetConfig(const std::string& path, const NetgraphOne2manyConfig& config);
+    Result<> one2manySetConfig(
+      const std::string& path, const NetgraphOne2manyConfig& config);
     /// Link -1 is the "one" link.
     Result<NetgraphOne2manyLinkStats> one2manyGetLinkStats(
       const std::string& path, std::int32_t link);
@@ -698,33 +729,41 @@ namespace stelleri::kernel {
 
     // ppp (ng_ppp.h)
     Result<NetgraphPppConfig> pppGetConfig(const std::string& path);
-    Result<> pppSetConfig(const std::string& path, const NetgraphPppConfig& config);
+    Result<> pppSetConfig(
+      const std::string& path, const NetgraphPppConfig& config);
     /// Link 0..15, or 0xffff for the multilink bundle.
-    Result<NetgraphPppLinkStats> pppGetLinkStats(const std::string& path, std::uint16_t link);
+    Result<NetgraphPppLinkStats> pppGetLinkStats(
+      const std::string& path, std::uint16_t link);
 
     // pptpgre (ng_pptpgre.h)
-    Result<NetgraphPptpgreConfig> pptpgreGetConfig(const std::string& path, std::uint16_t cid);
-    Result<> pptpgreSetConfig(const std::string& path, const NetgraphPptpgreConfig& config);
+    Result<NetgraphPptpgreConfig> pptpgreGetConfig(
+      const std::string& path, std::uint16_t cid);
+    Result<> pptpgreSetConfig(
+      const std::string& path, const NetgraphPptpgreConfig& config);
     Result<NetgraphPptpgreStats> pptpgreGetStats(const std::string& path);
 
     // l2tp (ng_l2tp.h)
     Result<NetgraphL2tpConfig> l2tpGetConfig(const std::string& path);
-    Result<> l2tpSetConfig(const std::string& path, const NetgraphL2tpConfig& config);
+    Result<> l2tpSetConfig(
+      const std::string& path, const NetgraphL2tpConfig& config);
     Result<NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
       const std::string& path, std::uint16_t sessionId);
-    Result<> l2tpSetSessionConfig(const std::string& path, const NetgraphL2tpSessionConfig& config);
+    Result<> l2tpSetSessionConfig(
+      const std::string& path, const NetgraphL2tpSessionConfig& config);
     Result<NetgraphL2tpStats> l2tpGetStats(const std::string& path);
     Result<NetgraphL2tpSessionStats> l2tpGetSessionStats(
       const std::string& path, std::uint16_t sessionId);
 
     // cisco (ng_cisco.h)
     Result<NetgraphCiscoConfig> ciscoGetConfig(const std::string& path);
-    Result<> ciscoSetConfig(const std::string& path, const NetgraphCiscoConfig& config);
+    Result<> ciscoSetConfig(
+      const std::string& path, const NetgraphCiscoConfig& config);
     Result<NetgraphCiscoStats> ciscoGetStats(const std::string& path);
 
     // etf (ng_etf.h): filters are set-only, no getter/delete in
     // the kernel; statistics are readable.
-    Result<> etfSetFilter(const std::string& path, const NetgraphEtfFilter& filter);
+    Result<> etfSetFilter(
+      const std::string& path, const NetgraphEtfFilter& filter);
     Result<NetgraphEtfStats> etfGetStats(const std::string& path);
 
     // hub (ng_hub.h): one-way persistent flag, no getter/unset
@@ -732,18 +771,22 @@ namespace stelleri::kernel {
 
     // hole (ng_hole.h): per-hook discard stats; GET only, the
     // clear variants are never sent by a state read.
-    Result<NetgraphHoleHookStats> holeGetStats(const std::string& path, const std::string& hook);
+    Result<NetgraphHoleHookStats> holeGetStats(
+      const std::string& path, const std::string& hook);
 
     // l2tp initial sequence numbers (not-yet-enabled node only)
-    Result<> l2tpSetSeq(const std::string& path, const NetgraphL2tpSeqConfig& config);
+    Result<> l2tpSetSeq(
+      const std::string& path, const NetgraphL2tpSeqConfig& config);
 
     // pipe (ng_pipe.h)
     Result<NetgraphPipeConfig> pipeGetConfig(const std::string& path);
-    Result<> pipeSetConfig(const std::string& path, const NetgraphPipeConfig& config);
+    Result<> pipeSetConfig(
+      const std::string& path, const NetgraphPipeConfig& config);
     Result<NetgraphPipeStats> pipeGetStats(const std::string& path);
 
     // tcpmss (ng_tcpmss.h)
-    Result<> tcpmssSetConfig(const std::string& path, const NetgraphTcpmssConfig& config);
+    Result<> tcpmssSetConfig(
+      const std::string& path, const NetgraphTcpmssConfig& config);
     Result<NetgraphTcpmssHookStats> tcpmssGetStats(
       const std::string& path, const std::string& hook);
 

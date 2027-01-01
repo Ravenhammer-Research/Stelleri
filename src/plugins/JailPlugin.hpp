@@ -31,13 +31,17 @@ namespace stelleri {
       sparverius_plugin::Backend sparverius;
       // Read-only kernel state merged into operational data;
       // injectable so tests need no prison.
-      std::function<Result<std::optional<kernel::JailInfo>>(const std::string&)> findJail;
+      std::function<Result<std::optional<kernel::JailInfo>>(
+        const std::string&)>
+        findJail;
 
       Backend()
-        : findJail([](const std::string& name) { return kernel::findJail(name); }) {}
+        : findJail(
+            [](const std::string& name) { return kernel::findJail(name); }) {}
       Backend(std::optional<std::filesystem::path> socketPath)
         : sparverius(socketPath)
-        , findJail([](const std::string& name) { return kernel::findJail(name); }) {}
+        , findJail(
+            [](const std::string& name) { return kernel::findJail(name); }) {}
     };
 
     explicit JailPlugin(Backend backend = {});

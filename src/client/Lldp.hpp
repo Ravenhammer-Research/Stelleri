@@ -20,7 +20,8 @@ namespace stelleri::client {
   inline constexpr const char* kStelleriDescriptionPrefix = "Stelleri";
 
   /// True when an LLDP neighbor looks like a Stelleri instance.
-  bool looksLikeStelleri(const std::string& name, const std::string& description);
+  bool looksLikeStelleri(
+    const std::string& name, const std::string& description);
 
   /// Queries the local lldpd for LLDP neighbors advertising themselves as
   /// Stelleri instances. Fails when lldpd is not running.

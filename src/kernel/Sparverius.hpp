@@ -62,7 +62,8 @@ namespace stelleri::kernel {
   /// Encode one request line, including the trailing LF. Field
   /// keys must match [a-z0-9_.-]+; an invalid verb or key is an
   /// error here rather than a malformed line on the socket.
-  Result<std::string> encodeSparveriusRequest(const SparveriusRequest& request);
+  Result<std::string> encodeSparveriusRequest(
+    const SparveriusRequest& request);
 
   /// Parse reply lines (LF-terminated, the last line is "END" for
   /// status replies; a single OK/ERR line is also accepted).
@@ -77,7 +78,8 @@ namespace stelleri::kernel {
   /// lifecycle ensures get a long timeout from the plugins
   /// because sparverius may create a prison, import a pool or
   /// start a guest before replying. Never retries.
-  Result<SparveriusReply> sparveriusRequest(const std::optional<std::filesystem::path>& socketPath,
+  Result<SparveriusReply> sparveriusRequest(
+    const std::optional<std::filesystem::path>& socketPath,
     const SparveriusRequest& request,
     int timeoutSeconds = 120);
 
@@ -86,6 +88,7 @@ namespace stelleri::kernel {
   /// when lifecycle work is needed but sparverius is absent;
   /// existence is not proof sparverius speaks version 2 (that is
   /// the ERR unsupported reply, surfaced as-is).
-  bool sparveriusSocketPresent(const std::optional<std::filesystem::path>& socketPath);
+  bool sparveriusSocketPresent(
+    const std::optional<std::filesystem::path>& socketPath);
 
 } // namespace stelleri::kernel

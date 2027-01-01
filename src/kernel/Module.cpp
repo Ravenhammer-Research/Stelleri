@@ -23,8 +23,8 @@ namespace stelleri::kernel {
         return false;
       }
       for (const char c : name) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-          || c == '_' || c == '-';
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c == '_' || c == '-';
         if (!ok) {
           return false;
         }
@@ -72,12 +72,13 @@ namespace stelleri::kernel {
       if (sysctlNodeNumber(otherNode) != IFT_TUNNEL) {
         return {}; // fixed kernel (OID_AUTO), both may load
       }
-      return fail(std::format("refusing to load {} while {} is loaded: this kernel "
-                              "predates the 2026-10-10 if_me/if_gre sysctl OID fix and "
-                              "loading both panics (shared static OID IFT_TUNNEL under "
-                              "net.link); unload the other module first or update the "
-                              "kernel",
-                    name, otherFile),
+      return fail(
+        std::format("refusing to load {} while {} is loaded: this kernel "
+                    "predates the 2026-10-10 if_me/if_gre sysctl OID fix and "
+                    "loading both panics (shared static OID IFT_TUNNEL under "
+                    "net.link); unload the other module first or update the "
+                    "kernel",
+          name, otherFile),
         EBUSY);
     }
 
@@ -85,7 +86,8 @@ namespace stelleri::kernel {
 
   Result<> ensureModule(std::string_view name) {
     if (!validModuleName(name)) {
-      return fail(std::format("invalid kernel module name '{}'", name), EINVAL);
+      return fail(
+        std::format("invalid kernel module name '{}'", name), EINVAL);
     }
     const std::string file = std::format("{}.ko", name);
     if (::kldfind(file.c_str()) >= 0) {
@@ -108,17 +110,21 @@ namespace stelleri::kernel {
       // module at load; setting it at runtime before kldload is
       // the documented equivalent of the loader tunable.
       // kenv(2) has no libc prototype in the system headers.
-      if (::syscall(SYS_kenv, KENV_SET, "net.inet.ip.fw.default_to_accept", "1") < 0
+      if (::syscall(
+            SYS_kenv, KENV_SET, "net.inet.ip.fw.default_to_accept", "1")
+          < 0
         && errno != EEXIST) {
-        return fail(
-          std::format("kenv net.inet.ip.fw.default_to_accept=1: {}", std::strerror(errno)), errno);
+        return fail(std::format("kenv net.inet.ip.fw.default_to_accept=1: {}",
+                      std::strerror(errno)),
+          errno);
       }
     }
     if (::kldload(file.c_str()) < 0) {
       if (errno == EEXIST) {
         return {}; // loaded concurrently / compiled in
       }
-      return fail(std::format("kldload {}: {}", file, std::strerror(errno)), errno);
+      return fail(
+        std::format("kldload {}: {}", file, std::strerror(errno)), errno);
     }
     return {};
   }

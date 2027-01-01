@@ -15,7 +15,8 @@ namespace stelleri {
   /// Generate ietf-yang-library operational data for the current context,
   /// including the datastores supported by stelleri. Mirrors sysrepo's
   /// sr_module_data_append_yanglib().
-  std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context);
+  std::optional<libyang::DataNode> generateYangLibrary(
+    libyang::Context& context);
 
   /// Whether a yang-library tree's content-id is the module-set
   /// hash of its own contents. A persisted yang-library whose

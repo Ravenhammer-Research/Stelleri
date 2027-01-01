@@ -12,17 +12,20 @@ namespace stelleri::client {
 
     const detail::Domain& jailDomain() {
       static const detail::Domain domain{"stelleri-jail", "jails", "jail",
-        {"name", "enabled", "path", "dataset", "hostname", "persist", "vnet", "allow-raw-sockets",
-          "allow-sysvipc", "allow-chflags", "allow-mount", "allow-quotas", "allow-socket-af",
-          "children-max", "enforce-statfs", "devfs-ruleset", "restart-policy", "mount/destination",
+        {"name", "enabled", "path", "dataset", "hostname", "persist", "vnet",
+          "allow-raw-sockets", "allow-sysvipc", "allow-chflags", "allow-mount",
+          "allow-quotas", "allow-socket-af", "children-max", "enforce-statfs",
+          "devfs-ruleset", "restart-policy", "mount/destination",
           "mount/source", "mount/fstype", "rctl/resource", "rctl/limit"},
-        {"ip4-address", "ip6-address", "exec-start", "exec-stop", "depends", "mount/option"}};
+        {"ip4-address", "ip6-address", "exec-start", "exec-stop", "depends",
+          "mount/option"}};
       return domain;
     }
 
   } // namespace
 
-  Result<std::vector<LeafEdit>> jailLeafEdits(const std::vector<JailEdit>& edits) {
+  Result<std::vector<LeafEdit>> jailLeafEdits(
+    const std::vector<JailEdit>& edits) {
     return detail::domainLeafEdits(jailDomain(), edits, "jail");
   }
 
@@ -36,16 +39,19 @@ namespace stelleri::client {
     for (auto entry : yang::children(*container, domain.list, domain.module)) {
       Jail jail;
       jail.name = detail::leaf(entry, "name", domain.module);
-      jail.enabled = yang::boolean(entry, "enabled", domain.module).value_or(true);
+      jail.enabled =
+        yang::boolean(entry, "enabled", domain.module).value_or(true);
       jail.path = detail::leaf(entry, "path", domain.module);
       jail.dataset = detail::leaf(entry, "dataset", domain.module);
       jail.hostname = detail::leaf(entry, "hostname", domain.module);
       jail.vnet = detail::leaf(entry, "vnet", domain.module);
       if (auto state = yang::child(entry, "state", domain.module)) {
         jail.supervisor = detail::leaf(*state, "supervisor", domain.module);
-        jail.present = yang::boolean(*state, "present", domain.module).value_or(false);
+        jail.present =
+          yang::boolean(*state, "present", domain.module).value_or(false);
         if (auto jid = yang::value(*state, "jid", domain.module)) {
-          jail.jid = static_cast<std::int32_t>(std::strtol(jid->c_str(), nullptr, 10));
+          jail.jid =
+            static_cast<std::int32_t>(std::strtol(jid->c_str(), nullptr, 10));
         }
         jail.error = detail::leaf(*state, "error", domain.module);
       }
@@ -59,7 +65,8 @@ namespace stelleri::client {
 
   Result<std::vector<Jail>> NetconfSession::jails() {
     try {
-      auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
+      auto data = session_->getData(
+        libnetconf::NmdaDatastore::Operational, std::nullopt);
       if (!data) {
         return std::vector<Jail>{};
       }
@@ -69,7 +76,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<> NetconfSession::applyJailEdits(const std::vector<JailEdit>& edits, bool commit) {
+  Result<> NetconfSession::applyJailEdits(
+    const std::vector<JailEdit>& edits, bool commit) {
     auto leafEdits = jailLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());
