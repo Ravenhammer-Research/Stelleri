@@ -1,7 +1,7 @@
 # stelleri style (2026-12-31): Paige's preference is 2-space indent
-# with everything inside a namespace indented and opening braces on
-# the same line as the method/class/namespace. Other settings match
-# the existing src/ code.
+# with everything inside a namespace indented, function opening
+# braces on their own line, and class/namespace/control braces on
+# the same line. Other settings match the existing src/ code.
 Language: Cpp
 Standard: Latest
 BasedOnStyle: LLVM
@@ -25,7 +25,7 @@ BraceWrapping:
   AfterControlStatement: Never
   AfterEnum: false
   AfterExternBlock: false
-  AfterFunction: false
+  AfterFunction: true
   AfterNamespace: false
   AfterStruct: false
   AfterUnion: false
@@ -44,7 +44,14 @@ AllowShortIfStatementsOnASingleLine: WithoutElse
 AllowShortLoopsOnASingleLine: true
 AllowShortLambdasOnASingleLine: All
 SpaceBeforeParens: ControlStatements
-BreakBeforeBinaryOperators: NonAssignment
+# Operators trail at end of line: NonAssignment broke before == at
+# continuation indent under a chained call (.value_or(...) then a
+# dedented == line) instead of keeping == on the .value_or line.
+BreakBeforeBinaryOperators: None
+# Penalize deep alignment whitespace: without this, a lambda whose
+# signature does not fit aligns its parameter under the open paren
+# (column 53 in Nacm.cpp) instead of breaking after =.
+PenaltyIndentedWhitespace: 1
 AlwaysBreakTemplateDeclarations: Yes
 AlignAfterOpenBracket: DontAlign
 AlignOperands: DontAlign
