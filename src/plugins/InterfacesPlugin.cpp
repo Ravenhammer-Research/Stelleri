@@ -616,6 +616,11 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       return fail(std::format("interface {}: rename-from is the interface's own name", *name));
     }
     if (effectiveClone) {
+      if (*effectiveClone == "faith") {
+        return fail(std::format("interface {}", *name)+
+                    ": faith was removed from FreeBSD in 2014 and is "
+                    "not a clone type on this system");
+      }
       if (*effectiveClone == "carp") {
         return fail(std::format("interface {}", *name)+
                     ": carp is not a clone interface; configure vhids " "with the carp list on an existing interface");
@@ -633,9 +638,10 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         return fail(std::format("interface {}", *name)+
                     ": bridge clone below a vrf-root (L3) network instance");
       }
-      if (!kernel::Interface::isCloneType(*effectiveClone)) {
-        return fail(std::format("interface {}: '{}", *name, *effectiveClone)+
-                    "' is not a FreeBSD clone type (SIOCGIFCLONERS)");
+      if (auto ensured = kernel::Interface::ensureCloneType(*effectiveClone);
+          !ensured) {
+        return fail(std::format("interface {}: {}", *name,
+                                ensured.error().message));
       }
       // With rename-from, the clone is created under that name and
       // renamed; the final name need not carry the driver prefix.
@@ -679,8 +685,13 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
         }
       }
       if (*effectiveClone == "geneve") {
+        // Geneve creation is netlink-only (generic clone ioctl
+        // is EINVAL); mode defaults to l2, as ifconfig does.
+        createParams.geneveMode = "l2";
         if (auto geneve = localyang::child(iface, "geneve")) {
-          createParams.geneveMode = localyang::value(*geneve, "mode");
+          if (auto mode = localyang::value(*geneve, "mode")) {
+            createParams.geneveMode = mode;
+          }
         }
       }
       if (auto res = kernel::Interface::create(createName, createParams);
@@ -883,7 +894,6 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
       }
       if (auto bridge = localyang::child(iface, "bridge")) {
         kernel::BridgeParams params;
-        params.maxAddr = localyang::u32(*bridge, "maxaddr");
         params.timeout = localyang::u32(*bridge, "timeout");
         if (auto v = localyang::u32(*bridge, "priority")) {
           params.priority = static_cast<std::uint16_t>(*v);
@@ -1531,9 +1541,15 @@ InterfacesPlugin::apply(const std::optional<libyang::DataNode> &candidate,
     const auto mediaInstanceLeaf = localyang::u32(iface, "media-instance");
     if (auto currentMedia = handle.getMedia()) {
       std::optional<std::uint32_t> desired;
-      if (!media && mediaOptions.empty() && !mediaInstanceLeaf
-          && baseline.media) {
-        desired = baseline.media; // leaves removed: revert
+      if (!media && mediaOptions.empty() && !mediaInstanceLeaf) {
+        // No media leaves: revert only if a previous config set
+        // them; otherwise leave media exactly as-is (composing
+        // autoselect breaks media-less clones like vlan/tap).
+        if (baseline.media
+            && (prevValue("media") || !prevValues("media-options").empty()
+                || prevValue("media-instance"))) {
+          desired = baseline.media;
+        }
       } else {
         const auto desiredSubtype = media ? media : std::optional<std::string>("autoselect");
         // media-instance absent but previously set: revert to the
@@ -2349,7 +2365,6 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
                 std::to_string(*value), true);
           }
         };
-        addParam("maxaddr", params->maxAddr);
         addParam("timeout", params->timeout);
         addParam("priority", params->priority);
         addParam("hellotime", params->helloTime);
@@ -2853,12 +2868,17 @@ InterfacesPlugin::provideOperational(std::optional<libyang::DataNode> &root,
     if (!node) {
       continue;
     }
-    // Walk back to the interface list entry.
-    auto iface = *node;
-    while (iface.parent()
-        && iface.schema().name() != "interface") {
-      iface = *iface.parent();
+    // The interface list entry itself. newPath returns the
+    // topmost created node, which is the interfaces container
+    // when it did not exist yet, so walking parents from the
+    // result lands on the container and every relative fill()
+    // path then fails to resolve (admin-status under
+    // /ietf-interfaces:interfaces). Look the entry up by path.
+    auto entry = yang::subtree(root, base);
+    if (!entry) {
+      continue;
     }
+    auto iface = *entry;
     const std::string probedDriver = fill(iface, state, hostForwarding);
     // A renamed unmanaged interface keeps its driver but not its
     // name prefix, so the provisional type above (name prefix /

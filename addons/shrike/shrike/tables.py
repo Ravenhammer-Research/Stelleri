@@ -65,7 +65,7 @@ INTERFACE_LEAVES |= set(INTERFACE_LOCAL_LEAVES)
 # Per-type container leaves: container -> leaf -> (kind, placeholder).
 INTERFACE_CONTAINER_LEAVES = {
     "bridge": {
-        "maxaddr": ("int", "2000"), "timeout": ("int", "1200"),
+        "timeout": ("int", "1200"),
         "priority": ("int", "32768"),
         "protocol": (("stp", "rstp"), "rstp"),
         "hellotime": ("int", "2"), "fwddelay": ("int", "15"),
