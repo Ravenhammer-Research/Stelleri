@@ -1076,6 +1076,19 @@ class ConfigMixin:
             if rest[0] == "address" and len(rest) == 2:
                 return self._record_address(name, rest[1],
                                             None if delete else rest[1])
+        # Generic schema-driven form: a qualified top-level node
+        # (module:name) starts a path through the server-enumerated
+        # YANG tree (see schema.py). The friendly forms above keep
+        # their spellings; this covers every other config leaf the
+        # server implements, with vocabulary from the server.
+        if rest and ":" in rest[0]:
+            vocabulary = self.schema_vocabulary()
+            if vocabulary is not None:
+                translated = vocabulary.translate(rest, delete)
+                if translated is not None:
+                    path, value = translated
+                    self.record(ConfigOperation(("yang", path), value))
+                    return True
         return False
 
     def _record_access_list(self, params: dict[str, str]) -> None:

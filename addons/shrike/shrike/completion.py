@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import commands as command_module
+from . import modes
 
 
 def tokenize(text: str) -> list[str]:
@@ -40,9 +41,20 @@ class ShrikeCompleter:
 
         tokens = tokenize(document.current_line_before_cursor)
         current = tokens[-1]
-        for text, help_text in command_module.completion_candidates(
+        candidates = command_module.completion_candidates(
             tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
-        ):
+        )
+        if tokens and tokens[0] in ("set", "delete") \
+                and modes.is_config(self.shell.mode):
+            vocabulary = self.shell.schema_vocabulary()
+            if vocabulary is not None:
+                seen = {text for text, _ in candidates}
+                candidates = candidates + [
+                    candidate
+                    for candidate in vocabulary.completion_candidates(tokens)
+                    if candidate[0] not in seen
+                ]
+        for text, help_text in candidates:
             yield Completion(
                 text,
                 start_position=-len(current),
@@ -72,6 +84,14 @@ class ShrikeAutoSuggest:
                 tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
             )
         ]
+        if tokens and tokens[0] in ("set", "delete") \
+                and modes.is_config(self.shell.mode):
+            vocabulary = self.shell.schema_vocabulary()
+            if vocabulary is not None:
+                candidates += [
+                    text for text, _ in vocabulary.completion_candidates(tokens)
+                    if text not in candidates
+                ]
         prefix = common_prefix(candidates)
         current = tokens[-1]
         if len(prefix) > len(current):

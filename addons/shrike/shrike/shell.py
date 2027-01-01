@@ -32,6 +32,7 @@ from .lifecycle import LifecycleMixin
 from .netgraph import NetgraphMixin
 # Re-exported for existing importers (tests, main):
 from .registry import build_commands, build_value_sources
+from .schema import SchemaVocabulary
 from .session import ConfigOperation, ConfigSession, display_value, masked_entry_value
 from .show import ShowMixin
 from .tables import KEY_BINDINGS, network_instance_label
@@ -53,6 +54,25 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         self.confirmed_pending = False
         self.commands = build_commands()
         self.value_sources = build_value_sources(self)
+        self._schema_vocabulary: SchemaVocabulary | None = None
+        self._schema_vocabulary_failed = False
+
+    def schema_vocabulary(self) -> SchemaVocabulary | None:
+        """The server-enumerated YANG vocabulary, fetched lazily over
+        NETCONF (yang-library + get-schema) and cached for the
+        session. None when the server cannot be enumerated; the
+        friendly grammar keeps working without it."""
+        if self._schema_vocabulary is not None:
+            return self._schema_vocabulary
+        if self._schema_vocabulary_failed:
+            return None
+        try:
+            self._schema_vocabulary = SchemaVocabulary(
+                self.client.schema_tree())
+        except (ClientError, AttributeError):
+            self._schema_vocabulary_failed = True
+            return None
+        return self._schema_vocabulary
 
     def prompt_text(self) -> str:
         return modes.prompt(self.mode)

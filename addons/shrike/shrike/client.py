@@ -1331,6 +1331,15 @@ class StelleriClient:
     def get_schema(self, identifier: str, version=None, format=None) -> str:
         return self._call("get_schema", identifier, version, format)
 
+    def schema_modules(self) -> list[dict]:
+        """Server modules enumerated from ietf-yang-library over NETCONF."""
+        return self._call("schema_modules")
+
+    def schema_tree(self) -> list[dict]:
+        """Server schema nodes (yang-library enumeration, each module
+        confirmed via get-schema) for schema-driven completion."""
+        return self._call("schema_tree")
+
     def set_current_datetime(self, datetime: str) -> None:
         self._call("set_current_datetime", datetime)
 

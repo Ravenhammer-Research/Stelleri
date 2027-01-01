@@ -20,7 +20,9 @@ def build_value_sources(shell) -> dict[str, object]:
         return [name for name in names if name.startswith(prefix)]
 
     def states(prefix: str) -> list[str]:
-        return [value for value in ("true", "false") if value.startswith(prefix)]
+        vocabulary = shell.schema_vocabulary()
+        values = vocabulary.boolean_values() if vocabulary else ["false", "true"]
+        return [value for value in values if value.startswith(prefix)]
 
     def instances(prefix: str) -> list[str]:
         try:
@@ -30,7 +32,11 @@ def build_value_sources(shell) -> dict[str, object]:
         return [name for name in names if name.startswith(prefix)]
 
     def datastores(prefix: str) -> list[str]:
-        return [value for value in DATASTORES if value.startswith(prefix)]
+        vocabulary = shell.schema_vocabulary()
+        values = vocabulary.datastore_values() if vocabulary else []
+        if not values:
+            values = list(DATASTORES)
+        return [value for value in values if value.startswith(prefix)]
 
     def kinds(prefix: str) -> list[str]:
         return [value for value in INTERFACE_TABLE_TYPES if value.startswith(prefix)]
