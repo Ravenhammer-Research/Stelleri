@@ -13,7 +13,7 @@
 namespace sparv::raven {
 namespace {
 
-constexpr std::string_view magic = "RAVEN1";
+constexpr std::string_view magic{"RAVEN1\0\0", 8};
 // magic(8) + version(4) + header size(4) + created(8) + machine id(16) + boot id(16)
 constexpr std::uint32_t record_fixed_size = 40;
 
@@ -102,6 +102,26 @@ std::uint64_t get_u64(std::string_view data, std::size_t offset) {
   return character >= '0' && character <= '9';
 }
 
+// Parses a decimal pid; rejects empty, non-digit and overflowing text
+// instead of wrapping around to a small, plausible-looking pid.
+[[nodiscard]] bool parse_pid(std::string_view text, std::uint32_t& pid) {
+  if (text.empty()) {
+    return false;
+  }
+  std::uint64_t value = 0;
+  for (const char character : text) {
+    if (!is_digit(character)) {
+      return false;
+    }
+    value = value * 10 + static_cast<std::uint64_t>(character - '0');
+    if (value > 0xffffffffULL) {
+      return false;
+    }
+  }
+  pid = static_cast<std::uint32_t>(value);
+  return true;
+}
+
 [[nodiscard]] bool is_month(std::string_view text) {
   static constexpr std::array<std::string_view, 12> months{
       "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -109,10 +129,12 @@ std::uint64_t get_u64(std::string_view data, std::size_t offset) {
                      [text](std::string_view month) { return month == text; });
 }
 
-// RFC 3164 timestamp: "Mmm dd hh:mm:ss " (day may be space padded).
+// RFC 3164 timestamp: "Mmm dd hh:mm:ss " (day may be space padded, as
+// strftime("%e") -- and therefore format_syslog_message -- produces).
 [[nodiscard]] bool starts_with_timestamp(std::string_view text) {
-  if (text.size() < 16 || !is_month(text.substr(0, 3)) || text[3] != ' ' || !is_digit(text[4]) ||
-      !is_digit(text[5]) || text[6] != ' ' || !is_digit(text[7]) || !is_digit(text[8]) ||
+  if (text.size() < 16 || !is_month(text.substr(0, 3)) || text[3] != ' ' ||
+      !(is_digit(text[4]) || text[4] == ' ') || !is_digit(text[5]) || text[6] != ' ' ||
+      !is_digit(text[7]) || !is_digit(text[8]) ||
       text[9] != ':' || !is_digit(text[10]) || !is_digit(text[11]) || text[12] != ':' ||
       !is_digit(text[13]) || !is_digit(text[14]) || text[15] != ' ') {
     return false;
@@ -150,7 +172,9 @@ std::uint64_t get_u64(std::string_view data, std::size_t offset) {
   field(index, app);
   field(index, procid);
   field(index, msgid);
-  if (timestamp.find('T') == std::string_view::npos || app.empty()) {
+  // "-" is the RFC 5424 NILVALUE and is legal for the timestamp (and the
+  // other header fields); anything else must look like a timestamp.
+  if ((timestamp != "-" && timestamp.find('T') == std::string_view::npos) || app.empty()) {
     return false;
   }
 
@@ -183,20 +207,11 @@ std::uint64_t get_u64(std::string_view data, std::size_t offset) {
     index += 1;
   }
 
-  parsed.tag = std::string(app);
+  parsed.tag = app == "-" ? std::string{} : std::string(app);
   parsed.unit = parsed.tag;
-  if (std::uint64_t pid = 0; !procid.empty()) {
-    bool digits = true;
-    for (const char character : procid) {
-      if (!is_digit(character)) {
-        digits = false;
-        break;
-      }
-      pid = pid * 10 + static_cast<std::uint64_t>(character - '0');
-    }
-    if (digits && pid <= 0xffffffffULL) {
-      parsed.pid = static_cast<std::uint32_t>(pid);
-    }
+  std::uint32_t pid = 0;
+  if (parse_pid(procid, pid)) {
+    parsed.pid = pid;
   }
   parsed.message = std::string(text.substr(index));
   return true;
@@ -206,12 +221,52 @@ void append_sanitized(std::string& out, std::string_view text) {
   for (const char character : text) {
     if (character == '\n' || character == '\r') {
       out.push_back(' ');
-    } else if (static_cast<unsigned char>(character) < 0x20 && character != '\t') {
+    } else if ((static_cast<unsigned char>(character) < 0x20 && character != '\t') ||
+               character == 0x7f) {
       out.push_back('?');
     } else {
       out.push_back(character);
     }
   }
+}
+
+// Hostname and unit are single space-separated tokens in an RFC 3164
+// datagram, and the unit is the tag before "[pid]:": whitespace, controls
+// or tag punctuation in either would break (or forge) the framing.
+void append_sanitized_token(std::string& out, std::string_view text) {
+  for (const char character : text) {
+    if (static_cast<unsigned char>(character) <= 0x20 || character == 0x7f ||
+        character == ':' || character == '[' || character == ']') {
+      out.push_back('?');
+    } else {
+      out.push_back(character);
+    }
+  }
+}
+
+// Validates the fixed header shared by read_header and read_entries, so
+// both reject the same foreign or future-format files.
+[[nodiscard]] Result<FileHeader> parse_header(std::string_view data,
+                                              const std::filesystem::path& path) {
+  if (data.size() < file_header_size) {
+    return fail(ErrorCode::parse_error,
+                std::format("'{}' is too short to be a journal file", path.string()));
+  }
+  if (data.substr(0, magic.size()) != magic) {
+    return fail(ErrorCode::parse_error,
+                std::format("'{}' has an invalid journal magic", path.string()));
+  }
+  const auto version = get_u32(data, 8);
+  const auto header_size = get_u32(data, 12);
+  if (version != file_version || header_size != file_header_size) {
+    return fail(ErrorCode::parse_error,
+                std::format("'{}' has an unsupported journal version {}", path.string(), version));
+  }
+  FileHeader header;
+  header.created_usec = get_u64(data, 16);
+  std::copy_n(data.begin() + 24, 16, header.machine_id.begin());
+  std::copy_n(data.begin() + 40, 16, header.boot_id.begin());
+  return header;
 }
 
 } // namespace
@@ -322,17 +377,9 @@ ParsedMessage parse_syslog_message(std::string_view text) {
     tag = rest.substr(0, bracket);
     const auto close = rest.find(']', bracket);
     if (close != std::string_view::npos) {
-      std::uint64_t pid = 0;
-      bool digits = close > bracket + 1;
-      for (std::size_t index = bracket + 1; index < close; ++index) {
-        if (!is_digit(rest[index])) {
-          digits = false;
-          break;
-        }
-        pid = pid * 10 + static_cast<std::uint64_t>(rest[index] - '0');
-      }
-      if (digits && pid <= 0xffffffffULL) {
-        parsed.pid = static_cast<std::uint32_t>(pid);
+      std::uint32_t pid = 0;
+      if (parse_pid(rest.substr(bracket + 1, close - bracket - 1), pid)) {
+        parsed.pid = pid;
       }
       after = rest.substr(close + 1);
       if (after.starts_with(':')) {
@@ -346,7 +393,7 @@ ParsedMessage parse_syslog_message(std::string_view text) {
     after = rest;
   }
 
-  if (tag.find(' ') != std::string_view::npos || tag.size() > 64) {
+  if (tag.find_first_of(" <>") != std::string_view::npos || tag.size() > 64) {
     // Not a tag: the whole text is the message.
     tag = {};
     after = rest;
@@ -368,17 +415,37 @@ std::string format_syslog_message(const Entry& entry, std::string_view hostname)
   (void)std::strftime(stamp, sizeof(stamp), "%b %e %H:%M:%S", &local);
 
   const auto unit = entry.unit.empty() ? std::string_view("unknown") : std::string_view(entry.unit);
-  std::string line = std::format("<{}>{} {} ", entry.priority, stamp, hostname);
-  append_sanitized(line, unit);
+  const auto host = hostname.empty() ? std::string_view("unknown") : hostname;
+  // A stored priority byte can name a facility above 23, which is not a
+  // legal PRI; clamp the facility and keep the severity.
+  const auto priority = static_cast<std::uint8_t>(
+      std::min<std::uint8_t>(static_cast<std::uint8_t>(entry.priority >> 3U), 23) * 8 +
+      (entry.priority & 7U));
+  std::string line = std::format("<{}>{} ", priority, stamp);
+  append_sanitized_token(line, host);
+  line.push_back(' ');
+  append_sanitized_token(line, unit);
   if (entry.pid != 0) {
     line += std::format("[{}]", entry.pid);
   }
   line += ": ";
   append_sanitized(line, entry.message);
-  // Keep the datagram small enough for any UDP path.
+  // Keep the datagram small enough for any UDP path, without leaving half
+  // of a multi-byte UTF-8 sequence at the cut.
   constexpr std::size_t max_datagram = 1024;
   if (line.size() > max_datagram) {
     line.resize(max_datagram);
+    std::size_t tail = line.size();
+    while (tail > 0 && (static_cast<unsigned char>(line[tail - 1]) & 0xc0U) == 0x80U) {
+      --tail;
+    }
+    if (tail > 0) {
+      const auto lead = static_cast<unsigned char>(line[tail - 1]);
+      const std::size_t expected = lead >= 0xf0U ? 4 : lead >= 0xe0U ? 3 : lead >= 0xc0U ? 2 : 1;
+      if (line.size() - (tail - 1) < expected) {
+        line.resize(tail - 1);
+      }
+    }
   }
   return line;
 }
@@ -500,25 +567,7 @@ Result<FileHeader> read_header(const std::filesystem::path& path) {
   if (!data) {
     return std::unexpected(data.error());
   }
-  if (data->size() < file_header_size) {
-    return fail(ErrorCode::parse_error,
-                std::format("'{}' is too short to be a journal file", path.string()));
-  }
-  if (std::string_view(data->data(), 6) != magic) {
-    return fail(ErrorCode::parse_error,
-                std::format("'{}' has an invalid journal magic", path.string()));
-  }
-  const auto version = get_u32(*data, 8);
-  const auto header_size = get_u32(*data, 12);
-  if (version != file_version || header_size != file_header_size) {
-    return fail(ErrorCode::parse_error,
-                std::format("'{}' has an unsupported journal version {}", path.string(), version));
-  }
-  FileHeader header;
-  header.created_usec = get_u64(*data, 16);
-  std::copy_n(data->begin() + 24, 16, header.machine_id.begin());
-  std::copy_n(data->begin() + 40, 16, header.boot_id.begin());
-  return header;
+  return parse_header(*data, path);
 }
 
 Result<FileContents> read_entries(const std::filesystem::path& path) {
@@ -526,8 +575,8 @@ Result<FileContents> read_entries(const std::filesystem::path& path) {
   if (!data) {
     return std::unexpected(data.error());
   }
-  if (data->size() < file_header_size || std::string_view(data->data(), 6) != magic) {
-    return fail(ErrorCode::parse_error, std::format("'{}' is not a journal file", path.string()));
+  if (auto header = parse_header(*data, path); !header) {
+    return std::unexpected(header.error());
   }
 
   FileContents contents;
@@ -548,7 +597,8 @@ Result<FileContents> read_entries(const std::filesystem::path& path) {
     }
     const auto unit_size = get_u32(record, 32);
     const auto message_size = get_u32(record, 36);
-    if (record_fixed_size + static_cast<std::uint64_t>(unit_size) + message_size != length) {
+    if (unit_size > max_unit_size || message_size > max_message_size ||
+        record_fixed_size + static_cast<std::uint64_t>(unit_size) + message_size != length) {
       contents.truncated = true;
       break;
     }

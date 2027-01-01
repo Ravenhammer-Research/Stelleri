@@ -1,22 +1,13 @@
 cmake_minimum_required(VERSION 3.31)
 
-find_package(GTest REQUIRED)
-include(GoogleTest)
-
-add_executable(sparv_tests
-  unit/test_config.cpp
-  unit/test_device.cpp
-  unit/test_graph.cpp
-  unit/test_ipc.cpp
-  unit/test_jail.cpp
-  unit/test_process.cpp
-  unit/test_raven.cpp
-  unit/test_text_protocol.cpp
-  unit/test_vm.cpp
-  unit/test_zfs.cpp
-)
-target_link_libraries(sparv_tests PRIVATE sparv GTest::gtest_main sparv_warnings)
-gtest_discover_tests(sparv_tests)
+# Unit tests are plain asserts (CHECK_*/REQUIRE_* in unit/check.hpp), no
+# external test framework: each unit/*.cpp is its own executable with its
+# own main(), registered as one CTest test per file.
+foreach(unit IN ITEMS config device graph ipc jail process raven text_protocol vm zfs)
+  add_executable(sparv_unit_${unit} unit/test_${unit}.cpp)
+  target_link_libraries(sparv_unit_${unit} PRIVATE sparv sparv_warnings)
+  add_test(NAME unit_${unit} COMMAND sparv_unit_${unit})
+endforeach()
 
 add_executable(sparv_notify_helper helpers/notify_helper.cpp)
 target_link_libraries(sparv_notify_helper PRIVATE sparv_warnings)

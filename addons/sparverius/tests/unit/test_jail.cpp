@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "check.hpp"
 
 #include <algorithm>
 #include <string>
@@ -16,23 +16,23 @@ sparv::Unit make_jail_unit(std::string name) {
 
 } // namespace
 
-TEST(JailSpec, UsesUnitNameAsDefault) {
+void test_JailSpec_UsesUnitNameAsDefault() {
   auto unit = make_jail_unit("www.jail");
   unit.jail["path"] = "/usr/jails/www";
 
   auto spec = sparv::jail_spec_from_unit(unit);
-  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
-  EXPECT_EQ(spec->name, "www");
-  EXPECT_EQ(spec->path, "/usr/jails/www");
+  REQUIRE_TRUE(spec.has_value()) << spec.error().describe();
+  CHECK_EQ(spec->name, "www");
+  CHECK_EQ(spec->path, "/usr/jails/www");
   // persist is implied so the jail survives without processes.
   const auto persist =
       std::find_if(spec->parameters.begin(), spec->parameters.end(),
                    [](const auto& parameter) { return parameter.first == "persist"; });
-  ASSERT_NE(persist, spec->parameters.end());
-  EXPECT_EQ(persist->second, "1");
+  REQUIRE_NE(persist, spec->parameters.end());
+  CHECK_EQ(persist->second, "1");
 }
 
-TEST(JailSpec, PassesParametersThrough) {
+void test_JailSpec_PassesParametersThrough() {
   auto unit = make_jail_unit("db.jail");
   unit.jail["name"] = "database";
   unit.jail["path"] = "/usr/jails/db";
@@ -41,36 +41,36 @@ TEST(JailSpec, PassesParametersThrough) {
   unit.jail["persist"] = "0";
 
   auto spec = sparv::jail_spec_from_unit(unit);
-  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
-  EXPECT_EQ(spec->name, "database");
-  EXPECT_EQ(spec->parameters.size(), 3U);
+  REQUIRE_TRUE(spec.has_value()) << spec.error().describe();
+  CHECK_EQ(spec->name, "database");
+  CHECK_EQ(spec->parameters.size(), 3U);
   bool persist_seen = false;
   for (const auto& [key, value] : spec->parameters) {
     if (key == "persist") {
       persist_seen = true;
-      EXPECT_EQ(value, "0");
+      CHECK_EQ(value, "0");
     }
   }
-  EXPECT_TRUE(persist_seen);
+  CHECK_TRUE(persist_seen);
 }
 
-TEST(JailSpec, RequiresPath) {
+void test_JailSpec_RequiresPath() {
   auto unit = make_jail_unit("broken.jail");
   auto spec = sparv::jail_spec_from_unit(unit);
-  ASSERT_FALSE(spec.has_value());
-  EXPECT_EQ(spec.error().code, sparv::ErrorCode::invalid_argument);
+  REQUIRE_FALSE(spec.has_value());
+  CHECK_EQ(spec.error().code, sparv::ErrorCode::invalid_argument);
 }
 
-TEST(JailSpec, RejectsExecKeysForNow) {
+void test_JailSpec_RejectsExecKeysForNow() {
   auto unit = make_jail_unit("legacy.jail");
   unit.jail["path"] = "/usr/jails/legacy";
   unit.jail["exec.start"] = "/bin/sh /etc/rc";
   auto spec = sparv::jail_spec_from_unit(unit);
-  ASSERT_FALSE(spec.has_value());
-  EXPECT_EQ(spec.error().code, sparv::ErrorCode::not_supported);
+  REQUIRE_FALSE(spec.has_value());
+  CHECK_EQ(spec.error().code, sparv::ErrorCode::not_supported);
 }
 
-TEST(JailSpec, ParsesMountsAndRctl) {
+void test_JailSpec_ParsesMountsAndRctl() {
   auto unit = make_jail_unit("www.jail");
   unit.jail["path"] = "/usr/jails/www";
   unit.jail["mount.0.destination"] = "/dev";
@@ -84,15 +84,26 @@ TEST(JailSpec, ParsesMountsAndRctl) {
   unit.jail["rctl.1.resource"] = "memoryuse";
   unit.jail["rctl.1.limit"] = "1G";
   auto spec = sparv::jail_spec_from_unit(unit);
-  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
-  ASSERT_EQ(spec->mounts.size(), 2U);
-  EXPECT_EQ(spec->mounts[0].fstype, "devfs");
-  EXPECT_EQ(spec->mounts[1].options, (std::vector<std::string>{"ro"}));
-  ASSERT_EQ(spec->rctl.size(), 2U);
-  EXPECT_EQ(spec->rctl[1].limit, "1G");
+  REQUIRE_TRUE(spec.has_value()) << spec.error().describe();
+  REQUIRE_EQ(spec->mounts.size(), 2U);
+  CHECK_EQ(spec->mounts[0].fstype, "devfs");
+  CHECK_EQ(spec->mounts[1].options, (std::vector<std::string>{"ro"}));
+  REQUIRE_EQ(spec->rctl.size(), 2U);
+  CHECK_EQ(spec->rctl[1].limit, "1G");
   // Mount/rctl keys are not jail parameters.
   for (const auto& [key, value] : spec->parameters) {
-    EXPECT_FALSE(key.starts_with("mount.")) << key;
-    EXPECT_FALSE(key.starts_with("rctl.")) << key;
+    CHECK_FALSE(key.starts_with("mount.")) << key;
+    CHECK_FALSE(key.starts_with("rctl.")) << key;
   }
+}
+
+
+int main(int argc, char** argv) {
+  return sparv_test::run(argc, argv, {
+      {"JailSpec.UsesUnitNameAsDefault", test_JailSpec_UsesUnitNameAsDefault},
+      {"JailSpec.PassesParametersThrough", test_JailSpec_PassesParametersThrough},
+      {"JailSpec.RequiresPath", test_JailSpec_RequiresPath},
+      {"JailSpec.RejectsExecKeysForNow", test_JailSpec_RejectsExecKeysForNow},
+      {"JailSpec.ParsesMountsAndRctl", test_JailSpec_ParsesMountsAndRctl},
+  });
 }

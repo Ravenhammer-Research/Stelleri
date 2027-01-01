@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "check.hpp"
 
 #include <fcntl.h>
 #include <filesystem>
@@ -10,35 +10,35 @@
 
 #include "sparv/process.hpp"
 
-TEST(Spawn, RunsACommand) {
+void test_Spawn_RunsACommand() {
   sparv::SpawnOptions options;
   options.argv = {"/bin/sh", "-c", "exit 0"};
   auto pid = sparv::spawn(options);
-  ASSERT_TRUE(pid.has_value()) << pid.error().describe();
+  REQUIRE_TRUE(pid.has_value()) << pid.error().describe();
   int status = 0;
-  ASSERT_EQ(::waitpid(*pid, &status, 0), *pid);
-  EXPECT_TRUE(WIFEXITED(status));
-  EXPECT_EQ(WEXITSTATUS(status), 0);
+  REQUIRE_EQ(::waitpid(*pid, &status, 0), *pid);
+  CHECK_TRUE(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 0);
 }
 
-TEST(Spawn, ReportsExecFailure) {
+void test_Spawn_ReportsExecFailure() {
   sparv::SpawnOptions options;
   options.argv = {"/definitely/not/here"};
   auto pid = sparv::spawn(options);
-  EXPECT_FALSE(pid.has_value());
-  EXPECT_EQ(pid.error().code, sparv::ErrorCode::not_found);
+  CHECK_FALSE(pid.has_value());
+  CHECK_EQ(pid.error().code, sparv::ErrorCode::not_found);
 }
 
-TEST(Spawn, RejectsEmptyCommandLine) {
+void test_Spawn_RejectsEmptyCommandLine() {
   sparv::SpawnOptions options;
-  EXPECT_FALSE(sparv::spawn(options).has_value());
+  CHECK_FALSE(sparv::spawn(options).has_value());
 }
 
-TEST(Spawn, AppliesWorkingDirectoryAndRedirection) {
+void test_Spawn_AppliesWorkingDirectoryAndRedirection() {
   const auto directory = std::filesystem::temp_directory_path();
   const auto output_path = directory / std::format("sparv-spawn-{}.out", ::getpid());
   const int output_fd = ::open(output_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-  ASSERT_GE(output_fd, 0);
+  REQUIRE_GE(output_fd, 0);
 
   sparv::SpawnOptions options;
   options.argv = {"/bin/pwd"};
@@ -46,41 +46,57 @@ TEST(Spawn, AppliesWorkingDirectoryAndRedirection) {
   options.stdout_fd = output_fd;
   auto pid = sparv::spawn(options);
   ::close(output_fd);
-  ASSERT_TRUE(pid.has_value()) << pid.error().describe();
+  REQUIRE_TRUE(pid.has_value()) << pid.error().describe();
 
   int status = 0;
-  ASSERT_EQ(::waitpid(*pid, &status, 0), *pid);
-  ASSERT_TRUE(WIFEXITED(status));
-  EXPECT_EQ(WEXITSTATUS(status), 0);
+  REQUIRE_EQ(::waitpid(*pid, &status, 0), *pid);
+  REQUIRE_TRUE(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 0);
 
   std::ifstream input(output_path);
   std::string line;
   std::getline(input, line);
-  EXPECT_EQ(std::filesystem::canonical(directory).string(), line);
+  CHECK_EQ(std::filesystem::canonical(directory).string(), line);
   std::filesystem::remove(output_path);
 }
 
-TEST(ResolveExecutable, FindsCommandsInPath) {
+void test_ResolveExecutable_FindsCommandsInPath() {
   auto resolved = sparv::resolve_executable("sh");
-  ASSERT_TRUE(resolved.has_value()) << resolved.error().describe();
-  EXPECT_EQ(resolved->find("/sh"), resolved->size() - 3);
+  REQUIRE_TRUE(resolved.has_value()) << resolved.error().describe();
+  CHECK_EQ(resolved->find("/sh"), resolved->size() - 3);
 }
 
-TEST(ResolveExecutable, ReturnsAbsolutePathsUnchanged) {
+void test_ResolveExecutable_ReturnsAbsolutePathsUnchanged() {
   auto resolved = sparv::resolve_executable("/bin/sh");
-  ASSERT_TRUE(resolved.has_value()) << resolved.error().describe();
-  EXPECT_EQ(*resolved, "/bin/sh");
+  REQUIRE_TRUE(resolved.has_value()) << resolved.error().describe();
+  CHECK_EQ(*resolved, "/bin/sh");
 }
 
-TEST(ResolveIdentity, ResolvesRoot) {
+void test_ResolveIdentity_ResolvesRoot() {
   auto identity = sparv::resolve_identity("root", "");
-  ASSERT_TRUE(identity.has_value()) << identity.error().describe();
-  EXPECT_EQ(identity->uid, 0U);
-  EXPECT_EQ(identity->user, "root");
+  REQUIRE_TRUE(identity.has_value()) << identity.error().describe();
+  CHECK_EQ(identity->uid, 0U);
+  CHECK_EQ(identity->user, "root");
 }
 
-TEST(ResolveIdentity, RejectsUnknownUser) {
+void test_ResolveIdentity_RejectsUnknownUser() {
   auto identity = sparv::resolve_identity("sparv-no-such-user", "");
-  EXPECT_FALSE(identity.has_value());
-  EXPECT_EQ(identity.error().code, sparv::ErrorCode::not_found);
+  CHECK_FALSE(identity.has_value());
+  CHECK_EQ(identity.error().code, sparv::ErrorCode::not_found);
+}
+
+
+int main(int argc, char** argv) {
+  return sparv_test::run(argc, argv, {
+      {"Spawn.RunsACommand", test_Spawn_RunsACommand},
+      {"Spawn.ReportsExecFailure", test_Spawn_ReportsExecFailure},
+      {"Spawn.RejectsEmptyCommandLine", test_Spawn_RejectsEmptyCommandLine},
+      {"Spawn.AppliesWorkingDirectoryAndRedirection",
+       test_Spawn_AppliesWorkingDirectoryAndRedirection},
+      {"ResolveExecutable.FindsCommandsInPath", test_ResolveExecutable_FindsCommandsInPath},
+      {"ResolveExecutable.ReturnsAbsolutePathsUnchanged",
+       test_ResolveExecutable_ReturnsAbsolutePathsUnchanged},
+      {"ResolveIdentity.ResolvesRoot", test_ResolveIdentity_ResolvesRoot},
+      {"ResolveIdentity.RejectsUnknownUser", test_ResolveIdentity_RejectsUnknownUser},
+  });
 }

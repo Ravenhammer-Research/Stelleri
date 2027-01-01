@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "check.hpp"
 
 #include <string>
 #include <utility>
@@ -16,35 +16,45 @@ sparv::Unit make_zfs_unit(std::string name) {
 
 } // namespace
 
-TEST(DatasetSpec, ParsesUnitSection) {
+void test_DatasetSpec_ParsesUnitSection() {
   auto unit = make_zfs_unit("src.zfs");
   unit.dataset.dataset = "zroot/usr/src";
   unit.dataset.create = true;
   unit.dataset.mount = true;
 
   auto spec = sparv::dataset_spec_from_unit(unit);
-  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
-  EXPECT_EQ(spec->dataset, "zroot/usr/src");
-  EXPECT_TRUE(spec->create);
-  EXPECT_TRUE(spec->mount);
+  REQUIRE_TRUE(spec.has_value()) << spec.error().describe();
+  CHECK_EQ(spec->dataset, "zroot/usr/src");
+  CHECK_TRUE(spec->create);
+  CHECK_TRUE(spec->mount);
 }
 
-TEST(DatasetSpec, RequiresADatasetName) {
+void test_DatasetSpec_RequiresADatasetName() {
   auto unit = make_zfs_unit("empty.zfs");
   auto spec = sparv::dataset_spec_from_unit(unit);
-  ASSERT_FALSE(spec.has_value());
-  EXPECT_EQ(spec.error().code, sparv::ErrorCode::invalid_argument);
+  REQUIRE_FALSE(spec.has_value());
+  CHECK_EQ(spec.error().code, sparv::ErrorCode::invalid_argument);
 }
 
-TEST(DatasetSpec, RejectsMalformedDatasetNames) {
+void test_DatasetSpec_RejectsMalformedDatasetNames() {
   auto unit = make_zfs_unit("bad.zfs");
   for (const char* name : {"zroot/usr src", "zroot/$(reboot)", "/zroot/usr", "zroot/usr/"}) {
     unit.dataset.dataset = name;
-    EXPECT_FALSE(sparv::dataset_spec_from_unit(unit).has_value()) << name;
+    CHECK_FALSE(sparv::dataset_spec_from_unit(unit).has_value()) << name;
   }
 }
 
-TEST(PoolCreate, RequiresVdevLayout) {
+void test_PoolCreate_RequiresVdevLayout() {
   auto result = sparv::create_pool("nosuchpool", {});
-  ASSERT_FALSE(result.has_value());
+  REQUIRE_FALSE(result.has_value());
+}
+
+
+int main(int argc, char** argv) {
+  return sparv_test::run(argc, argv, {
+      {"DatasetSpec.ParsesUnitSection", test_DatasetSpec_ParsesUnitSection},
+      {"DatasetSpec.RequiresADatasetName", test_DatasetSpec_RequiresADatasetName},
+      {"DatasetSpec.RejectsMalformedDatasetNames", test_DatasetSpec_RejectsMalformedDatasetNames},
+      {"PoolCreate.RequiresVdevLayout", test_PoolCreate_RequiresVdevLayout},
+  });
 }

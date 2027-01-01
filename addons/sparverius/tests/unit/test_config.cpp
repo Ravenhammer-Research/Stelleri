@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "check.hpp"
 
 #include <filesystem>
 #include <format>
@@ -41,51 +41,51 @@ void write_file(const std::filesystem::path& path, std::string_view content) {
 
 } // namespace
 
-TEST(SplitArgv, HandlesQuotesAndEscapes) {
+void test_SplitArgv_HandlesQuotesAndEscapes() {
   auto result = sparv::split_argv(R"(/bin/echo "hello world" 'single quoted' plain\ arg "")");
-  ASSERT_TRUE(result.has_value()) << result.error().describe();
-  EXPECT_EQ(*result, (std::vector<std::string>{"/bin/echo", "hello world", "single quoted",
+  REQUIRE_TRUE(result.has_value()) << result.error().describe();
+  CHECK_EQ(*result, (std::vector<std::string>{"/bin/echo", "hello world", "single quoted",
                                                "plain arg", ""}));
 }
 
-TEST(SplitArgv, RejectsUnterminatedQuote) {
-  EXPECT_FALSE(sparv::split_argv("\"unterminated").has_value());
-  EXPECT_FALSE(sparv::split_argv("'unterminated").has_value());
+void test_SplitArgv_RejectsUnterminatedQuote() {
+  CHECK_FALSE(sparv::split_argv("\"unterminated").has_value());
+  CHECK_FALSE(sparv::split_argv("'unterminated").has_value());
 }
 
-TEST(SplitArgv, RejectsTrailingBackslash) {
-  EXPECT_FALSE(sparv::split_argv("echo foo\\").has_value());
+void test_SplitArgv_RejectsTrailingBackslash() {
+  CHECK_FALSE(sparv::split_argv("echo foo\\").has_value());
 }
 
-TEST(ParseBoolean, AcceptsCommonSpellings) {
-  EXPECT_TRUE(*sparv::parse_boolean("yes"));
-  EXPECT_TRUE(*sparv::parse_boolean("TRUE"));
-  EXPECT_TRUE(*sparv::parse_boolean("1"));
-  EXPECT_FALSE(*sparv::parse_boolean("off"));
-  EXPECT_FALSE(*sparv::parse_boolean("No"));
-  EXPECT_FALSE(sparv::parse_boolean("maybe").has_value());
+void test_ParseBoolean_AcceptsCommonSpellings() {
+  CHECK_TRUE(*sparv::parse_boolean("yes"));
+  CHECK_TRUE(*sparv::parse_boolean("TRUE"));
+  CHECK_TRUE(*sparv::parse_boolean("1"));
+  CHECK_FALSE(*sparv::parse_boolean("off"));
+  CHECK_FALSE(*sparv::parse_boolean("No"));
+  CHECK_FALSE(sparv::parse_boolean("maybe").has_value());
 }
 
-TEST(ParseDuration, HandlesSuffixes) {
-  EXPECT_EQ(*sparv::parse_duration_ms("30"), 30'000U);
-  EXPECT_EQ(*sparv::parse_duration_ms("250ms"), 250U);
-  EXPECT_EQ(*sparv::parse_duration_ms("1min"), 60'000U);
-  EXPECT_EQ(*sparv::parse_duration_ms("2h"), 7'200'000U);
-  EXPECT_FALSE(sparv::parse_duration_ms("abc").has_value());
-  EXPECT_FALSE(sparv::parse_duration_ms("").has_value());
+void test_ParseDuration_HandlesSuffixes() {
+  CHECK_EQ(*sparv::parse_duration_ms("30"), 30'000U);
+  CHECK_EQ(*sparv::parse_duration_ms("250ms"), 250U);
+  CHECK_EQ(*sparv::parse_duration_ms("1min"), 60'000U);
+  CHECK_EQ(*sparv::parse_duration_ms("2h"), 7'200'000U);
+  CHECK_FALSE(sparv::parse_duration_ms("abc").has_value());
+  CHECK_FALSE(sparv::parse_duration_ms("").has_value());
 }
 
-TEST(UnitKind, MapsSuffixes) {
-  EXPECT_EQ(sparv::unit_kind_from_name("nginx.service"), sparv::UnitKind::service);
-  EXPECT_EQ(sparv::unit_kind_from_name("www.jail"), sparv::UnitKind::jail);
-  EXPECT_EQ(sparv::unit_kind_from_name("db.vm"), sparv::UnitKind::vm);
-  EXPECT_EQ(sparv::unit_kind_from_name("multi-user.target"), sparv::UnitKind::target);
-  EXPECT_EQ(sparv::unit_kind_from_name("da0.device"), sparv::UnitKind::device);
-  EXPECT_EQ(sparv::unit_kind_from_name("usr-src.zfs"), sparv::UnitKind::zfs);
-  EXPECT_EQ(sparv::unit_kind_from_name("foo.conf"), sparv::UnitKind::unknown);
+void test_UnitKind_MapsSuffixes() {
+  CHECK_EQ(sparv::unit_kind_from_name("nginx.service"), sparv::UnitKind::service);
+  CHECK_EQ(sparv::unit_kind_from_name("www.jail"), sparv::UnitKind::jail);
+  CHECK_EQ(sparv::unit_kind_from_name("db.vm"), sparv::UnitKind::vm);
+  CHECK_EQ(sparv::unit_kind_from_name("multi-user.target"), sparv::UnitKind::target);
+  CHECK_EQ(sparv::unit_kind_from_name("da0.device"), sparv::UnitKind::device);
+  CHECK_EQ(sparv::unit_kind_from_name("usr-src.zfs"), sparv::UnitKind::zfs);
+  CHECK_EQ(sparv::unit_kind_from_name("foo.conf"), sparv::UnitKind::unknown);
 }
 
-TEST(LoadUnitFile, ParsesSectionsAndDropins) {
+void test_LoadUnitFile_ParsesSectionsAndDropins() {
   TempDir temporary;
   const auto unit_path = temporary.path() / "demo.service";
   write_file(unit_path, R"([Unit]
@@ -115,25 +115,25 @@ ExecStart=/bin/echo "hello world"
 )");
 
   auto loaded = sparv::load_unit_file(unit_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
   const auto& unit = loaded->unit;
-  EXPECT_EQ(unit.name, "demo.service");
-  EXPECT_EQ(unit.kind, sparv::UnitKind::service);
-  EXPECT_EQ(unit.description, "Overridden");
-  EXPECT_EQ(unit.after, (std::vector<std::string>{"foo.target"}));
-  EXPECT_EQ(unit.requires_units, (std::vector<std::string>{"base.target"}));
-  EXPECT_EQ(unit.service.type, sparv::ServiceType::oneshot);
-  ASSERT_EQ(unit.service.exec_start.size(), 2U);
-  EXPECT_EQ(unit.service.exec_start[0], "/bin/echo");
-  EXPECT_EQ(unit.service.exec_start[1], "hello world");
-  EXPECT_EQ(unit.service.environment.at("A"), "1");
-  EXPECT_EQ(unit.service.environment.at("B"), "2");
-  EXPECT_EQ(unit.service.restart, sparv::RestartPolicy::on_failure);
-  EXPECT_EQ(unit.service.timeout_start_ms, 5'000U);
-  EXPECT_EQ(unit.install.wanted_by, (std::vector<std::string>{"multi-user.target"}));
+  CHECK_EQ(unit.name, "demo.service");
+  CHECK_EQ(unit.kind, sparv::UnitKind::service);
+  CHECK_EQ(unit.description, "Overridden");
+  CHECK_EQ(unit.after, (std::vector<std::string>{"foo.target"}));
+  CHECK_EQ(unit.requires_units, (std::vector<std::string>{"base.target"}));
+  CHECK_EQ(unit.service.type, sparv::ServiceType::oneshot);
+  REQUIRE_EQ(unit.service.exec_start.size(), 2U);
+  CHECK_EQ(unit.service.exec_start[0], "/bin/echo");
+  CHECK_EQ(unit.service.exec_start[1], "hello world");
+  CHECK_EQ(unit.service.environment.at("A"), "1");
+  CHECK_EQ(unit.service.environment.at("B"), "2");
+  CHECK_EQ(unit.service.restart, sparv::RestartPolicy::on_failure);
+  CHECK_EQ(unit.service.timeout_start_ms, 5'000U);
+  CHECK_EQ(unit.install.wanted_by, (std::vector<std::string>{"multi-user.target"}));
 }
 
-TEST(LoadUnitFile, RejectsMultipleExecStart) {
+void test_LoadUnitFile_RejectsMultipleExecStart() {
   TempDir temporary;
   const auto unit_path = temporary.path() / "multi.service";
   write_file(unit_path, R"([Service]
@@ -141,11 +141,11 @@ ExecStart=/bin/true
 ExecStart=/bin/false
 )");
   auto loaded = sparv::load_unit_file(unit_path);
-  ASSERT_FALSE(loaded.has_value());
-  EXPECT_EQ(loaded.error().code, sparv::ErrorCode::not_supported);
+  REQUIRE_FALSE(loaded.has_value());
+  CHECK_EQ(loaded.error().code, sparv::ErrorCode::not_supported);
 }
 
-TEST(LoadUnitFile, ParsesSocketSection) {
+void test_LoadUnitFile_ParsesSocketSection() {
   TempDir temporary;
   const auto socket_path = temporary.path() / "echo.socket";
   write_file(socket_path, R"([Socket]
@@ -156,16 +156,16 @@ Service=echo.service
 SocketMode=0600
 )");
   auto loaded = sparv::load_unit_file(socket_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->unit.kind, sparv::UnitKind::socket);
-  EXPECT_EQ(loaded->unit.socket.listen_stream,
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->unit.kind, sparv::UnitKind::socket);
+  CHECK_EQ(loaded->unit.socket.listen_stream,
             (std::vector<std::string>{"/var/run/echo.sock", "/var/run/echo-extra.sock"}));
-  EXPECT_EQ(loaded->unit.socket.listen_datagram, (std::vector<std::string>{"/var/run/echo.dgram"}));
-  EXPECT_EQ(loaded->unit.socket.service, "echo.service");
-  EXPECT_EQ(loaded->unit.socket.socket_mode, 0600U);
+  CHECK_EQ(loaded->unit.socket.listen_datagram, (std::vector<std::string>{"/var/run/echo.dgram"}));
+  CHECK_EQ(loaded->unit.socket.service, "echo.service");
+  CHECK_EQ(loaded->unit.socket.socket_mode, 0600U);
 }
 
-TEST(LoadUnitFile, ParsesTimerSection) {
+void test_LoadUnitFile_ParsesTimerSection() {
   TempDir temporary;
   const auto timer_path = temporary.path() / "tick.timer";
   write_file(timer_path, R"([Timer]
@@ -175,18 +175,18 @@ OnUnitActiveSec=2min
 Unit=tick.service
 )");
   auto loaded = sparv::load_unit_file(timer_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->unit.kind, sparv::UnitKind::timer);
-  ASSERT_TRUE(loaded->unit.timer.on_boot_ms.has_value());
-  EXPECT_EQ(*loaded->unit.timer.on_boot_ms, 5000U);
-  ASSERT_TRUE(loaded->unit.timer.on_active_ms.has_value());
-  EXPECT_EQ(*loaded->unit.timer.on_active_ms, 250U);
-  ASSERT_TRUE(loaded->unit.timer.on_unit_active_ms.has_value());
-  EXPECT_EQ(*loaded->unit.timer.on_unit_active_ms, 120'000U);
-  EXPECT_EQ(loaded->unit.timer.unit, "tick.service");
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->unit.kind, sparv::UnitKind::timer);
+  REQUIRE_TRUE(loaded->unit.timer.on_boot_ms.has_value());
+  CHECK_EQ(*loaded->unit.timer.on_boot_ms, 5000U);
+  REQUIRE_TRUE(loaded->unit.timer.on_active_ms.has_value());
+  CHECK_EQ(*loaded->unit.timer.on_active_ms, 250U);
+  REQUIRE_TRUE(loaded->unit.timer.on_unit_active_ms.has_value());
+  CHECK_EQ(*loaded->unit.timer.on_unit_active_ms, 120'000U);
+  CHECK_EQ(loaded->unit.timer.unit, "tick.service");
 }
 
-TEST(LoadUnitFile, ParsesConsoleService) {
+void test_LoadUnitFile_ParsesConsoleService() {
   TempDir temporary;
   const auto path = temporary.path() / "getty.service";
   write_file(path, R"([Service]
@@ -195,11 +195,11 @@ ExecStart=/usr/libexec/getty 3wire ttyu0
 Console=yes
 )");
   auto loaded = sparv::load_unit_file(path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_TRUE(loaded->unit.service.console);
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_TRUE(loaded->unit.service.console);
 }
 
-TEST(LoadUnitFile, ParsesDeviceSection) {
+void test_LoadUnitFile_ParsesDeviceSection() {
   TempDir temporary;
   const auto device_path = temporary.path() / "da0.device";
   write_file(device_path, R"([Unit]
@@ -211,14 +211,14 @@ Match=subsystem=CDEV cdev=da0
 StopOnDetach=yes
 )");
   auto loaded = sparv::load_unit_file(device_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->unit.kind, sparv::UnitKind::device);
-  EXPECT_EQ(loaded->unit.device.match,
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->unit.kind, sparv::UnitKind::device);
+  CHECK_EQ(loaded->unit.device.match,
             (std::vector<std::string>{"system=DEVFS", "subsystem=CDEV", "cdev=da0"}));
-  EXPECT_TRUE(loaded->unit.device.stop_on_detach);
+  CHECK_TRUE(loaded->unit.device.stop_on_detach);
 }
 
-TEST(LoadUnitFile, ParsesDatasetSection) {
+void test_LoadUnitFile_ParsesDatasetSection() {
   TempDir temporary;
   const auto dataset_path = temporary.path() / "src.zfs";
   write_file(dataset_path, R"([Unit]
@@ -230,24 +230,24 @@ Create=yes
 Mount=no
 )");
   auto loaded = sparv::load_unit_file(dataset_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->unit.kind, sparv::UnitKind::zfs);
-  EXPECT_EQ(loaded->unit.dataset.dataset, "zroot/usr/src");
-  EXPECT_TRUE(loaded->unit.dataset.create);
-  EXPECT_FALSE(loaded->unit.dataset.mount);
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->unit.kind, sparv::UnitKind::zfs);
+  CHECK_EQ(loaded->unit.dataset.dataset, "zroot/usr/src");
+  CHECK_TRUE(loaded->unit.dataset.create);
+  CHECK_FALSE(loaded->unit.dataset.mount);
 }
 
-TEST(LoadUnitFile, WarnsAboutIncompleteDeviceAndDatasetUnits) {
+void test_LoadUnitFile_WarnsAboutIncompleteDeviceAndDatasetUnits() {
   TempDir temporary;
   write_file(temporary.path() / "lonely.device", "[Device]\n");
   write_file(temporary.path() / "lonely.zfs", "[Dataset]\n");
 
   auto loaded = sparv::load_units(temporary.path());
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->warnings.size(), 2U);
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->warnings.size(), 2U);
 }
 
-TEST(LoadUnits, PullsInWantsDirectories) {
+void test_LoadUnits_PullsInWantsDirectories() {
   TempDir temporary;
   write_file(temporary.path() / "work.target", "[Unit]\nDescription=work\n");
   write_file(temporary.path() / "a.service", "[Service]\nExecStart=/bin/true\n");
@@ -256,12 +256,12 @@ TEST(LoadUnits, PullsInWantsDirectories) {
                                   temporary.path() / "work.target.wants" / "a.service");
 
   auto loaded = sparv::load_units(temporary.path());
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
   const auto& target = loaded->units.at("work.target");
-  EXPECT_EQ(target.wants, (std::vector<std::string>{"a.service"}));
+  CHECK_EQ(target.wants, (std::vector<std::string>{"a.service"}));
 }
 
-TEST(LoadUnitFile, KeepsJailAndVmKeysRaw) {
+void test_LoadUnitFile_KeepsJailAndVmKeysRaw() {
   TempDir temporary;
   const auto jail_path = temporary.path() / "www.jail";
   write_file(jail_path, R"([Jail]
@@ -270,27 +270,53 @@ host.hostname=www.example.com
 allow.raw_sockets=1
 )");
   auto loaded = sparv::load_unit_file(jail_path);
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->unit.kind, sparv::UnitKind::jail);
-  EXPECT_EQ(loaded->unit.jail.at("path"), "/usr/jails/www");
-  EXPECT_EQ(loaded->unit.jail.at("allow.raw_sockets"), "1");
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->unit.kind, sparv::UnitKind::jail);
+  CHECK_EQ(loaded->unit.jail.at("path"), "/usr/jails/www");
+  CHECK_EQ(loaded->unit.jail.at("allow.raw_sockets"), "1");
 }
 
-TEST(LoadUnits, ReadsDirectoryAndReportsWarnings) {
+void test_LoadUnits_ReadsDirectoryAndReportsWarnings() {
   TempDir temporary;
   write_file(temporary.path() / "a.service", "[Service]\nExecStart=/bin/true\n");
   write_file(temporary.path() / "b.target", "[Unit]\nDescription=target\n");
   write_file(temporary.path() / "ignored.conf", "not a unit");
 
   auto loaded = sparv::load_units(temporary.path());
-  ASSERT_TRUE(loaded.has_value()) << loaded.error().describe();
-  EXPECT_EQ(loaded->units.size(), 2U);
-  EXPECT_TRUE(loaded->units.contains("a.service"));
-  EXPECT_TRUE(loaded->units.contains("b.target"));
+  REQUIRE_TRUE(loaded.has_value()) << loaded.error().describe();
+  CHECK_EQ(loaded->units.size(), 2U);
+  CHECK_TRUE(loaded->units.contains("a.service"));
+  CHECK_TRUE(loaded->units.contains("b.target"));
 }
 
-TEST(LoadUnits, FailsOnMissingDirectory) {
+void test_LoadUnits_FailsOnMissingDirectory() {
   auto loaded = sparv::load_units("/definitely/not/a/unit/directory");
-  ASSERT_FALSE(loaded.has_value());
-  EXPECT_EQ(loaded.error().code, sparv::ErrorCode::not_found);
+  REQUIRE_FALSE(loaded.has_value());
+  CHECK_EQ(loaded.error().code, sparv::ErrorCode::not_found);
+}
+
+
+int main(int argc, char** argv) {
+  return sparv_test::run(argc, argv, {
+      {"SplitArgv.HandlesQuotesAndEscapes", test_SplitArgv_HandlesQuotesAndEscapes},
+      {"SplitArgv.RejectsUnterminatedQuote", test_SplitArgv_RejectsUnterminatedQuote},
+      {"SplitArgv.RejectsTrailingBackslash", test_SplitArgv_RejectsTrailingBackslash},
+      {"ParseBoolean.AcceptsCommonSpellings", test_ParseBoolean_AcceptsCommonSpellings},
+      {"ParseDuration.HandlesSuffixes", test_ParseDuration_HandlesSuffixes},
+      {"UnitKind.MapsSuffixes", test_UnitKind_MapsSuffixes},
+      {"LoadUnitFile.ParsesSectionsAndDropins", test_LoadUnitFile_ParsesSectionsAndDropins},
+      {"LoadUnitFile.RejectsMultipleExecStart", test_LoadUnitFile_RejectsMultipleExecStart},
+      {"LoadUnitFile.ParsesSocketSection", test_LoadUnitFile_ParsesSocketSection},
+      {"LoadUnitFile.ParsesTimerSection", test_LoadUnitFile_ParsesTimerSection},
+      {"LoadUnitFile.ParsesConsoleService", test_LoadUnitFile_ParsesConsoleService},
+      {"LoadUnitFile.ParsesDeviceSection", test_LoadUnitFile_ParsesDeviceSection},
+      {"LoadUnitFile.ParsesDatasetSection", test_LoadUnitFile_ParsesDatasetSection},
+      {"LoadUnitFile.WarnsAboutIncompleteDeviceAndDatasetUnits",
+       test_LoadUnitFile_WarnsAboutIncompleteDeviceAndDatasetUnits},
+      {"LoadUnits.PullsInWantsDirectories", test_LoadUnits_PullsInWantsDirectories},
+      {"LoadUnitFile.KeepsJailAndVmKeysRaw", test_LoadUnitFile_KeepsJailAndVmKeysRaw},
+      {"LoadUnits.ReadsDirectoryAndReportsWarnings",
+       test_LoadUnits_ReadsDirectoryAndReportsWarnings},
+      {"LoadUnits.FailsOnMissingDirectory", test_LoadUnits_FailsOnMissingDirectory},
+  });
 }

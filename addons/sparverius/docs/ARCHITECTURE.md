@@ -330,5 +330,6 @@ Two stores coexist:
   `std` module. Modules can be enabled later without changing the design.
 - Reflection and contracts will be adopted when the toolchain supports them;
   nothing depends on them today.
-- GoogleTest for unit tests; the integration test is a POSIX shell script that
-  drives a real `sparvd` through `sparvctl`.
+- Plain-assert unit tests (`CHECK_*`/`REQUIRE_*` in `tests/unit/check.hpp`)
+  run by CTest, one executable per test file; the integration test is a POSIX
+  shell script that drives a real `sparvd` through `sparvctl`.

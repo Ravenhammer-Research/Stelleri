@@ -252,7 +252,8 @@ Not implemented yet (see the roadmap):
 ## Building
 
 Requirements: FreeBSD (tested on 16.0-CURRENT), CMake 3.31+, Ninja, a C++26
-compiler (base clang 21 works), and GoogleTest for the test suite.
+compiler (base clang 21 works). The unit tests are plain asserts run by
+CTest, so the test suite has no external dependencies.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -394,7 +395,7 @@ src/sparvd/        daemon
 src/sparvctl/      CLI
 src/ravend/        Raven log collector daemon
 src/logctl/        Raven query CLI
-tests/unit/        GoogleTest unit tests
+tests/unit/        plain-assert unit tests (CTest)
 tests/integration/ end-to-end smoke test
 contrib/           example units, newsyslog config
 docs/              architecture, protocol and Raven documentation

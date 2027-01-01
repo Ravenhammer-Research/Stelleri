@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "check.hpp"
 
 #include <algorithm>
 #include <array>
@@ -27,7 +27,7 @@ std::size_t position(const std::vector<std::string>& order, std::string_view nam
 
 } // namespace
 
-TEST(PlanStart, OrdersDependenciesBeforeDependents) {
+void test_PlanStart_OrdersDependenciesBeforeDependents() {
   sparv::UnitMap units;
   units["db.service"] = make_unit("db.service");
   units["app.service"] = make_unit("app.service");
@@ -38,14 +38,14 @@ TEST(PlanStart, OrdersDependenciesBeforeDependents) {
 
   auto roots = single_root("web.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_TRUE(plan.has_value()) << plan.error().describe();
-  EXPECT_EQ(plan->order.size(), 3U);
-  EXPECT_LT(position(plan->order, "db.service"), position(plan->order, "app.service"));
-  EXPECT_LT(position(plan->order, "app.service"), position(plan->order, "web.service"));
-  EXPECT_EQ(plan->required.size(), 3U);
+  REQUIRE_TRUE(plan.has_value()) << plan.error().describe();
+  CHECK_EQ(plan->order.size(), 3U);
+  CHECK_LT(position(plan->order, "db.service"), position(plan->order, "app.service"));
+  CHECK_LT(position(plan->order, "app.service"), position(plan->order, "web.service"));
+  CHECK_EQ(plan->required.size(), 3U);
 }
 
-TEST(PlanStart, DetectsDependencyCycles) {
+void test_PlanStart_DetectsDependencyCycles() {
   sparv::UnitMap units;
   units["a.service"] = make_unit("a.service");
   units["a.service"].requires_units = {"b.service"};
@@ -54,54 +54,54 @@ TEST(PlanStart, DetectsDependencyCycles) {
 
   auto roots = single_root("a.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_FALSE(plan.has_value());
-  EXPECT_NE(plan.error().message.find("cycle"), std::string::npos) << plan.error().message;
+  REQUIRE_FALSE(plan.has_value());
+  CHECK_NE(plan.error().message.find("cycle"), std::string::npos) << plan.error().message;
 }
 
-TEST(PlanStart, DetectsSelfDependency) {
+void test_PlanStart_DetectsSelfDependency() {
   sparv::UnitMap units;
   units["a.service"] = make_unit("a.service");
   units["a.service"].after = {"a.service"};
 
   auto roots = single_root("a.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_FALSE(plan.has_value());
-  EXPECT_NE(plan.error().message.find("itself"), std::string::npos) << plan.error().message;
+  REQUIRE_FALSE(plan.has_value());
+  CHECK_NE(plan.error().message.find("itself"), std::string::npos) << plan.error().message;
 }
 
-TEST(PlanStart, MissingRequiresIsAnError) {
+void test_PlanStart_MissingRequiresIsAnError() {
   sparv::UnitMap units;
   units["a.service"] = make_unit("a.service");
   units["a.service"].requires_units = {"ghost.service"};
 
   auto roots = single_root("a.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_FALSE(plan.has_value());
-  EXPECT_EQ(plan.error().code, sparv::ErrorCode::not_found);
+  REQUIRE_FALSE(plan.has_value());
+  CHECK_EQ(plan.error().code, sparv::ErrorCode::not_found);
 }
 
-TEST(PlanStart, MissingWantsIsAWarning) {
+void test_PlanStart_MissingWantsIsAWarning() {
   sparv::UnitMap units;
   units["a.service"] = make_unit("a.service");
   units["a.service"].wants = {"ghost.service"};
 
   auto roots = single_root("a.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_TRUE(plan.has_value()) << plan.error().describe();
-  EXPECT_EQ(plan->order, (std::vector<std::string>{"a.service"}));
-  ASSERT_EQ(plan->warnings.size(), 1U);
-  EXPECT_NE(plan->warnings[0].find("ghost.service"), std::string::npos);
+  REQUIRE_TRUE(plan.has_value()) << plan.error().describe();
+  CHECK_EQ(plan->order, (std::vector<std::string>{"a.service"}));
+  REQUIRE_EQ(plan->warnings.size(), 1U);
+  CHECK_NE(plan->warnings[0].find("ghost.service"), std::string::npos);
 }
 
-TEST(PlanStart, UnknownRootIsAnError) {
+void test_PlanStart_UnknownRootIsAnError() {
   sparv::UnitMap units;
   auto roots = single_root("missing.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_FALSE(plan.has_value());
-  EXPECT_EQ(plan.error().code, sparv::ErrorCode::not_found);
+  REQUIRE_FALSE(plan.has_value());
+  CHECK_EQ(plan.error().code, sparv::ErrorCode::not_found);
 }
 
-TEST(PlanStart, IndependentUnitsAreDeterministic) {
+void test_PlanStart_IndependentUnitsAreDeterministic() {
   sparv::UnitMap units;
   units["z.service"] = make_unit("z.service");
   units["a.service"] = make_unit("a.service");
@@ -111,12 +111,12 @@ TEST(PlanStart, IndependentUnitsAreDeterministic) {
 
   auto roots = single_root("hub.target");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_TRUE(plan.has_value()) << plan.error().describe();
-  EXPECT_EQ(plan->order,
+  REQUIRE_TRUE(plan.has_value()) << plan.error().describe();
+  CHECK_EQ(plan->order,
             (std::vector<std::string>{"a.service", "m.service", "z.service", "hub.target"}));
 }
 
-TEST(PlanStart, HonoursBeforeOrdering) {
+void test_PlanStart_HonoursBeforeOrdering() {
   sparv::UnitMap units;
   units["b.service"] = make_unit("b.service");
   units["a.service"] = make_unit("a.service");
@@ -126,22 +126,22 @@ TEST(PlanStart, HonoursBeforeOrdering) {
 
   auto roots = single_root("hub.target");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_TRUE(plan.has_value()) << plan.error().describe();
-  EXPECT_LT(position(plan->order, "a.service"), position(plan->order, "b.service"));
+  REQUIRE_TRUE(plan.has_value()) << plan.error().describe();
+  CHECK_LT(position(plan->order, "a.service"), position(plan->order, "b.service"));
 }
 
-TEST(PlanStart, IgnoresOrderingAgainstUnitsOutsideTheTransaction) {
+void test_PlanStart_IgnoresOrderingAgainstUnitsOutsideTheTransaction() {
   sparv::UnitMap units;
   units["a.service"] = make_unit("a.service");
   units["a.service"].after = {"base.target"};
 
   auto roots = single_root("a.service");
   auto plan = sparv::plan_start(units, roots);
-  ASSERT_TRUE(plan.has_value()) << plan.error().describe();
-  EXPECT_EQ(plan->order, (std::vector<std::string>{"a.service"}));
+  REQUIRE_TRUE(plan.has_value()) << plan.error().describe();
+  CHECK_EQ(plan->order, (std::vector<std::string>{"a.service"}));
 }
 
-TEST(PlanStop, ReversesStartOrder) {
+void test_PlanStop_ReversesStartOrder() {
   sparv::UnitMap units;
   units["db.service"] = make_unit("db.service");
   units["app.service"] = make_unit("app.service");
@@ -149,9 +149,28 @@ TEST(PlanStop, ReversesStartOrder) {
 
   auto roots = single_root("app.service");
   auto start = sparv::plan_start(units, roots);
-  ASSERT_TRUE(start.has_value()) << start.error().describe();
+  REQUIRE_TRUE(start.has_value()) << start.error().describe();
 
   auto stop = sparv::plan_stop(units, roots);
-  ASSERT_TRUE(stop.has_value()) << stop.error().describe();
-  EXPECT_EQ(stop->order, (std::vector<std::string>{start->order.rbegin(), start->order.rend()}));
+  REQUIRE_TRUE(stop.has_value()) << stop.error().describe();
+  CHECK_EQ(stop->order, (std::vector<std::string>{start->order.rbegin(), start->order.rend()}));
+}
+
+
+int main(int argc, char** argv) {
+  return sparv_test::run(argc, argv, {
+      {"PlanStart.OrdersDependenciesBeforeDependents",
+       test_PlanStart_OrdersDependenciesBeforeDependents},
+      {"PlanStart.DetectsDependencyCycles", test_PlanStart_DetectsDependencyCycles},
+      {"PlanStart.DetectsSelfDependency", test_PlanStart_DetectsSelfDependency},
+      {"PlanStart.MissingRequiresIsAnError", test_PlanStart_MissingRequiresIsAnError},
+      {"PlanStart.MissingWantsIsAWarning", test_PlanStart_MissingWantsIsAWarning},
+      {"PlanStart.UnknownRootIsAnError", test_PlanStart_UnknownRootIsAnError},
+      {"PlanStart.IndependentUnitsAreDeterministic",
+       test_PlanStart_IndependentUnitsAreDeterministic},
+      {"PlanStart.HonoursBeforeOrdering", test_PlanStart_HonoursBeforeOrdering},
+      {"PlanStart.IgnoresOrderingAgainstUnitsOutsideTheTransaction",
+       test_PlanStart_IgnoresOrderingAgainstUnitsOutsideTheTransaction},
+      {"PlanStop.ReversesStartOrder", test_PlanStop_ReversesStartOrder},
+  });
 }
