@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Log.hpp"
 #include "kernel/System.hpp"
 #include "netconf/Server.hpp"
 
@@ -31,6 +32,13 @@ namespace stelleri::daemon {
     std::filesystem::path startupPath;
     std::filesystem::path operationalPath;
     bool netconf = true;
+    // --debug (or STELLERI_DEBUG=1): log to stdout/stderr at
+    // debug level instead of syslog. Normal runs log to
+    // syslog; see core/Log.hpp.
+    bool debug = false;
+    // --log-level, when given; unset means info (debug with
+    // --debug).
+    std::optional<LogLevel> logLevel;
     bool waitOnline = false;
     bool help = false;
     // 0 = wait forever; bounding is the service manager's job
@@ -135,6 +143,19 @@ namespace stelleri::daemon {
         auto value = next();
         if (!value) return std::nullopt;
         options.startupOverride = *value;
+      } else if (arg == "--debug") {
+        options.debug = true;
+      } else if (arg == "--log-level") {
+        auto value = next();
+        if (!value) return std::nullopt;
+        auto level = logLevelFromString(*value);
+        if (!level) {
+          error = std::format(
+            "bad --log-level value {} (debug, info, warning or error)",
+            *value);
+          return std::nullopt;
+        }
+        options.logLevel = *level;
       } else if (arg == "--no-netconf") {
         options.netconf = false;
       } else if (arg == "--unix-socket") {

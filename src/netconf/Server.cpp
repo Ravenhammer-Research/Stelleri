@@ -1,5 +1,6 @@
 #include "netconf/Server.hpp"
 
+#include "core/Log.hpp"
 #include "core/SchemaMount.hpp"
 #include "core/YangUtils.hpp"
 #include "kernel/Module.hpp"
@@ -457,11 +458,11 @@ namespace stelleri {
         // not resolve (that would silently serve a stale
         // identity after a botched rotation).
         if (!m_options.dtlsMaterialDir) {
-          std::fprintf(stderr,
-            "stellerid: warning: DTLS endpoint '%s' has "
-            "tls-server-parameters but no DTLS material "
-            "directory is configured (--dtls-material-dir)\n",
-            endpoint.name.c_str());
+          logWarning(std::format(
+            "DTLS endpoint '{}' has tls-server-parameters but no "
+            "DTLS material directory is configured "
+            "(--dtls-material-dir)",
+            endpoint.name));
         } else if (auto material = netconf::materializeDtlsMaterial(running,
                      *tlsParams, *m_options.dtlsMaterialDir, endpoint.name);
           material) {
@@ -470,8 +471,7 @@ namespace stelleri {
           endpoint.caPath = material->caPath;
           endpoint.materialDigest = material->digest;
         } else {
-          std::fprintf(stderr, "stellerid: warning: %s\n",
-            material.error().message.c_str());
+          logWarning(material.error().message);
         }
       } else {
         // No tls-server-parameters: bootstrap certificate
@@ -501,12 +501,11 @@ namespace stelleri {
               endpoint.inboundStreams = bootstrap.inboundStreams;
             }
             if (m_warnedBootstrapEndpoints.insert(endpoint.name).second) {
-              std::fprintf(stderr,
-                "stellerid: warning: DTLS endpoint '%s' has no "
-                "tls-server-parameters; serving bootstrap "
-                "--dtls-* material from endpoint '%s' until "
-                "tls-server-parameters are configured\n",
-                endpoint.name.c_str(), bootstrap.name.c_str());
+              logWarning(std::format(
+                "DTLS endpoint '{}' has no tls-server-parameters; "
+                "serving bootstrap --dtls-* material from endpoint "
+                "'{}' until tls-server-parameters are configured",
+                endpoint.name, bootstrap.name));
             }
             break;
           }
@@ -651,10 +650,10 @@ namespace stelleri {
       if (hasMaterial(endpoint)) {
         desired[endpoint.name] = &endpoint;
       } else {
-        std::fprintf(stderr,
-          "stellerid: warning: DTLS endpoint '%s' material did not "
-          "resolve; not binding it\n",
-          endpoint.name.c_str());
+        logWarning(std::format(
+          "DTLS endpoint '{}' material did not resolve; not "
+          "binding it",
+          endpoint.name));
       }
     }
 
@@ -671,9 +670,10 @@ namespace stelleri {
       // unbind first (a changed endpoint re-registers below).
       if (nc_server_remove_sctp_listener(it->second.address.c_str(),
             it->second.port, NC_TI_SCTP_DTLS) != 0) {
-        std::fprintf(stderr,
-          "stellerid: warning: cannot unbind the DTLS-over-SCTP listener for endpoint '%s', will retry\n",
-          it->first.c_str());
+        logWarning(std::format(
+          "cannot unbind the DTLS-over-SCTP listener for "
+          "endpoint '{}', will retry",
+          it->first));
         allBound = false;
         ++it;
         continue;
@@ -723,9 +723,10 @@ namespace stelleri {
             endpoint->pamService ? endpoint->pamService->c_str() : nullptr,
             maps.empty() ? nullptr : maps.data(), maps.size(),
             endpoint->outboundStreams, endpoint->inboundStreams) != 0) {
-        std::fprintf(stderr,
-          "stellerid: warning: cannot bind the DTLS-over-SCTP listener for endpoint '%s' on %s:%u yet, will retry\n",
-          name.c_str(), endpoint->address.c_str(), endpoint->port);
+        logWarning(std::format(
+          "cannot bind the DTLS-over-SCTP listener for endpoint "
+          "'{}' on {}:{} yet, will retry",
+          name, endpoint->address, endpoint->port));
         allBound = false;
         continue;
       }

@@ -1,6 +1,6 @@
 # Target layout (all targets are built unconditionally; the kernel and
 # plugin targets use FreeBSD APIs, so there is no non-FreeBSD build):
-#   stelleri-core    datastore, NACM, schema context/mount, yang-library
+#   stelleri-core    datastore, NACM, schema context/mount, yang-library, logger
 #   stelleri-kernel  FreeBSD kernel wrappers (ioctl/PF_ROUTE/ipfw/lldpd ctl,
 #                    net80211 ioctls + wpa_supplicant control socket)
 #   stelleri-plugins YANG-to-kernel providers (system/hardware/interfaces/routing/firewall/LLDP)
@@ -35,6 +35,7 @@ endif()
 
 add_library(stelleri-core STATIC
     core/Datastore.cpp
+    core/Log.cpp
     core/ModInfo.cpp
     core/Nacm.cpp
     core/SchemaContext.cpp

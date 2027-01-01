@@ -1,6 +1,7 @@
 #include "client/Netconf.hpp"
 #include "daemon/Options.hpp"
 #include "core/Datastore.hpp"
+#include "core/Log.hpp"
 #include "core/SchemaContext.hpp"
 #include "kernel/Route.hpp"
 #include "netconf/ConfigChange.hpp"
@@ -54,6 +55,8 @@ namespace {
       "  --yang-dir DIR             YANG module directory\n"
       "  --data-dir DIR             directory for startup/operational data (default /var/lib/stelleri)\n"
       "  --startup FILE             override the startup datastore path\n"
+      "  --debug                    log to stdout/stderr at debug level instead of syslog (or STELLERI_DEBUG=1)\n"
+      "  --log-level LEVEL          debug, info, warning or error (default: info, debug with --debug)\n"
       "  --no-netconf               do not start the NETCONF server\n"
       "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
       "  --no-unix-socket           disable the NETCONF UNIX socket\n"
@@ -76,7 +79,7 @@ namespace {
 
   int report(const stelleri::Error& error)
   {
-    std::fprintf(stderr, "stellerid: %s\n", error.message.c_str());
+    stelleri::logError(error.message);
     return 1;
   }
 
@@ -87,8 +90,8 @@ namespace {
   int runWaitOnline(const Options& options)
   {
     if (!options.netconfOptions.unixSocketPath) {
-      std::fprintf(stderr,
-        "stellerid: --wait-online requires the UNIX socket endpoint\n");
+      stelleri::logError(
+        "--wait-online requires the UNIX socket endpoint");
       return 1;
     }
     const std::string socketPath = *options.netconfOptions.unixSocketPath;
@@ -96,25 +99,24 @@ namespace {
     const auto deadline = std::chrono::steady_clock::now() +
       std::chrono::seconds(options.waitTimeoutSeconds);
     if (bounded) {
-      std::fprintf(stdout,
-        "stellerid: waiting for stellerid to come up (timeout %us)\n",
-        options.waitTimeoutSeconds);
+      stelleri::logInfo(std::format(
+        "waiting for stellerid to come up (timeout {}s)",
+        options.waitTimeoutSeconds));
     } else {
-      std::fprintf(stdout, "stellerid: waiting for stellerid to come up\n");
+      stelleri::logInfo("waiting for stellerid to come up");
     }
-    std::fflush(stdout);
 
     while (!bounded || std::chrono::steady_clock::now() < deadline) {
       auto session = stelleri::client::NetconfSession::connectUnix(
         socketPath, options.yangDir.string());
       if (session) {
-        std::printf("stellerid: up, network-online\n");
+        stelleri::logInfo("up, network-online");
         return 0;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
-    std::fprintf(stderr, "stellerid: network-online timeout after %us\n",
-      options.waitTimeoutSeconds);
+    stelleri::logError(std::format("network-online timeout after {}s",
+      options.waitTimeoutSeconds));
     return 1;
   }
 
@@ -133,7 +135,9 @@ int main(int argc, char** argv)
       : std::filesystem::path(STELLERI_SOURCE_YANG_DIR),
     parseError);
   if (!parsed) {
-    std::fprintf(stderr, "stellerid: %s\n", parseError.c_str());
+    // Before options are parsed the default logger is still
+    // on its console sink, so this reaches stderr.
+    stelleri::logError(parseError);
     usage(argv[0]);
     return 1;
   }
@@ -142,6 +146,23 @@ int main(int argc, char** argv)
     return 0;
   }
   const auto& options = *parsed;
+
+  // Normal runs log to syslog. --debug / STELLERI_DEBUG=1
+  // (test/debug mode) and --wait-online (a foreground probe
+  // whose output its caller reads) log to stdout/stderr.
+  {
+    auto& logger = stelleri::defaultLogger();
+    const bool debugMode =
+      options.debug || stelleri::consoleLoggingFromEnvironment();
+    const bool console = debugMode || options.waitOnline;
+    logger.setLevel(options.logLevel.value_or(
+      debugMode ? stelleri::LogLevel::Debug : stelleri::LogLevel::Info));
+    if (console) {
+      logger.useConsole();
+    } else {
+      logger.useSyslog("stellerid");
+    }
+  }
 
   if (options.waitOnline) {
     return runWaitOnline(options);
@@ -152,8 +173,8 @@ int main(int argc, char** argv)
 
   try {
     stelleri::SchemaContext schema(options.yangDir);
-    std::printf("stellerid: loaded %zu YANG modules from %s\n",
-      schema.loadedModules().size(), options.yangDir.c_str());
+    stelleri::logInfo(std::format("loaded {} YANG modules from {}",
+      schema.loadedModules().size(), options.yangDir.string()));
 
     // System first: hostname, timezone, DNS and NTP are in place
     // before interfaces and routes come up.
@@ -209,8 +230,7 @@ int main(int argc, char** argv)
     // Loopback is owned by stelleri unconditionally (kernel state only,
     // nothing in the datastore); do it before anything might need it.
     if (auto res = interfaces.ensureLoopback(); !res) {
-      std::fprintf(
-        stderr, "stellerid: warning: %s\n", res.error().message.c_str());
+      stelleri::logWarning(res.error().message);
     }
 
     stelleri::Datastore datastore(
@@ -237,21 +257,21 @@ int main(int argc, char** argv)
         return report(res.error());
       }
       if (options.netconfOptions.unixSocketPath) {
-        std::printf("stellerid: NETCONF on unix socket %s\n",
-          options.netconfOptions.unixSocketPath->c_str());
+        stelleri::logInfo(std::format("NETCONF on unix socket {}",
+          *options.netconfOptions.unixSocketPath));
       }
       if (options.netconfOptions.sparveriusSocketPath) {
-        std::printf(
-          "stellerid: system-restart/shutdown via sparverius socket %s\n",
-          options.netconfOptions.sparveriusSocketPath->c_str());
+        stelleri::logInfo(std::format(
+          "system-restart/shutdown via sparverius socket {}",
+          *options.netconfOptions.sparveriusSocketPath));
       } else {
-        std::printf(
-          "stellerid: system-restart/shutdown refused (no sparverius socket)\n");
+        stelleri::logInfo(
+          "system-restart/shutdown refused (no sparverius socket)");
       }
       for (const auto& endpoint : options.netconfOptions.sctpEndpoints) {
-        std::printf(
-          "stellerid: NETCONF DTLS-over-SCTP endpoint '%s' configured on %s:%u\n",
-          endpoint.name.c_str(), endpoint.address.c_str(), endpoint.port);
+        stelleri::logInfo(std::format(
+          "NETCONF DTLS-over-SCTP endpoint '{}' configured on {}:{}",
+          endpoint.name, endpoint.address, endpoint.port));
       }
 
       // Committed changes become netconf-config-change notifications,
@@ -275,7 +295,7 @@ int main(int argc, char** argv)
           }
         });
     } else {
-      std::printf("stellerid: NETCONF disabled\n");
+      stelleri::logInfo("NETCONF disabled");
     }
 
     // Operational data first: shared schema-mount contexts must exist
@@ -295,11 +315,11 @@ int main(int argc, char** argv)
     // unresolvable endpoints stay unbound, fail closed.
     if (server) {
       if (auto res = server->validateStartupEndpoints(); !res) {
-        std::fprintf(stderr,
-          "stellerid: error: startup DTLS configuration invalid: %s\n"
-          "stellerid: affected DTLS endpoints will not bind; "
-          "fix the configuration over the UNIX socket\n",
-          res.error().message.c_str());
+        stelleri::logError(std::format(
+          "startup DTLS configuration invalid: {}\n"
+          "affected DTLS endpoints will not bind; "
+          "fix the configuration over the UNIX socket",
+          res.error().message));
       }
     }
 
@@ -333,9 +353,9 @@ int main(int argc, char** argv)
           if (auto opened = stelleri::kernel::RouteMonitor::open(fib)) {
             monitors.emplace(fib, std::move(*opened));
           } else {
-            std::fprintf(stderr,
-              "stellerid: route monitoring unavailable for fib %d: %s\n", fib,
-              opened.error().message.c_str());
+            stelleri::logWarning(std::format(
+              "route monitoring unavailable for fib {}: {}", fib,
+              opened.error().message));
           }
         }
       };
@@ -345,13 +365,13 @@ int main(int argc, char** argv)
       if (auto ticked = datastore.tick(); !ticked) {
         // Datastore state may be inconsistent after a failed
         // migration; do not keep serving.
-        std::fprintf(stderr, "stellerid: datastore maintenance failed: %s\n",
-          ticked.error().message.c_str());
+        stelleri::logError(std::format(
+          "datastore maintenance failed: {}", ticked.error().message));
         g_stop = 1;
       }
       if (server) {
         if (auto res = server->runOnce(200); !res) {
-          std::fprintf(stderr, "stellerid: %s\n", res.error().message.c_str());
+          stelleri::logError(res.error().message);
         }
       } else {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -362,8 +382,8 @@ int main(int argc, char** argv)
         [[maybe_unused]] const auto currentFib = fib;
         auto events = monitor.drain();
         if (!events) {
-          std::fprintf(stderr, "stellerid: route monitor: %s\n",
-            events.error().message.c_str());
+          stelleri::logError(
+            std::format("route monitor: {}", events.error().message));
         } else if (server && !events->empty()) {
           // No bespoke route-change notification: kernel
           // routes are operational data under
@@ -381,7 +401,7 @@ int main(int argc, char** argv)
       server->stop();
     }
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "stellerid: %s\n", e.what());
+    stelleri::logError(e.what());
     return 1;
   }
   return 0;

@@ -16,6 +16,7 @@ add_executable(stelleri-tests
     client/ZfsTest.cpp
     client/VnetTest.cpp
     core/DatastoreTest.cpp
+    core/LogTest.cpp
     core/ModInfoTest.cpp
     core/NacmTest.cpp
     core/SchemaMountOperationalTest.cpp
