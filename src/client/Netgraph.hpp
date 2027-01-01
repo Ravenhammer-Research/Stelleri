@@ -8,36 +8,36 @@
 
 namespace stelleri::client {
 
-/// Netgraph state as read from stellerid over NETCONF
-/// (/stelleri-netgraph:netgraph operational data). The client
-/// library has no netgraph socket and never talks to the kernel:
-/// the datastore is the only view, exactly like every other domain.
+  /// Netgraph state as read from stellerid over NETCONF
+  /// (/stelleri-netgraph:netgraph operational data). The client
+  /// library has no netgraph socket and never talks to the kernel:
+  /// the datastore is the only view, exactly like every other domain.
 
-struct NetgraphHookState {
+  struct NetgraphHookState {
     std::string name;
     std::string peerNode; // empty when the far end is unnamed
     std::string peerHook;
     std::uint32_t peerId{0};
     std::string peerType;
-};
+  };
 
-/// One kernel node from operational state, including unnamed and
-/// unmanaged nodes.
-struct NetgraphNodeState {
+  /// One kernel node from operational state, including unnamed and
+  /// unmanaged nodes.
+  struct NetgraphNodeState {
     std::uint32_t id{0};
     std::string name; // empty when unnamed
     std::string type;
     std::uint32_t hookCount{0};
     std::vector<NetgraphHookState> hooks;
-};
+  };
 
-struct NetgraphTypeState {
+  struct NetgraphTypeState {
     std::string name;
     std::uint32_t hookCount{0};
-};
+  };
 
-/// One configured node entry merged with its operational presence.
-struct NetgraphConfiguredNode {
+  /// One configured node entry merged with its operational presence.
+  struct NetgraphConfiguredNode {
     std::string name;
     std::string type;
     bool managed{true};
@@ -60,75 +60,75 @@ struct NetgraphConfiguredNode {
     std::string pppCompression;
     std::string pppMultilinkBundle;
     std::optional<std::uint32_t> pppLinksUp;
-};
+  };
 
-struct NetgraphConnection {
+  struct NetgraphConnection {
     std::string node;
     std::string hook;
     std::string peerNode;
     std::string peerHook;
-};
+  };
 
-struct NetgraphState {
+  struct NetgraphState {
     bool available{false};
     std::string error; // why not, when available is false
     std::vector<NetgraphConfiguredNode> configured;
     std::vector<NetgraphConnection> connections;
     std::vector<NetgraphNodeState> nodes;
     std::vector<NetgraphTypeState> types;
-};
+  };
 
-struct NetgraphVlanFilterEdit {
+  struct NetgraphVlanFilterEdit {
     std::uint16_t vid{0};
     std::string hook;
     std::optional<std::uint8_t> pcp;
     std::optional<std::uint8_t> cfi;
     bool remove{false};
-};
+  };
 
-struct NetgraphPppoeSessionEdit {
+  struct NetgraphPppoeSessionEdit {
     std::string hook;
     std::string role; // client | listen | offer
     std::optional<std::string> serviceName;
     bool remove{false};
-};
+  };
 
-struct NetgraphBpfInstructionEdit {
+  struct NetgraphBpfInstructionEdit {
     std::uint32_t index{0};
     std::uint16_t code{0};
     std::optional<std::uint8_t> jt;
     std::optional<std::uint8_t> jf;
     std::optional<std::uint32_t> k;
-};
+  };
 
-struct NetgraphBpfProgramEdit {
+  struct NetgraphBpfProgramEdit {
     std::string hook;
     std::optional<std::string> matchHook;
     std::optional<std::string> notMatchHook;
     std::vector<NetgraphBpfInstructionEdit> instructions;
     bool remove{false};
-};
+  };
 
-/// One netgraph change: either a node edit (name set, peerNode
-/// empty) or a connection edit (node/hook/peerNode/peerHook all
-/// set). With `remove`, the node entry (shutting a managed node
-/// down on commit) or the connection (disconnecting the hooks) is
-/// deleted. Unset fields are not touched; `removeFields` names
-/// node-relative leaf paths to delete (e.g. "bridge/loop-timeout",
-/// "managed", "ether/multicast-address" with the value in
-/// `removeValues` at the same position for leaf-lists).
-/// One node-relative leaf merge (e.g.
-/// "ppp/session/lcp/mru" = "1492", "atm/cpcs[hook='vcc0']/vpi" =
-/// "0"). Covers typed containers without a dedicated field above;
-/// an unset value creates a presence container/entry. Paths are
-/// validated relative YANG paths -- never absolute, never a
-/// module prefix -- so a caller cannot escape the node entry.
-struct NetgraphLeafEdit {
+  /// One netgraph change: either a node edit (name set, peerNode
+  /// empty) or a connection edit (node/hook/peerNode/peerHook all
+  /// set). With `remove`, the node entry (shutting a managed node
+  /// down on commit) or the connection (disconnecting the hooks) is
+  /// deleted. Unset fields are not touched; `removeFields` names
+  /// node-relative leaf paths to delete (e.g. "bridge/loop-timeout",
+  /// "managed", "ether/multicast-address" with the value in
+  /// `removeValues` at the same position for leaf-lists).
+  /// One node-relative leaf merge (e.g.
+  /// "ppp/session/lcp/mru" = "1492", "atm/cpcs[hook='vcc0']/vpi" =
+  /// "0"). Covers typed containers without a dedicated field above;
+  /// an unset value creates a presence container/entry. Paths are
+  /// validated relative YANG paths -- never absolute, never a
+  /// module prefix -- so a caller cannot escape the node entry.
+  struct NetgraphLeafEdit {
     std::string path;
     std::optional<std::string> value;
-};
+  };
 
-struct NetgraphEdit {
+  struct NetgraphEdit {
     std::string name;
     std::optional<std::string> type;
     std::optional<bool> managed;
@@ -175,6 +175,6 @@ struct NetgraphEdit {
     std::optional<std::string> one2manyFailureAlgorithm;
     std::vector<std::uint32_t> one2manyEnabledLinks;
     std::vector<NetgraphLeafEdit> leafEdits;
-};
+  };
 
 } // namespace stelleri::client

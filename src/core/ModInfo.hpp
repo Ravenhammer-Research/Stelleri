@@ -15,8 +15,8 @@
 
 namespace stelleri {
 
-/// Per-module state of a ModInfo, mirroring sysrepo's MOD_INFO_* flags.
-enum class ModInfoState : std::uint16_t {
+  /// Per-module state of a ModInfo, mirroring sysrepo's MOD_INFO_* flags.
+  enum class ModInfoState : std::uint16_t {
     None = 0,
     /// The module (or one of its XPaths) was added and needs consolidation.
     New = 0x0001,
@@ -31,49 +31,44 @@ enum class ModInfoState : std::uint16_t {
     Data = 0x0100,
     /// The module data were changed by this operation.
     Changed = 0x0200,
-};
+  };
 
-constexpr ModInfoState operator|(ModInfoState a, ModInfoState b)
-{
+  constexpr ModInfoState operator|(ModInfoState a, ModInfoState b) {
     return static_cast<ModInfoState>(static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
-}
+  }
 
-constexpr ModInfoState& operator|=(ModInfoState& a, ModInfoState b)
-{
+  constexpr ModInfoState& operator|=(ModInfoState& a, ModInfoState b) {
     return a = a | b;
-}
+  }
 
-constexpr ModInfoState operator&(ModInfoState a, ModInfoState b)
-{
+  constexpr ModInfoState operator&(ModInfoState a, ModInfoState b) {
     return static_cast<ModInfoState>(static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
-}
+  }
 
-constexpr ModInfoState operator~(ModInfoState a)
-{
+  constexpr ModInfoState operator~(ModInfoState a) {
     return static_cast<ModInfoState>(~static_cast<std::uint16_t>(a));
-}
+  }
 
-constexpr bool hasState(ModInfoState value, ModInfoState flag)
-{
+  constexpr bool hasState(ModInfoState value, ModInfoState flag) {
     return (value & flag) != ModInfoState::None;
-}
+  }
 
-/// What this operation may do to a module's data. Only Write modules are
-/// delivered to change subscribers; Dep/InvDep modules are Read because the
-/// operation validates against them but must not change them.
-enum class ModInfoPermission {
+  /// What this operation may do to a module's data. Only Write modules are
+  /// delivered to change subscribers; Dep/InvDep modules are Read because the
+  /// operation validates against them but must not change them.
+  enum class ModInfoPermission {
     None,
     Read,
     Write,
-};
+  };
 
-/// One XPath selecting the needed data of a module.
-struct ModInfoXPath {
+  /// One XPath selecting the needed data of a module.
+  struct ModInfoXPath {
     std::string xpath;
-};
+  };
 
-/// One module of a ModInfo with its per-module data handle.
-struct ModInfoModule {
+  /// One module of a ModInfo with its per-module data handle.
+  struct ModInfoModule {
     std::string module;
     std::vector<ModInfoXPath> xpaths;
     ModInfoState state = ModInfoState::None;
@@ -84,13 +79,13 @@ struct ModInfoModule {
     /// the augmented nodes; for mounted-schema modules it may be a detached
     /// subtree, because the main context cannot build the ancestor chain.
     std::optional<libyang::DataNode> data;
-};
+  };
 
-/// The set of modules touched by one datastore operation, optionally narrowed
-/// by XPaths, together with the data tree and diffs the operation produced.
-/// Mirrors sysrepo's sr_mod_info_s.
-class ModInfo {
-public:
+  /// The set of modules touched by one datastore operation, optionally narrowed
+  /// by XPaths, together with the data tree and diffs the operation produced.
+  /// Mirrors sysrepo's sr_mod_info_s.
+  class ModInfo {
+  public:
     explicit ModInfo(DatastoreType ds);
 
     DatastoreType datastore() const { return m_ds; }
@@ -105,9 +100,9 @@ public:
     /// mounted-schema nodes is an error: subscriptions cannot be narrowed to
     /// a mounted schema, subscribe to the mount-point module instead.
     Result<> collectXpath(libyang::Context& ctx,
-        const std::string& xpath,
-        DatastoreType ds,
-        const std::function<bool(const std::string& module)>& hasSessionChanges = {});
+      const std::string& xpath,
+      DatastoreType ds,
+      const std::function<bool(const std::string& module)>& hasSessionChanges = {});
 
     /// Add dependency modules of the collected ones, transitively: imports
     /// (including submodule imports) become Dep, modules importing a changed
@@ -153,7 +148,7 @@ public:
     /// path is an error, never a silent "no change".
     Result<bool> diffAt(libyang::Context& ctx, const std::string& path) const;
 
-private:
+  private:
     Result<> consolidateChecked(libyang::Context& ctx);
     Result<> populateDataHandles(libyang::Context& ctx);
 
@@ -162,6 +157,6 @@ private:
     std::optional<libyang::DataNode> m_dsDiff;
     std::optional<libyang::DataNode> m_notifyDiff;
     std::vector<ModInfoModule> m_mods;
-};
+  };
 
 } // namespace stelleri

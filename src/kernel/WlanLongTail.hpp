@@ -11,29 +11,29 @@
 
 namespace stelleri::kernel {
 
-/// The wlan cloned-interface long tail: every ifconfig(8) IEEE
-/// 802.11 parameter that stelleri-wireless did not already model
-/// (ampdu/amsdu/ht/wme/mesh/tdma/wep/mac-ACL/...), as one value
-/// object applied/read through SIOCS80211/SIOCG80211
-/// (net80211/ieee80211_ioctl.h). Deliberately separate from
-/// Wireless.hpp/Wireless.cpp: the plugin translates the
-/// stelleri-wireless long-tail container to/from this struct.
-///
-/// Already modeled elsewhere, deliberately absent here: SSID and
-/// desired networks, roaming mode, power-save on/off, background
-/// scan on/off, country/regdomain/location/ecm (parent radio),
-/// VAP clone mode/parent/MAC/BSSID/beacons, hostapd/wpa_supplicant
-/// fields, scan/WPS/DPP actions. Supplicant-owned key state
-/// (WPAKEY/DELKEY/MLME authorize, privacy/drop-unencrypted/
-/// countermeasures, MFP) is also absent: wpa_supplicant/hostapd
-/// own it and a second writer would fight them; mac:kick is the
-/// one MLME action exposed, as an explicit function below.
-///
-/// Absent optional = leave the kernel setting alone on apply and
-/// not reported on read. There is no unset for most of these
-/// ioctls, so removing a YANG leaf does not revert the kernel;
-/// the YANG descriptions say so per container.
-struct WlanLongTailConfig {
+  /// The wlan cloned-interface long tail: every ifconfig(8) IEEE
+  /// 802.11 parameter that stelleri-wireless did not already model
+  /// (ampdu/amsdu/ht/wme/mesh/tdma/wep/mac-ACL/...), as one value
+  /// object applied/read through SIOCS80211/SIOCG80211
+  /// (net80211/ieee80211_ioctl.h). Deliberately separate from
+  /// Wireless.hpp/Wireless.cpp: the plugin translates the
+  /// stelleri-wireless long-tail container to/from this struct.
+  ///
+  /// Already modeled elsewhere, deliberately absent here: SSID and
+  /// desired networks, roaming mode, power-save on/off, background
+  /// scan on/off, country/regdomain/location/ecm (parent radio),
+  /// VAP clone mode/parent/MAC/BSSID/beacons, hostapd/wpa_supplicant
+  /// fields, scan/WPS/DPP actions. Supplicant-owned key state
+  /// (WPAKEY/DELKEY/MLME authorize, privacy/drop-unencrypted/
+  /// countermeasures, MFP) is also absent: wpa_supplicant/hostapd
+  /// own it and a second writer would fight them; mac:kick is the
+  /// one MLME action exposed, as an explicit function below.
+  ///
+  /// Absent optional = leave the kernel setting alone on apply and
+  /// not reported on read. There is no unset for most of these
+  /// ioctls, so removing a YANG leaf does not revert the kernel;
+  /// the YANG descriptions say so per container.
+  struct WlanLongTailConfig {
     // A-MPDU / A-MSDU aggregation (802.11n). tx/rx are the two
     // direction bits of IEEE80211_IOC_AMPDU / _AMSDU (1=tx, 2=rx);
     // both must be present to apply (a partial pair would have to
@@ -114,11 +114,11 @@ struct WlanLongTailConfig {
     /// A channel the radio does not offer is an apply error
     /// naming it, never a silent nearest match.
     struct DesiredChannel {
-        std::uint32_t frequencyMhz{0};
-        std::uint32_t channel{0};
-        std::uint32_t widthMhz{0}; // 0, 5, 10, 20, 40, 80, 160
-        std::string mode;
-        bool operator==(const DesiredChannel&) const = default;
+      std::uint32_t frequencyMhz{0};
+      std::uint32_t channel{0};
+      std::uint32_t widthMhz{0}; // 0, 5, 10, 20, 40, 80, 160
+      std::string mode;
+      bool operator==(const DesiredChannel&) const = default;
     };
     std::optional<DesiredChannel> desiredChannel;
     /// Active scan channel list (IEEE80211_IOC_CHANLIST bit
@@ -155,24 +155,24 @@ struct WlanLongTailConfig {
     /// listed fields, and writes the whole table back, so modes
     /// and fields not listed keep their kernel values.
     struct TxParams {
-        std::string mode;
-        std::optional<double> unicastRateMbps;
-        std::optional<std::uint32_t> unicastMcs;
-        std::optional<double> multicastRateMbps;
-        std::optional<double> managementRateMbps;
-        std::optional<std::uint32_t> maxRetry; // 0..255
-        bool operator==(const TxParams&) const = default;
+      std::string mode;
+      std::optional<double> unicastRateMbps;
+      std::optional<std::uint32_t> unicastMcs;
+      std::optional<double> multicastRateMbps;
+      std::optional<double> managementRateMbps;
+      std::optional<std::uint32_t> maxRetry; // 0..255
+      bool operator==(const TxParams&) const = default;
     };
     std::vector<TxParams> txParams;
     /// Per-phy-mode roaming thresholds (IEEE80211_IOC_ROAM,
     /// ieee80211_roamparams_req), same read-modify-write shape.
     /// rssiDbm in 0.5 steps; rateMbps in 0.5 steps or rateMcs.
     struct RoamParams {
-        std::string mode;
-        std::optional<double> rssiDbm;
-        std::optional<double> rateMbps;
-        std::optional<std::uint32_t> rateMcs;
-        bool operator==(const RoamParams&) const = default;
+      std::string mode;
+      std::optional<double> rssiDbm;
+      std::optional<double> rateMbps;
+      std::optional<std::uint32_t> rateMcs;
+      bool operator==(const RoamParams&) const = default;
     };
     std::vector<RoamParams> roamParams;
 
@@ -185,32 +185,32 @@ struct WlanLongTailConfig {
     /// IEEE80211_KEYIX_NONE).
     std::optional<std::uint32_t> wepTxKey;
     struct WepKey {
-        std::uint32_t index{1}; // 1-based
-        /// Raw key bytes, 5 or 13 (40/104-bit). Empty clears
-        /// the key slot (length 0, as ifconfig wepkey -).
-        std::string key;
-        bool operator==(const WepKey&) const = default;
+      std::uint32_t index{1}; // 1-based
+      /// Raw key bytes, 5 or 13 (40/104-bit). Empty clears
+      /// the key slot (length 0, as ifconfig wepkey -).
+      std::string key;
+      bool operator==(const WepKey&) const = default;
     };
     std::vector<WepKey> wepKeys;
 
     // WME/WMM (IEEE80211_IOC_WME + per-AC parameters).
     std::optional<bool> wme;
     struct WmeAc {
-        std::string ac; // BE / BK / VI / VO
-        // Self (channel) parameters.
-        std::optional<bool> ackPolicy; // IOC_WME_ACKPOLICY
-        std::optional<bool> acm; // IOC_WME_ACM (read-only on sta)
-        std::optional<std::uint32_t> aifs;
-        std::optional<std::uint32_t> cwMinLog2;
-        std::optional<std::uint32_t> cwMaxLog2;
-        std::optional<std::uint32_t> txopLimitMs;
-        // BSS parameters advertised to stations (hostap only;
-        // IEEE80211_WMEPARAM_BSS flag in i_len).
-        std::optional<std::uint32_t> bssAifs;
-        std::optional<std::uint32_t> bssCwMinLog2;
-        std::optional<std::uint32_t> bssCwMaxLog2;
-        std::optional<std::uint32_t> bssTxopLimitMs;
-        bool operator==(const WmeAc&) const = default;
+      std::string ac; // BE / BK / VI / VO
+      // Self (channel) parameters.
+      std::optional<bool> ackPolicy; // IOC_WME_ACKPOLICY
+      std::optional<bool> acm; // IOC_WME_ACM (read-only on sta)
+      std::optional<std::uint32_t> aifs;
+      std::optional<std::uint32_t> cwMinLog2;
+      std::optional<std::uint32_t> cwMaxLog2;
+      std::optional<std::uint32_t> txopLimitMs;
+      // BSS parameters advertised to stations (hostap only;
+      // IEEE80211_WMEPARAM_BSS flag in i_len).
+      std::optional<std::uint32_t> bssAifs;
+      std::optional<std::uint32_t> bssCwMinLog2;
+      std::optional<std::uint32_t> bssCwMaxLog2;
+      std::optional<std::uint32_t> bssTxopLimitMs;
+      bool operator==(const WmeAc&) const = default;
     };
     std::vector<WmeAc> wmeAcs;
 
@@ -256,23 +256,23 @@ struct WlanLongTailConfig {
     /// IE); configuring it here on a supplicant-managed VAP
     /// fights them and is the operator's explicit choice.
     struct AppIe {
-        std::uint32_t frameType{0};
-        std::string data;
-        bool operator==(const AppIe&) const = default;
+      std::uint32_t frameType{0};
+      std::string data;
+      bool operator==(const AppIe&) const = default;
     };
     std::vector<AppIe> appIes;
 
     bool empty() const;
     bool operator==(const WlanLongTailConfig&) const = default;
-};
+  };
 
-/// Operational readback: same fields, best-effort per ioctl.
-/// A field the driver does not support (EOPNOTSUPP/EINVAL on
-/// get) stays absent, never fabricated. WEP key material is
-/// never read back (the kernel zeroes it for non-root and
-/// secrets do not belong in operational data); wepKeys stays
-/// empty and numWepKeys reports the slot count instead.
-struct WlanLongTailState {
+  /// Operational readback: same fields, best-effort per ioctl.
+  /// A field the driver does not support (EOPNOTSUPP/EINVAL on
+  /// get) stays absent, never fabricated. WEP key material is
+  /// never read back (the kernel zeroes it for non-root and
+  /// secrets do not belong in operational data); wepKeys stays
+  /// empty and numWepKeys reports the slot count instead.
+  struct WlanLongTailState {
     WlanLongTailConfig values;
     std::optional<std::uint32_t> numWepKeys; // IOC_NUMWEPKEYS
     /// Current channel as the kernel reports it
@@ -280,78 +280,78 @@ struct WlanLongTailState {
     std::optional<WlanLongTailConfig::DesiredChannel> currentChannel;
     /// Mesh routing table (IOC_MESH_RTCMD list), when readable.
     struct MeshRoute {
-        std::string destination;
-        std::string nextHop;
-        std::uint32_t hops{0};
-        std::uint32_t metric{0};
-        std::uint32_t lifetimeSec{0};
-        bool valid{false};
-        bool gate{false};
-        bool proxy{false};
-        bool operator==(const MeshRoute&) const = default;
+      std::string destination;
+      std::string nextHop;
+      std::uint32_t hops{0};
+      std::uint32_t metric{0};
+      std::uint32_t lifetimeSec{0};
+      bool valid{false};
+      bool gate{false};
+      bool proxy{false};
+      bool operator==(const MeshRoute&) const = default;
     };
     std::vector<MeshRoute> meshRoutes;
-};
+  };
 
-/// Pure validation: ranges, enum vocabularies, pair rules
-/// (ampdu tx/rx together), duplicates. No I/O.
-Result<> validateWlanLongTail(const WlanLongTailConfig& config);
+  /// Pure validation: ranges, enum vocabularies, pair rules
+  /// (ampdu tx/rx together), duplicates. No I/O.
+  Result<> validateWlanLongTail(const WlanLongTailConfig& config);
 
-/// One planned ioctl, for tests and for the plugin's error
-/// messages. `type` is the IEEE80211_IOC_* number, `value` the
-/// i_val, `length` the i_len, `data` the i_data payload bytes
-/// (empty when the request carries none). Channel resolution,
-/// tx/roam table read-modify-write, VHT bitmask merge and MAC
-/// ACL reconciliation need kernel reads and are not in the
-/// plan; planWlanLongTail covers every direct scalar/string/
-/// key/WME/mesh/tdma/appie request in apply order.
-struct WlanIoctlOp {
+  /// One planned ioctl, for tests and for the plugin's error
+  /// messages. `type` is the IEEE80211_IOC_* number, `value` the
+  /// i_val, `length` the i_len, `data` the i_data payload bytes
+  /// (empty when the request carries none). Channel resolution,
+  /// tx/roam table read-modify-write, VHT bitmask merge and MAC
+  /// ACL reconciliation need kernel reads and are not in the
+  /// plan; planWlanLongTail covers every direct scalar/string/
+  /// key/WME/mesh/tdma/appie request in apply order.
+  struct WlanIoctlOp {
     std::uint16_t type{0};
     std::int16_t value{0};
     std::uint16_t length{0};
     std::string data;
     std::string description;
     bool operator==(const WlanIoctlOp&) const = default;
-};
-Result<std::vector<WlanIoctlOp>> planWlanLongTail(const WlanLongTailConfig& config);
+  };
+  Result<std::vector<WlanIoctlOp>> planWlanLongTail(const WlanLongTailConfig& config);
 
-/// Apply the complete desired long-tail config to one VAP.
-/// Validates first (nothing is touched on a validation error);
-/// then applies in plan order plus the read-modify-write
-/// pieces. A kernel rejection (unsupported on this driver,
-/// wrong VAP mode) fails naming the leaf; earlier ioctls in
-/// the same apply are not rolled back (net80211 has no
-/// transaction), which the plugin reports as a commit error
-/// with the interface left at the partially applied state --
-/// same contract as the rest of applyWireless.
-Result<> applyWlanLongTail(const std::string& interface, const WlanLongTailConfig& config);
+  /// Apply the complete desired long-tail config to one VAP.
+  /// Validates first (nothing is touched on a validation error);
+  /// then applies in plan order plus the read-modify-write
+  /// pieces. A kernel rejection (unsupported on this driver,
+  /// wrong VAP mode) fails naming the leaf; earlier ioctls in
+  /// the same apply are not rolled back (net80211 has no
+  /// transaction), which the plugin reports as a commit error
+  /// with the interface left at the partially applied state --
+  /// same contract as the rest of applyWireless.
+  Result<> applyWlanLongTail(const std::string& interface, const WlanLongTailConfig& config);
 
-/// Best-effort operational readback (see WlanLongTailState).
-/// Errors only when the interface does not answer net80211
-/// ioctls at all.
-Result<WlanLongTailState> readWlanLongTail(const std::string& interface);
+  /// Best-effort operational readback (see WlanLongTailState).
+  /// Errors only when the interface does not answer net80211
+  /// ioctls at all.
+  Result<WlanLongTailState> readWlanLongTail(const std::string& interface);
 
-/// mac:kick -- deauthenticate one station (IEEE80211_IOC_MLME,
-/// MLME_DEAUTH / REASON_AUTH_EXPIRE). An action, not config.
-Result<> kickWlanStation(const std::string& interface, const std::string& macAddress);
-/// mac:flush -- empty the MAC ACL database (MACCMD_FLUSH).
-Result<> flushWlanMacAcl(const std::string& interface);
-/// Mesh routing-table flush (MESH_RTCMD_FLUSH).
-Result<> flushWlanMeshRoutes(const std::string& interface);
+  /// mac:kick -- deauthenticate one station (IEEE80211_IOC_MLME,
+  /// MLME_DEAUTH / REASON_AUTH_EXPIRE). An action, not config.
+  Result<> kickWlanStation(const std::string& interface, const std::string& macAddress);
+  /// mac:flush -- empty the MAC ACL database (MACCMD_FLUSH).
+  Result<> flushWlanMacAcl(const std::string& interface);
+  /// Mesh routing-table flush (MESH_RTCMD_FLUSH).
+  Result<> flushWlanMeshRoutes(const std::string& interface);
 
-/// Pure encoders/decoders (unit tested, no I/O).
-std::optional<std::uint32_t> ampduDensityCode(double densityUs);
-std::optional<double> ampduDensityUs(std::uint32_t code);
-std::optional<std::uint32_t> ampduLimitCode(std::uint32_t bytes);
-std::optional<std::uint32_t> ampduLimitBytes(std::uint32_t code);
-/// IEEE80211_MODE_* index for a mode name, -1 when unknown.
-int wlanPhyModeIndex(const std::string& mode);
-std::string wlanPhyModeName(int index);
-/// WME AC index (BE=0 BK=1 VI=2 VO=3, WME_AC_*), -1 unknown.
-int wlanWmeAcIndex(const std::string& ac);
-/// Chanlist bit vector (32 bytes, setbit numbering) for a
-/// channel list; inverse decoder for readback.
-Result<std::array<std::uint8_t, 32>> encodeChanList(const std::vector<std::uint32_t>& channels);
-std::vector<std::uint32_t> decodeChanList(const std::array<std::uint8_t, 32>& bits);
+  /// Pure encoders/decoders (unit tested, no I/O).
+  std::optional<std::uint32_t> ampduDensityCode(double densityUs);
+  std::optional<double> ampduDensityUs(std::uint32_t code);
+  std::optional<std::uint32_t> ampduLimitCode(std::uint32_t bytes);
+  std::optional<std::uint32_t> ampduLimitBytes(std::uint32_t code);
+  /// IEEE80211_MODE_* index for a mode name, -1 when unknown.
+  int wlanPhyModeIndex(const std::string& mode);
+  std::string wlanPhyModeName(int index);
+  /// WME AC index (BE=0 BK=1 VI=2 VO=3, WME_AC_*), -1 unknown.
+  int wlanWmeAcIndex(const std::string& ac);
+  /// Chanlist bit vector (32 bytes, setbit numbering) for a
+  /// channel list; inverse decoder for readback.
+  Result<std::array<std::uint8_t, 32>> encodeChanList(const std::vector<std::uint32_t>& channels);
+  std::vector<std::uint32_t> decodeChanList(const std::array<std::uint8_t, 32>& bits);
 
 } // namespace stelleri::kernel

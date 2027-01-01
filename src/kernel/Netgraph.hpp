@@ -14,128 +14,130 @@
 
 namespace stelleri::kernel {
 
-/// FreeBSD netgraph(4) control-socket wrapper. This header knows the
-/// kernel mechanism only -- nodes, hooks, NGM_* control messages and
-/// the typed payloads of the common node types -- and nothing about
-/// YANG; the plugin maps datastore data onto these calls. No ngctl,
-/// no shell: every operation is a struct ng_mesg sent on a
-/// PF_NETGRAPH/NG_CONTROL socket (netgraph/ng_message.h,
-/// netgraph/ng_socket.h), with replies matched by token.
+  /// FreeBSD netgraph(4) control-socket wrapper. This header knows the
+  /// kernel mechanism only -- nodes, hooks, NGM_* control messages and
+  /// the typed payloads of the common node types -- and nothing about
+  /// YANG; the plugin maps datastore data onto these calls. No ngctl,
+  /// no shell: every operation is a struct ng_mesg sent on a
+  /// PF_NETGRAPH/NG_CONTROL socket (netgraph/ng_message.h,
+  /// netgraph/ng_socket.h), with replies matched by token.
 
-struct NetgraphNodeInfo {
+  struct NetgraphNodeInfo {
     std::string name; // empty when unnamed
     std::string type;
     std::uint32_t id = 0;
     std::uint32_t hooks = 0;
 
     bool operator==(const NetgraphNodeInfo&) const = default;
-};
+  };
 
-struct NetgraphHookInfo {
+  struct NetgraphHookInfo {
     std::string hook;
     std::string peerHook;
     NetgraphNodeInfo peer;
 
     bool operator==(const NetgraphHookInfo&) const = default;
-};
+  };
 
-struct NetgraphTypeInfo {
+  struct NetgraphTypeInfo {
     std::string name;
     std::uint32_t hooks = 0;
 
     bool operator==(const NetgraphTypeInfo&) const = default;
-};
+  };
 
-/// Name/hook/type validity per netgraph(4): 1..31 characters, no '.'
-/// or ':' (path separators), no whitespace. A hook may contain '/'
-/// (a ksocket hook is <family>/<type>/<proto>).
-bool validNetgraphName(const std::string& name);
-bool validNetgraphHook(const std::string& hook);
-bool validNetgraphType(const std::string& type);
+  /// Name/hook/type validity per netgraph(4): 1..31 characters, no '.'
+  /// or ':' (path separators), no whitespace. A hook may contain '/'
+  /// (a ksocket hook is <family>/<type>/<proto>).
+  bool validNetgraphName(const std::string& name);
+  bool validNetgraphHook(const std::string& hook);
+  bool validNetgraphType(const std::string& type);
 
-/// Control-message paths: "name:" for a named node, "[id]:" by ID,
-/// ".:" for the control socket's own node.
-std::string netgraphNodePath(const std::string& name);
-std::string netgraphIdPath(std::uint32_t id);
+  /// Control-message paths: "name:" for a named node, "[id]:" by ID,
+  /// ".:" for the control socket's own node.
+  std::string netgraphNodePath(const std::string& name);
+  std::string netgraphIdPath(std::uint32_t id);
 
-/// A hook name the given type accepts for a freshly created node,
-/// used as the peer hook of the creating NGM_MKPEER when the node
-/// has no configured connection to create it through. Nullopt for
-/// types that cannot be created on demand (ether, socket) and for
-/// unknown types, whose creation hook only the type itself knows.
-std::optional<std::string> netgraphCreationHook(const std::string& type);
-/// Whether the type can be created with NGM_MKPEER at all. Ether
-/// nodes are created by the kernel per interface and socket nodes by
-/// the process holding the socket; both must already exist.
-bool netgraphCreatable(const std::string& type);
+  /// A hook name the given type accepts for a freshly created node,
+  /// used as the peer hook of the creating NGM_MKPEER when the node
+  /// has no configured connection to create it through. Nullopt for
+  /// types that cannot be created on demand (ether, socket) and for
+  /// unknown types, whose creation hook only the type itself knows.
+  std::optional<std::string> netgraphCreationHook(const std::string& type);
+  /// Whether the type can be created with NGM_MKPEER at all. Ether
+  /// nodes are created by the kernel per interface and socket nodes by
+  /// the process holding the socket; both must already exist.
+  bool netgraphCreatable(const std::string& type);
 
-// Pure payload encoders/parsers (the binary struct layouts of
-// ng_message.h and friends), separated from the socket so they can
-// be unit tested without a kernel.
-std::vector<std::uint8_t> encodeNetgraphMkpeer(
+  // Pure payload encoders/parsers (the binary struct layouts of
+  // ng_message.h and friends), separated from the socket so they can
+  // be unit tested without a kernel.
+  std::vector<std::uint8_t> encodeNetgraphMkpeer(
     const std::string& type, const std::string& ourHook, const std::string& peerHook);
-std::vector<std::uint8_t> encodeNetgraphConnect(
+  std::vector<std::uint8_t> encodeNetgraphConnect(
     const std::string& peerPath, const std::string& ourHook, const std::string& peerHook);
-std::vector<std::uint8_t> encodeNetgraphRmhook(const std::string& hook);
-std::vector<std::uint8_t> encodeNetgraphName(const std::string& name);
-/// struct namelist (NGM_LISTNAMES / NGM_LISTNODES reply payload).
-Result<std::vector<NetgraphNodeInfo>> parseNetgraphNodeList(std::span<const std::uint8_t> payload);
-/// struct hooklist (NGM_LISTHOOKS reply payload): the node itself
-/// plus one entry per connected hook.
-struct NetgraphHookList {
+  std::vector<std::uint8_t> encodeNetgraphRmhook(const std::string& hook);
+  std::vector<std::uint8_t> encodeNetgraphName(const std::string& name);
+  /// struct namelist (NGM_LISTNAMES / NGM_LISTNODES reply payload).
+  Result<std::vector<NetgraphNodeInfo>> parseNetgraphNodeList(
+    std::span<const std::uint8_t> payload);
+  /// struct hooklist (NGM_LISTHOOKS reply payload): the node itself
+  /// plus one entry per connected hook.
+  struct NetgraphHookList {
     NetgraphNodeInfo node;
     std::vector<NetgraphHookInfo> hooks;
-};
-Result<NetgraphHookList> parseNetgraphHookList(std::span<const std::uint8_t> payload);
-/// struct typelist (NGM_LISTTYPES reply payload).
-Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(std::span<const std::uint8_t> payload);
+  };
+  Result<NetgraphHookList> parseNetgraphHookList(std::span<const std::uint8_t> payload);
+  /// struct typelist (NGM_LISTTYPES reply payload).
+  Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(
+    std::span<const std::uint8_t> payload);
 
-std::optional<std::array<std::uint8_t, 6>> parseMacAddress(const std::string& text);
-std::string formatMacAddress(const std::array<std::uint8_t, 6>& address);
+  std::optional<std::array<std::uint8_t, 6>> parseMacAddress(const std::string& text);
+  std::string formatMacAddress(const std::array<std::uint8_t, 6>& address);
 
-/// A socket address for ksocket bind/connect: numeric IP + port.
-struct NetgraphSocketAddress {
+  /// A socket address for ksocket bind/connect: numeric IP + port.
+  struct NetgraphSocketAddress {
     std::string address;
     std::uint16_t port = 0;
 
     bool operator==(const NetgraphSocketAddress&) const = default;
-};
-/// struct sockaddr_in / sockaddr_in6 bytes for the address.
-Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(const NetgraphSocketAddress& address);
-Result<NetgraphSocketAddress> decodeNetgraphSockaddr(std::span<const std::uint8_t> payload);
+  };
+  /// struct sockaddr_in / sockaddr_in6 bytes for the address.
+  Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(const NetgraphSocketAddress& address);
+  Result<NetgraphSocketAddress> decodeNetgraphSockaddr(std::span<const std::uint8_t> payload);
 
-// ---- Typed per-node-type payloads ------------------------------------
+  // ---- Typed per-node-type payloads ------------------------------------
 
-struct NetgraphEtherState {
+  struct NetgraphEtherState {
     std::string interfaceName;
     std::uint32_t interfaceIndex = 0;
     std::string ethernetAddress;
     bool promiscuous = false;
     bool autoSource = false;
-};
+  };
 
-struct NetgraphIfaceState {
+  struct NetgraphIfaceState {
     std::string interfaceName;
     std::uint32_t interfaceIndex = 0;
-};
+  };
 
-struct NetgraphBridgeConfig {
+  struct NetgraphBridgeConfig {
     std::uint8_t debugLevel = 0;
     std::uint32_t loopTimeout = 0;
     std::uint32_t maxStaleness = 0;
     std::uint32_t minStableAge = 0;
 
     bool operator==(const NetgraphBridgeConfig&) const = default;
-};
+  };
 
-struct NetgraphBridgeHost {
+  struct NetgraphBridgeHost {
     std::string address;
     std::string hook;
     std::uint16_t age = 0;
     std::uint16_t staleness = 0;
-};
+  };
 
-struct NetgraphBridgeLinkStats {
+  struct NetgraphBridgeLinkStats {
     std::uint64_t recvOctets = 0;
     std::uint64_t recvPackets = 0;
     std::uint64_t recvMulticasts = 0;
@@ -150,130 +152,130 @@ struct NetgraphBridgeLinkStats {
     std::uint64_t loopDrops = 0;
     std::uint64_t loopDetects = 0;
     std::uint64_t memoryFailures = 0;
-};
+  };
 
-struct NetgraphVlanFilter {
+  struct NetgraphVlanFilter {
     std::string hook;
     std::uint16_t vid = 0;
     std::uint8_t pcp = 0;
     std::uint8_t cfi = 0;
 
     bool operator==(const NetgraphVlanFilter&) const = default;
-};
+  };
 
-struct NetgraphPppoeStatus {
+  struct NetgraphPppoeStatus {
     std::uint32_t packetsIn = 0;
     std::uint32_t packetsOut = 0;
-};
+  };
 
-enum class NetgraphPppoeRole {
+  enum class NetgraphPppoeRole {
     Client, // NGM_PPPOE_CONNECT
     Listen, // NGM_PPPOE_LISTEN
     Offer, // NGM_PPPOE_OFFER
-};
+  };
 
-struct NetgraphBpfInstruction {
+  struct NetgraphBpfInstruction {
     std::uint16_t code = 0;
     std::uint8_t jt = 0;
     std::uint8_t jf = 0;
     std::uint32_t k = 0;
 
     bool operator==(const NetgraphBpfInstruction&) const = default;
-};
+  };
 
-struct NetgraphBpfProgram {
+  struct NetgraphBpfProgram {
     std::string hook;
     std::string matchHook; // empty drops matching data
     std::string notMatchHook; // empty drops non-matching data
     std::vector<NetgraphBpfInstruction> instructions;
 
     bool operator==(const NetgraphBpfProgram&) const = default;
-};
+  };
 
-struct NetgraphBpfHookStats {
+  struct NetgraphBpfHookStats {
     std::uint64_t recvFrames = 0;
     std::uint64_t recvOctets = 0;
     std::uint64_t recvMatchFrames = 0;
     std::uint64_t recvMatchOctets = 0;
     std::uint64_t xmitFrames = 0;
     std::uint64_t xmitOctets = 0;
-};
+  };
 
-enum class NetgraphOne2manyXmit {
+  enum class NetgraphOne2manyXmit {
     RoundRobin = 1, // NG_ONE2MANY_XMIT_ROUNDROBIN
     All = 2, // NG_ONE2MANY_XMIT_ALL
     Failover = 3, // NG_ONE2MANY_XMIT_FAILOVER
-};
+  };
 
-enum class NetgraphOne2manyFail {
+  enum class NetgraphOne2manyFail {
     Manual = 1, // NG_ONE2MANY_FAIL_MANUAL
     Notify = 2, // NG_ONE2MANY_FAIL_NOTIFY
-};
+  };
 
-struct NetgraphOne2manyConfig {
+  struct NetgraphOne2manyConfig {
     NetgraphOne2manyXmit xmitAlg = NetgraphOne2manyXmit::RoundRobin;
     NetgraphOne2manyFail failAlg = NetgraphOne2manyFail::Manual;
     /// enabledLinks[] by link index; missing entries are disabled.
     std::vector<bool> enabledLinks;
 
     bool operator==(const NetgraphOne2manyConfig&) const = default;
-};
+  };
 
-struct NetgraphOne2manyLinkStats {
+  struct NetgraphOne2manyLinkStats {
     std::uint64_t recvOctets = 0;
     std::uint64_t recvPackets = 0;
     std::uint64_t xmitOctets = 0;
     std::uint64_t xmitPackets = 0;
     std::uint64_t memoryFailures = 0;
-};
+  };
 
-struct NetgraphTeeHookStats {
+  struct NetgraphTeeHookStats {
     std::uint64_t inOctets = 0;
     std::uint64_t inFrames = 0;
     std::uint64_t outOctets = 0;
     std::uint64_t outFrames = 0;
-};
+  };
 
-struct NetgraphTeeStats {
+  struct NetgraphTeeStats {
     NetgraphTeeHookStats right;
     NetgraphTeeHookStats left;
     NetgraphTeeHookStats right2left;
     NetgraphTeeHookStats left2right;
-};
+  };
 
-struct NetgraphEifaceState {
+  struct NetgraphEifaceState {
     std::string interfaceName;
     /// Link-level addresses from NGM_EIFACE_GET_IFADDRS (the
     /// sockaddr_dl entries of the interface address list), as MAC
     /// strings. Empty when the kernel reports none.
     std::vector<std::string> linkAddresses;
-};
+  };
 
-/// ng_hole per-hook discard statistics (struct ng_hole_hookstat).
-struct NetgraphHoleHookStats {
+  /// ng_hole per-hook discard statistics (struct ng_hole_hookstat).
+  struct NetgraphHoleHookStats {
     std::uint64_t frames = 0;
     std::uint64_t octets = 0;
-};
+  };
 
-/// ng_etf statistics (struct ng_etfstat).
-struct NetgraphEtfStats {
+  /// ng_etf statistics (struct ng_etfstat).
+  struct NetgraphEtfStats {
     std::uint32_t packetsIn = 0; // in from downstream
     std::uint32_t packetsOut = 0; // out towards downstream
-};
+  };
 
-/// ng_ppp (ng_ppp.h). This is the kernel data plane only: LCP,
-/// IPCP/IPV6CP, CCP and authentication are negotiated by the
-/// controlling daemon over the bypass hook and are not parameters
-/// of this node. Multilink here is the bundle data-plane config
-/// (mrru, short sequence numbers, round-robin) applied after that
-/// negotiation, not LCP multilink negotiation itself.
-enum class NetgraphPppCompression : std::uint8_t {
+  /// ng_ppp (ng_ppp.h). This is the kernel data plane only: LCP,
+  /// IPCP/IPV6CP, CCP and authentication are negotiated by the
+  /// controlling daemon over the bypass hook and are not parameters
+  /// of this node. Multilink here is the bundle data-plane config
+  /// (mrru, short sequence numbers, round-robin) applied after that
+  /// negotiation, not LCP multilink negotiation itself.
+  enum class NetgraphPppCompression : std::uint8_t {
     None = 0, // NG_PPP_COMPRESS_NONE / NG_PPP_DECOMPRESS_NONE
     Simple = 1, // NG_PPP_COMPRESS_SIMPLE / NG_PPP_DECOMPRESS_SIMPLE
     Full = 2, // NG_PPP_COMPRESS_FULL / NG_PPP_DECOMPRESS_FULL
-};
+  };
 
-struct NetgraphPppLinkConfig {
+  struct NetgraphPppLinkConfig {
     bool enableLink = false;
     bool enableProtoComp = false;
     bool enableAcfComp = false;
@@ -282,9 +284,9 @@ struct NetgraphPppLinkConfig {
     std::uint32_t bandwidth = 0; // bytes/sec/10, as in the header
 
     bool operator==(const NetgraphPppLinkConfig&) const = default;
-};
+  };
 
-struct NetgraphPppBundleConfig {
+  struct NetgraphPppBundleConfig {
     std::uint16_t mrru = 0;
     bool enableMultilink = false;
     bool recvShortSeq = false;
@@ -302,18 +304,18 @@ struct NetgraphPppBundleConfig {
     bool enableVjDecompression = false;
 
     bool operator==(const NetgraphPppBundleConfig&) const = default;
-};
+  };
 
-inline constexpr std::size_t kNetgraphPppMaxLinks = 16; // NG_PPP_MAX_LINKS
+  inline constexpr std::size_t kNetgraphPppMaxLinks = 16; // NG_PPP_MAX_LINKS
 
-struct NetgraphPppConfig {
+  struct NetgraphPppConfig {
     NetgraphPppBundleConfig bundle;
     std::array<NetgraphPppLinkConfig, kNetgraphPppMaxLinks> links{};
 
     bool operator==(const NetgraphPppConfig&) const = default;
-};
+  };
 
-struct NetgraphPppLinkStats {
+  struct NetgraphPppLinkStats {
     std::uint64_t xmitFrames = 0;
     std::uint64_t xmitOctets = 0;
     std::uint64_t recvFrames = 0;
@@ -322,11 +324,11 @@ struct NetgraphPppLinkStats {
     std::uint64_t runts = 0;
     std::uint64_t dupFragments = 0;
     std::uint64_t dropFragments = 0;
-};
+  };
 
-/// ng_pptpgre session config (struct ng_pptpgre_conf), keyed by cid;
-/// the hook is session_<cid as %04x>, or legacy upper.
-struct NetgraphPptpgreConfig {
+  /// ng_pptpgre session config (struct ng_pptpgre_conf), keyed by cid;
+  /// the hook is session_<cid as %04x>, or legacy upper.
+  struct NetgraphPptpgreConfig {
     bool enabled = false;
     bool enableDelayedAck = false;
     bool enableAlwaysAck = false;
@@ -337,9 +339,9 @@ struct NetgraphPptpgreConfig {
     std::uint16_t peerPpd = 0; // peer packet delay, 1/10 second
 
     bool operator==(const NetgraphPptpgreConfig&) const = default;
-};
+  };
 
-struct NetgraphPptpgreStats {
+  struct NetgraphPptpgreStats {
     std::uint32_t xmitPackets = 0;
     std::uint32_t xmitOctets = 0;
     std::uint32_t xmitLoneAcks = 0;
@@ -358,10 +360,10 @@ struct NetgraphPptpgreStats {
     std::uint32_t memoryFailures = 0;
     std::uint32_t recvReorderOverflow = 0;
     std::uint32_t recvReorderTimeouts = 0;
-};
+  };
 
-/// ng_l2tp tunnel and session config (ng_l2tp.h).
-struct NetgraphL2tpConfig {
+  /// ng_l2tp tunnel and session config (ng_l2tp.h).
+  struct NetgraphL2tpConfig {
     bool enabled = false;
     bool matchId = false;
     std::uint16_t tunnelId = 0;
@@ -371,9 +373,9 @@ struct NetgraphL2tpConfig {
     std::uint16_t rexmitMaxToSec = 0;
 
     bool operator==(const NetgraphL2tpConfig&) const = default;
-};
+  };
 
-struct NetgraphL2tpSessionConfig {
+  struct NetgraphL2tpSessionConfig {
     std::uint16_t sessionId = 0;
     std::uint16_t peerId = 0;
     bool controlDseq = false;
@@ -381,9 +383,9 @@ struct NetgraphL2tpSessionConfig {
     bool includeLength = false;
 
     bool operator==(const NetgraphL2tpSessionConfig&) const = default;
-};
+  };
 
-struct NetgraphL2tpStats {
+  struct NetgraphL2tpStats {
     std::uint32_t xmitPackets = 0;
     std::uint32_t xmitOctets = 0;
     std::uint32_t xmitZlbs = 0;
@@ -404,53 +406,53 @@ struct NetgraphL2tpStats {
     std::uint32_t recvDataDrops = 0;
     std::uint32_t recvZlbs = 0;
     std::uint32_t memoryFailures = 0;
-};
+  };
 
-struct NetgraphL2tpSessionStats {
+  struct NetgraphL2tpSessionStats {
     std::uint64_t xmitPackets = 0;
     std::uint64_t xmitOctets = 0;
     std::uint64_t recvPackets = 0;
     std::uint64_t recvOctets = 0;
-};
+  };
 
-/// Initial L2TP control sequence numbers (struct
-/// ng_l2tp_seq_config, NGM_L2TP_SET_SEQ). Only valid on a not yet
-/// enabled node; ng_l2tp(4) requires xack == nr and ns == rack.
-struct NetgraphL2tpSeqConfig {
+  /// Initial L2TP control sequence numbers (struct
+  /// ng_l2tp_seq_config, NGM_L2TP_SET_SEQ). Only valid on a not yet
+  /// enabled node; ng_l2tp(4) requires xack == nr and ns == rack.
+  struct NetgraphL2tpSeqConfig {
     std::uint16_t ns = 0; // sequence number to send next
     std::uint16_t nr = 0; // sequence number expected next
     std::uint16_t rack = 0; // last nr received
     std::uint16_t xack = 0; // last nr sent
 
     bool operator==(const NetgraphL2tpSeqConfig&) const = default;
-};
+  };
 
-/// ng_cisco cached IPv4 address/netmask (struct ng_cisco_ipaddr).
-struct NetgraphCiscoConfig {
+  /// ng_cisco cached IPv4 address/netmask (struct ng_cisco_ipaddr).
+  struct NetgraphCiscoConfig {
     std::string address;
     std::string netmask;
 
     bool operator==(const NetgraphCiscoConfig&) const = default;
-};
+  };
 
-struct NetgraphCiscoStats {
+  struct NetgraphCiscoStats {
     std::uint32_t seqRetries = 0;
     std::uint32_t keepAlivePeriodSec = 0;
-};
+  };
 
-/// ng_etf ethertype-to-hook filter (struct ng_etffilter). The node
-/// has no getter and no delete operation.
-struct NetgraphEtfFilter {
+  /// ng_etf ethertype-to-hook filter (struct ng_etffilter). The node
+  /// has no getter and no delete operation.
+  struct NetgraphEtfFilter {
     std::string hook;
     std::uint16_t ethertype = 0;
 
     bool operator==(const NetgraphEtfFilter&) const = default;
-};
+  };
 
-/// ng_pipe per-direction config (struct ng_pipe_hookcfg subset;
-/// fields not modeled here are preserved by the get/merge/set the
-/// plugin does, never zeroed).
-struct NetgraphPipeHookConfig {
+  /// ng_pipe per-direction config (struct ng_pipe_hookcfg subset;
+  /// fields not modeled here are preserved by the get/merge/set the
+  /// plugin does, never zeroed).
+  struct NetgraphPipeHookConfig {
     std::uint64_t bandwidth = 0; // bits/sec, 0 = unlimited
     std::uint64_t ber = 0; // avg interval between bit errors (1/BER)
     std::uint32_t qinSizeLimit = 0;
@@ -463,11 +465,11 @@ struct NetgraphPipeHookConfig {
     bool drophead = false;
 
     bool operator==(const NetgraphPipeHookConfig&) const = default;
-};
+  };
 
-/// ng_pipe config (struct ng_pipe_cfg). Hooks: upper, lower;
-/// downstream is upper->lower, upstream lower->upper.
-struct NetgraphPipeConfig {
+  /// ng_pipe config (struct ng_pipe_cfg). Hooks: upper, lower;
+  /// downstream is upper->lower, upstream lower->upper.
+  struct NetgraphPipeConfig {
     std::uint64_t bandwidth = 0; // bits/sec (both directions)
     std::uint64_t delayUsec = 0;
     std::uint32_t headerOffset = 0;
@@ -476,117 +478,118 @@ struct NetgraphPipeConfig {
     NetgraphPipeHookConfig upstream;
 
     bool operator==(const NetgraphPipeConfig&) const = default;
-};
+  };
 
-struct NetgraphPipeHookStats {
+  struct NetgraphPipeHookStats {
     std::uint64_t fwdOctets = 0;
     std::uint64_t fwdFrames = 0;
     std::uint64_t inDiscOctets = 0;
     std::uint64_t inDiscFrames = 0;
     std::uint64_t outDiscOctets = 0;
     std::uint64_t outDiscFrames = 0;
-};
+  };
 
-struct NetgraphPipeStats {
+  struct NetgraphPipeStats {
     NetgraphPipeHookStats downstream;
     NetgraphPipeHookStats upstream;
-};
+  };
 
-/// ng_tcpmss hook config (struct ng_tcpmss_config): packets in on
-/// inHook have their TCP MSS option clamped to maxMss and go out
-/// outHook. Arbitrary hook names.
-struct NetgraphTcpmssConfig {
+  /// ng_tcpmss hook config (struct ng_tcpmss_config): packets in on
+  /// inHook have their TCP MSS option clamped to maxMss and go out
+  /// outHook. Arbitrary hook names.
+  struct NetgraphTcpmssConfig {
     std::string inHook;
     std::string outHook;
     std::uint16_t maxMss = 0;
 
     bool operator==(const NetgraphTcpmssConfig&) const = default;
-};
+  };
 
-/// ng_tcpmss per-hook statistics (struct ng_tcpmss_hookstat).
-struct NetgraphTcpmssHookStats {
+  /// ng_tcpmss per-hook statistics (struct ng_tcpmss_hookstat).
+  struct NetgraphTcpmssHookStats {
     std::uint64_t octets = 0;
     std::uint64_t packets = 0;
     std::uint16_t maxMss = 0;
     std::uint64_t synPackets = 0;
     std::uint64_t fixedPackets = 0;
-};
+  };
 
-/// PPP bypass-daemon control protocol (STELLERI-PPP/1).
-///
-/// ng_ppp forwards LCP/IPCP/IPV6CP/CCP/authentication control
-/// frames to a controlling daemon over its bypass hook (4-byte
-/// prefix: link number and PPP protocol, both network order;
-/// bundle frames use NG_PPP_BUNDLE_LINKNUM). stelleri does not
-/// negotiate PPP itself and does not manage daemon config files:
-/// it pushes the desired session to the daemon over a UNIX stream
-/// socket, one request per connection, and the daemon -- the
-/// controlling entity for the node while the session exists --
-/// owns the bypass hook, the negotiation state machines, timers
-/// and retransmits, and applying the negotiated data-plane config
-/// (NGM_PPP_SET_CONFIG) once LCP/auth/network phases complete.
-/// Links stay disabled in the kernel until then; a connected but
-/// disabled link passes traffic via bypass, which is the
-/// authentication-phase path ng_ppp(4) documents.
-///
-/// Request: a header line "STELLERI-PPP/1 <VERB>", then
-/// "key=value" lines (values percent-encoded), then "END".
-/// Verbs: UPSERT (full desired session; idempotent, keyed by the
-/// node field), DELETE (node field only), STATUS (node field
-/// only). Reply: "OK" or "ERR <code> <message>", then key=value
-/// state lines for UPSERT/STATUS, then "END". The socket path is
-/// configuration (ppp/session/daemon-socket); the daemon creates
-/// it root-only and checks peer credentials -- the fields are not
-/// credentials, and the auth secret field travels only over that
-/// socket, never into operational state or logs. An absent socket
-/// is an explicit commit failure, never a config-file fallback.
-struct PppDaemonField {
+  /// PPP bypass-daemon control protocol (STELLERI-PPP/1).
+  ///
+  /// ng_ppp forwards LCP/IPCP/IPV6CP/CCP/authentication control
+  /// frames to a controlling daemon over its bypass hook (4-byte
+  /// prefix: link number and PPP protocol, both network order;
+  /// bundle frames use NG_PPP_BUNDLE_LINKNUM). stelleri does not
+  /// negotiate PPP itself and does not manage daemon config files:
+  /// it pushes the desired session to the daemon over a UNIX stream
+  /// socket, one request per connection, and the daemon -- the
+  /// controlling entity for the node while the session exists --
+  /// owns the bypass hook, the negotiation state machines, timers
+  /// and retransmits, and applying the negotiated data-plane config
+  /// (NGM_PPP_SET_CONFIG) once LCP/auth/network phases complete.
+  /// Links stay disabled in the kernel until then; a connected but
+  /// disabled link passes traffic via bypass, which is the
+  /// authentication-phase path ng_ppp(4) documents.
+  ///
+  /// Request: a header line "STELLERI-PPP/1 <VERB>", then
+  /// "key=value" lines (values percent-encoded), then "END".
+  /// Verbs: UPSERT (full desired session; idempotent, keyed by the
+  /// node field), DELETE (node field only), STATUS (node field
+  /// only). Reply: "OK" or "ERR <code> <message>", then key=value
+  /// state lines for UPSERT/STATUS, then "END". The socket path is
+  /// configuration (ppp/session/daemon-socket); the daemon creates
+  /// it root-only and checks peer credentials -- the fields are not
+  /// credentials, and the auth secret field travels only over that
+  /// socket, never into operational state or logs. An absent socket
+  /// is an explicit commit failure, never a config-file fallback.
+  struct PppDaemonField {
     std::string key;
     std::string value;
 
     bool operator==(const PppDaemonField&) const = default;
-};
+  };
 
-struct PppDaemonReply {
+  struct PppDaemonReply {
     bool ok = false;
     std::string errorCode;
     std::string errorMessage;
     std::vector<PppDaemonField> fields;
 
     std::optional<std::string> field(const std::string& key) const;
-};
+  };
 
-std::string encodePppDaemonRequest(
+  std::string encodePppDaemonRequest(
     const std::string& verb, const std::vector<PppDaemonField>& fields);
-Result<PppDaemonReply> parsePppDaemonReply(const std::string& text);
-/// Send one request to the daemon socket and read its reply.
-/// Bounded (5s, 64KiB); no retry.
-Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
+  Result<PppDaemonReply> parsePppDaemonReply(const std::string& text);
+  /// Send one request to the daemon socket and read its reply.
+  /// Bounded (5s, 64KiB); no retry.
+  Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
     const std::string& verb,
     const std::vector<PppDaemonField>& fields);
 
-// Pure encoders/parsers for the typed payloads above.
-std::vector<std::uint8_t> encodeNetgraphPppConfig(const NetgraphPppConfig& config);
-Result<NetgraphPppConfig> parseNetgraphPppConfig(std::span<const std::uint8_t> payload);
-std::vector<std::uint8_t> encodeNetgraphEtfFilter(const NetgraphEtfFilter& filter);
-Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(const NetgraphCiscoConfig& config);
-Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(std::span<const std::uint8_t> payload);
-std::vector<std::uint8_t> encodeNetgraphL2tpSeq(const NetgraphL2tpSeqConfig& config);
-Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(std::span<const std::uint8_t> payload);
-/// NGM_EIFACE_GET_IFADDRS payload: concatenated sockaddr entries
-/// (stride max(sa_len, sizeof(sockaddr)), as the kernel copies
-/// them); returns the AF_LINK Ethernet addresses among them.
-Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(std::span<const std::uint8_t> payload);
-std::vector<std::uint8_t> encodeNetgraphPipeConfig(const NetgraphPipeConfig& config);
-Result<NetgraphPipeConfig> parseNetgraphPipeConfig(std::span<const std::uint8_t> payload);
-std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(const NetgraphTcpmssConfig& config);
+  // Pure encoders/parsers for the typed payloads above.
+  std::vector<std::uint8_t> encodeNetgraphPppConfig(const NetgraphPppConfig& config);
+  Result<NetgraphPppConfig> parseNetgraphPppConfig(std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphEtfFilter(const NetgraphEtfFilter& filter);
+  Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(const NetgraphCiscoConfig& config);
+  Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphL2tpSeq(const NetgraphL2tpSeqConfig& config);
+  Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(std::span<const std::uint8_t> payload);
+  /// NGM_EIFACE_GET_IFADDRS payload: concatenated sockaddr entries
+  /// (stride max(sa_len, sizeof(sockaddr)), as the kernel copies
+  /// them); returns the AF_LINK Ethernet addresses among them.
+  Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
+    std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphPipeConfig(const NetgraphPipeConfig& config);
+  Result<NetgraphPipeConfig> parseNetgraphPipeConfig(std::span<const std::uint8_t> payload);
+  std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(const NetgraphTcpmssConfig& config);
 
-/// One netgraph control socket. The socket itself is a socket node;
-/// creating a node is NGM_MKPEER from ".:" (this node) and the
-/// temporary hook used for that is disconnected again once the new
-/// node is named, so no hook to the control node remains.
-class NetgraphSocket {
-public:
+  /// One netgraph control socket. The socket itself is a socket node;
+  /// creating a node is NGM_MKPEER from ".:" (this node) and the
+  /// temporary hook used for that is disconnected again once the new
+  /// node is named, so no hook to the control node remains.
+  class NetgraphSocket {
+  public:
     static Result<NetgraphSocket> open();
 
     NetgraphSocket(NetgraphSocket&&) noexcept = default;
@@ -604,10 +607,10 @@ public:
     /// delivery errors (unknown path, hook in use, ...) as the
     /// sendto errno, which is preserved in Error::code.
     Result<std::vector<std::uint8_t>> sendMessage(const std::string& path,
-        std::uint32_t cookie,
-        std::uint32_t command,
-        std::span<const std::uint8_t> payload,
-        bool expectReply);
+      std::uint32_t cookie,
+      std::uint32_t command,
+      std::span<const std::uint8_t> payload,
+      bool expectReply);
 
     // Generic graph operations (NGM_GENERIC_COOKIE).
     Result<std::vector<NetgraphNodeInfo>> listNodes(); // NGM_LISTNODES
@@ -615,13 +618,13 @@ public:
     Result<NetgraphNodeInfo> nodeInfo(const std::string& path);
     Result<NetgraphHookList> listHooks(const std::string& path);
     Result<> mkpeer(const std::string& path,
-        const std::string& type,
-        const std::string& ourHook,
-        const std::string& peerHook);
+      const std::string& type,
+      const std::string& ourHook,
+      const std::string& peerHook);
     Result<> connect(const std::string& path,
-        const std::string& peerPath,
-        const std::string& ourHook,
-        const std::string& peerHook);
+      const std::string& peerPath,
+      const std::string& ourHook,
+      const std::string& peerHook);
     Result<> rmhook(const std::string& path, const std::string& hook);
     Result<> name(const std::string& path, const std::string& name);
     Result<> shutdown(const std::string& path);
@@ -659,9 +662,9 @@ public:
     Result<> pppoeSetAddress(const std::string& path, const std::string& mac);
     Result<NetgraphPppoeStatus> pppoeGetStatus(const std::string& path);
     Result<> pppoeSession(const std::string& path,
-        NetgraphPppoeRole role,
-        const std::string& hook,
-        const std::string& serviceName);
+      NetgraphPppoeRole role,
+      const std::string& hook,
+      const std::string& serviceName);
 
     // socket (ng_socket.h)
     Result<> socketSetLinger(const std::string& path, bool linger);
@@ -684,7 +687,7 @@ public:
     Result<> one2manySetConfig(const std::string& path, const NetgraphOne2manyConfig& config);
     /// Link -1 is the "one" link.
     Result<NetgraphOne2manyLinkStats> one2manyGetLinkStats(
-        const std::string& path, std::int32_t link);
+      const std::string& path, std::int32_t link);
 
     // tee (ng_tee.h)
     Result<NetgraphTeeStats> teeGetStats(const std::string& path);
@@ -708,11 +711,11 @@ public:
     Result<NetgraphL2tpConfig> l2tpGetConfig(const std::string& path);
     Result<> l2tpSetConfig(const std::string& path, const NetgraphL2tpConfig& config);
     Result<NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
-        const std::string& path, std::uint16_t sessionId);
+      const std::string& path, std::uint16_t sessionId);
     Result<> l2tpSetSessionConfig(const std::string& path, const NetgraphL2tpSessionConfig& config);
     Result<NetgraphL2tpStats> l2tpGetStats(const std::string& path);
     Result<NetgraphL2tpSessionStats> l2tpGetSessionStats(
-        const std::string& path, std::uint16_t sessionId);
+      const std::string& path, std::uint16_t sessionId);
 
     // cisco (ng_cisco.h)
     Result<NetgraphCiscoConfig> ciscoGetConfig(const std::string& path);
@@ -742,17 +745,15 @@ public:
     // tcpmss (ng_tcpmss.h)
     Result<> tcpmssSetConfig(const std::string& path, const NetgraphTcpmssConfig& config);
     Result<NetgraphTcpmssHookStats> tcpmssGetStats(
-        const std::string& path, const std::string& hook);
+      const std::string& path, const std::string& hook);
 
-private:
+  private:
     explicit NetgraphSocket(UniqueFd fd)
-        : m_fd(std::move(fd))
-    {
-    }
+      : m_fd(std::move(fd)) {}
 
     UniqueFd m_fd;
     std::uint32_t m_token = 0;
     int m_timeoutMs = 5000;
-};
+  };
 
 } // namespace stelleri::kernel

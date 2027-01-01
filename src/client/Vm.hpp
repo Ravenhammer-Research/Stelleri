@@ -11,10 +11,10 @@
 
 namespace stelleri::client {
 
-using VmEdit = DomainFieldEdit;
+  using VmEdit = DomainFieldEdit;
 
-/// One configured bhyve guest plus supervisor state.
-struct VirtualMachine {
+  /// One configured bhyve guest plus supervisor state.
+  struct VirtualMachine {
     std::string name;
     bool enabled{true};
     std::uint32_t cpus{0};
@@ -24,6 +24,6 @@ struct VirtualMachine {
     std::string consoleDevice;
     std::string error;
     std::vector<std::pair<std::string, std::string>> entries;
-};
+  };
 
 } // namespace stelleri::client

@@ -11,11 +11,11 @@
 
 namespace stelleri::client {
 
-using JailEdit = DomainFieldEdit;
+  using JailEdit = DomainFieldEdit;
 
-/// One configured jail plus supervisor/kernel state
-/// (/stelleri-jail:jails/jail, operational).
-struct Jail {
+  /// One configured jail plus supervisor/kernel state
+  /// (/stelleri-jail:jails/jail, operational).
+  struct Jail {
     std::string name;
     bool enabled{true};
     std::string path;
@@ -27,6 +27,6 @@ struct Jail {
     bool present{false};
     std::string error;
     std::vector<std::pair<std::string, std::string>> entries;
-};
+  };
 
 } // namespace stelleri::client

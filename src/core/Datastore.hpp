@@ -25,54 +25,54 @@
 
 namespace stelleri {
 
-/// Event delivered to datastore change subscribers, following sysrepo's
-/// sr_event_t.
-enum class ChangeEvent {
+  /// Event delivered to datastore change subscribers, following sysrepo's
+  /// sr_event_t.
+  enum class ChangeEvent {
     Update, ///< before any other event; only for subscriptions that asked for it
     Change, ///< before the changes are applied, the subscriber may veto them
     Done, ///< after the changes were applied
     Abort, ///< the transaction failed after the subscriber saw Change
-};
+  };
 
-/// Options of a module change subscription (sysrepo's sr_subscr_flag_t).
-struct ChangeSubscriptionOptions {
+  /// Options of a module change subscription (sysrepo's sr_subscr_flag_t).
+  struct ChangeSubscriptionOptions {
     /// Only receive the Done event (SR_SUBSCR_DONE_ONLY).
     bool doneOnly = false;
     /// Also receive the Update event (SR_SUBSCR_UPDATE).
     bool update = false;
-};
+  };
 
-/// Receives the ModInfo of a datastore operation. Callbacks are invoked
-/// outside the datastore lock, so they may read the datastore, but they must
-/// not modify it (a modification between Change and apply aborts the
-/// operation). Update and Change run before the change is applied and may
-/// veto it by returning an error; Abort then goes to every subscriber that
-/// already saw Change. Done runs after a successful apply and cannot veto.
-using ChangeCallback = std::function<Result<>(ChangeEvent, const ModInfo&)>;
+  /// Receives the ModInfo of a datastore operation. Callbacks are invoked
+  /// outside the datastore lock, so they may read the datastore, but they must
+  /// not modify it (a modification between Change and apply aborts the
+  /// operation). Update and Change run before the change is applied and may
+  /// veto it by returning an error; Abort then goes to every subscriber that
+  /// already saw Change. Done runs after a successful apply and cannot veto.
+  using ChangeCallback = std::function<Result<>(ChangeEvent, const ModInfo&)>;
 
-/// Receives a committed running-datastore change for NETCONF notification
-/// generation. Runs after the change, outside the datastore lock. Only
-/// running changes are reported here; candidate/startup/operational changes
-/// go to module change subscribers.
-using CommitNotification = std::function<void(const ModInfo&, SessionId)>;
+  /// Receives a committed running-datastore change for NETCONF notification
+  /// generation. Runs after the change, outside the datastore lock. Only
+  /// running changes are reported here; candidate/startup/operational changes
+  /// go to module change subscribers.
+  using CommitNotification = std::function<void(const ModInfo&, SessionId)>;
 
-/// NETCONF confirmed-commit parameters.
-struct CommitOptions {
+  /// NETCONF confirmed-commit parameters.
+  struct CommitOptions {
     bool confirmed = false;
     std::uint32_t confirmTimeout = 600; // seconds
     std::optional<std::string> persist;
     std::optional<std::string> persistId;
-};
+  };
 
-/// The configuration datastore: running, candidate and startup trees plus
-/// per-datastore locking and plugin dispatch.
-class Datastore {
-public:
+  /// The configuration datastore: running, candidate and startup trees plus
+  /// per-datastore locking and plugin dispatch.
+  class Datastore {
+  public:
     Datastore(SchemaContext& schema,
-        std::span<Plugin*> plugins,
-        std::filesystem::path startupPath,
-        bool persistOnCommit = true,
-        std::filesystem::path operationalPath = {});
+      std::span<Plugin*> plugins,
+      std::filesystem::path startupPath,
+      bool persistOnCommit = true,
+      std::filesystem::path operationalPath = {});
 
     ~Datastore();
 
@@ -117,11 +117,11 @@ public:
     /// Subscriptions with a higher priority are called first. Returns the
     /// subscription id (sysrepo's sr_module_change_subscribe).
     Result<std::uint32_t> subscribeModuleChange(const std::string& module,
-        DatastoreType datastore,
-        const std::optional<std::string>& xpath,
-        std::uint32_t priority,
-        ChangeSubscriptionOptions options,
-        ChangeCallback callback);
+      DatastoreType datastore,
+      const std::optional<std::string>& xpath,
+      std::uint32_t priority,
+      ChangeSubscriptionOptions options,
+      ChangeCallback callback);
 
     /// Remove a change subscription (sr_unsubscribe_sub).
     Result<> unsubscribeModuleChange(std::uint32_t subscriptionId);
@@ -133,7 +133,7 @@ public:
     /// Configuration-only view of a datastore, optionally narrowed to a data
     /// path. Returns no value when the path matches nothing.
     std::optional<libyang::DataNode> getConfig(
-        DatastoreType type, const std::string& xpath = "/") const;
+      DatastoreType type, const std::string& xpath = "/") const;
 
     /// Running configuration merged with operational data (legacy <get>).
     Result<std::optional<libyang::DataNode>> getData(const std::string& xpath = "/");
@@ -163,7 +163,7 @@ public:
     /// Cancel a pending confirmed commit and restore the previous
     /// configuration. A persistent commit requires the matching persist-id.
     Result<> cancelCommit(
-        SessionId session, const std::optional<std::string>& persistId = std::nullopt);
+      SessionId session, const std::optional<std::string>& persistId = std::nullopt);
 
     /// Perform deferred work: confirmed-commit expiry first (so a failing
     /// migration cannot starve it), then schema-mount context migration,
@@ -212,54 +212,54 @@ public:
     /// Validate a datastore tree against the schema (configuration only).
     Result<> validate(DatastoreType type);
 
-private:
+  private:
     std::optional<libyang::DataNode>& tree(DatastoreType type);
     const std::optional<libyang::DataNode>& tree(DatastoreType type) const;
     std::size_t index(DatastoreType type) const;
     struct PendingCommit {
-        std::optional<libyang::DataNode> previousRunning;
-        std::chrono::steady_clock::time_point deadline;
-        std::optional<std::string> persistToken;
-        std::optional<SessionId> owner;
+      std::optional<libyang::DataNode> previousRunning;
+      std::chrono::steady_clock::time_point deadline;
+      std::optional<std::string> persistToken;
+      std::optional<SessionId> owner;
     };
 
     struct ChangeSubscriptionEntry {
-        std::uint32_t id = 0;
-        std::string module;
-        DatastoreType datastore = DatastoreType::Running;
-        std::optional<std::string> xpath;
-        std::uint32_t priority = 0;
-        ChangeSubscriptionOptions options;
-        ChangeCallback callback;
+      std::uint32_t id = 0;
+      std::string module;
+      DatastoreType datastore = DatastoreType::Running;
+      std::optional<std::string> xpath;
+      std::uint32_t priority = 0;
+      ChangeSubscriptionOptions options;
+      ChangeCallback callback;
     };
 
     /// One datastore's slice of a transaction: the consolidated ModInfo and
     /// the subscriptions that must see it.
     struct PreparedChange {
-        ModInfo info;
-        std::vector<ChangeSubscriptionEntry> subscriptions;
+      ModInfo info;
+      std::vector<ChangeSubscriptionEntry> subscriptions;
     };
 
     /// A mutating operation between its locked prepare phase and its locked
     /// apply phase. Update/Change are delivered (and may veto) before apply,
     /// Abort on veto or apply failure, Done after a successful apply.
     struct Transaction {
-        std::vector<PreparedChange> changes;
-        CommitNotification commitNotification;
-        std::uint64_t generation = 0;
-        std::vector<std::vector<std::uint32_t>> deliveredChange;
+      std::vector<PreparedChange> changes;
+      CommitNotification commitNotification;
+      std::uint64_t generation = 0;
+      std::vector<std::vector<std::uint32_t>> deliveredChange;
     };
 
     struct PendingMigration {
-        std::string operational;
-        std::string running;
-        std::string candidate;
-        std::string startup;
-        bool hasPendingCommit = false;
-        std::string pendingPreviousRunning;
-        std::chrono::steady_clock::time_point pendingDeadline;
-        std::optional<std::string> pendingPersistToken;
-        std::optional<SessionId> pendingOwner;
+      std::string operational;
+      std::string running;
+      std::string candidate;
+      std::string startup;
+      bool hasPendingCommit = false;
+      std::string pendingPreviousRunning;
+      std::chrono::steady_clock::time_point pendingDeadline;
+      std::optional<std::string> pendingPersistToken;
+      std::optional<SessionId> pendingOwner;
     };
 
     /// Subscriptions interested in `info` (changed Write modules only), in
@@ -269,18 +269,18 @@ private:
     /// Deliver one event to the subscriptions that listen to it. `delivered`
     /// collects the ids that saw Change so Abort can be sent to them.
     Result<> deliverEvent(ChangeEvent event,
-        const ModInfo& info,
-        const std::vector<ChangeSubscriptionEntry>& subscriptions,
-        std::vector<std::uint32_t>* delivered) const;
+      const ModInfo& info,
+      const std::vector<ChangeSubscriptionEntry>& subscriptions,
+      std::vector<std::uint32_t>* delivered) const;
 
     /// Build and consolidate the ModInfo for one datastore changing from
     /// `before` to `next`. Caller holds the lock.
     Result<PreparedChange> prepareChangeLocked(DatastoreType type,
-        const std::optional<libyang::DataNode>& before,
-        const std::optional<libyang::DataNode>& next) const;
+      const std::optional<libyang::DataNode>& before,
+      const std::optional<libyang::DataNode>& next) const;
     Result<PreparedChange> prepareChangeChecked(DatastoreType type,
-        const std::optional<libyang::DataNode>& before,
-        const std::optional<libyang::DataNode>& next) const;
+      const std::optional<libyang::DataNode>& before,
+      const std::optional<libyang::DataNode>& next) const;
 
     Transaction makeTransactionLocked(std::vector<PreparedChange> changes) const;
 
@@ -289,25 +289,25 @@ private:
     /// deliver Abort or Done. `notifyRunning` also reports a running change
     /// to the commit-notification sink before Done.
     Result<> runTransaction(Transaction&& transaction,
-        SessionId session,
-        const std::vector<DatastoreType>& lockChecks,
-        const std::function<Result<>()>& applyLocked,
-        bool notifyRunning);
+      SessionId session,
+      const std::vector<DatastoreType>& lockChecks,
+      const std::function<Result<>()>& applyLocked,
+      bool notifyRunning);
 
     Result<> checkLockedBy(SessionId session, DatastoreType type) const;
     Result<> checkMigrationLocked() const;
     Result<> reconcileLocked(const std::optional<libyang::DataNode>& desired,
-        const std::optional<libyang::DataNode>& previous);
+      const std::optional<libyang::DataNode>& previous);
     Result<> applyPluginsLocked(const std::optional<libyang::DataNode>& desired,
-        const std::optional<libyang::DataNode>& previous,
-        bool forceAll);
+      const std::optional<libyang::DataNode>& previous,
+      bool forceAll);
 
     /// Roll back the pending confirmed commit with full Update/Change/Abort/
     /// Done delivery. On failure the pending commit and the running tree are
     /// retained so the rollback can be retried.
     Result<> rollbackPending(SessionId notifySession,
-        const std::vector<DatastoreType>& lockChecks,
-        const std::function<Result<>()>& validateLocked);
+      const std::vector<DatastoreType>& lockChecks,
+      const std::function<Result<>()>& validateLocked);
 
     Result<> migratePendingLocked();
     PendingMigration captureMigrationLocked() const;
@@ -318,7 +318,7 @@ private:
     /// applied; the caller persists the tree. This is schema-mount
     /// bookkeeping, not a subscriber-visible operational change.
     Result<std::vector<std::string>> applyProvisionedLocked(
-        std::optional<libyang::DataNode>& operationalTree);
+      std::optional<libyang::DataNode>& operationalTree);
     /// Apply and persist auto-provisioned yang-library into the operational
     /// datastore. Returns true when something was persisted.
     Result<bool> persistProvisionedLocked();
@@ -330,18 +330,18 @@ private:
     Result<> provisionMountOperationalLocked();
 
     Result<> applyEditForest(const libyang::DataNode& edit,
-        std::optional<libyang::DataNode>& target,
-        bool validate,
-        bool configOnly);
+      std::optional<libyang::DataNode>& target,
+      bool validate,
+      bool configOnly);
     Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
     Result<> writeTree(
-        const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
+      const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
     void splitOperationalModules();
     std::optional<libyang::DataNode> consolidateOperational(
-        const std::map<std::string, libyang::DataNode>& modules) const;
+      const std::map<std::string, libyang::DataNode>& modules) const;
     Result<> saveOperationalLocked();
     std::optional<libyang::DataNode> subtree(
-        const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
+      const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
 
     SchemaContext& m_schema;
     std::vector<Plugin*> m_plugins;
@@ -370,6 +370,6 @@ private:
     /// Shared mount contexts have been created from provisioned
     /// operational data at least once.
     bool m_mountProvisioned = false;
-};
+  };
 
 } // namespace stelleri

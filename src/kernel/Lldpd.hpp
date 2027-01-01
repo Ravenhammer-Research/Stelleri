@@ -11,11 +11,11 @@
 
 namespace stelleri::kernel {
 
-/// Settings of the local lldpd daemon as a plain value object. `enabled`
-/// maps to lldpd's paused flag, `helloTimer` to its transmit interval and
-/// `ttl` to interval * hold multiplier. Optional strings set an override
-/// when present and clear it when `std::nullopt`.
-struct LldpSettings {
+  /// Settings of the local lldpd daemon as a plain value object. `enabled`
+  /// maps to lldpd's paused flag, `helloTimer` to its transmit interval and
+  /// `ttl` to interval * hold multiplier. Optional strings set an override
+  /// when present and clear it when `std::nullopt`.
+  struct LldpSettings {
     bool enabled{true};
     int helloTimer{30};
     int ttl{120};
@@ -25,18 +25,18 @@ struct LldpSettings {
     bool advertiseManagement{true};
     bool advertiseCapabilities{true};
     std::optional<std::string> chassisId;
-};
+  };
 
-/// True when the lldpd control socket exists.
-bool lldpdAvailable();
+  /// True when the lldpd control socket exists.
+  bool lldpdAvailable();
 
-/// Pushes `settings` to the running lldpd through its control socket.
-Result<> applyLldpSettings(const LldpSettings& settings);
+  /// Pushes `settings` to the running lldpd through its control socket.
+  Result<> applyLldpSettings(const LldpSettings& settings);
 
-/// Reads the configuration currently in effect in lldpd.
-Result<LldpSettings> readLldpSettings();
+  /// Reads the configuration currently in effect in lldpd.
+  Result<LldpSettings> readLldpSettings();
 
-struct LldpNeighbor {
+  struct LldpNeighbor {
     std::string interface;
     std::string id;
     std::optional<std::string> portId;
@@ -52,9 +52,9 @@ struct LldpNeighbor {
     std::vector<std::pair<std::string, bool>> capabilities;
     std::optional<std::uint32_t> ttl;
     std::optional<std::uint32_t> ageSeconds;
-};
+  };
 
-/// Read LLDP neighbors known to lldpd.
-Result<std::vector<LldpNeighbor>> listLldpNeighbors();
+  /// Read LLDP neighbors known to lldpd.
+  Result<std::vector<LldpNeighbor>> listLldpNeighbors();
 
 } // namespace stelleri::kernel

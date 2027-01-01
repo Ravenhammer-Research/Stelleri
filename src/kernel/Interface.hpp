@@ -13,23 +13,23 @@
 
 namespace stelleri::kernel {
 
-struct Address {
+  struct Address {
     int family = 0; // AF_INET or AF_INET6
     std::array<std::uint8_t, 16> bytes{};
     std::uint8_t prefixLength = 0;
 
     bool operator==(const Address&) const = default;
-};
+  };
 
-/// Counters from struct if_data (net/if.h). There are deliberately no
-/// broadcast fields: FreeBSD has no generic broadcast counter (if_data,
-/// net/if_mib.h ifmibdata, net/if_var.h IFCOUNTER_* and netlink
-/// rtnl_link_stats64 all fold broadcast into inMulticast/outMulticast),
-/// so ietf-interfaces in/out-broadcast-pkts stay absent. ifi_ipackets /
-/// ifi_opackets are totals including multicast and broadcast, so the
-/// unicast fields are derived as total minus multicast (broadcast stays
-/// folded into the multicast fields, exactly as the kernel counts it).
-struct InterfaceCounters {
+  /// Counters from struct if_data (net/if.h). There are deliberately no
+  /// broadcast fields: FreeBSD has no generic broadcast counter (if_data,
+  /// net/if_mib.h ifmibdata, net/if_var.h IFCOUNTER_* and netlink
+  /// rtnl_link_stats64 all fold broadcast into inMulticast/outMulticast),
+  /// so ietf-interfaces in/out-broadcast-pkts stay absent. ifi_ipackets /
+  /// ifi_opackets are totals including multicast and broadcast, so the
+  /// unicast fields are derived as total minus multicast (broadcast stays
+  /// folded into the multicast fields, exactly as the kernel counts it).
+  struct InterfaceCounters {
     std::uint64_t inOctets = 0;
     std::uint64_t outOctets = 0;
     std::uint64_t inUnicast = 0; // ifi_ipackets - ifi_imcasts
@@ -43,10 +43,10 @@ struct InterfaceCounters {
     std::uint64_t unknownProtocols = 0;
     std::uint64_t collisions = 0;
     std::uint64_t discontinuityTime = 0; // epoch seconds when counters were reset
-};
+  };
 
-/// Media as reported by SIOCGIFMEDIA (words from net/if_media.h).
-struct MediaState {
+  /// Media as reported by SIOCGIFMEDIA (words from net/if_media.h).
+  struct MediaState {
     std::uint32_t current = 0;
     std::uint32_t active = 0;
     std::uint32_t mask = 0;
@@ -55,34 +55,34 @@ struct MediaState {
 
     bool carrier() const;
     bool activeNow() const;
-};
+  };
 
-/// Interface capabilities: low-32 IFCAP bits from SIOCGIFCAP plus
-/// IFCAP2 capabilities (bit >= 32) from the nvlist interface
-/// SIOCGIFCAPNV, by canonical ifconfig name (rxtls4, ipsec_offload,
-/// genevehwcsum, ...). cap2Known is false when the interface has no
-/// IFCAP_NV or the NV ioctl failed; the cap2 lists are then empty and
-/// must not be read as "no IFCAP2 capabilities".
-struct InterfaceCapabilities {
+  /// Interface capabilities: low-32 IFCAP bits from SIOCGIFCAP plus
+  /// IFCAP2 capabilities (bit >= 32) from the nvlist interface
+  /// SIOCGIFCAPNV, by canonical ifconfig name (rxtls4, ipsec_offload,
+  /// genevehwcsum, ...). cap2Known is false when the interface has no
+  /// IFCAP_NV or the NV ioctl failed; the cap2 lists are then empty and
+  /// must not be read as "no IFCAP2 capabilities".
+  struct InterfaceCapabilities {
     int enabled = 0;
     int supported = 0;
     std::vector<std::string> cap2Enabled;
     std::vector<std::string> cap2Supported;
     bool cap2Known = false;
-};
+  };
 
-/// One address as reported by the kernel, with provenance for ietf-ip
-/// origin/status. origin is an ietf-ip ip-address-origin identity suffix
-/// (static/dhcp/link-layer/...), status an ietf-ip address status enum.
-struct AddressInfo {
+  /// One address as reported by the kernel, with provenance for ietf-ip
+  /// origin/status. origin is an ietf-ip ip-address-origin identity suffix
+  /// (static/dhcp/link-layer/...), status an ietf-ip address status enum.
+  struct AddressInfo {
     Address address;
     std::string origin = "static";
     std::string status = "preferred";
     bool tentative = false;
     bool duplicated = false;
-};
+  };
 
-struct InterfaceState {
+  struct InterfaceState {
     std::string name;
     unsigned flags = 0;
     unsigned mtu = 0;
@@ -100,11 +100,11 @@ struct InterfaceState {
     bool fibKnown = false;
 
     bool enabled() const;
-};
+  };
 
-/// Per-address options beyond the address/prefix itself, carried in
-/// ifaliasreq (net/if.h) / in6_aliasreq (netinet6/in6_var.h).
-struct AddressOptions {
+  /// Per-address options beyond the address/prefix itself, carried in
+  /// ifaliasreq (net/if.h) / in6_aliasreq (netinet6/in6_var.h).
+  struct AddressOptions {
     int vhid = 0; // carp(4) virtual host id, 0 = not a carp address
     std::optional<Address> broadcast; // IPv4 broadcast address
     std::optional<Address> destination; // point-to-point peer address
@@ -116,10 +116,10 @@ struct AddressOptions {
     std::optional<std::uint32_t> validLifetime; // seconds, v6
 
     bool operator==(const AddressOptions&) const = default;
-};
+  };
 
-/// Bridge-wide parameters (ifbrparam/ifbropreq, net/if_bridgevar.h).
-struct BridgeParams {
+  /// Bridge-wide parameters (ifbrparam/ifbropreq, net/if_bridgevar.h).
+  struct BridgeParams {
     // Presence marks fields to apply in setBridgeParams(); reads fill
     // every field the kernel reports.
     std::optional<std::uint32_t> timeout; // BRDGSTO, seconds, 0 = never
@@ -132,10 +132,10 @@ struct BridgeParams {
     std::optional<bool> vlanFilter; // IFBRF_VLANFILTER
     std::optional<bool> defaultQinq; // IFBRF_DEFQINQ
     std::optional<std::uint16_t> defaultPvid; // BRDGSDEFPVID, 0 = none
-};
+  };
 
-/// One bridge member (ifbreq) plus its tagged VLAN set.
-struct BridgeMember {
+  /// One bridge member (ifbreq) plus its tagged VLAN set.
+  struct BridgeMember {
     std::string name;
     std::uint32_t flags = 0; // IFBIF_* bits (state)
     std::vector<std::string> flagNames; // set flags, ifconfig names
@@ -147,11 +147,11 @@ struct BridgeMember {
     std::optional<std::uint16_t> vlanProto; // ETHERTYPE_VLAN/QINQ
     std::vector<std::uint16_t> taggedVlans;
     bool span = false; // IFBIF_SPAN
-};
+  };
 
-/// One bridge address-cache entry, learned or static (ifbareq via
-/// BRDGRTS; ifconfig bridge 'addr').
-struct BridgeCacheEntry {
+  /// One bridge address-cache entry, learned or static (ifbareq via
+  /// BRDGRTS; ifconfig bridge 'addr').
+  struct BridgeCacheEntry {
     std::string member;
     std::array<std::uint8_t, 6> mac{};
     std::uint16_t vlan = 0;
@@ -159,18 +159,18 @@ struct BridgeCacheEntry {
     bool sticky = false; // IFBAF_STICKY
     std::uint64_t expire = 0; // ifba_expire, seconds
     bool operator==(const BridgeCacheEntry&) const = default;
-};
+  };
 
-/// A static bridge address-cache entry (ifbareq).
-struct BridgeStaticAddress {
+  /// A static bridge address-cache entry (ifbareq).
+  struct BridgeStaticAddress {
     std::string member;
     std::array<std::uint8_t, 6> mac{};
     std::uint16_t vlan = 0;
     bool operator==(const BridgeStaticAddress&) const = default;
-};
+  };
 
-/// LAGG options (lagg_reqopts/lagg_reqflags, net/if_lagg.h).
-struct LaggOptions {
+  /// LAGG options (lagg_reqopts/lagg_reqflags, net/if_lagg.h).
+  struct LaggOptions {
     std::vector<std::string> hash; // subset of l2/l3/l4
     bool useFlowid = false;
     bool useNuma = false;
@@ -182,10 +182,10 @@ struct LaggOptions {
     std::uint32_t rrLimit = 0; // roundrobin bucket, 0 = unset/default
     std::uint32_t activePorts = 0; // state only
     std::uint32_t flapping = 0; // state only
-};
+  };
 
-/// VXLAN configuration (ifvxlancfg/ifvxlancmd, net/if_vxlan.h).
-struct VxlanConfig {
+  /// VXLAN configuration (ifvxlancfg/ifvxlancmd, net/if_vxlan.h).
+  struct VxlanConfig {
     std::uint32_t vni = 0;
     std::optional<Address> local;
     std::optional<Address> remote; // unicast peer or multicast group
@@ -199,12 +199,12 @@ struct VxlanConfig {
     std::uint8_t ttl = 0;
     bool learn = true;
     std::string multicastInterface; // vxlandev, empty = none
-};
+  };
 
-/// GENEVE configuration (netlink IFLA_GENEVE_*, net/if_geneve.h).
-/// FreeBSD geneve(4) has no ioctl interface; ifconfig uses netlink
-/// only. mode is create-only in the kernel.
-struct GeneveConfig {
+  /// GENEVE configuration (netlink IFLA_GENEVE_*, net/if_geneve.h).
+  /// FreeBSD geneve(4) has no ioctl interface; ifconfig uses netlink
+  /// only. mode is create-only in the kernel.
+  struct GeneveConfig {
     std::string mode; // "l2"/"l3", empty = unknown/not reported
     std::optional<std::uint32_t> vni; // absent = not configured
     std::optional<Address> local;
@@ -229,16 +229,16 @@ struct GeneveConfig {
     std::uint64_t txcsumCount = 0; // state only
     std::uint64_t tsoCount = 0; // state only
     std::uint64_t rxcsumCount = 0; // state only
-};
+  };
 
-/// One carp(4) virtual host on an interface, over the generic-netlink
-/// carp family (netinet/ip_carp_nl.h); peer/version/VRRP fields exist
-/// only there. In setCarpVhid(), absent peer/peer6 mean the multicast
-/// groups (224.0.0.18 / ff02::12), absent version means "carp",
-/// absent vrrpPriority/vrrpInterval keep the kernel's current value,
-/// and empty state keeps the current election state. carpVhids()
-/// fills password from the kernel; callers must never report it.
-struct CarpVhid {
+  /// One carp(4) virtual host on an interface, over the generic-netlink
+  /// carp family (netinet/ip_carp_nl.h); peer/version/VRRP fields exist
+  /// only there. In setCarpVhid(), absent peer/peer6 mean the multicast
+  /// groups (224.0.0.18 / ff02::12), absent version means "carp",
+  /// absent vrrpPriority/vrrpInterval keep the kernel's current value,
+  /// and empty state keeps the current election state. carpVhids()
+  /// fills password from the kernel; callers must never report it.
+  struct CarpVhid {
     int vhid = 0;
     int advBase = 1;
     int advSkew = 0;
@@ -250,30 +250,30 @@ struct CarpVhid {
     std::optional<std::uint8_t> vrrpPriority; // 1..255, vrrpv3 only
     std::optional<std::uint16_t> vrrpInterval; // centiseconds, 0..4095
     bool operator==(const CarpVhid&) const = default;
-};
+  };
 
-/// pfsync(4) configuration over the nvlist interface
-/// (SIOCGETPFSYNCNV/SIOCSETPFSYNCNV, net/if_pfsync.h), which carries
-/// an IPv6 syncpeer and the protocol version. In setPfsyncConfig(),
-/// absent version sends the kernel default
-/// (PFSYNC_MSG_VERSION_DEFAULT).
-struct PfsyncConfig {
+  /// pfsync(4) configuration over the nvlist interface
+  /// (SIOCGETPFSYNCNV/SIOCSETPFSYNCNV, net/if_pfsync.h), which carries
+  /// an IPv6 syncpeer and the protocol version. In setPfsyncConfig(),
+  /// absent version sends the kernel default
+  /// (PFSYNC_MSG_VERSION_DEFAULT).
+  struct PfsyncConfig {
     std::string syncDevice; // empty = none
     std::optional<Address> syncPeer; // IPv4 or IPv6; absent = multicast
     std::uint32_t maxUpdates = 0;
     bool defer = false;
     std::optional<std::uint32_t> version; // 1301/1400/1500
     bool syncOk = false; // state only
-};
+  };
 
-/// One wg(4) peer (wg(8) protocol, dev/wg/if_wg.h). In
-/// setWgConfig(), allowedIps replaces the peer's set as a whole,
-/// absent presharedKey sends an all-zero key (clear), absent
-/// persistentKeepalive sends 0 (off), and remove=true deletes the
-/// peer. An endpoint cannot be cleared in the protocol. rxBytes/
-/// txBytes/lastHandshake are state only; presharedKey is never
-/// filled by wgConfig().
-struct WgPeer {
+  /// One wg(4) peer (wg(8) protocol, dev/wg/if_wg.h). In
+  /// setWgConfig(), allowedIps replaces the peer's set as a whole,
+  /// absent presharedKey sends an all-zero key (clear), absent
+  /// persistentKeepalive sends 0 (off), and remove=true deletes the
+  /// peer. An endpoint cannot be cleared in the protocol. rxBytes/
+  /// txBytes/lastHandshake are state only; presharedKey is never
+  /// filled by wgConfig().
+  struct WgPeer {
     std::array<std::uint8_t, 32> publicKey{};
     std::optional<std::array<std::uint8_t, 32>> presharedKey;
     std::optional<Address> endpointAddress;
@@ -285,25 +285,25 @@ struct WgPeer {
     std::uint64_t txBytes = 0; // state only
     std::int64_t lastHandshake = 0; // state only, epoch seconds, 0 = never
     bool operator==(const WgPeer&) const = default;
-};
+  };
 
-/// wg(4) device configuration. In setWgConfig(), only present fields
-/// are sent, except privateKey: absent sends an all-zero key (clear),
-/// matching wg(8) with an empty key file. wgConfig() never fills
-/// privateKey (the kernel returns it; the wrapper drops it) and
-/// reports publicKey only when a private key is set.
-struct WgConfig {
+  /// wg(4) device configuration. In setWgConfig(), only present fields
+  /// are sent, except privateKey: absent sends an all-zero key (clear),
+  /// matching wg(8) with an empty key file. wgConfig() never fills
+  /// privateKey (the kernel returns it; the wrapper drops it) and
+  /// reports publicKey only when a private key is set.
+  struct WgConfig {
     std::optional<std::array<std::uint8_t, 32>> privateKey;
     std::optional<std::array<std::uint8_t, 32>> publicKey; // state only
     std::optional<std::uint16_t> listenPort; // 0 = random on up
     std::optional<std::uint32_t> fwmark; // user-cookie, 0 = off
     bool replacePeers = false;
     std::vector<WgPeer> peers;
-};
+  };
 
-/// if_ovpn global counters (OVPN_GET_STATS): in/out pairs exactly as
-/// the kernel reports them.
-struct OvpnCounters {
+  /// if_ovpn global counters (OVPN_GET_STATS): in/out pairs exactly as
+  /// the kernel reports them.
+  struct OvpnCounters {
     std::uint64_t lostCtrlIn = 0, lostCtrlOut = 0;
     std::uint64_t lostDataIn = 0, lostDataOut = 0;
     std::uint64_t nomemDataIn = 0, nomemDataOut = 0;
@@ -311,25 +311,25 @@ struct OvpnCounters {
     std::uint64_t ctrlIn = 0, ctrlOut = 0; // control packets
     std::uint64_t tunnelIn = 0, tunnelOut = 0; // tunnel bytes
     std::uint64_t transportIn = 0, transportOut = 0; // transport bytes
-};
+  };
 
-/// One if_ovpn peer's counters (OVPN_GET_PEER_STATS). Peers and keys
-/// are owned by the OpenVPN daemon; only counters are readable.
-struct OvpnPeerStats {
+  /// One if_ovpn peer's counters (OVPN_GET_PEER_STATS). Peers and keys
+  /// are owned by the OpenVPN daemon; only counters are readable.
+  struct OvpnPeerStats {
     std::uint32_t peerId = 0;
     std::uint64_t packetsIn = 0, packetsOut = 0;
     std::uint64_t bytesIn = 0, bytesOut = 0;
-};
+  };
 
-/// Create-time parameters that cannot be set after cloning.
-struct CreateParams {
+  /// Create-time parameters that cannot be set after cloning.
+  struct CreateParams {
     std::optional<std::string> laggType; // ethernet/infiniband
     std::optional<std::string> geneveMode; // "l2"/"l3", create-only
-};
+  };
 
-/// ioctl-based configuration of a single network interface.
-class Interface {
-public:
+  /// ioctl-based configuration of a single network interface.
+  class Interface {
+  public:
     explicit Interface(std::string name);
 
     const std::string& name() const { return m_name; }
@@ -428,8 +428,8 @@ public:
     /// `member` are applied; flags are set/cleared per `flagChanges`
     /// (name -> on) so untouched flags keep their kernel value.
     Result<> configureBridgeMember(const BridgeMember& member,
-        const std::vector<std::pair<std::string, bool>>& flagChanges,
-        bool applyTaggedVlans);
+      const std::vector<std::pair<std::string, bool>>& flagChanges,
+      bool applyTaggedVlans);
     Result<BridgeParams> bridgeParams() const;
     /// Apply the fields present in `params` (presence via the optionals
     /// in the plugin-facing overload below is not needed: every field
@@ -454,10 +454,10 @@ public:
     /// Apply hash layers and boolean/numeric options. Boolean options
     /// are applied per `optionChanges` (name -> on).
     Result<> setLaggOptions(const LaggOptions& options,
-        const std::vector<std::pair<std::string, bool>>& optionChanges,
-        bool applyHash,
-        bool applyFlowidShift,
-        bool applyRrLimit);
+      const std::vector<std::pair<std::string, bool>>& optionChanges,
+      bool applyHash,
+      bool applyFlowidShift,
+      bool applyRrLimit);
 
     // Tunnel outer addresses (SIOCSIFPHYADDR/SIOCGIFPHYADDR/SIOCDIFPHYADDR)
     // for gif/gre clones (vxlan has its own commands below, though the
@@ -543,16 +543,16 @@ public:
     // count or temporary-address lifetime in FreeBSD; those YANG leaves
     // are rejected by the plugin, not mapped here.
     struct Nd6Flags {
-        bool acceptRtadv = false;
-        bool ifDisabled = false;
-        bool noDad = false;
-        bool autoLinkLocal = false;
-        bool noRadr = false; // ND6_IFF_NO_RADR
-        bool defaultInterface = false; // ND6_IFF_DEFAULTIF
-        bool nud = false; // ND6_IFF_NUD (neighbor unreachability detection)
-        bool noPreferIface = false; // ND6_IFF_NO_PREFER_IFACE
-        bool stableAddress = false; // ND6_IFF_STABLEADDR
-        std::uint32_t raw = 0;
+      bool acceptRtadv = false;
+      bool ifDisabled = false;
+      bool noDad = false;
+      bool autoLinkLocal = false;
+      bool noRadr = false; // ND6_IFF_NO_RADR
+      bool defaultInterface = false; // ND6_IFF_DEFAULTIF
+      bool nud = false; // ND6_IFF_NUD (neighbor unreachability detection)
+      bool noPreferIface = false; // ND6_IFF_NO_PREFER_IFACE
+      bool stableAddress = false; // ND6_IFF_STABLEADDR
+      std::uint32_t raw = 0;
     };
     Result<Nd6Flags> nd6Flags() const;
     Result<> setNd6Flags(const Nd6Flags& flags);
@@ -570,135 +570,135 @@ public:
     static Result<InterfaceState> get(const std::string& name);
     static Result<std::vector<InterfaceState>> list();
 
-private:
+  private:
     std::string m_name;
-};
+  };
 
-std::string formatAddress(const Address& address);
+  std::string formatAddress(const Address& address);
 
-/// Unicast packets from an if_data total and multicast count
-/// (broadcast is folded into the multicast count by the kernel).
-/// Saturates at 0 if the counters are inconsistent.
-std::uint64_t unicastPackets(std::uint64_t total, std::uint64_t multicast);
+  /// Unicast packets from an if_data total and multicast count
+  /// (broadcast is folded into the multicast count by the kernel).
+  /// Saturates at 0 if the counters are inconsistent.
+  std::uint64_t unicastPackets(std::uint64_t total, std::uint64_t multicast);
 
-/// ifconfig(8) flag names this wrapper can set/clear, e.g. "arp",
-/// "allmulti", "link1". "arp" is inverted (IFF_NOARP).
-std::vector<std::string> interfaceFlagNames();
-/// Names of the settable flags currently on in `flags`.
-std::vector<std::string> interfaceFlagsOn(unsigned flags);
-/// Bridge member flag names (IFBIF_*): discover, learn, sticky,
-/// private, stp, edge, autoedge, ptp, autoptp, qinq, span.
-std::vector<std::string> bridgeMemberFlagNames();
-/// True when `identity` is a stelleri-if-type identity (a FreeBSD
-/// clone driver with no iana-if-type identity), as opposed to an
-/// iana-if-type identity.
-bool isStelleriIfType(const std::string& identity);
-/// Peer end of an epair interface name ("epair0a" -> "epair0b"), or
-/// nullopt when the name is not an epair end.
-std::optional<std::string> epairPeer(const std::string& name);
+  /// ifconfig(8) flag names this wrapper can set/clear, e.g. "arp",
+  /// "allmulti", "link1". "arp" is inverted (IFF_NOARP).
+  std::vector<std::string> interfaceFlagNames();
+  /// Names of the settable flags currently on in `flags`.
+  std::vector<std::string> interfaceFlagsOn(unsigned flags);
+  /// Bridge member flag names (IFBIF_*): discover, learn, sticky,
+  /// private, stp, edge, autoedge, ptp, autoptp, qinq, span.
+  std::vector<std::string> bridgeMemberFlagNames();
+  /// True when `identity` is a stelleri-if-type identity (a FreeBSD
+  /// clone driver with no iana-if-type identity), as opposed to an
+  /// iana-if-type identity.
+  bool isStelleriIfType(const std::string& identity);
+  /// Peer end of an epair interface name ("epair0a" -> "epair0b"), or
+  /// nullopt when the name is not an epair end.
+  std::optional<std::string> epairPeer(const std::string& name);
 
-/// Link-local IPv6 addresses of every interface as "fe80::...%ifname",
-/// suitable for getaddrinfo(3) (NETCONF listeners) and LLDP management
-/// addresses.
-Result<std::vector<std::string>> linkLocalAddresses();
+  /// Link-local IPv6 addresses of every interface as "fe80::...%ifname",
+  /// suitable for getaddrinfo(3) (NETCONF listeners) and LLDP management
+  /// addresses.
+  Result<std::vector<std::string>> linkLocalAddresses();
 
-/// ifconfig(8)-style name of a media word, e.g. "1000baseT full-duplex".
-std::string mediaName(std::uint32_t media);
-/// Media subtype named `name` (e.g. "1000baseT"), as the raw if_media.h
-/// word. Case-insensitive.
-std::optional<std::uint32_t> parseMediaSubtype(const std::string& name);
-/// Media option named `name` (e.g. "full-duplex"), as the raw if_media.h
-/// word. Case-insensitive.
-std::optional<std::uint32_t> parseMediaOption(const std::string& name);
+  /// ifconfig(8)-style name of a media word, e.g. "1000baseT full-duplex".
+  std::string mediaName(std::uint32_t media);
+  /// Media subtype named `name` (e.g. "1000baseT"), as the raw if_media.h
+  /// word. Case-insensitive.
+  std::optional<std::uint32_t> parseMediaSubtype(const std::string& name);
+  /// Media option named `name` (e.g. "full-duplex"), as the raw if_media.h
+  /// word. Case-insensitive.
+  std::optional<std::uint32_t> parseMediaOption(const std::string& name);
 
-/// Media word for `subtype` (optional) and `options` on top of `current`.
-/// Options named "-x" are cleared instead of set. The media instance
-/// (IFM_IMASK bits, ifconfig 'inst') in `current` is preserved.
-Result<std::uint32_t> composeMedia(std::uint32_t current,
+  /// Media word for `subtype` (optional) and `options` on top of `current`.
+  /// Options named "-x" are cleared instead of set. The media instance
+  /// (IFM_IMASK bits, ifconfig 'inst') in `current` is preserved.
+  Result<std::uint32_t> composeMedia(std::uint32_t current,
     const std::optional<std::string>& subtype,
     const std::vector<std::string>& options);
-/// As composeMedia, plus set the media instance (0..15, IFM_ISHIFT)
-/// when `instance` is present.
-Result<std::uint32_t> composeMedia(std::uint32_t current,
+  /// As composeMedia, plus set the media instance (0..15, IFM_ISHIFT)
+  /// when `instance` is present.
+  Result<std::uint32_t> composeMedia(std::uint32_t current,
     const std::optional<std::string>& subtype,
     const std::vector<std::string>& options,
     const std::optional<std::uint8_t>& instance);
-/// Media instance (IFM_IMASK >> IFM_ISHIFT) of a media word.
-std::uint8_t mediaInstance(std::uint32_t media);
+  /// Media instance (IFM_IMASK >> IFM_ISHIFT) of a media word.
+  std::uint8_t mediaInstance(std::uint32_t media);
 
-/// IPv6 address with its low 64 bits replaced by the modified
-/// EUI-64 identifier for `mac` (ifconfig 'eui64'): FF:FE inserted in
-/// the middle, universal/local bit inverted. Prefix length and the
-/// high 64 bits come from `prefix`.
-Address eui64Address(const Address& prefix, const std::array<std::uint8_t, 6>& mac);
-/// True for a multicast IP address (geneve/vxlan group checks).
-bool isMulticastAddress(const Address& address);
+  /// IPv6 address with its low 64 bits replaced by the modified
+  /// EUI-64 identifier for `mac` (ifconfig 'eui64'): FF:FE inserted in
+  /// the middle, universal/local bit inverted. Prefix length and the
+  /// high 64 bits come from `prefix`.
+  Address eui64Address(const Address& prefix, const std::array<std::uint8_t, 6>& mac);
+  /// True for a multicast IP address (geneve/vxlan group checks).
+  bool isMulticastAddress(const Address& address);
 
-/// Apply "name"/"-name" low-32 capability changes to `enabled`,
-/// bounded by `supported`. IFCAP2 names are an error here; split them
-/// out with splitCapabilityChanges() first.
-Result<int> applyCapabilityChanges(
+  /// Apply "name"/"-name" low-32 capability changes to `enabled`,
+  /// bounded by `supported`. IFCAP2 names are an error here; split them
+  /// out with splitCapabilityChanges() first.
+  Result<int> applyCapabilityChanges(
     int enabled, int supported, const std::vector<std::string>& changes);
 
-/// Split "name"/"-name" capability changes into low-32 changes (for
-/// applyCapabilityChanges) and IFCAP2 changes as canonical
-/// name -> on pairs (for setCap2Capabilities). "rxtls" expands to
-/// rxtls4+rxtls6, as in ifconfig(8).
-Result<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, bool>>>>
-splitCapabilityChanges(const std::vector<std::string>& changes);
+  /// Split "name"/"-name" capability changes into low-32 changes (for
+  /// applyCapabilityChanges) and IFCAP2 changes as canonical
+  /// name -> on pairs (for setCap2Capabilities). "rxtls" expands to
+  /// rxtls4+rxtls6, as in ifconfig(8).
+  Result<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, bool>>>>
+  splitCapabilityChanges(const std::vector<std::string>& changes);
 
-/// ifconfig(8)-style names of the capability bits in `capabilities`.
-std::vector<std::string> capabilityNames(int capabilities);
-/// Capability bit named `name` (e.g. "rxcsum"), or nullopt when unknown.
-/// Covers every low-32 IFCAP_* bit in net/if.h plus the ifconfig(8)
-/// aliases (tso, wol, toe, hwcsum, ...). IFCAP2 bits (>=32, NV ioctl
-/// only) are deliberately not returned: SIOCGIFCAP cannot report them.
-std::optional<int> parseCapabilityName(const std::string& name);
-/// True for IFCAP2 capability names (rxtls, rxtls4, rxtls6,
-/// ipsec_offload, genevehwcsum, genevehwtso and underscore aliases),
-/// which go through SIOCGIFCAPNV/SIOCSIFCAPNV, not SIOCGIFCAP.
-bool isCap2Name(const std::string& name);
-/// Canonical name for an IFCAP2 name/alias ("IPSEC" -> "ipsec_offload",
-/// "geneve_hwcsum" -> "genevehwcsum"), or nullopt when not IFCAP2.
-/// "rxtls" has no single canonical name and returns nullopt.
-std::optional<std::string> cap2CanonicalName(const std::string& name);
-/// Kernel nvlist name for a canonical IFCAP2 name ("ipsec_offload" ->
-/// "IPSEC", net/if_strings.h), or nullopt when not in the table.
-std::optional<std::string> cap2KernelName(const std::string& canonical);
+  /// ifconfig(8)-style names of the capability bits in `capabilities`.
+  std::vector<std::string> capabilityNames(int capabilities);
+  /// Capability bit named `name` (e.g. "rxcsum"), or nullopt when unknown.
+  /// Covers every low-32 IFCAP_* bit in net/if.h plus the ifconfig(8)
+  /// aliases (tso, wol, toe, hwcsum, ...). IFCAP2 bits (>=32, NV ioctl
+  /// only) are deliberately not returned: SIOCGIFCAP cannot report them.
+  std::optional<int> parseCapabilityName(const std::string& name);
+  /// True for IFCAP2 capability names (rxtls, rxtls4, rxtls6,
+  /// ipsec_offload, genevehwcsum, genevehwtso and underscore aliases),
+  /// which go through SIOCGIFCAPNV/SIOCSIFCAPNV, not SIOCGIFCAP.
+  bool isCap2Name(const std::string& name);
+  /// Canonical name for an IFCAP2 name/alias ("IPSEC" -> "ipsec_offload",
+  /// "geneve_hwcsum" -> "genevehwcsum"), or nullopt when not IFCAP2.
+  /// "rxtls" has no single canonical name and returns nullopt.
+  std::optional<std::string> cap2CanonicalName(const std::string& name);
+  /// Kernel nvlist name for a canonical IFCAP2 name ("ipsec_offload" ->
+  /// "IPSEC", net/if_strings.h), or nullopt when not in the table.
+  std::optional<std::string> cap2KernelName(const std::string& canonical);
 
-/// Effective IP forwarding. FreeBSD has no per-interface forwarding
-/// switch: net.inet.ip.forwarding / net.inet6.ip6.forwarding are
-/// global router-mode sysctls that apply to datagrams received on
-/// every interface. This is the only faithful source for the
-/// ietf-ip forwarding operational leaves; a per-interface config
-/// value that differs from it cannot be satisfied.
-struct GlobalIpForwarding {
+  /// Effective IP forwarding. FreeBSD has no per-interface forwarding
+  /// switch: net.inet.ip.forwarding / net.inet6.ip6.forwarding are
+  /// global router-mode sysctls that apply to datagrams received on
+  /// every interface. This is the only faithful source for the
+  /// ietf-ip forwarding operational leaves; a per-interface config
+  /// value that differs from it cannot be satisfied.
+  struct GlobalIpForwarding {
     bool ipv4 = false;
     bool ipv6 = false;
 
     bool operator==(const GlobalIpForwarding&) const = default;
-};
-Result<GlobalIpForwarding> globalIpForwarding();
+  };
+  Result<GlobalIpForwarding> globalIpForwarding();
 
-/// Base64 for wg(4) keys (YANG binary is base64 on the wire).
-/// Decoding rejects characters outside the alphabet and bad padding.
-std::string base64Encode(const std::uint8_t* data, std::size_t length);
-Result<std::vector<std::uint8_t>> base64Decode(const std::string& text);
+  /// Base64 for wg(4) keys (YANG binary is base64 on the wire).
+  /// Decoding rejects characters outside the alphabet and bad padding.
+  std::string base64Encode(const std::uint8_t* data, std::size_t length);
+  Result<std::vector<std::uint8_t>> base64Decode(const std::string& text);
 
-/// IANA ifType identity suffix for a kernel ifi_type (net/if_types.h),
-/// e.g. IFT_L2VLAN -> "l2vlan". Unknown types map to "other", never to a
-/// guessed ethernet/loopback.
-std::string ianaIfType(std::uint8_t ifType);
-/// FreeBSD clone driver for an IANA ifType identity suffix, or nullopt
-/// when the type is physical/ambiguous (ethernetCsmacd, other, ...).
-std::optional<std::string> cloneDriverForIanaType(const std::string& identity);
-/// Expected IANA identity suffix for a FreeBSD clone driver, or nullopt.
-std::optional<std::string> ianaTypeForCloneDriver(const std::string& driver);
-/// stelleri-if-type supplement value for a clone driver / interface name:
-/// the driver name itself for FreeBSD-only kinds that iana-if-type cannot
-/// distinguish (epair, tap, tun, disc, carp, enc, pflog, pfsync, stf,
-/// vxlan, wg, ...). This is the value the YANG supplement leaf carries;
-/// ietf-interfaces:type stays primary.
-std::string stelleriIfType(const std::string& cloneDriverOrName);
+  /// IANA ifType identity suffix for a kernel ifi_type (net/if_types.h),
+  /// e.g. IFT_L2VLAN -> "l2vlan". Unknown types map to "other", never to a
+  /// guessed ethernet/loopback.
+  std::string ianaIfType(std::uint8_t ifType);
+  /// FreeBSD clone driver for an IANA ifType identity suffix, or nullopt
+  /// when the type is physical/ambiguous (ethernetCsmacd, other, ...).
+  std::optional<std::string> cloneDriverForIanaType(const std::string& identity);
+  /// Expected IANA identity suffix for a FreeBSD clone driver, or nullopt.
+  std::optional<std::string> ianaTypeForCloneDriver(const std::string& driver);
+  /// stelleri-if-type supplement value for a clone driver / interface name:
+  /// the driver name itself for FreeBSD-only kinds that iana-if-type cannot
+  /// distinguish (epair, tap, tun, disc, carp, enc, pflog, pfsync, stf,
+  /// vxlan, wg, ...). This is the value the YANG supplement leaf carries;
+  /// ietf-interfaces:type stays primary.
+  std::string stelleriIfType(const std::string& cloneDriverOrName);
 
 } // namespace stelleri::kernel

@@ -9,11 +9,11 @@
 
 namespace stelleri::client {
 
-/// One desired station network from the running configuration
-/// (`stelleri-wireless:wireless/network`). Secrets are deliberately
-/// not carried here: show surfaces never need them, and a struct that
-/// cannot hold a passphrase cannot leak one into a table.
-struct WirelessNetwork {
+  /// One desired station network from the running configuration
+  /// (`stelleri-wireless:wireless/network`). Secrets are deliberately
+  /// not carried here: show surfaces never need them, and a struct that
+  /// cannot hold a passphrase cannot leak one into a table.
+  struct WirelessNetwork {
     std::string interface;
     std::string ssid;
     std::string security; // OPEN, WPA2_PERSONAL, WPA3_SAE, ...
@@ -28,10 +28,10 @@ struct WirelessNetwork {
     bool fils{false};
     std::string mode; // interface VAP mode (station/ibss/mesh/...)
     std::string parentDevice; // configured parent radio, if any
-};
+  };
 
-/// One scanned BSS from operational state.
-struct WirelessScanResult {
+  /// One scanned BSS from operational state.
+  struct WirelessScanResult {
     std::string interface;
     std::string bssid;
     std::string ssid; // empty = hidden / non-UTF-8
@@ -44,12 +44,12 @@ struct WirelessScanResult {
     std::vector<std::string> keyManagement;
     bool privacy{false};
     std::optional<std::uint32_t> beaconIntervalMs;
-};
+  };
 
-/// Association state of one wireless interface from operational data.
-/// `available` is false when the instance reports no wireless state
-/// for the interface (not a net80211 VAP, or no state reported).
-struct WirelessState {
+  /// Association state of one wireless interface from operational data.
+  /// `available` is false when the instance reports no wireless state
+  /// for the interface (not a net80211 VAP, or no state reported).
+  struct WirelessState {
     std::string interface;
     bool available{false};
     bool wpaSupplicantAvailable{false};
@@ -77,14 +77,14 @@ struct WirelessState {
     /// unicast-rate", "chan-list" entries comma-joined).
     /// Absent leaf = driver did not report it.
     std::map<std::string, std::string> longTail;
-};
+  };
 
-/// A change to one desired wireless network on one interface. With
-/// `remove`, the network entry (or, when `ssid` is empty, the whole
-/// wireless container) is deleted instead of set. Fields left unset
-/// are not touched, except that setting a network always sets ssid +
-/// security together (the schema requires both).
-struct WirelessEdit {
+  /// A change to one desired wireless network on one interface. With
+  /// `remove`, the network entry (or, when `ssid` is empty, the whole
+  /// wireless container) is deleted instead of set. Fields left unset
+  /// are not touched, except that setting a network always sets ssid +
+  /// security together (the schema requires both).
+  struct WirelessEdit {
     std::string interface;
     std::string ssid;
     std::optional<std::string> security;
@@ -156,24 +156,24 @@ struct WirelessEdit {
     std::map<std::string, std::vector<std::string>> longTailLists;
     std::vector<std::string> removeLongTailFields;
     bool remove{false};
-};
+  };
 
-/// One usable channel of a parent radio (operational).
-struct WirelessRadioChannel {
+  /// One usable channel of a parent radio (operational).
+  struct WirelessRadioChannel {
     std::uint32_t frequency{0}; // MHz
     std::uint32_t channel{0};
     std::uint32_t flags{0};
     std::string operatingFrequency; // identity suffix, e.g. FREQ_5GHZ
     std::uint32_t widthMhz{0};
     std::optional<double> maxTxPowerDb;
-};
+  };
 
-/// One parent wireless radio (/stelleri-wireless:wireless/radio):
-/// configured leaves plus operational state, merged. The radio is
-/// not an interface; `vaps` are the wlanN interfaces cloned from
-/// it. Absent state fields mean the radio has no VAP to read
-/// net80211 ioctls through (or the driver did not answer).
-struct WirelessRadio {
+  /// One parent wireless radio (/stelleri-wireless:wireless/radio):
+  /// configured leaves plus operational state, merged. The radio is
+  /// not an interface; `vaps` are the wlanN interfaces cloned from
+  /// it. Absent state fields mean the radio has no VAP to read
+  /// net80211 ioctls through (or the driver did not answer).
+  struct WirelessRadio {
     std::string name; // ath0, iwlwifi0, ...
     std::string driver;
     bool present{false};
@@ -196,19 +196,19 @@ struct WirelessRadio {
     std::string configuredCountry;
     std::string configuredRegdomain;
     std::optional<double> configuredTxPowerMaxDb;
-};
+  };
 
-/// A change to one parent radio's configuration. With `remove`,
-/// the radio entry is deleted; `removeFields` deletes single
-/// leaves (country/regdomain/tx-power-max). Setting a radio that
-/// is not configured yet creates its entry.
-struct WirelessRadioEdit {
+  /// A change to one parent radio's configuration. With `remove`,
+  /// the radio entry is deleted; `removeFields` deletes single
+  /// leaves (country/regdomain/tx-power-max). Setting a radio that
+  /// is not configured yet creates its entry.
+  struct WirelessRadioEdit {
     std::string name;
     std::optional<std::string> country;
     std::optional<std::string> regdomain;
     std::optional<double> txPowerMaxDb;
     std::vector<std::string> removeFields;
     bool remove{false};
-};
+  };
 
 } // namespace stelleri::client

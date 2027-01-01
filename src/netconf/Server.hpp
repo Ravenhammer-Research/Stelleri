@@ -23,13 +23,13 @@ struct nc_session;
 
 namespace stelleri {
 
-/// One dynamic subscription (RFC 8639 establish-subscription, with
-/// the RFC 8641 datastore target). Configured subscriptions (the
-/// 'configured' feature) are not implemented.
-struct Subscription {
+  /// One dynamic subscription (RFC 8639 establish-subscription, with
+  /// the RFC 8641 datastore target). Configured subscriptions (the
+  /// 'configured' feature) are not implemented.
+  struct Subscription {
     enum class Target {
-        Stream, ///< ietf-subscribed-notifications stream target
-        Datastore, ///< ietf-yang-push datastore target
+      Stream, ///< ietf-subscribed-notifications stream target
+      Datastore, ///< ietf-yang-push datastore target
     };
 
     std::uint32_t id = 0;
@@ -64,24 +64,24 @@ struct Subscription {
     bool snapshotBaselined = false;
     std::uint64_t sentEventRecords = 0;
     std::uint64_t excludedEventRecords = 0;
-};
+  };
 
-/// One DTLS-over-SCTP listen endpoint, mirroring a
-/// stelleri-sctp-server sctp-dtls endpoint in
-/// /ietf-netconf-server:netconf-server/listen/endpoints. There is no
-/// plain-SCTP variant: cert/key/CA paths are mandatory.
-/// One ietf-x509-cert-to-name (RFC 7407) mapping entry of an
-/// endpoint's netconf-server-parameters/client-identity-mappings,
-/// in configured (id) order.
-struct CertToNameEntry {
+  /// One DTLS-over-SCTP listen endpoint, mirroring a
+  /// stelleri-sctp-server sctp-dtls endpoint in
+  /// /ietf-netconf-server:netconf-server/listen/endpoints. There is no
+  /// plain-SCTP variant: cert/key/CA paths are mandatory.
+  /// One ietf-x509-cert-to-name (RFC 7407) mapping entry of an
+  /// endpoint's netconf-server-parameters/client-identity-mappings,
+  /// in configured (id) order.
+  struct CertToNameEntry {
     std::optional<std::string> fingerprint; ///< tls-fingerprint hex, absent = any cert
     std::string
-        mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
+      mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
     std::optional<std::string> name; ///< specified only
     bool operator==(const CertToNameEntry&) const = default;
-};
+  };
 
-struct SctpEndpointConfig {
+  struct SctpEndpointConfig {
     std::string name = "stelleri-sctp";
     std::string address = "::";
     std::uint16_t port = 6513;
@@ -111,9 +111,9 @@ struct SctpEndpointConfig {
     /// cert-to-name mapping; empty = the certificate must name
     /// the in-tunnel username (SAN, else CN).
     std::vector<CertToNameEntry> certToName;
-};
+  };
 
-struct NetconfOptions {
+  struct NetconfOptions {
     /// NETCONF UNIX socket path. Required at startup (the UNIX socket
     /// is the only endpoint guaranteed available during boot).
     std::optional<std::string> unixSocketPath;
@@ -137,16 +137,16 @@ struct NetconfOptions {
     std::uint16_t maxSessions = 0;
     /// Terminate sessions without activity after this many seconds, 0 for off.
     std::uint32_t idleTimeoutSeconds = 0;
-};
+  };
 
-/// NETCONF server (UNIX socket and optional DTLS-over-SCTP
-/// listeners; SSH and plain SCTP are never offered).
-///
-/// libnetconf2-cpp upstream only wraps the NETCONF client, so this
-/// class is a small RAII wrapper over libnetconf2's C server API
-/// (nc_server.h).
-class NetconfServer {
-public:
+  /// NETCONF server (UNIX socket and optional DTLS-over-SCTP
+  /// listeners; SSH and plain SCTP are never offered).
+  ///
+  /// libnetconf2-cpp upstream only wraps the NETCONF client, so this
+  /// class is a small RAII wrapper over libnetconf2's C server API
+  /// (nc_server.h).
+  class NetconfServer {
+  public:
     NetconfServer(SchemaContext& schema, Datastore& datastore, NetconfOptions options);
     ~NetconfServer();
 
@@ -197,7 +197,7 @@ public:
     void sendNotification(const libyang::DataNode& notification);
     void flushPendingNotifications();
     void deliverLater(
-        std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
+      std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
     /// Hint that operational data changed (e.g. a routing-socket
     /// event): on-change yang-push subscriptions are re-evaluated on
     /// the next runOnce instead of waiting for their dampening
@@ -214,13 +214,13 @@ public:
     void setMaxSessions(std::uint16_t value) { m_options.maxSessions = value; }
     void setIdleTimeout(std::uint32_t seconds) { m_options.idleTimeoutSeconds = seconds; }
 
-private:
+  private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleGet(
-        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView);
+      lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView);
     nc_server_reply* handleGetConfig(
-        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+      lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, nc_session* session);
@@ -228,10 +228,10 @@ private:
     nc_server_reply* handleSystemPower(const std::string& name, nc_session* session);
     nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEstablishSubscription(
-        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+      lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleModifySubscription(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleDeleteSubscription(
-        const libyang::DataNode& rpc, nc_session* session, bool kill);
+      const libyang::DataNode& rpc, nc_session* session, bool kill);
     nc_server_reply* handleResyncSubscription(const libyang::DataNode& rpc, nc_session* session);
     void checkIdleTimeout();
 
@@ -239,13 +239,13 @@ private:
     /// (see Subscription::subject).
     NacmSubject subjectForSession(nc_session* session) const;
     std::optional<libyang::DataNode> filterRead(
-        const std::optional<libyang::DataNode>& data, nc_session* session);
+      const std::optional<libyang::DataNode>& data, nc_session* session);
     /// NACM write check for an edit forest, including the
     /// descendant-deny-vs-parent-delete case: deleting a container
     /// is checked against every descendant present in `current`.
     Result<> checkWriteAccess(const libyang::DataNode& edit,
-        const std::optional<libyang::DataNode>& current,
-        nc_session* session);
+      const std::optional<libyang::DataNode>& current,
+      nc_session* session);
     /// NACM check that the subject may read every node of `data`
     /// (copy-config source: copying unreadable data into a readable
     /// datastore would leak it).
@@ -261,14 +261,14 @@ private:
     /// NACM configuration the house policy applies (the transport
     /// and socket permissions are the gate), as for other RPCs.
     Result<> checkDefaultDenyAllExec(
-        const std::string& module, const std::string& name, nc_session* session);
+      const std::string& module, const std::string& name, nc_session* session);
 
     bool maySendStream(const Subscription& subscription,
-        const libyang::DataNode& notification,
-        std::time_t timestamp,
-        const std::optional<libyang::DataNode>& nacm);
+      const libyang::DataNode& notification,
+      std::time_t timestamp,
+      const std::optional<libyang::DataNode>& nacm);
     void deliverToSession(
-        std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
+      std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
     void replaySubscription(Subscription& subscription);
     void serviceSubscriptions();
     void terminateSubscription(std::uint32_t id, const std::string& reason, bool notifyOwner);
@@ -276,7 +276,7 @@ private:
     /// Selection- and NACM-filtered snapshot for a datastore
     /// subscription; also reports whether NACM excluded anything.
     std::optional<libyang::DataNode> pushSnapshot(
-        const Subscription& subscription, bool& incomplete);
+      const Subscription& subscription, bool& incomplete);
     void sendPushUpdate(Subscription& subscription);
     void sendPushChange(Subscription& subscription);
     /// Operational state owned by the server itself (streams,
@@ -302,9 +302,9 @@ private:
     /// listener was registered with (addresses, streams,
     /// material, PAM, cert-to-name) so a change re-registers it.
     struct BoundSctpListener {
-        std::string address;
-        std::uint16_t port = 0;
-        std::string signature;
+      std::string address;
+      std::uint16_t port = 0;
+      std::string signature;
     };
     /// Bound listeners by endpoint name.
     std::map<std::string, BoundSctpListener> m_boundSctpListeners;
@@ -323,13 +323,13 @@ private:
     /// RPC reply) so they cannot race the reply on the wire: libnetconf2
     /// clients discard notifications met while waiting for a reply.
     struct PendingDelivery {
-        std::optional<std::uint32_t> sessionId; // set: targeted delivery
-        libyang::DataNode notification;
-        std::time_t timestamp{};
+      std::optional<std::uint32_t> sessionId; // set: targeted delivery
+      libyang::DataNode notification;
+      std::time_t timestamp{};
     };
     std::vector<PendingDelivery> m_pendingDeliveries;
 
     static NetconfServer* s_instance;
-};
+  };
 
 } // namespace stelleri

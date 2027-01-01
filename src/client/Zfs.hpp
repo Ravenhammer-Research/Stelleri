@@ -11,9 +11,9 @@
 
 namespace stelleri::client {
 
-using ZfsPoolEdit = DomainFieldEdit;
+  using ZfsPoolEdit = DomainFieldEdit;
 
-struct ZfsDataset {
+  struct ZfsDataset {
     std::string name;
     std::string type;
     std::string mountpoint;
@@ -21,19 +21,19 @@ struct ZfsDataset {
     std::uint64_t usedBytes{0};
     std::uint64_t availableBytes{0};
     std::string error;
-};
+  };
 
-struct ZfsSnapshot {
+  struct ZfsSnapshot {
     std::string name;
     bool present{false};
     std::string creation;
     std::uint64_t usedBytes{0};
     std::string error;
-};
+  };
 
-/// One configured ZFS pool plus supervisor state and its
-/// configured datasets/snapshots.
-struct ZfsPool {
+  /// One configured ZFS pool plus supervisor state and its
+  /// configured datasets/snapshots.
+  struct ZfsPool {
     std::string name;
     bool enabled{true};
     std::string supervisor; // imported/exported/absent/failed/unavailable
@@ -46,6 +46,6 @@ struct ZfsPool {
     std::vector<ZfsDataset> datasets;
     std::vector<ZfsSnapshot> snapshots;
     std::vector<std::pair<std::string, std::string>> entries;
-};
+  };
 
 } // namespace stelleri::client

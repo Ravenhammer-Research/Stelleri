@@ -11,9 +11,9 @@
 
 namespace stelleri {
 
-/// Owns the libyang schema context and loads the bundled model set.
-class SchemaContext {
-public:
+  /// Owns the libyang schema context and loads the bundled model set.
+  class SchemaContext {
+  public:
     explicit SchemaContext(std::filesystem::path yangDir);
 
     SchemaContext(const SchemaContext&) = delete;
@@ -25,9 +25,9 @@ public:
     /// Modules loaded at startup, in load order.
     const std::vector<std::string>& loadedModules() const { return m_loaded; }
 
-private:
+  private:
     libyang::Context m_context;
     std::vector<std::string> m_loaded;
-};
+  };
 
 } // namespace stelleri
