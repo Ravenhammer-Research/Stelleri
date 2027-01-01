@@ -87,8 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     shell = Shell(client)
 
     if arguments.command is not None:
-        shell.execute(arguments.command)
-        return 0
+        return 0 if shell.execute(arguments.command) else 1
 
     if login:
         _source_rc(shell)

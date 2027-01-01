@@ -194,6 +194,69 @@ def build(cmd, L, P, modesets):
             config, "match ethertype in an eth/mixed ACL ACE "
             "(ietf-ethertypes name or decimal)",
             "set firewall acl l2 ace a1 ethertype arp"),
+        # Netgraph/vnet/lifecycle set/delete forms in the tree
+        # for completion/help; execution goes through
+        # translate_set (which also covers the remaining forms).
+        cmd((L("set"), L("netgraph"), L("node"), P("node"),
+             L("type"), P("type")),
+            lambda s, p: s.do_set_line(
+                ["netgraph", "node", p["node"], "type", p["type"]],
+                False),
+            config, "create/manage a netgraph node of a type",
+            "set netgraph node br0 type bridge"),
+        cmd((L("delete"), L("netgraph"), L("node"), P("node")),
+            lambda s, p: s.do_set_line(
+                ["netgraph", "node", p["node"]], True),
+            config, "delete a netgraph node"),
+        cmd((L("set"), L("vnet"), L("jail"), P("jail"),
+             L("interface"), P("interface")),
+            lambda s, p: s.do_set_line(
+                ["vnet", "jail", p["jail"], "interface",
+                 p["interface"]], False),
+            config, "loan an interface into a jail's vnet",
+            "set vnet jail web interface igb1"),
+        cmd((L("delete"), L("vnet"), L("jail"), P("jail"),
+             L("interface"), P("interface")),
+            lambda s, p: s.do_set_line(
+                ["vnet", "jail", p["jail"], "interface",
+                 p["interface"]], True),
+            config, "reclaim an interface from a jail's vnet"),
+        cmd((L("set"), L("vnet"), L("epair"), P("epair"),
+             L("b-jail"), P("jail")),
+            lambda s, p: s.do_set_line(
+                ["vnet", "epair", p["epair"], "b-jail", p["jail"]],
+                False),
+            config, "loan the epair b-end into a jail",
+            "set vnet epair epair0 b-jail web"),
+        cmd((L("set"), L("jail"), P("jail"), P("jail-leaf"), P("value")),
+            lambda s, p: s.do_set_line(
+                ["jail", p["jail"], p["jail-leaf"], p["value"]], False),
+            config, "set a jail leaf", "set jail web vnet new"),
+        cmd((L("delete"), L("jail"), P("jail")),
+            lambda s, p: s.do_set_line(["jail", p["jail"]], True),
+            config, "delete a jail definition"),
+        cmd((L("delete"), L("jail"), P("jail"), P("jail-leaf")),
+            lambda s, p: s.do_set_line(
+                ["jail", p["jail"], p["jail-leaf"]], True),
+            config, "delete one jail leaf"),
+        cmd((L("set"), L("vm"), P("vm"), P("vm-leaf"), P("value")),
+            lambda s, p: s.do_set_line(
+                ["vm", p["vm"], p["vm-leaf"], p["value"]], False),
+            config, "set a VM leaf", "set vm web memory-mib 4096"),
+        cmd((L("delete"), L("vm"), P("vm")),
+            lambda s, p: s.do_set_line(["vm", p["vm"]], True),
+            config, "delete a VM definition"),
+        cmd((L("set"), L("zfs"), L("pool"), P("pool"),
+             P("zfs-pool-leaf"), P("value")),
+            lambda s, p: s.do_set_line(
+                ["zfs", "pool", p["pool"], p["zfs-pool-leaf"],
+                 p["value"]], False),
+            config, "set a ZFS pool leaf",
+            "set zfs pool tank enabled true"),
+        cmd((L("delete"), L("zfs"), L("pool"), P("pool")),
+            lambda s, p: s.do_set_line(
+                ["zfs", "pool", p["pool"]], True),
+            config, "forget a ZFS pool definition"),
         cmd((L("set"), L("description"), P("text")),
             lambda s, p: s.do_set_line(["description", p["text"]], False),
             config_if, "set the interface description"),

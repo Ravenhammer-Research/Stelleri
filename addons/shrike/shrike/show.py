@@ -412,8 +412,28 @@ class ShowMixin:
     def do_show_schema(self, params: dict[str, str]) -> None:
         output.print_line(self.client.get_schema(params["module"]))
 
+    def do_show_schema_path(self, tokens: list[str]) -> None:
+        """show <module:node> [child|<key> ...]: any node of the
+        server-enumerated schema (config and state), read from the
+        operational datastore by XPath filter. Unknown paths are
+        errors, never an empty table."""
+        vocabulary = self.schema_vocabulary()
+        path = vocabulary.translate_show(tokens) \
+            if vocabulary is not None else None
+        if path is None:
+            output.print_error(f"unknown command: show {' '.join(tokens)}")
+            return
+        entries = self.client.get_data("operational", xpath_filter=path)
+        self._print_entries(entries, f"(no data at {path})")
+
     def do_show_notifications(self, params: dict[str, str]) -> None:
-        timeout = int(params["timeout"]) if params.get("timeout", "").isdigit() else 0
+        timeout_text = params.get("timeout")
+        if timeout_text is not None and not timeout_text.isdigit():
+            output.print_error(
+                f"timeout must be a number of milliseconds, "
+                f"not '{timeout_text}'")
+            return
+        timeout = int(timeout_text) if timeout_text else 0
         notification = self.client.poll_notification(timeout)
         if notification is None:
             output.print_line("(no notification)")

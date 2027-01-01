@@ -92,8 +92,11 @@ def completion_candidates(
         tokens = [""]
     prefix, current = tokens[:-1], tokens[-1]
 
-    # "help" completes command names (it takes no parameters): help sh ->
-    # show, help show i -> interfaces, ip, ...
+    # "help" completes command names: help sh -> show, help show
+    # i -> interfaces, ip, ... Parameters are not typed in a help
+    # path (help wireless interface net -> network), but a typed
+    # parameter value still aligns (help wireless interface wlan0
+    # net -> network).
     if tokens[0] == "help" and (len(tokens) > 1 or current == ""):
         typed = tokens[1:-1]
         results: list[tuple[str, str]] = []
@@ -101,15 +104,22 @@ def completion_candidates(
         for command in commands:
             if mode not in command.modes:
                 continue
-            literals = [word.literal for word in command.words]
-            if len(typed) >= len(literals):
-                continue
-            if any(literal != token for literal, token in zip(literals, typed)):
-                continue
-            candidate = literals[len(typed)]
-            if candidate and candidate.startswith(current) and candidate not in seen:
-                seen.add(candidate)
-                results.append((candidate, command.help))
+            candidates = []
+            literals = [word.literal for word in command.words
+                        if word.literal is not None]
+            if literals[:len(typed)] == typed \
+                    and len(typed) < len(literals):
+                candidates.append(literals[len(typed)])
+            if _match_words(command, typed) is not None \
+                    and len(typed) < len(command.words):
+                word = command.words[len(typed)]
+                if word.literal is not None:
+                    candidates.append(word.literal)
+            for candidate in candidates:
+                if candidate.startswith(current) \
+                        and candidate not in seen:
+                    seen.add(candidate)
+                    results.append((candidate, command.help))
         return sorted(results)
     sources = value_sources or {}
     results: list[tuple[str, str]] = []
@@ -140,3 +150,34 @@ def completion_candidates(
 
 def commands_for(commands: list[Command], mode: str) -> list[Command]:
     return [command for command in commands if mode in command.modes]
+
+
+def help_matches(command: Command, words: list[str],
+                 skip_params: bool) -> bool:
+    """True when help ``words`` name a prefix of ``command``.
+
+    With ``skip_params`` the words are the command's literals only
+    (``help wireless interface network`` -- the <interface> and
+    <ssid> parameters are not typed). Without it, parameters
+    consume one word each, which is how an incomplete typed line
+    carrying real values (``set interfaces interface em0
+    description``) finds its help.
+    """
+    if skip_params:
+        literals = [word.literal for word in command.words
+                    if word.literal is not None]
+        return literals[:len(words)] == words
+    return _match_words(command, words) is not None
+
+
+def help_selection(commands: list[Command], mode: str,
+                   words: list[str]) -> list[Command]:
+    """Commands ``help <words>`` (or an incomplete line) selects:
+    literal-only matches first, then parameter-consuming ones."""
+    available = commands_for(commands, mode)
+    selected = [command for command in available
+                if help_matches(command, words, skip_params=True)]
+    if selected:
+        return selected
+    return [command for command in available
+            if help_matches(command, words, skip_params=False)]

@@ -4,6 +4,11 @@ routing/ACL/LLDP/wireless/netgraph/vnet hierarchical commands."""
 from __future__ import annotations
 
 from .session import ConfigOperation
+from .tables import (
+    BRIDGE_MEMBER_LEAVES, CARP_LEAVES, INTERFACE_CONTAINER_LEAVES,
+    INTERFACE_LEAVES, INTERFACE_LOCAL_LEAVES, WIRELESS_INTERFACE_LEAVES,
+    WIRELESS_NETWORK_LEAVES,
+)
 
 
 def build(cmd, L, P, modesets):
@@ -191,9 +196,9 @@ def build(cmd, L, P, modesets):
             "set the wireless regulatory country code",
             "wireless interface wlan0 country US"),
         cmd((L("wireless"), L("interface"), P("interface"),
-             L("long-tail"), P("leaf"), P("value")),
+             L("long-tail"), P("wireless-long-tail-leaf"), P("value")),
             lambda s, p: s.record_wireless(
-                p["interface"], ("long-tail", p["leaf"]), p["value"]),
+                p["interface"], ("long-tail", p["wireless-long-tail-leaf"]), p["value"]),
             config,
             "set a wlan long-tail leaf (ampdu/ht/wme/mesh/tdma/...; "
             "nested forms via set interfaces interface <name> "
@@ -295,9 +300,9 @@ def build(cmd, L, P, modesets):
             "define a jail (sparverius supervises it; commit "
             "reconciles through sparverius IPC)",
             "jail web path /srv/jails/web vnet new"),
-        cmd((L("jail"), P("jail"), P("leaf"), P("value")),
+        cmd((L("jail"), P("jail"), P("jail-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
-                ["jail", p["jail"], p["leaf"], p["value"]], False),
+                ["jail", p["jail"], p["jail-leaf"], p["value"]], False),
             config,
             "set a jail leaf (enabled/path/dataset/hostname/persist/"
             "vnet/allow-*/children-max/enforce-statfs/devfs-ruleset/"
@@ -321,24 +326,24 @@ def build(cmd, L, P, modesets):
                 ["vm", p["vm"]], False), config,
             "define a bhyve guest (sparverius supervises it)",
             "vm web memory-mib 4096 cpus 2"),
-        cmd((L("vm"), P("vm"), P("leaf"), P("value")),
+        cmd((L("vm"), P("vm"), P("vm-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
-                ["vm", p["vm"], p["leaf"], p["value"]], False), config,
+                ["vm", p["vm"], p["vm-leaf"], p["value"]], False), config,
             "set a VM leaf (enabled/cpus/memory-mib/firmware/"
             "bootrom/uuid/restart-policy/console/framebuffer/"
             "depends/passthrough)", "vm web memory-mib 4096"),
-        cmd((L("vm"), P("vm"), L("disk"), P("disk"), P("leaf"),
+        cmd((L("vm"), P("vm"), L("disk"), P("disk"), P("vm-disk-leaf"),
              P("value")),
             lambda s, p: s._record_lifecycle_tokens(
-                ["vm", p["vm"], "disk", p["disk"], p["leaf"],
+                ["vm", p["vm"], "disk", p["disk"], p["vm-disk-leaf"],
                  p["value"]], False), config,
             "set a VM disk leaf (source file|zvol|device, path, "
             "dataset, format, readonly, boot)",
             "vm web disk root source zvol"),
-        cmd((L("vm"), P("vm"), L("network"), P("network"), P("leaf"),
+        cmd((L("vm"), P("vm"), L("network"), P("network"), P("vm-network-leaf"),
              P("value")),
             lambda s, p: s._record_lifecycle_tokens(
-                ["vm", p["vm"], "network", p["network"], p["leaf"],
+                ["vm", p["vm"], "network", p["network"], p["vm-network-leaf"],
                  p["value"]], False), config,
             "set a VM network leaf (model, host-interface, "
             "mac-address)", "vm web network net0 host-interface tap0"),
@@ -347,17 +352,17 @@ def build(cmd, L, P, modesets):
                 ["zfs", "pool", p["pool"]], False), config,
             "define/import a ZFS pool (sparverius imports it)",
             "zfs pool tank enabled true"),
-        cmd((L("zfs"), L("pool"), P("pool"), P("leaf"), P("value")),
+        cmd((L("zfs"), L("pool"), P("pool"), P("zfs-pool-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
-                ["zfs", "pool", p["pool"], p["leaf"], p["value"]],
+                ["zfs", "pool", p["pool"], p["zfs-pool-leaf"], p["value"]],
                 False), config,
             "set a pool leaf (enabled/create/destroy-on-remove/"
             "altroot/cachefile/scrub)", "zfs pool tank scrub scrubbing"),
         cmd((L("zfs"), L("pool"), P("pool"), L("vdev"), P("vdev"),
-             P("leaf"), P("value")),
+             P("zfs-vdev-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
                 ["zfs", "pool", p["pool"], "vdev", p["vdev"],
-                 p["leaf"], p["value"]], False), config,
+                 p["zfs-vdev-leaf"], p["value"]], False), config,
             "pool creation vdev (type mirror|raidz1|..., device "
             "<dev> repeated)", "zfs pool tank vdev data type mirror"),
         cmd((L("zfs"), L("dataset"), P("pool"), P("dataset")),
@@ -366,10 +371,10 @@ def build(cmd, L, P, modesets):
             config, "define a ZFS dataset",
             "zfs dataset tank tank/jails/web"),
         cmd((L("zfs"), L("dataset"), P("pool"), P("dataset"),
-             P("leaf"), P("value")),
+             P("zfs-dataset-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
                 ["zfs", "dataset", p["pool"], p["dataset"],
-                 p["leaf"], p["value"]], False), config,
+                 p["zfs-dataset-leaf"], p["value"]], False), config,
             "set a dataset leaf (type/mountpoint/quota-mib/"
             "compression/volsize-mib/rollback-snapshot/...)",
             "zfs dataset tank tank/jails/web mountpoint /srv/jails/web"),
@@ -379,12 +384,40 @@ def build(cmd, L, P, modesets):
             config, "create a ZFS snapshot",
             "zfs snapshot tank tank/jails/web@before-upgrade"),
         cmd((L("zfs"), L("snapshot"), P("pool"), P("snapshot"),
-             P("leaf"), P("value")),
+             P("zfs-snapshot-leaf"), P("value")),
             lambda s, p: s._record_lifecycle_tokens(
                 ["zfs", "snapshot", p["pool"], p["snapshot"],
-                 p["leaf"], p["value"]], False), config,
+                 p["zfs-snapshot-leaf"], p["value"]], False), config,
             "set a snapshot leaf (recursive/hold/destroy-on-remove)",
             "zfs snapshot tank tank/jails/web@before-upgrade hold true"),
+        # Netgraph hierarchical forms (execution also goes
+        # through _record_netgraph_tokens for the long tail).
+        cmd((L("netgraph"), L("node"), P("node"), L("type"), P("type")),
+            lambda s, p: s._record_netgraph_tokens(
+                ["netgraph", "node", p["node"], "type", p["type"]], False),
+            config,
+            "create/manage a netgraph node of a type (append "
+            "managed/manage-hooks/interface/description pairs; "
+            "typed leaves via netgraph node <name> <container> "
+            "<leaf> <value>)",
+            "netgraph node br0 type bridge"),
+        cmd((L("netgraph"), L("node"), P("node"), L("shutdown")),
+            lambda s, p: s._record_netgraph_tokens(
+                ["netgraph", "node", p["node"], "shutdown"], False),
+            config, "shut down/delete a managed netgraph node"),
+        cmd((L("netgraph"), L("connect"), P("node"), P("hook"),
+             P("peer"), P("peer-hook")),
+            lambda s, p: s._record_netgraph_tokens(
+                ["netgraph", "connect", p["node"], p["hook"],
+                 p["peer"], p["peer-hook"]], False),
+            config, "connect two netgraph hooks",
+            "netgraph connect br0 link0 em0 lower"),
+        cmd((L("netgraph"), L("disconnect"), P("node"), P("hook"),
+             P("peer"), P("peer-hook")),
+            lambda s, p: s._record_netgraph_tokens(
+                ["netgraph", "disconnect", p["node"], p["hook"],
+                 p["peer"], p["peer-hook"]], False),
+            config, "disconnect two netgraph hooks"),
         # config-if hierarchical forms.
         cmd((L("description"), P("text")),
             lambda s, p: s.record_interface("description", p["text"]), config_if,
@@ -432,4 +465,66 @@ def build(cmd, L, P, modesets):
                  "ipv6" if ":" in p["ip"] else "ipv4", p["ip"]), p["mac"])),
             config_if, "add a static neighbor entry"),
     ]
+    # Every remaining config-if leaf the hierarchical grammar
+    # records also completes and shows in help: interface leaves,
+    # per-type container leaves, and wireless interface leaves.
+    registered = {"enabled", "mtu", "media", "managed",
+                  "network-instance", "tunnel-network-instance"}
+    for leaf in sorted(INTERFACE_LEAVES - registered):
+        kind = INTERFACE_LOCAL_LEAVES.get(leaf, (None, None))[0]
+        param_name = "state" if kind == "bool" else "value"
+        commands.append(cmd(
+            (L(leaf), P(param_name)),
+            lambda s, p, leaf=leaf, param_name=param_name:
+                s.record_interface(leaf, p[param_name]),
+            config_if, f"set the interface {leaf} leaf"))
+    for container, leaves in sorted(INTERFACE_CONTAINER_LEAVES.items()):
+        for leaf, (kind, _placeholder) in sorted(leaves.items()):
+            param_name = "state" if kind == "bool" else "value"
+            commands.append(cmd(
+                (L(container), L(leaf), P(param_name)),
+                lambda s, p, container=container, leaf=leaf,
+                        param_name=param_name: s.record(ConfigOperation(
+                            ("interfaces", "interface",
+                             s.context.get("interface", ""),
+                             container, leaf), p[param_name])),
+                config_if, f"set the {container} {leaf} leaf"))
+    commands += [
+        cmd((L("wireless"), L("network"), P("ssid"),
+             P("wireless-network-leaf"), P("value")),
+            lambda s, p: s.record_wireless(
+                s.context.get("interface", ""),
+                ("network", p["ssid"], p["wireless-network-leaf"]),
+                p["value"]),
+            config_if, "set a wireless network leaf",
+            "wireless network Home security WPA2_PERSONAL"),
+        cmd((L("wireless"), L("long-tail"),
+             P("wireless-long-tail-leaf"), P("value")),
+            lambda s, p: s.record_wireless(
+                s.context.get("interface", ""),
+                ("long-tail", p["wireless-long-tail-leaf"]),
+                p["value"]),
+            config_if, "set a wlan long-tail leaf",
+            "wireless long-tail ampdu-tx true"),
+        cmd((L("bridge"), L("member"), P("interface"),
+             P("bridge-member-leaf"), P("value")),
+            lambda s, p: s.record(ConfigOperation(
+                ("interfaces", "interface",
+                 s.context.get("interface", ""), "bridge", "member",
+                 p["interface"], p["bridge-member-leaf"]), p["value"])),
+            config_if, "set a bridge member leaf",
+            "bridge member em1 discover true"),
+        cmd((L("carp"), P("vhid"), P("carp-leaf"), P("value")),
+            lambda s, p: s.record(ConfigOperation(
+                ("interfaces", "interface",
+                 s.context.get("interface", ""), "carp", p["vhid"],
+                 p["carp-leaf"]), p["value"])),
+            config_if, "set a carp leaf", "carp 1 advbase 1"),
+    ]
+    for leaf in sorted(WIRELESS_INTERFACE_LEAVES):
+        commands.append(cmd(
+            (L("wireless"), L(leaf), P("value")),
+            lambda s, p, leaf=leaf: s.record_wireless(
+                s.context.get("interface", ""), (leaf,), p["value"]),
+            config_if, f"set the wireless {leaf} leaf"))
     return commands

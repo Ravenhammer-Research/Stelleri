@@ -30,6 +30,32 @@ def common_prefix(values: list[str]) -> str:
     return prefix
 
 
+def schema_candidates(shell, tokens: list[str]) -> list[tuple[str, str]]:
+    """Schema-driven candidates beside the friendly grammar:
+    set/delete paths in config modes, show paths in any mode
+    (only once the qualified <module:node> form is started, so
+    friendly show forms keep their own completion), and the
+    same paths under ``help``."""
+    verb_tokens = tokens
+    if tokens and tokens[0] == "help":
+        verb_tokens = tokens[1:]
+    if not verb_tokens:
+        return []
+    verb = verb_tokens[0]
+    if verb in ("set", "delete"):
+        if not modes.is_config(shell.mode):
+            return []
+    elif verb == "show":
+        if len(verb_tokens) > 2 and ":" not in verb_tokens[1]:
+            return []
+    else:
+        return []
+    vocabulary = shell.schema_vocabulary()
+    if vocabulary is None:
+        return []
+    return vocabulary.completion_candidates(verb_tokens)
+
+
 class ShrikeCompleter:
     """Tab completion over the CLI command tree."""
 
@@ -44,16 +70,12 @@ class ShrikeCompleter:
         candidates = command_module.completion_candidates(
             tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
         )
-        if tokens and tokens[0] in ("set", "delete") \
-                and modes.is_config(self.shell.mode):
-            vocabulary = self.shell.schema_vocabulary()
-            if vocabulary is not None:
-                seen = {text for text, _ in candidates}
-                candidates = candidates + [
-                    candidate
-                    for candidate in vocabulary.completion_candidates(tokens)
-                    if candidate[0] not in seen
-                ]
+        seen = {text for text, _ in candidates}
+        candidates = candidates + [
+            candidate
+            for candidate in schema_candidates(self.shell, tokens)
+            if candidate[0] not in seen
+        ]
         for text, help_text in candidates:
             yield Completion(
                 text,
@@ -84,14 +106,10 @@ class ShrikeAutoSuggest:
                 tokens, self.shell.commands, self.shell.mode, self.shell.value_sources
             )
         ]
-        if tokens and tokens[0] in ("set", "delete") \
-                and modes.is_config(self.shell.mode):
-            vocabulary = self.shell.schema_vocabulary()
-            if vocabulary is not None:
-                candidates += [
-                    text for text, _ in vocabulary.completion_candidates(tokens)
-                    if text not in candidates
-                ]
+        candidates += [
+            text for text, _ in schema_candidates(self.shell, tokens)
+            if text not in candidates
+        ]
         prefix = common_prefix(candidates)
         current = tokens[-1]
         if len(prefix) > len(current):

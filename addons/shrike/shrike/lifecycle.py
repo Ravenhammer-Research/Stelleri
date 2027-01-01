@@ -54,19 +54,30 @@ class LifecycleMixin:
         if not tail:
             self.record(ConfigOperation(base, None if delete else ""))
             return True
+        if delete and len(tail) == 1 and tail[0] in leaves:
+            # delete jail web enabled -- one leaf, no value token.
+            self.record(ConfigOperation((*base, tail[0]), None))
+            return True
         if len(tail) % 2:
             output.print_error(f"unknown command: {' '.join(tokens)}")
             return True
-        for leaf, value in zip(tail[::2], tail[1::2]):
+        pairs = list(zip(tail[::2], tail[1::2]))
+        # Validate every pair before recording any: an unknown
+        # leaf late in the line must not leave the earlier pairs
+        # in the candidate under an "unknown command" error.
+        # Deleting a scalar leaf takes no value (the one-token
+        # form above); list entries name their entry.
+        if any(leaf not in lists and leaf not in leaves
+               for leaf, _ in pairs) \
+                or (delete and any(leaf in leaves for leaf, _ in pairs)):
+            output.print_error(f"unknown command: {' '.join(tokens)}")
+            return True
+        for leaf, value in pairs:
             if leaf in lists:
                 self.record(ConfigOperation(
                     (*base, leaf, value), None if delete else value))
-            elif leaf in leaves:
-                self.record(ConfigOperation(
-                    (*base, leaf), None if delete else value))
             else:
-                output.print_error(f"unknown command: {' '.join(tokens)}")
-                return True
+                self.record(ConfigOperation((*base, leaf), value))
         return True
 
     def _record_lifecycle_tokens(self, tokens: list[str],
@@ -98,7 +109,15 @@ class LifecycleMixin:
                 return self._record_pairs(
                     (*base, "mount", tail[1]), tail[2:],
                     {"source", "fstype"}, {"option"}, delete, tokens)
-            if tail[:1] == ["rctl"] and len(tail) == 3:
+            if tail[:1] == ["rctl"] and len(tail) in (2, 3):
+                if delete and len(tail) == 3:
+                    output.print_error(
+                        f"unknown command: {' '.join(tokens)}")
+                    return True
+                if not delete and len(tail) == 2:
+                    output.print_error(
+                        f"unknown command: {' '.join(tokens)}")
+                    return True
                 self.record(ConfigOperation(
                     (*base, "rctl", tail[1], "limit"),
                     None if delete else tail[2]))

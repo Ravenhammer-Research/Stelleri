@@ -228,7 +228,8 @@ class ConfigMixin:
                 self.record(ConfigOperation(
                     ("yang", f"{base}/stelleri-routing:multipath"), None))
                 return True
-            if len(tokens) == 2 and tokens[1] in ("true", "false"):
+            if not delete and len(tokens) == 2 \
+                    and tokens[1] in ("true", "false"):
                 self.record(ConfigOperation(
                     ("yang", f"{base}/stelleri-routing:multipath"),
                     tokens[1]))
@@ -248,7 +249,7 @@ class ConfigMixin:
             if delete and len(tokens) == 3:
                 self.record(ConfigOperation(("yang", path), None))
                 return True
-            if len(tokens) == 4:
+            if not delete and len(tokens) == 4:
                 self.record(ConfigOperation(("yang", path), tokens[3]))
                 return True
             output.print_error(
@@ -269,9 +270,6 @@ class ConfigMixin:
                 output.print_error(f"usage: {tokens[0]} <path> [value]")
                 return
             delete = tokens[0] == "delete"
-            if tokens[0] == "set" and len(rest) > 1 and rest[-1] == "delete":
-                delete = True
-                rest = rest[:-1]
             if not self.translate_set(rest, delete):
                 output.print_error(f"unknown command: {' '.join(tokens)}")
             return
@@ -539,15 +537,15 @@ class ConfigMixin:
                 return True
             if len(tokens) >= 3 and tokens[:2] == ["ntp", "server"]:
                 name = tokens[2]
+                if any(flag not in ("prefer", "iburst")
+                       for flag in tokens[3:]):
+                    output.print_error(f"unknown command: {' '.join(tokens)}")
+                    return True
                 self.record(ConfigOperation(
                     ("system", "ntp-server", name, "address"), name))
                 for flag in tokens[3:]:
-                    if flag in ("prefer", "iburst"):
-                        self.record(ConfigOperation(
-                            ("system", "ntp-server", name, flag), "true"))
-                    else:
-                        output.print_error(f"unknown command: {' '.join(tokens)}")
-                        return True
+                    self.record(ConfigOperation(
+                        ("system", "ntp-server", name, flag), "true"))
                 return True
             if len(tokens) == 3 and tokens[:2] in (["ip", "name-server"],
                                                    ["ipv6", "name-server"]):
@@ -622,7 +620,14 @@ class ConfigMixin:
         """
         base = "/ietf-netconf-server:netconf-server/listen"
 
-        def rec_yang(path: str, value: str = "") -> bool:
+        def rec_yang(path: str, value: str = "",
+                     entry: bool = False) -> bool:
+            # Deleting a leaf takes no value token: a stray value
+            # is an unknown command, never silently ignored. Entry
+            # (list-key) leaves are the exception: the value names
+            # the entry being deleted.
+            if delete and value and not entry:
+                return False
             self.record(ConfigOperation(("yang", path), None if delete else value))
             return True
 
@@ -634,16 +639,23 @@ class ConfigMixin:
             if len(tail) == 2:
                 return rec_yang(endpoint) if delete else False
             rest = tail[2:]
-            if rest and rest[0] == "sctp":
+            if len(rest) >= 2 and rest[0] == "sctp":
                 sctp = f"{endpoint}/stelleri-sctp-server:sctp"
                 params = f"{sctp}/sctp-server-parameters"
-                if len(rest) in (3, 5) and rest[1] == "local-bind":
+                if rest[1] == "local-bind" and (
+                        len(rest) == 3
+                        or (len(rest) == 5 and rest[3] == "port"
+                            and not delete)):
+                    # Shape checked before recording anything: a
+                    # malformed tail is unknown, not a half-recorded
+                    # bind plus an error.
                     bind = f"{params}/local-bind[local-address='{rest[2]}']"
-                    if not rec_yang(f"{bind}/local-address", rest[2]):
+                    if not rec_yang(f"{bind}/local-address", rest[2],
+                                    entry=True):
                         return False
-                    if len(rest) == 5 and rest[3] == "port":
+                    if len(rest) == 5:
                         return rec_yang(f"{bind}/local-port", rest[4])
-                    return len(rest) == 3
+                    return True
                 if len(rest) == 3 and rest[1] == "additional-local-address":
                     # Needs the primary bind address in the key; the
                     # generic yang form covers multihoming binds.
@@ -661,8 +673,7 @@ class ConfigMixin:
                 if rest[1] == "server-identity":
                     identity = (f"{sctp}/tls-server-parameters"
                                 "/server-identity")
-                    if delete and (len(rest) == 2 or (
-                            len(rest) == 5 and rest[3] == "certificate")):
+                    if delete and len(rest) == 2:
                         return rec_yang(identity)
                     if not delete and len(rest) == 5 \
                             and rest[3] == "certificate":
@@ -675,7 +686,7 @@ class ConfigMixin:
                                         rest[4])
                     return False
                 if rest[1] == "client-authentication":
-                    if delete and len(rest) in (2, 3):
+                    if delete and len(rest) == 2:
                         return rec_yang(
                             f"{sctp}/tls-server-parameters"
                             "/client-authentication")
@@ -695,7 +706,7 @@ class ConfigMixin:
                         return rec_yang(f"{entry}/{rest[3]}",
                                         rest[4] if len(rest) == 5 else "")
                 return False
-            if rest and rest[0] == "unix":
+            if len(rest) >= 2 and rest[0] == "unix":
                 unix = f"{endpoint}/libnetconf2-netconf-server:unix"
                 if len(rest) in (2, 3) and rest[1] in ("socket-path", "hidden-path"):
                     return rec_yang(f"{unix}/{rest[1]}",
@@ -703,10 +714,17 @@ class ConfigMixin:
                 if len(rest) in (2, 3) and rest[1] in ("mode", "owner", "group"):
                     return rec_yang(f"{unix}/socket-permissions/{rest[1]}",
                                     rest[2] if len(rest) == 3 else "")
-                if len(rest) == 4 and rest[1] == "user-mapping":
+                if rest[1] == "user-mapping" and len(rest) in (3, 4):
                     mapping = (f"{unix}/client-authentication"
                                f"/user-mapping[system-user='{rest[2]}']")
-                    if not rec_yang(f"{mapping}/system-user", rest[2]):
+                    if delete:
+                        # delete ... user-mapping <system-user>
+                        return rec_yang(mapping) if len(rest) == 3 \
+                            else False
+                    if len(rest) != 4:
+                        return False
+                    if not rec_yang(f"{mapping}/system-user", rest[2],
+                                    entry=True):
                         return False
                     return rec_yang(f"{mapping}/netconf-user", rest[3])
                 return False
@@ -714,10 +732,39 @@ class ConfigMixin:
 
     def translate_set(self, rest: list[str], delete: bool) -> bool:
         """Maps a `set`/`delete` line onto a candidate operation.
-        True when the line was recognized (validation errors are printed
-        by record())."""
+        True when the line was recognized (validation errors are
+        printed by record()).
 
-        def rec(path: tuple[str, ...], value: str = "") -> bool:
+        Friendly spellings first; when they do not recognize the
+        line (and recorded nothing), the generic schema-driven
+        form gets it: any path through the server-enumerated YANG
+        tree, qualified or unqualified-when-unambiguous, so every
+        config leaf the server implements is reachable and every
+        path completion offers also executes."""
+        recorded = len(self.session.operations)
+        if self._translate_set_friendly(rest, delete):
+            return True
+        if len(self.session.operations) != recorded:
+            return False
+        vocabulary = self.schema_vocabulary()
+        if vocabulary is None:
+            return False
+        translated = vocabulary.translate(rest, delete)
+        if translated is None:
+            return False
+        path, value = translated
+        self.record(ConfigOperation(("yang", path), value))
+        return True
+
+    def _translate_set_friendly(self, rest: list[str],
+                                delete: bool) -> bool:
+        def rec(path: tuple[str, ...], value: str = "",
+                entry: bool = False) -> bool:
+            # Deleting a leaf takes no value token (see rec_yang);
+            # entry=True marks leaf-list/list-entry deletes whose
+            # value names the entry.
+            if delete and value and not entry:
+                return False
             self.record(ConfigOperation(path, None if delete else value))
             return True
 
@@ -803,14 +850,16 @@ class ConfigMixin:
                 if len(tail) == 2:
                     return rec(base + ("group", tail[1])) if delete else False
                 if len(tail) == 4 and tail[2] == "user":
-                    return rec(base + ("group", tail[1], "user", tail[3]), tail[3])
+                    return rec(base + ("group", tail[1], "user", tail[3]), tail[3],
+                           entry=True)
                 return False
             if len(tail) >= 2 and tail[0] == "rule-list":
                 name = tail[1]
                 if len(tail) == 2:
                     return rec(base + ("rule-list", name)) if delete else False
                 if len(tail) == 4 and tail[2] == "group":
-                    return rec(base + ("rule-list", name, "group", tail[3]), tail[3])
+                    return rec(base + ("rule-list", name, "group", tail[3]), tail[3],
+                           entry=True)
                 if len(tail) >= 4 and tail[2] == "rule":
                     rule = tail[3]
                     if len(tail) == 4:
@@ -880,7 +929,8 @@ class ConfigMixin:
                                     "management-interface") and (len(tail) >= 2 or delete):
                 return rec(base + (tail[0],), " ".join(tail[1:]))
             if len(tail) == 2 and tail[0] == "suppress-tlv-advertisement":
-                return rec(base + ("suppress-tlv-advertisement", tail[1]), tail[1])
+                return rec(base + ("suppress-tlv-advertisement", tail[1]), tail[1],
+                           entry=True)
             if len(tail) >= 3 and tail[0] == "custom-tlv":
                 # custom-tlv <name> type|oui|oui-subtype|value <value>
                 if len(tail) == 3:
@@ -896,7 +946,7 @@ class ConfigMixin:
                     "port-description", "custom-tlv-names"):
                 if tail[2] == "custom-tlv-names" and len(tail) == 4:
                     return rec(base + ("interface", tail[1], "custom-tlv-names", tail[3]),
-                               tail[3])
+                               tail[3], entry=True)
                 return rec(base + ("interface", tail[1], tail[2]), " ".join(tail[3:]))
             return False
 
@@ -960,7 +1010,7 @@ class ConfigMixin:
                 return rec(base + (setting,), values[0] if values else "")
             if setting in ("capabilities", "media-options", "member-interfaces",
                            "groups") and len(values) == 1:
-                return rec(base + (setting, values[0]), values[0])
+                return rec(base + (setting, values[0]), values[0], entry=True)
             if setting in INTERFACE_CONTAINER_LEAVES and (
                     len(values) == 2 and values[0]
                     in INTERFACE_CONTAINER_LEAVES[setting]
@@ -970,7 +1020,8 @@ class ConfigMixin:
                            values[1] if len(values) == 2 else "")
             if setting == "lagg" and len(values) == 2 \
                     and values[0] == "hash":
-                return rec(base + ("lagg", "hash", values[1]), values[1])
+                return rec(base + ("lagg", "hash", values[1]), values[1],
+                           entry=True)
             if setting == "bridge" and values[:1] == ["member"] and (
                     len(values) == 4 and (values[2] in BRIDGE_MEMBER_LEAVES
                                           or values[2] == "tagged")
@@ -1053,7 +1104,8 @@ class ConfigMixin:
                 return rec(base + (rest[3],))
             if len(rest) == 6 and rest[3] == "attachment" and rest[4] in (
                     "ingress", "egress"):
-                return rec(("acl-attachment", rest[5], rest[4], name), name)
+                return rec(("acl-attachment", rest[5], rest[4], name), name,
+                           entry=True)
             if len(rest) >= 5 and rest[3] == "ace":
                 ace_base = base + ("ace", rest[4])
                 if len(rest) == 5:
@@ -1086,19 +1138,6 @@ class ConfigMixin:
             if rest[0] == "address" and len(rest) == 2:
                 return self._record_address(name, rest[1],
                                             None if delete else rest[1])
-        # Generic schema-driven form: a qualified top-level node
-        # (module:name) starts a path through the server-enumerated
-        # YANG tree (see schema.py). The friendly forms above keep
-        # their spellings; this covers every other config leaf the
-        # server implements, with vocabulary from the server.
-        if rest and ":" in rest[0]:
-            vocabulary = self.schema_vocabulary()
-            if vocabulary is not None:
-                translated = vocabulary.translate(rest, delete)
-                if translated is not None:
-                    path, value = translated
-                    self.record(ConfigOperation(("yang", path), value))
-                    return True
         return False
 
     def _record_access_list(self, params: dict[str, str]) -> None:

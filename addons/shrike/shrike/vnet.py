@@ -34,7 +34,9 @@ class VnetMixin:
                 else:
                     self.record_vnet(("jail", name, "enabled"), "true")
                 return True
-            if len(tail) % 2:
+            if len(tail) % 2 or any(
+                    leaf not in ("enabled", "interface")
+                    for leaf in tail[::2]):
                 output.print_error(f"unknown command: {' '.join(tokens)}")
                 return True
             for leaf, value in zip(tail[::2], tail[1::2]):
@@ -58,16 +60,14 @@ class VnetMixin:
                 self.record_vnet(("epair", name),
                                  None if delete else "")
                 return True
-            if len(tail) % 2:
+            if len(tail) % 2 or any(
+                    leaf not in ("a-jail", "b-jail")
+                    for leaf in tail[::2]):
                 output.print_error(f"unknown command: {' '.join(tokens)}")
                 return True
             # Ensure the pair itself rides in the same candidate.
             self.record_vnet(("epair", name), "")
             for leaf, value in zip(tail[::2], tail[1::2]):
-                if leaf not in ("a-jail", "b-jail"):
-                    output.print_error(
-                        f"unknown command: {' '.join(tokens)}")
-                    return True
                 self.record_vnet(("epair", name, leaf),
                                  None if delete else value)
             return True

@@ -78,7 +78,16 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         return modes.prompt(self.mode)
 
     # -- execution -------------------------------------------------------
-    def execute(self, line: str) -> None:
+    def execute(self, line: str) -> bool:
+        """Run one line; True when it succeeded (no error printed
+        and not an incomplete command shown help instead)."""
+        errors = output.error_count
+        result = self._execute(line)
+        if result is not None:
+            return result
+        return output.error_count == errors
+
+    def _execute(self, line: str) -> bool | None:
         line = line.strip()
         if not line or line.startswith("#"):
             return
@@ -90,21 +99,26 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         if not tokens:
             return
         if tokens[0] == "help":
-            self.show_help(tokens[1:])
-            return
-        if any(token.endswith("?") for token in tokens):
+            return self.show_help(tokens[1:])
+        if tokens[-1] == "?":
             # Cisco-style help request: '?' alone lists commands,
-            # 'show ?' lists the show commands. The '?' may be glued
-            # to the last word ('show?').
-            words = []
-            for token in tokens:
-                if token == "?":
-                    break
-                words.append(token.rstrip("?"))
-                if token.endswith("?"):
-                    break
-            self.show_help(words)
+            # 'show ?' lists the show commands.
+            self.show_help(tokens[:-1])
             return
+        if tokens[-1].endswith("?") and len(tokens[-1]) > 1:
+            # Glued '?' ('show?') is help only where it cannot be
+            # part of a value: the stripped line is an incomplete
+            # command, an exact command ending in a literal, or a
+            # schema path. 'description what?' records the text.
+            words = tokens[:-1] + [tokens[-1].rstrip("?")]
+            match = command_module.parse(words, self.commands, self.mode)
+            if command_module.is_incomplete(words, self.commands, self.mode) \
+                    or (match is not None
+                        and match.command.words[-1].literal is not None) \
+                    or (words[0] in ("set", "delete", "show")
+                        and len(words) > 1 and ":" in words[1]):
+                self.show_help(words)
+                return
         match = command_module.parse(tokens, self.commands, self.mode)
         if match is not None:
             try:
@@ -121,8 +135,16 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
                 self.configure_line(tokens)
                 return
             self.show_help(tokens)
-            return
+            return False
         if tokens[0] in ("!",):
+            return
+        if tokens[0] == "show" and len(tokens) > 1 and ":" in tokens[1]:
+            # Schema-driven show: show <module:node> [child|key ...]
+            # over the operational datastore (see show.py).
+            try:
+                self.do_show_schema_path(tokens[1:])
+            except ClientError as error:
+                output.print_error(str(error))
             return
         if modes.is_config(self.mode):
             self.configure_line(tokens)
@@ -187,29 +209,63 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         for line in licenses.banner_lines():
             output.print_line(line)
 
+    @staticmethod
+    def _config_datastore(value: str, what: str) -> bool:
+        """Local datastore-name check mirroring the client library
+        (lock/unlock/validate/copy take running/candidate/startup;
+        operational is read-only state, never a config target)."""
+        if value in ("running", "candidate", "startup"):
+            return True
+        output.print_error(
+            f"{what} must be running/candidate/startup, not '{value}'")
+        return False
+
     def do_lock(self, params: dict[str, str]) -> None:
-        self.client.lock(params["datastore"])
-        output.print_line(f"locked {params['datastore']}")
+        datastore = params.get("config-datastore") or params["datastore"]
+        if not self._config_datastore(datastore, "lock target"):
+            return
+        self.client.lock(datastore)
+        output.print_line(f"locked {datastore}")
 
     def do_unlock(self, params: dict[str, str]) -> None:
-        self.client.unlock(params["datastore"])
-        output.print_line(f"unlocked {params['datastore']}")
+        datastore = params.get("config-datastore") or params["datastore"]
+        if not self._config_datastore(datastore, "unlock target"):
+            return
+        self.client.unlock(datastore)
+        output.print_line(f"unlocked {datastore}")
 
     def do_validate(self, params: dict[str, str]) -> None:
-        self.client.validate(params.get("datastore", "candidate"))
-        output.print_line(f"{params.get('datastore', 'candidate')} validates")
+        datastore = params.get("config-datastore") \
+            or params.get("datastore", "candidate")
+        if not self._config_datastore(datastore, "validate source"):
+            return
+        self.client.validate(datastore)
+        output.print_line(f"{datastore} validates")
 
     def do_copy_config(self, params: dict[str, str]) -> None:
-        self.client.copy_config(params["source"], params["target"])
-        output.print_line(f"copied {params['source']} to {params['target']}")
+        source = params.get("config-source") or params["source"]
+        target = params.get("config-target") or params["target"]
+        if not self._config_datastore(source, "copy-config source") \
+                or not self._config_datastore(target, "copy-config target"):
+            return
+        self.client.copy_config(source, target)
+        output.print_line(f"copied {source} to {target}")
 
     def do_delete_config(self, params: dict[str, str]) -> None:
-        self.client.delete_config(params.get("datastore", "startup"))
-        output.print_line(f"deleted {params.get('datastore', 'startup')} configuration")
+        datastore = params.get("startup-datastore") \
+            or params.get("datastore", "startup")
+        if datastore != "startup":
+            output.print_error(
+                f"delete-config target must be startup, not '{datastore}'")
+            return
+        self.client.delete_config(datastore)
+        output.print_line(f"deleted {datastore} configuration")
 
     def do_kill_session(self, params: dict[str, str]) -> None:
-        if not params["session"].isdigit():
-            output.print_error(f"session-id must be a number, not '{params['session']}'")
+        if not params["session"].isdigit() \
+                or int(params["session"]) == 0:
+            output.print_error(
+                f"session-id must be a nonzero number, not '{params['session']}'")
             return
         self.client.kill_session(int(params["session"]))
         output.print_line(f"killed session {params['session']}")
@@ -236,6 +292,19 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
 
     def do_subscription(self, params: dict[str, str]) -> None:
         action = params["action"]
+        # Numeric parameters are checked here, never int()-parsed
+        # unguarded into a crash (modify-periodic did exactly that).
+        if params.get("id") is not None and not params["id"].isdigit():
+            output.print_error(
+                f"subscription id must be a number, not '{params['id']}'")
+            return
+        if params.get("period") is not None \
+                and (not params["period"].isdigit()
+                     or int(params["period"]) == 0):
+            output.print_error(
+                "subscription period must be a nonzero number of "
+                f"centiseconds, not '{params['period']}'")
+            return
         if action == "establish-stream":
             kwargs = {"stream": params.get("target", "NETCONF")}
             if params.get("subtree"):
@@ -297,19 +366,30 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
     def do_help(self, params: dict[str, str]) -> None:
         self.show_help([])
 
-    def show_help(self, words: list[str]) -> None:
+    def show_help(self, words: list[str]) -> bool:
         available = command_module.commands_for(self.commands, self.mode)
         if words:
-            selected = []
-            for command in available:
-                prefix = command.words[: len(words)]
-                if len(prefix) != len(words):
-                    continue
-                if all(word.literal == token for word, token in zip(prefix, words)):
-                    selected.append(command)
+            # Schema path help: 'set ietf-system:system ?' lists
+            # that node's children from the enumerated schema.
+            if words[0] in ("set", "delete", "show") and len(words) > 1 \
+                    and ":" in words[1]:
+                vocabulary = self.schema_vocabulary()
+                rows = vocabulary.help_rows(
+                    words[1:], include_state=words[0] == "show") \
+                    if vocabulary is not None else []
+                if rows:
+                    output.print_table(
+                        f"Help: {' '.join(words)}",
+                        ["node", "description"],
+                        [[display, help_text] for display, help_text in rows])
+                    return True
+                output.print_line(f"no help for '{' '.join(words)}'")
+                return False
+            selected = command_module.help_selection(
+                self.commands, self.mode, words)
             if not selected:
                 output.print_line(f"no help for '{' '.join(words)}'")
-                return
+                return False
             with_examples = any(command.example for command in selected)
             rows = [
                 [
@@ -319,9 +399,25 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
                 ]
                 for command in selected
             ]
+            if words in (["set"], ["delete"], ["show"]):
+                # The generic schema-driven form beside the
+                # friendly spellings (completion enumerates it).
+                verb = words[0]
+                rows.append([
+                    f"{verb} <module:node> [child|<key> ...]"
+                    + (" <value>" if verb == "set" else ""),
+                    *([f"{verb} ietf-interfaces:interfaces interface "
+                       "em9 description uplink"
+                       if verb == "set" else
+                       f"{verb} ietf-interfaces:interfaces interface em9"]
+                      if with_examples else []),
+                    "any node of the server-enumerated YANG schema"
+                    + (" (config and state)" if verb == "show"
+                       else " (config only)"),
+                ])
             output.print_table(f"Help: {' '.join(words)}",
                 ["command", *(["example"] if with_examples else []), "description"], rows)
-            return
+            return True
         rows = []
         seen: set[str] = set()
         for command in available:
@@ -339,3 +435,4 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
             rows.append([first, description])
         output.print_table("Commands", ["command", "description"], rows)
         output.print_table("Keyboard", ["key", "action"], KEY_BINDINGS)
+        return True

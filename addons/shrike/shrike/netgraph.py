@@ -54,27 +54,32 @@ class NetgraphMixin:
             return True
         if tail[0] == "type" and len(tail) >= 2:
             # Create form; trailing managed/manage-hooks pairs.
+            # Deleting the type leaf is the one-token form below;
+            # a delete carrying the create values is unknown.
             pairs = tail[2:]
-            if len(pairs) % 2:
+            if delete or len(pairs) % 2 or any(
+                    leaf not in ("managed", "manage-hooks", "interface",
+                                 "description")
+                    for leaf in pairs[::2]):
                 output.print_error(f"unknown command: {' '.join(tokens)}")
                 return True
-            self.record_netgraph(("node", name, "type"),
-                                 None if delete else tail[1])
+            self.record_netgraph(("node", name, "type"), tail[1])
             for leaf, value in zip(pairs[::2], pairs[1::2]):
-                if leaf not in ("managed", "manage-hooks", "interface",
-                                "description"):
-                    output.print_error(f"unknown command: {' '.join(tokens)}")
-                    return True
-                self.record_netgraph(("node", name, leaf),
-                                     None if delete else value)
+                self.record_netgraph(("node", name, leaf), value)
             return True
         if len(tail) >= 2 and tail[0] in NETGRAPH_NODE_LEAVES:
+            if delete:
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             self.record_netgraph(("node", name, tail[0]),
-                                 None if delete else " ".join(tail[1:]))
+                                 " ".join(tail[1:]))
             return True
         if len(tail) == 3 and (tail[0], tail[1]) in NETGRAPH_TYPED_LEAVES:
+            if delete:
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             self.record_netgraph(("node", name, tail[0], tail[1]),
-                                 None if delete else tail[2])
+                                 tail[2])
             return True
         if len(tail) == 3 and tail[:2] == ["ether", "multicast-address"]:
             self.record_netgraph(
@@ -87,17 +92,28 @@ class NetgraphMixin:
                 None if delete else tail[2])
             return True
         if len(tail) in (4, 6) and tail[:2] == ["vlan", "filter"]:
+            if delete and len(tail) == 6:
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             value = f"{tail[4]} {tail[5]}" if len(tail) == 6 else "- -"
             self.record_netgraph(
                 ("node", name, "vlan", "filter", tail[2], tail[3]),
                 None if delete else value)
             return True
-        if len(tail) >= 4 and tail[:2] == ["pppoe", "session"]:
+        if tail[:2] == ["pppoe", "session"] and (
+                len(tail) >= 4 or (delete and len(tail) == 3)):
+            if delete and len(tail) > 3:
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             self.record_netgraph(
                 ("node", name, "pppoe", "session", tail[2]),
                 None if delete else " ".join(tail[3:]))
             return True
-        if len(tail) == 6 and tail[:2] == ["bpf", "program"]:
+        if tail[:2] == ["bpf", "program"] and (
+                len(tail) == 6 or (delete and len(tail) == 3)):
+            if delete and len(tail) == 6:
+                output.print_error(f"unknown command: {' '.join(tokens)}")
+                return True
             self.record_netgraph(
                 ("node", name, "bpf", "program", tail[2]),
                 None if delete else " ".join(tail[3:]))

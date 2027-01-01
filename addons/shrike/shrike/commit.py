@@ -1145,6 +1145,16 @@ class CommitMixin:
         return batch
 
     def do_commit(self, params: dict[str, str]) -> None:
+        timeout = params.get("timeout")
+        if timeout is not None and (not timeout.isdigit()
+                                    or not 1 <= int(timeout) <= 4294967295):
+            # Checked before anything is applied to the candidate:
+            # int() on a bogus timeout used to crash after the
+            # edit batch had already gone to the server.
+            output.print_error(
+                f"confirmed commit timeout must be a number of "
+                f"seconds, not '{timeout}'")
+            return
         if params.get("persist_id"):
             # Confirm a pending confirmed commit (commit
             # persist-id <id>); no candidate operations involved.

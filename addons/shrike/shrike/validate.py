@@ -286,8 +286,15 @@ def validate_operation(operation: ConfigOperation) -> str | None:
     if path and path[0] == "netgraph":
         return _validate_netgraph(path, value)
     if path and path[0] == "yang":
+        # Spaces are legal inside quoted list-key/leaf-list
+        # predicates (a key value with a space, quoted in the
+        # shell); strip quoted spans before the shape check.
+        unquoted = path[1] if len(path) == 2 else ""
+        if "'" in unquoted:
+            parts = unquoted.split("'")
+            unquoted = "".join(parts[::2]) if len(parts) % 2 else ""
         if len(path) != 2 or not path[1].startswith("/") or ":" not in path[1] \
-                or any(c in path[1] for c in "<> \t"):
+                or any(c in unquoted for c in "<> \t"):
             return f"yang path must be an absolute module-qualified data path, not '{path[-1]}'"
         return None
     if path and path[0] in ("system", "nacm", "ipfw"):

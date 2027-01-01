@@ -8,7 +8,19 @@ from __future__ import annotations
 from . import commands as command_module
 from . import modes, registry_config, registry_ops, registry_set, registry_show
 from .client import ClientError
-from .tables import DATASTORES, INTERFACE_TABLE_TYPES
+from .lifecycle import (
+    JAIL_LEAVES, JAIL_LISTS, VM_DISK_LEAVES, VM_LEAVES, VM_LISTS,
+    VM_NETWORK_LEAVES, ZFS_DATASET_LEAVES, ZFS_POOL_LEAVES,
+    ZFS_SNAPSHOT_LEAVES, ZFS_VDEV_LEAVES,
+)
+from .tables import (
+    BRIDGE_MEMBER_LEAVES, CARP_LEAVES, CLONE_TYPES, DATASTORES,
+    INTERFACE_TABLE_TYPES, WIRELESS_NETWORK_LEAVES,
+    WIRELESS_EAP_METHODS, WIRELESS_LONG_TAIL_BOOL,
+    WIRELESS_LONG_TAIL_DECIMAL, WIRELESS_LONG_TAIL_ENUM,
+    WIRELESS_LONG_TAIL_INT, WIRELESS_LONG_TAIL_LISTS,
+    WIRELESS_LONG_TAIL_STRING, WIRELESS_MODES, WIRELESS_SECURITY,
+)
 
 
 def build_value_sources(shell) -> dict[str, object]:
@@ -93,12 +105,56 @@ def build_value_sources(shell) -> dict[str, object]:
             return []
         return [name for name in names if name.startswith(prefix)]
 
+    def config_datastores(prefix: str) -> list[str]:
+        # lock/unlock/validate/copy targets: operational is
+        # read-only state and is never offered there.
+        return [name for name in datastores(prefix)
+                if name != "operational"]
+
+    def modules(prefix: str) -> list[str]:
+        vocabulary = shell.schema_vocabulary()
+        names = vocabulary.modules() if vocabulary else []
+        return [name for name in names if name.startswith(prefix)]
+
+    def fixed(values):
+        return lambda prefix: [value for value in sorted(values)
+                               if value.startswith(prefix)]
+
     return {"interface": interfaces, "radio": radios, "state": states,
             "node": netgraph_nodes, "jail": jails, "epair": epairs,
             "vm": vms, "pool": pools,
             "instance": instances,
             "datastore": datastores, "source": datastores,
-            "target": datastores, "kind": kinds}
+            "target": datastores, "kind": kinds,
+            "config-datastore": config_datastores,
+            "config-source": config_datastores,
+            "config-target": config_datastores,
+            "startup-datastore": fixed({"startup"}),
+            "module": modules,
+            "clone": fixed(CLONE_TYPES),
+            "clone-type": fixed(CLONE_TYPES),
+            "security": fixed(WIRELESS_SECURITY),
+            "method": fixed(WIRELESS_EAP_METHODS),
+            "mode": fixed(WIRELESS_MODES),
+            "action": fixed({"permit", "deny"}),
+            "jail-leaf": fixed(JAIL_LEAVES | JAIL_LISTS),
+            "vm-leaf": fixed(VM_LEAVES | VM_LISTS),
+            "vm-disk-leaf": fixed(VM_DISK_LEAVES),
+            "vm-network-leaf": fixed(VM_NETWORK_LEAVES),
+            "zfs-pool-leaf": fixed(ZFS_POOL_LEAVES),
+            "zfs-vdev-leaf": fixed(ZFS_VDEV_LEAVES | {"device"}),
+            "zfs-dataset-leaf": fixed(ZFS_DATASET_LEAVES),
+            "zfs-snapshot-leaf": fixed(ZFS_SNAPSHOT_LEAVES),
+            "wireless-network-leaf": fixed(WIRELESS_NETWORK_LEAVES),
+            "bridge-member-leaf": fixed(
+                set(BRIDGE_MEMBER_LEAVES) | {"tagged"}),
+            "carp-leaf": fixed(CARP_LEAVES),
+            "wireless-long-tail-leaf": fixed(
+                WIRELESS_LONG_TAIL_BOOL | WIRELESS_LONG_TAIL_INT
+                | WIRELESS_LONG_TAIL_DECIMAL
+                | WIRELESS_LONG_TAIL_STRING
+                | set(WIRELESS_LONG_TAIL_ENUM)
+                | set(WIRELESS_LONG_TAIL_LISTS))}
 
 def build_commands() -> list[command_module.Command]:
     """The full command registry, assembled in registry order:

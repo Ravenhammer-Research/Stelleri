@@ -41,7 +41,14 @@ def print_table(title: str, columns: list[str], rows: list[list[str]]) -> None:
     _console.print(table)
 
 
+# Count of errors printed, so Shell.execute can report success
+# or failure to its caller (shrike -c exit status).
+error_count = 0
+
+
 def print_error(text: str) -> None:
+    global error_count
+    error_count += 1
     if _console is not None:
         _console.print(f"[bold red]{text}[/bold red]", highlight=False)
     else:

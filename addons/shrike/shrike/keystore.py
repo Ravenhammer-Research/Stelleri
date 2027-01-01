@@ -24,6 +24,11 @@ class KeystoreMixin:
         Secret values ride in the candidate operation only; display
         masks them (display_value)."""
         def rec(path: tuple[str, ...], value: str = "") -> bool:
+            # Deleting a leaf takes no value token; a stray value
+            # (a secret pasted after delete, say) is unknown, never
+            # silently ignored.
+            if delete and value:
+                return False
             self.record(ConfigOperation(path, None if delete else value))
             return True
 
