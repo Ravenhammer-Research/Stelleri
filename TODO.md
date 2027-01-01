@@ -6,10 +6,9 @@
 > Decision: **SSH endpoints will never be implemented.** stellerid serves
 > the UNIX socket plus optional DTLS-over-SCTP listeners only. **Plain SCTP
 > (no TLS) is not supported; SCTP listeners require DTLS with certificates
-> (self-signed is fine).** Note the build currently forces libnetconf2
-> `ENABLE_SSH_TLS=ON` and the local SCTP sources live inside that guard, so
-> "no SSH" needs an explicit build decision (see Transports/build below),
-> not just dropping a checkbox.
+> (self-signed is fine).** libnetconf2 v4.8.2 split `ENABLE_SSH_TLS`
+> into `ENABLE_SSH`/`ENABLE_TLS`; the build sets SSH OFF / TLS ON and
+> the local SCTP sources live inside the TLS guard.
 
 ## Foundation
 - [x] Vendor libyang, libyang-cpp, libnetconf2, libnetconf2-cpp as subtrees

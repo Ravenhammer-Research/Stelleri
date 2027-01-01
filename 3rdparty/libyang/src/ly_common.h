@@ -226,7 +226,7 @@ void ly_log_dbg(uint32_t group, const char *format, ...);
     DUMMY) (FUNC, CTX, __VA_ARGS__)
 
 /* count sequence size for LY_VCODE_INCHILDSTMT validation error code */
-int LY_VCODE_INSTREXP_len(const char *str);
+int LY_VCODE_INSTREXP_len(const char *str, uint32_t str_len);
 
 /* default maximum characters to print in LY_VCODE_INCHILDSTMT */
 #define LY_VCODE_INSTREXP_MAXLEN 20
@@ -660,7 +660,7 @@ LY_ERR ly_strntou8(const char *nptr, size_t len, uint8_t *ret);
  *
  *
  * @param[in] str_begin Begin of the input string.
- * @param[in] str_end Length of the @p str_begin. If set to NULL then the @p str_begin must be NULL-terminated string.
+ * @param[in] str_end End of the input string @p str_begin. If set to NULL then the @p str_begin must be NULL-terminated string.
  * @param[out] len Number of bytes (length) of the found prefix/substring starting at @p str_begin.
  * @param[out] is_prefix Type of substring found. Set to True for prefix, otherwise False.
  * @param[out] str_next Remaining string starting after prefix/substring and ending with @p str_end.
@@ -830,14 +830,16 @@ LY_ERR ly_val_get_quot(const struct ly_ctx *ctx, const char *value, char *quot);
 /**
  * @brief Append a string to a dynamic string variable.
  *
- * @param[in,out] str String to use.
+ * The string is reallocated as needed so the caller never computes the length of the appended text.
+ *
+ * @param[in,out] str String to use, may be NULL (with @p size and @p used 0) to create a new string.
  * @param[in,out] size String size.
- * @param[in,out] used String used size excluding terminating zero. If NULL, 0 is assumed.
+ * @param[in,out] used String used size excluding terminating zero.
  * @param[in] format Message format.
  * @param[in] ... Message format arguments.
  * @return LY_ERR value.
  */
-LY_ERR ly_append_str(char **str, uint32_t *size, uint32_t *used, const char *format, ...);
+LY_ERR ly_append_str(char **str, uint32_t *size, uint32_t *used, const char *format, ...) _FORMAT_PRINTF(4, 5);
 
 /**
  * @brief mmap(2) wrapper to map input files into memory to unify parsing.

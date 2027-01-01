@@ -86,57 +86,6 @@ lyjson_ctx_give_dynamic_value(struct lyjson_ctx *jsonctx, char **dst)
 }
 
 /**
- * @brief Parse JSON member-name as [\@][prefix:][name]
- *
- * \@ - metadata flag, maps to 1 in @p is_meta_p
- * prefix - name of the module of the data node
- * name - name of the data node
- *
- * All the output parameter are mandatory. Function only parse the member-name, all the appropriate checks are up to the caller.
- *
- * @param[in] value String to parse
- * @param[in] value_len Length of the @p str.
- * @param[out] name_p Pointer to the beginning of the parsed name.
- * @param[out] name_len_p Pointer to the length of the parsed name.
- * @param[out] prefix_p Pointer to the beginning of the parsed prefix. If the member-name does not contain prefix, result is NULL.
- * @param[out] prefix_len_p Pointer to the length of the parsed prefix. If the member-name does not contain prefix, result is 0.
- * @param[out] is_meta_p Pointer to the metadata flag, set to 1 if the member-name contains \@, 0 otherwise.
- */
-static void
-lydjson_parse_name(const char *value, uint32_t value_len, const char **name_p, uint32_t *name_len_p, const char **prefix_p,
-        uint32_t *prefix_len_p, ly_bool *is_meta_p)
-{
-    const char *name, *prefix = NULL;
-    uint32_t name_len, prefix_len = 0;
-    ly_bool is_meta = 0;
-
-    name = memchr(value, ':', value_len);
-    if (name != NULL) {
-        prefix = value;
-        if (*prefix == '@') {
-            is_meta = 1;
-            prefix++;
-        }
-        prefix_len = name - prefix;
-        name++;
-        name_len = value_len - (prefix_len + 1) - is_meta;
-    } else {
-        name = value;
-        if (name[0] == '@') {
-            is_meta = 1;
-            name++;
-        }
-        name_len = value_len - is_meta;
-    }
-
-    *name_p = name;
-    *name_len_p = name_len;
-    *prefix_p = prefix;
-    *prefix_len_p = prefix_len;
-    *is_meta_p = is_meta;
-}
-
-/**
  * @brief Get correct prefix (module_name) inside the @p node.
  *
  * @param[in] node Data node to get inherited prefix.
@@ -233,101 +182,6 @@ lydjson_data_skip(struct lyjson_ctx *jsonctx)
     }
 
     return LY_SUCCESS;
-}
-
-/**
- * @brief Get schema node corresponding to the input parameters.
- *
- * @param[in] lydctx JSON data parser context.
- * @param[in] is_attr Flag if the reference to the node is an attribute, for logging only.
- * @param[in] prefix Requested node's prefix (module name).
- * @param[in] prefix_len Length of the @p prefix.
- * @param[in] name Requested node's name.
- * @param[in] name_len Length of the @p name.
- * @param[in] parent Parent of the node being processed, can be NULL in case of top-level.
- * @param[out] snode Found schema node corresponding to the input parameters. If NULL, parse as an opaque node.
- * @param[out] ext Extension instance that provided @p snode, if any.
- * @return LY_SUCCES on success.
- * @return LY_ENOT if the whole object was parsed (skipped or as an extension).
- * @return LY_ERR on error.
- */
-static LY_ERR
-lydjson_get_snode(struct lyd_json_ctx *lydctx, ly_bool is_attr, const char *prefix, uint32_t prefix_len, const char *name,
-        uint32_t name_len, struct lyd_node *parent, const struct lysc_node **snode, struct lysc_ext_instance **ext)
-{
-    LY_ERR r;
-    struct lys_module *mod = NULL;
-    const struct lysc_node *sparent;
-    uint32_t getnext_opts = lydctx->int_opts & LYD_INTOPT_REPLY ? LYS_GETNEXT_OUTPUT : 0;
-
-    *snode = NULL;
-    if (ext) {
-        *ext = NULL;
-    }
-
-    /* try to find parent schema node */
-    if (parent && parent->schema) {
-        /* use only a schema parent */
-        sparent = parent->schema;
-    } else {
-        sparent = NULL;
-    }
-    if (sparent && (sparent->nodetype & LYD_NODE_ANY)) {
-        if (!prefix_len) {
-            /* inherit the module */
-            mod = sparent->module;
-        }
-
-        /* do not search in children */
-        sparent = NULL;
-    }
-
-    if (!prefix_len) {
-        prefix = NULL;
-    }
-    r = lys_find_child_node(parent ? LYD_CTX(parent) : lydctx->jsonctx->ctx, sparent, mod, prefix, prefix_len,
-            LY_VALUE_JSON, NULL, name, name_len, getnext_opts, snode, ext);
-    LY_CHECK_RET(r && (r != LY_ENOT), r);
-
-    if (!r) {
-        /* check that schema node is valid and can be used */
-        LY_CHECK_RET(lyd_parser_check_schema((struct lyd_ctx *)lydctx, *snode));
-        return LY_SUCCESS;
-    }
-
-    /* generate error, find the module */
-    if (prefix_len) {
-        mod = ly_ctx_get_module_implemented2(parent ? LYD_CTX(parent) : lydctx->jsonctx->ctx, prefix, prefix_len);
-    } else if (parent) {
-        if (parent->schema) {
-            mod = parent->schema->module;
-        }
-    } else if (!(lydctx->int_opts & LYD_INTOPT_ANY)) {
-        LOGVAL(lydctx->jsonctx->ctx, parent, LYVE_SYNTAX_JSON,
-                "Top-level JSON object member \"%.*s\" must be namespace-qualified.",
-                (int)(is_attr ? name_len + 1 : name_len), is_attr ? name - 1 : name);
-        return LY_EVALID;
-    }
-    if (!(lydctx->parse_opts & LYD_PARSE_STRICT)) {
-        return LY_SUCCESS;
-    }
-
-    if (!mod) {
-        /* unknown module */
-        LOGVAL(lydctx->jsonctx->ctx, parent, LYVE_REFERENCE, "No module named \"%.*s\" in the context.",
-                (int)prefix_len, prefix);
-        return LY_EVALID;
-    }
-
-    /* unknown node name */
-    if (sparent) {
-        LOGVAL(lydctx->jsonctx->ctx, parent, LYVE_REFERENCE, "Node \"%.*s\" not found as a child of \"%s\" node.",
-                (int)name_len, name, sparent->name);
-    } else {
-        LOGVAL(lydctx->jsonctx->ctx, parent, LYVE_REFERENCE, "Node \"%.*s\" not found in the \"%s\" module.",
-                (int)name_len, name, mod->name);
-    }
-    return LY_EVALID;
 }
 
 /**
@@ -450,7 +304,7 @@ lydjson_check_list(struct lyd_json_ctx *lydctx, const struct lysc_node *list)
                 break;
             }
             snode = NULL;
-            lydjson_parse_name(jsonctx->value, jsonctx->value_len, &name, &name_len, &prefix, &prefix_len, &is_attr);
+            lyd_parser_parse_name(jsonctx->value, jsonctx->value_len, &name, &name_len, &prefix, &prefix_len, &is_attr);
 
             if (!is_attr && !prefix) {
                 for (i = 0; i < key_set.count; ++i) {
@@ -578,167 +432,6 @@ lydjson_data_check_opaq(struct lyd_json_ctx *lydctx, const struct lysc_node *sno
 }
 
 /**
- * @brief Join the forward-referencing metadata with their target data nodes.
- *
- * Note that JSON encoding for YANG data allows forward-referencing metadata only for leafs/leaf-lists.
- *
- * @param[in] lydctx JSON data parser context.
- * @param[in,out] first_p Pointer to the first sibling node variable (top-level or in a particular parent node)
- * as a starting point to search for the metadata's target data node
- * @return LY_SUCCESS on success
- * @return LY_EVALID in case there are some metadata with unresolved target data node instance
- */
-static LY_ERR
-lydjson_metadata_finish(struct lyd_json_ctx *lydctx, struct lyd_node **first_p)
-{
-    LY_ERR ret = LY_SUCCESS;
-    struct lyd_node *node, *attr, *next, *meta_iter;
-    struct lyd_node_opaq *meta_container;
-    struct lys_module *mod;
-    uint64_t instance = 0, match;
-    uint32_t hints, name_len, prefix_len;
-    const char *prev = NULL, *name, *prefix, *module_name, *value;
-    const struct lysc_node *snode;
-    ly_bool is_attr;
-
-    /* finish linking metadata */
-    LY_LIST_FOR_SAFE(*first_p, next, attr) {
-        meta_container = (struct lyd_node_opaq *)attr;
-
-        if (attr->schema || (meta_container->name.name[0] != '@')) {
-            /* not an opaq metadata node */
-            continue;
-        }
-
-        if (prev != meta_container->name.name) {
-            /* metas' names are stored in dictionary, so checking pointers must works */
-            lydict_remove(lydctx->jsonctx->ctx, prev);
-            LY_CHECK_GOTO(ret = lydict_insert(lydctx->jsonctx->ctx, meta_container->name.name, 0, &prev), cleanup);
-            instance = 1;
-        } else {
-            instance++;
-        }
-
-        /* find the corresponding data node */
-        match = 0;
-        LY_LIST_FOR(*first_p, node) {
-            if (!node->schema) {
-                /* opaq node - we are going to put into it just a generic attribute. */
-                if (strcmp(&meta_container->name.name[1], ((struct lyd_node_opaq *)node)->name.name)) {
-                    continue;
-                }
-
-                if (((struct lyd_node_opaq *)node)->hints & LYD_NODEHINT_LIST) {
-                    LOGVAL(lydctx->jsonctx->ctx, attr, LYVE_SYNTAX, "Metadata container references a sibling list node %s.",
-                            ((struct lyd_node_opaq *)node)->name.name);
-                    ret = LY_EVALID;
-                    goto cleanup;
-                }
-
-                /* match */
-                match++;
-                if (match != instance) {
-                    continue;
-                }
-
-                LY_LIST_FOR(meta_container->child, meta_iter) {
-                    /* convert opaq node to a attribute of the opaq node */
-                    name = LYD_NAME(meta_iter);
-                    prefix = (!meta_iter->schema) ? ((struct lyd_node_opaq *)meta_iter)->name.prefix : NULL;
-                    module_name = (!meta_iter->schema) ? ((struct lyd_node_opaq *)meta_iter)->name.module_name :
-                            meta_iter->schema->module->name;
-                    value = lyd_get_value(meta_iter);
-                    hints = (!meta_iter->schema) ? ((struct lyd_node_opaq *)meta_iter)->hints : 0;
-
-                    ret = lyd_create_attr(node, NULL, lydctx->jsonctx->ctx, name, strlen(name), prefix,
-                            ly_strlen(prefix), module_name, ly_strlen(module_name), value, ly_strlen(value), NULL,
-                            LY_VALUE_JSON, NULL, hints);
-                    LY_CHECK_GOTO(ret, cleanup);
-                }
-
-                /* done */
-                break;
-            } else {
-                /* this is the second time we are resolving the schema node, so it must succeed,
-                 * but remember that snode can be still NULL */
-                lydjson_parse_name(meta_container->name.name, strlen(meta_container->name.name), &name, &name_len,
-                        &prefix, &prefix_len, &is_attr);
-                assert(is_attr);
-                lydjson_get_snode(lydctx, is_attr, prefix, prefix_len, name, name_len, (*first_p)->parent, &snode, NULL);
-
-                if (snode != node->schema) {
-                    continue;
-                }
-
-                /* match */
-                match++;
-                if (match != instance) {
-                    continue;
-                }
-
-                LY_LIST_FOR(meta_container->child, meta_iter) {
-                    /* convert node to a metadata of the node */
-                    name = LYD_NAME(meta_iter);
-                    prefix = (!meta_iter->schema) ? ((struct lyd_node_opaq *)meta_iter)->name.prefix : NULL;
-                    value = lyd_get_value(meta_iter);
-                    hints = (!meta_iter->schema) ? ((struct lyd_node_opaq *)meta_iter)->hints : 0;
-
-                    if (prefix) {
-                        mod = ly_ctx_get_module_implemented(lydctx->jsonctx->ctx, prefix);
-                    } else {
-                        mod = meta_iter->schema->module;
-                    }
-                    if (mod) {
-                        ret = lyd_parser_create_meta((struct lyd_ctx *)lydctx, node, NULL, mod, name, strlen(name),
-                                value, ly_strlen(value) * 8, NULL, LY_VALUE_JSON, NULL, hints, node->schema, node);
-                        LY_CHECK_GOTO(ret, cleanup);
-                    } else if (lydctx->parse_opts & LYD_PARSE_STRICT) {
-                        if (prefix) {
-                            LOGVAL(lydctx->jsonctx->ctx, attr, LYVE_REFERENCE,
-                                    "Unknown (or not implemented) YANG module \"%s\" of metadata \"%s%s%s\".",
-                                    prefix, prefix, ly_strlen(prefix) ? ":" : "", name);
-                        } else {
-                            LOGVAL(lydctx->jsonctx->ctx, attr, LYVE_REFERENCE, "Missing YANG module of metadata \"%s\".",
-                                    name);
-                        }
-                        ret = LY_EVALID;
-                        goto cleanup;
-                    }
-                }
-
-                /* add/correct flags */
-                ret = lyd_parser_set_data_flags(node, &node->meta, (struct lyd_ctx *)lydctx, NULL);
-                LY_CHECK_GOTO(ret, cleanup);
-                break;
-            }
-        }
-
-        if (match != instance) {
-            /* there is no corresponding data node for the metadata */
-            if (instance > 1) {
-                LOGVAL(lydctx->jsonctx->ctx, attr, LYVE_REFERENCE,
-                        "Missing JSON data instance #%" PRIu64 " to be coupled with %s metadata.",
-                        instance, meta_container->name.name);
-            } else {
-                LOGVAL(lydctx->jsonctx->ctx, attr, LYVE_REFERENCE, "Missing JSON data instance to be coupled with %s metadata.",
-                        meta_container->name.name);
-            }
-            ret = LY_EVALID;
-        } else {
-            /* remove the opaq attr */
-            if (attr == (*first_p)) {
-                *first_p = attr->next;
-            }
-            lyd_free_tree(attr);
-        }
-    }
-
-cleanup:
-    lydict_remove(lydctx->jsonctx->ctx, prev);
-    return ret;
-}
-
-/**
  * @brief Parse all metadata/attributes for a single node instance.
  *
  * @param[in] lydctx JSON data parser context.
@@ -754,6 +447,7 @@ lydjson_meta_attr_instance(struct lyd_json_ctx *lydctx, struct lyd_node *node, c
     LY_ERR rc = LY_SUCCESS;
     enum LYJSON_PARSER_STATUS status;
     const char *name, *prefix;
+    char *value = NULL;
     uint32_t name_len, prefix_len;
     struct lys_module *mod;
     const struct ly_ctx *ctx = lydctx->jsonctx->ctx;
@@ -772,7 +466,9 @@ lydjson_meta_attr_instance(struct lyd_json_ctx *lydctx, struct lyd_node *node, c
             goto cleanup;
         }
 
-        lydjson_parse_name(lydctx->jsonctx->value, lydctx->jsonctx->value_len, &name, &name_len, &prefix, &prefix_len, &is_attr);
+        lyd_parser_parse_name(lydctx->jsonctx->value, lydctx->jsonctx->value_len, &name, &name_len, &prefix,
+                &prefix_len, &is_attr);
+        lyjson_ctx_give_dynamic_value(lydctx->jsonctx, &value);
 
         if (!name_len) {
             LOGVAL(ctx, prev_node, LYVE_SYNTAX_JSON, "Metadata in JSON found with an empty name, followed by \"%.10s\".", name);
@@ -851,6 +547,7 @@ lydjson_meta_attr_instance(struct lyd_json_ctx *lydctx, struct lyd_node *node, c
     }
 
 cleanup:
+    free(value);
     return rc;
 }
 
@@ -1069,7 +766,7 @@ lydjson_parse_opaq(struct lyd_json_ctx *lydctx, const char *name, uint32_t name_
             goto cleanup;
         }
 
-        goto finish;
+        goto cleanup;
     }
 
     while (*status_p == LYJSON_ARRAY) {
@@ -1090,7 +787,7 @@ lydjson_parse_opaq(struct lyd_json_ctx *lydctx, const char *name, uint32_t name_
 
         LY_CHECK_GOTO(ret = lyjson_ctx_next(lydctx->jsonctx, status_inner_p), cleanup);
         if (*status_inner_p == LYJSON_ARRAY_CLOSED) {
-            goto finish;
+            goto cleanup;
         }
         assert(*status_inner_p == LYJSON_ARRAY_NEXT);
 
@@ -1112,10 +809,6 @@ lydjson_parse_opaq(struct lyd_json_ctx *lydctx, const char *name, uint32_t name_
             *status_p = lyjson_ctx_status(lydctx->jsonctx);
         } while (*status_p == LYJSON_OBJECT_NEXT);
     }
-
-finish:
-    /* finish linking metadata */
-    ret = lydjson_metadata_finish(lydctx, lyd_node_child_p(*node));
 
 cleanup:
     return ret;
@@ -1379,6 +1072,8 @@ lydjson_parse_any(struct lyd_json_ctx *lydctx, const struct lysc_node *snode, co
         if (lydctx->parse_opts & LYD_PARSE_ANYDATA_STRICT) {
             /* explicit strict data parsing */
             lydctx->parse_opts |= LYD_PARSE_STRICT;
+        } else if ((lydctx->int_opts & LYD_INTOPT_YP_ENVELOPE) && !(lydctx->int_opts & LYD_INTOPT_ANY)) {
+            /* the notification in the envelope contents, parsed as data like any other notification */
         } else {
             /* make the parser process data as opaq nodes */
             lydctx->parse_opts &= ~LYD_PARSE_STRICT;
@@ -1395,10 +1090,6 @@ lydjson_parse_any(struct lyd_json_ctx *lydctx, const struct lysc_node *snode, co
 
             *status = lyjson_ctx_status(lydctx->jsonctx);
         } while (*status == LYJSON_OBJECT_NEXT);
-
-        /* finish linking metadata */
-        r = lydjson_metadata_finish(lydctx, &((struct lyd_node_any *)*node)->child);
-        LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
     }
 
 cleanup:
@@ -1429,6 +1120,7 @@ lydjson_parse_instance_inner(struct lyd_json_ctx *lydctx, const struct lysc_node
 {
     LY_ERR r, rc = LY_SUCCESS;
     uint32_t prev_parse_opts = lydctx->parse_opts;
+    ly_bool prev_in = 0;
 
     LY_CHECK_RET(*status != LYJSON_OBJECT, LY_ENOT);
 
@@ -1459,9 +1151,9 @@ lydjson_parse_instance_inner(struct lyd_json_ctx *lydctx, const struct lysc_node
         *status = lyjson_ctx_status(lydctx->jsonctx);
     } while (*status == LYJSON_OBJECT_NEXT);
 
-    /* finish linking metadata */
-    r = lydjson_metadata_finish(lydctx, lyd_node_child_p(*node));
-    LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
+    /* do not log line, the child nodes are checked */
+    ly_log_location_revert(0, 0, 1);
+    prev_in = 1;
 
     if (snode->nodetype == LYS_LIST) {
         /* check all keys exist */
@@ -1477,8 +1169,8 @@ lydjson_parse_instance_inner(struct lyd_json_ctx *lydctx, const struct lysc_node
 
 cleanup:
     lydctx->parse_opts = prev_parse_opts;
-    if (rc && (!(lydctx->val_opts & LYD_VALIDATE_MULTI_ERROR) || (rc != LY_EVALID))) {
-        lyd_parser_node_free(first_p, node);
+    if (prev_in) {
+        ly_log_location(NULL, NULL, lydctx->jsonctx->in);
     }
     return rc;
 }
@@ -1628,7 +1320,7 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
     LY_ERR r, rc = LY_SUCCESS;
     enum LYJSON_PARSER_STATUS status = lyjson_ctx_status(lydctx->jsonctx);
     const char *name, *prefix = NULL, *expected = NULL;
-    uint32_t name_len, prefix_len = 0;
+    uint32_t name_len, prefix_len = 0, i;
     ly_bool is_meta = 0;
     const struct lysc_node *snode = NULL;
     struct lysc_ext_instance *ext = NULL;
@@ -1648,7 +1340,8 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
 
     /* process the node name */
     assert(status == LYJSON_OBJECT_NAME);
-    lydjson_parse_name(lydctx->jsonctx->value, lydctx->jsonctx->value_len, &name, &name_len, &prefix, &prefix_len, &is_meta);
+    lyd_parser_parse_name(lydctx->jsonctx->value, lydctx->jsonctx->value_len, &name, &name_len, &prefix, &prefix_len,
+            &is_meta);
     lyjson_ctx_give_dynamic_value(lydctx->jsonctx, &value);
 
     if ((lydctx->int_opts & LYD_INTOPT_EVENTTIME) && !parent && !is_meta && name_len && !prefix_len &&
@@ -1680,7 +1373,8 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
         goto node_parsed;
     } else if (!is_meta || name_len || prefix_len) {
         /* get the schema node */
-        r = lydjson_get_snode(lydctx, is_meta, prefix, prefix_len, name, name_len, parent, &snode, &ext);
+        r = lyd_parser_get_snode((struct lyd_ctx *)lydctx, is_meta, prefix, prefix_len, name, name_len, parent, &snode,
+                &ext);
         if (r == LY_ENOT) {
             /* data parsed */
             goto cleanup;
@@ -1723,8 +1417,6 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
             LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
         } else {
             /* parse as an opaq node */
-
-            /* opaq node cannot have an empty string as the name. */
             if (name_len == 0) {
                 LOGVAL(lydctx->jsonctx->ctx, parent, LYVE_SYNTAX_JSON, "JSON object member name cannot be a zero-length string.");
                 r = LY_EVALID;
@@ -1788,6 +1480,9 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
                         break;
                     }
 
+                    /* finish parsing the previous node */
+                    LY_CHECK_GOTO(rc = lyd_parser_subtree_node_finish((struct lyd_ctx *)lydctx, parsed, node), cleanup);
+
                     r = lydjson_parse_instance(lydctx, parent, first_p, snode, ext, name, name_len, prefix, prefix_len,
                             &status, &node);
                     if (r == LY_ENOT) {
@@ -1825,24 +1520,17 @@ lydjson_subtree_r(struct lyd_json_ctx *lydctx, struct lyd_node *parent, struct l
                 goto representation_error;
             }
             LY_DPARSER_ERR_GOTO(r, rc = r, lydctx, cleanup);
-
-            if (snode->nodetype & (LYS_RPC | LYS_ACTION | LYS_NOTIF)) {
-                /* rememeber the RPC/action/notification */
-                lydctx->op_node = node;
-            }
             break;
         }
     }
 
 node_parsed:
-    /* rememeber a successfully parsed node */
-    if (parsed && node) {
-        ly_set_add(parsed, node, 1, NULL);
-    }
-
     /* move after the item(s) */
     r = lyjson_ctx_next(lydctx->jsonctx, &status);
     LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
+
+    /* finish node parsing */
+    LY_CHECK_GOTO(rc = lyd_parser_subtree_node_finish((struct lyd_ctx *)lydctx, parsed, node), cleanup);
 
     /* success */
     goto cleanup;
@@ -1861,6 +1549,9 @@ representation_error:
 cleanup:
     free(value);
     if (rc && (!(lydctx->val_opts & LYD_VALIDATE_MULTI_ERROR) || (rc != LY_EVALID))) {
+        if (parsed && node && ly_set_contains(parsed, node, &i)) {
+            ly_set_rm_index(parsed, i, NULL);
+        }
         lyd_parser_node_free(first_p, &node);
     }
     return rc;
@@ -1882,20 +1573,24 @@ static LY_ERR
 lyd_parse_json_init(const struct ly_ctx *ctx, const struct lysc_node *schema, struct ly_in *in, uint32_t parse_opts,
         uint32_t val_opts, enum LYJSON_PARSER_STATUS *status_p, struct lyd_json_ctx **lydctx_p)
 {
-    LY_ERR ret = LY_SUCCESS;
+    LY_ERR rc = LY_SUCCESS;
     struct lyd_json_ctx *lydctx;
     enum LYJSON_PARSER_STATUS status;
 
     assert(lydctx_p);
+
+    *lydctx_p = NULL;
 
     /* init context */
     lydctx = calloc(1, sizeof *lydctx);
     LY_CHECK_ERR_RET(!lydctx, LOGMEM(ctx), LY_EMEM);
     lydctx->parse_opts = parse_opts;
     lydctx->val_opts = val_opts;
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_when), cleanup);
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_types), cleanup);
     lydctx->free = lyd_json_ctx_free;
 
-    LY_CHECK_ERR_RET(ret = lyjson_ctx_new(ctx, in, &lydctx->jsonctx), free(lydctx), ret);
+    LY_CHECK_GOTO(rc = lyjson_ctx_new(ctx, in, &lydctx->jsonctx), cleanup);
     status = lyjson_ctx_status(lydctx->jsonctx);
 
     /* parse_opts & LYD_PARSE_SUBTREE not implemented */
@@ -1913,16 +1608,20 @@ lyd_parse_json_init(const struct ly_ctx *ctx, const struct lysc_node *schema, st
         /* expecting top-level object or bare value */
         LOGVAL(ctx, NULL, LYVE_SYNTAX_JSON, "Expected top-level JSON object or correct bare value, but %s found.",
                 lyjson_token2str(status));
-        *lydctx_p = NULL;
-        lyd_json_ctx_free((struct lyd_ctx *)lydctx);
-        return LY_EVALID;
+        rc = LY_EVALID;
+        goto cleanup;
     }
 
-    *lydctx_p = lydctx;
-    if (status_p) {
-        *status_p = status;
+cleanup:
+    if (rc) {
+        lyd_json_ctx_free((struct lyd_ctx *)lydctx);
+    } else {
+        *lydctx_p = lydctx;
+        if (status_p) {
+            *status_p = status;
+        }
     }
-    return LY_SUCCESS;
+    return rc;
 }
 
 /**
@@ -2040,9 +1739,7 @@ lyd_parse_json(const struct ly_ctx *ctx, struct lyd_node *parent, const struct l
         r = lyd_parse_json_bare_value(lydctx, &status, parent, schema, first_p);
         LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
     } else {
-        /* parse JSON object */
-
-        /* read subtree(s) */
+        /* parse JSON object, read subtree(s) */
         do {
             r = lydjson_subtree_r(lydctx, parent, first_p, parsed);
             LY_DPARSER_ERR_GOTO(r, rc = r, lydctx, cleanup);
@@ -2067,14 +1764,10 @@ lyd_parse_json(const struct ly_ctx *ctx, struct lyd_node *parent, const struct l
     }
 
     /* finish linking metadata */
-    r = lydjson_metadata_finish(lydctx, parent ? lyd_node_child_p(parent) : first_p);
+    r = lyd_parser_metadata_finish((struct lyd_ctx *)lydctx, parent ? lyd_node_child_p(parent) : first_p, parsed);
     LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
 
 cleanup:
-    /* there should be no unresolved types stored */
-    assert(!(parse_opts & LYD_PARSE_ONLY) || !lydctx || (!lydctx->node_types.count && !lydctx->meta_types.count &&
-            !lydctx->node_when.count));
-
     if (rc && (!lydctx || !(lydctx->val_opts & LYD_VALIDATE_MULTI_ERROR) || (rc != LY_EVALID))) {
         lyd_json_ctx_free((struct lyd_ctx *)lydctx);
     } else {
@@ -2109,6 +1802,7 @@ lydjson_envelope(struct lyjson_ctx *jsonctx, const char *name, const char *modul
     LY_ERR rc = LY_SUCCESS, r;
     enum LYJSON_PARSER_STATUS status = lyjson_ctx_status(jsonctx);
     const char *nam, *prefix;
+    char *value = NULL;
     uint32_t nam_len, prefix_len;
     ly_bool is_meta;
 
@@ -2126,7 +1820,8 @@ lydjson_envelope(struct lyjson_ctx *jsonctx, const char *name, const char *modul
 
     /* process the name */
     assert(status == LYJSON_OBJECT_NAME);
-    lydjson_parse_name(jsonctx->value, jsonctx->value_len, &nam, &nam_len, &prefix, &prefix_len, &is_meta);
+    lyd_parser_parse_name(jsonctx->value, jsonctx->value_len, &nam, &nam_len, &prefix, &prefix_len, &is_meta);
+    lyjson_ctx_give_dynamic_value(jsonctx, &value);
     if (is_meta) {
         LOGVAL(jsonctx->ctx, NULL, LYVE_DATA, "Unexpected metadata.");
         rc = LY_EVALID;
@@ -2144,6 +1839,13 @@ lydjson_envelope(struct lyjson_ctx *jsonctx, const char *name, const char *modul
 
     r = lyjson_ctx_next(jsonctx, &status);
     LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
+    if (status != LYJSON_OBJECT) {
+        /* the envelope content is parsed as an object, anything else must be rejected here */
+        LOGVAL(jsonctx->ctx, NULL, LYVE_SYNTAX_JSON, "Expecting JSON %s but %s found.", lyjson_token2str(LYJSON_OBJECT),
+                lyjson_token2str(status));
+        rc = LY_EVALID;
+        goto cleanup;
+    }
 
     /* create node */
     rc = lyd_create_opaq(jsonctx->ctx, name, strlen(name), prefix, prefix_len, prefix, prefix_len, NULL, 0, NULL,
@@ -2151,10 +1853,47 @@ lydjson_envelope(struct lyjson_ctx *jsonctx, const char *name, const char *modul
     LY_CHECK_GOTO(rc, cleanup);
 
 cleanup:
+    free(value);
     if (rc) {
         lyd_free_tree(*envp);
         *envp = NULL;
     }
+    return rc;
+}
+
+/**
+ * @brief Learn which notification envelope is the first member of the current JSON object.
+ *
+ * @param[in] jsonctx JSON parser context, its state is kept.
+ * @param[out] yp_envelope Whether the member is the 'envelope' of 'ietf-yp-notification', otherwise the RESTCONF
+ * 'notification' is expected.
+ * @return LY_SUCCESS on success.
+ * @return LY_EVALID if the member is neither of the envelopes.
+ * @return LY_ERR value on other errors.
+ */
+static LY_ERR
+lydjson_peek_notif_envelope(struct lyjson_ctx *jsonctx, ly_bool *yp_envelope)
+{
+    LY_ERR rc = LY_SUCCESS;
+    enum LYJSON_PARSER_STATUS status;
+
+    *yp_envelope = 0;
+
+    /* peek at the name of the first member */
+    lyjson_ctx_backup(jsonctx);
+    LY_CHECK_GOTO(rc = lyjson_ctx_next(jsonctx, &status), cleanup);
+    if (status == LYJSON_OBJECT_NAME) {
+        *yp_envelope = !ly_strncmp("ietf-yp-notification:envelope", jsonctx->value, jsonctx->value_len);
+        if (!*yp_envelope && ly_strncmp("ietf-restconf:notification", jsonctx->value, jsonctx->value_len)) {
+            LOGVAL(jsonctx->ctx, NULL, LYVE_DATA, "Unexpected object \"%.*s\" instead of \"ietf-restconf:notification\" "
+                    "or \"ietf-yp-notification:envelope\".", (int)jsonctx->value_len, jsonctx->value);
+            rc = LY_EVALID;
+            goto cleanup;
+        }
+    }
+
+cleanup:
+    lyjson_ctx_restore(jsonctx);
     return rc;
 }
 
@@ -2167,13 +1906,15 @@ lyd_parse_json_restconf(const struct ly_ctx *ctx, struct lyd_node *parent, struc
     struct lyd_json_ctx *lydctx = NULL;
     struct lyd_node *node;
     uint32_t i, int_opts = 0, close_elem = 0;
+    ly_bool yp_envelope = 0;
 
     assert(ctx && in && lydctx_p);
     assert(!(parse_opts & ~LYD_PARSE_OPTS_MASK));
     assert(!(val_opts & ~LYD_VALIDATE_OPTS_MASK));
 
     assert((data_type == LYD_TYPE_RPC_RESTCONF) || (data_type == LYD_TYPE_NOTIF_RESTCONF) ||
-            (data_type == LYD_TYPE_REPLY_RESTCONF));
+            (data_type == LYD_TYPE_REPLY_RESTCONF) || (data_type == LYD_TYPE_NOTIF_ENVELOPE) ||
+            (data_type == LYD_TYPE_NOTIF_AUTO));
 
     /* init context */
     rc = lyd_parse_json_init(ctx, NULL, in, parse_opts, val_opts, NULL, &lydctx);
@@ -2191,15 +1932,28 @@ lyd_parse_json_restconf(const struct ly_ctx *ctx, struct lyd_node *parent, struc
         close_elem = 1;
         break;
     case LYD_TYPE_NOTIF_RESTCONF:
+    case LYD_TYPE_NOTIF_ENVELOPE:
+    case LYD_TYPE_NOTIF_AUTO:
         assert(!parent);
 
-        /* parse "notification" */
-        rc = lydjson_envelope(lydctx->jsonctx, "notification", "ietf-restconf", envp);
-        LY_CHECK_GOTO(rc, cleanup);
+        if (data_type == LYD_TYPE_NOTIF_ENVELOPE) {
+            yp_envelope = 1;
+        } else if (data_type == LYD_TYPE_NOTIF_AUTO) {
+            LY_CHECK_GOTO(rc = lydjson_peek_notif_envelope(lydctx->jsonctx, &yp_envelope), cleanup);
+        }
+        if (yp_envelope) {
+            /* YANG-Push notification envelope */
+            LY_CHECK_GOTO(rc = lyd_parser_yp_envelope_check(ctx), cleanup);
+            int_opts = LYD_INTOPT_NOTIF | LYD_INTOPT_NO_SIBLINGS | LYD_INTOPT_YP_ENVELOPE;
+        } else {
+            /* parse "notification" */
+            rc = lydjson_envelope(lydctx->jsonctx, "notification", "ietf-restconf", envp);
+            LY_CHECK_GOTO(rc, cleanup);
 
-        /* RESTCONF notification and eventTime */
-        int_opts = LYD_INTOPT_WITH_SIBLINGS | LYD_INTOPT_NOTIF | LYD_INTOPT_EVENTTIME;
-        close_elem = 1;
+            /* RESTCONF notification and eventTime */
+            int_opts = LYD_INTOPT_WITH_SIBLINGS | LYD_INTOPT_NOTIF | LYD_INTOPT_EVENTTIME;
+            close_elem = 1;
+        }
         break;
     case LYD_TYPE_REPLY_RESTCONF:
         assert(parent);
@@ -2226,6 +1980,10 @@ lyd_parse_json_restconf(const struct ly_ctx *ctx, struct lyd_node *parent, struc
     do {
         r = lydjson_subtree_r(lydctx, parent, first_p, parsed);
         LY_DPARSER_ERR_GOTO(r, rc = r, lydctx, cleanup);
+
+        if (!(int_opts & LYD_INTOPT_WITH_SIBLINGS)) {
+            break;
+        }
     } while (lyjson_ctx_status(lydctx->jsonctx) == LYJSON_OBJECT_NEXT);
 
     /* close all opened elements */
@@ -2241,6 +1999,11 @@ lyd_parse_json_restconf(const struct ly_ctx *ctx, struct lyd_node *parent, struc
         LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
     }
 
+    if ((int_opts & LYD_INTOPT_NO_SIBLINGS) && (lyjson_ctx_status(lydctx->jsonctx) != LYJSON_OBJECT_CLOSED)) {
+        LOGVAL(ctx, NULL, LYVE_SYNTAX, "Unexpected sibling node.");
+        rc = LY_EVALID;
+        goto cleanup;
+    }
     if ((int_opts & (LYD_INTOPT_RPC | LYD_INTOPT_ACTION | LYD_INTOPT_NOTIF | LYD_INTOPT_REPLY)) && !lydctx->op_node) {
         LOGVAL(ctx, NULL, LYVE_DATA, "Missing the operation node.");
         r = LY_EVALID;
@@ -2263,14 +2026,10 @@ lyd_parse_json_restconf(const struct ly_ctx *ctx, struct lyd_node *parent, struc
     }
 
     /* finish linking metadata */
-    r = lydjson_metadata_finish(lydctx, parent ? lyd_node_child_p(parent) : first_p);
+    r = lyd_parser_metadata_finish((struct lyd_ctx *)lydctx, parent ? lyd_node_child_p(parent) : first_p, parsed);
     LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
 
 cleanup:
-    /* there should be no unres stored if validation should be skipped */
-    assert(!(parse_opts & LYD_PARSE_ONLY) || !lydctx || (!lydctx->node_types.count && !lydctx->meta_types.count &&
-            !lydctx->node_when.count));
-
     if (rc) {
         lyd_json_ctx_free((struct lyd_ctx *)lydctx);
     } else {

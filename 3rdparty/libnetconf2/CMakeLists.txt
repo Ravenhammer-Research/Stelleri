@@ -1,24 +1,22 @@
-cmake_minimum_required(VERSION 3.5...3.28.1)
+cmake_minimum_required(VERSION 3.12...3.28.1)
 
 project(libnetconf2 C)
 
 # include custom Modules
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMakeModules/")
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/CMakeModules/")
 
 include(GNUInstallDirs)
 include(CheckFunctionExists)
 include(CheckCSourceCompiles)
 include(CheckIncludeFile)
+include(CheckLibraryExists)
 include(CheckSymbolExists)
 include(UseCompat)
 include(ABICheck)
 include(SourceFormat)
 include(GenDoc)
 include(GenCoverage)
-
-if(POLICY CMP0075)
-    cmake_policy(SET CMP0075 NEW)
-endif()
+include(GenConfigPackage)
 
 # set default build type if not specified by user
 if(NOT CMAKE_BUILD_TYPE)
@@ -58,8 +56,8 @@ set(CMAKE_MACOSX_RPATH TRUE)
 # minor version changes with added functionality (new tool, functionality of the tool or library, ...) and
 # micro version is changed with a set of small changes or bugfixes anywhere in the project.
 set(LIBNETCONF2_MAJOR_VERSION 4)
-set(LIBNETCONF2_MINOR_VERSION 6)
-set(LIBNETCONF2_MICRO_VERSION 4)
+set(LIBNETCONF2_MINOR_VERSION 8)
+set(LIBNETCONF2_MICRO_VERSION 2)
 set(LIBNETCONF2_VERSION ${LIBNETCONF2_MAJOR_VERSION}.${LIBNETCONF2_MINOR_VERSION}.${LIBNETCONF2_MICRO_VERSION})
 
 # Version of the library
@@ -67,17 +65,18 @@ set(LIBNETCONF2_VERSION ${LIBNETCONF2_MAJOR_VERSION}.${LIBNETCONF2_MINOR_VERSION
 # with backward compatible change and micro version is connected with any internal change of the library.
 set(LIBNETCONF2_MAJOR_SOVERSION 5)
 set(LIBNETCONF2_MINOR_SOVERSION 5)
-set(LIBNETCONF2_MICRO_SOVERSION 2)
+set(LIBNETCONF2_MICRO_SOVERSION 10)
 set(LIBNETCONF2_SOVERSION_FULL ${LIBNETCONF2_MAJOR_SOVERSION}.${LIBNETCONF2_MINOR_SOVERSION}.${LIBNETCONF2_MICRO_SOVERSION})
 set(LIBNETCONF2_SOVERSION ${LIBNETCONF2_MAJOR_SOVERSION})
 
-# Version of libyang library that this project depends on
-set(LIBYANG_DEP_VERSION 6.3.0)
-set(LIBYANG_DEP_SOVERSION 5.9.2)
-set(LIBYANG_DEP_SOVERSION_MAJOR 5)
+# SO version of libyang library that this project depends on
+set(LIBYANG_DEP_SOVERSION 5.13.19)
+
+# version of libssh library that this project depends on
+set(LIBSSH_DEP_VERSION 0.9.5)
 
 # global C flags
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -fvisibility=hidden -std=c99")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -std=c99")
 
 #
 # options
@@ -91,9 +90,11 @@ else()
 endif()
 option(ENABLE_EXAMPLES "Build examples" ON)
 option(ENABLE_COVERAGE "Build code coverage report from tests" OFF)
-option(ENABLE_SSH_TLS "Enable NETCONF over SSH and TLS support (via libssh and OpenSSL)" ON)
-option(ENABLE_DNSSEC "Enable support for SSHFP retrieval using DNSSEC for SSH (requires OpenSSL and libval)" OFF)
-option(ENABLE_PAM "Detect and use PAM" ON)
+option(ENABLE_SSH "Enable NETCONF over SSH support (requires libssh)" ON)
+option(ENABLE_TLS "Enable NETCONF over TLS support (requires OpenSSL or MbedTLS)" ON)
+option(ENABLE_CRL "Enable TLS certificate CRL check (requires libcurl)" ON)
+option(ENABLE_DNSSEC "Enable support for SSHFP retrieval using DNSSEC for SSH (requires libval and OpenSSL)" OFF)
+option(ENABLE_PAM "Detect and use PAM (requires libpam)" ON)
 option(ENABLE_COMMON_TARGETS "Define common custom target names such as 'doc' or 'uninstall', may cause conflicts when using add_subdirectory() to build this project" ON)
 option(ENABLE_IP_FREEBIND "Enable the IP_FREEBIND/IPV6_FREEBIND options on the listening TCP socket" OFF)
 option(ENABLE_COMPLY_WITH_ORAN_WG11 "Comply with the O-RAN WG11 security spec (e.g. enforce the clientAuth Extended Key Usage and the digitalSignature Key Usage on client certificates)" OFF)
@@ -121,23 +122,6 @@ set(libsrc
     src/server_config_util.c
     src/proxy_unix.c)
 
-if(ENABLE_SSH_TLS)
-    list(APPEND libsrc
-        src/session_client_ssh.c
-        src/session_server_ssh.c
-        src/server_config_util_ssh.c
-        src/session_client_tls.c
-        src/session_server_tls.c
-        src/session_client_sctp.c
-        src/session_server_sctp.c
-        src/server_config_util_tls.c)
-    set(SSH_TLS_MACRO "#ifndef NC_ENABLED_SSH_TLS\n#define NC_ENABLED_SSH_TLS\n#endif")
-endif()
-
-if(ENABLE_IP_FREEBIND)
-    check_symbol_exists(IP_FREEBIND "netinet/in.h" NC_ENABLE_IP_FREEBIND)
-endif()
-
 set(headers
     src/log.h
     src/netconf.h
@@ -145,9 +129,7 @@ set(headers
     src/messages_client.h
     src/messages_server.h
     src/session_client.h
-    src/session_client_ch.h
     src/session_server.h
-    src/session_server_ch.h
     src/server_config.h
     src/proxy_unix.h)
 
@@ -160,11 +142,48 @@ set(doxy_files
     src/messages_client.h
     src/messages_server.h
     src/session_client.h
-    src/session_client_ch.h
     src/session_server.h
-    src/session_server_ch.h
     src/server_config.h
     src/proxy_unix.h)
+
+if(ENABLE_SSH)
+    list(APPEND libsrc
+        src/session_client_ssh.c
+        src/session_server_ssh.c
+        src/server_config_util_ssh.c)
+    list(APPEND headers
+        src/server_config_ssh.h)
+    list(APPEND doxy_files
+        src/server_config_ssh.h)
+    set(SSH_MACRO "#ifndef NC_SSH\n# define NC_SSH\n#endif")
+    set(SSH_SERVER_INCLUDE_MACRO "#include <libnetconf2/server_config_ssh.h>")
+endif()
+
+if(ENABLE_TLS)
+    list(APPEND libsrc
+        src/session_client_tls.c
+        src/session_server_tls.c
+        src/session_client_sctp.c
+        src/session_server_sctp.c
+        src/server_config_util_tls.c)
+    list(APPEND headers
+        src/server_config_tls.h)
+    list(APPEND doxy_files
+        src/server_config_tls.h)
+    set(TLS_MACRO "#ifndef NC_TLS\n# define NC_TLS\n#endif")
+    set(TLS_SERVER_INCLUDE_MACRO "#include <libnetconf2/server_config_tls.h>")
+endif()
+
+if(ENABLE_SSH OR ENABLE_TLS)
+    list(APPEND headers
+        src/session_server_ch.h
+        src/session_client_ch.h)
+    list(APPEND doxy_files
+        src/session_server_ch.h
+        src/session_client_ch.h)
+    set(CH_SERVER_INCLUDE_MACRO "#include <libnetconf2/session_server_ch.h>")
+    set(CH_CLIENT_INCLUDE_MACRO "#include <libnetconf2/session_client_ch.h>")
+endif()
 
 # source files to be covered by the 'format' target
 set(format_sources
@@ -179,14 +198,23 @@ set(format_sources
 #
 # checks
 #
-if(ENABLE_DNSSEC AND NOT ENABLE_SSH_TLS)
+if(ENABLE_DNSSEC AND NOT ENABLE_SSH)
     message(WARNING "DNSSEC SSHFP retrieval cannot be used without SSH support.")
     set(ENABLE_DNSSEC OFF)
 endif()
 
-if(ENABLE_COMPLY_WITH_ORAN_WG11 AND NOT ENABLE_SSH_TLS)
+if(ENABLE_COMPLY_WITH_ORAN_WG11 AND NOT ENABLE_TLS)
     message(WARNING "O-RAN WG11 compliance cannot be used without TLS support.")
     set(ENABLE_COMPLY_WITH_ORAN_WG11 OFF)
+endif()
+if(ENABLE_COMPLY_WITH_ORAN_WG11)
+    # comply with the O-RAN WG11 security spec (e.g. client cert Extended Key Usage and Key Usage checks)
+    set(NC_COMPLY_WITH_ORAN_WG11 ON)
+endif()
+
+if(ENABLE_EXAMPLES AND NOT ENABLE_SSH)
+    message(WARNING "Examples will not be compiled because SSH is disabled.")
+    set(ENABLE_EXAMPLES OFF)
 endif()
 
 if(ENABLE_VALGRIND_TESTS)
@@ -211,7 +239,7 @@ if(ENABLE_COVERAGE)
     gen_coverage_enable(${ENABLE_TESTS})
 endif()
 
-if ("${BUILD_TYPE_UPPER}" STREQUAL "DEBUG")
+if("${BUILD_TYPE_UPPER}" STREQUAL "DEBUG")
     source_format_enable(0.77)
 endif()
 
@@ -224,23 +252,43 @@ endif()
 # targets
 #
 
-# use compat
-use_compat()
-
-# netconf2 sourceless target - need it for linking libs, but the required sources will be added later
+# netconf2, its sources are added once the optional ones are known
 add_library(netconf2)
 
-# set the shared library version
-set_target_properties(netconf2 PROPERTIES VERSION ${LIBNETCONF2_SOVERSION_FULL} SOVERSION ${LIBNETCONF2_SOVERSION})
+# public dependencies, for Requires of libnetconf2.pc, the public headers include them
+set(PC_REQUIRES "")
 
-# include repository files with highest priority
-include_directories(${PROJECT_BINARY_DIR}/src)
-include_directories(${PROJECT_BINARY_DIR}/include)
+# private dependencies of a static build, for Libs.private of libnetconf2.pc,
+# Requires.private would need their .pc files even for dynamic linking
+set(PC_LIBS_PRIVATE "")
+
+# public dependencies found by their config, for the CMake config package
+set(PKG_DEPS "")
+
+# private dependencies found by a find module, the CMake config package of a static build finds them again
+set(PKG_MODULE_DEPS "")
+
+# use compat, may add a private dependency
+use_compat()
+
+# compat functions, hidden in the shared library, kept out of the link interface the static one exports
+set_property(TARGET netconf2 APPEND PROPERTY LINK_LIBRARIES nccompat)
+
+set_target_properties(netconf2 PROPERTIES C_VISIBILITY_PRESET hidden VERSION ${LIBNETCONF2_SOVERSION_FULL} SOVERSION ${LIBNETCONF2_SOVERSION})
+target_include_directories(netconf2 PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+
+# the generated config.h
+target_include_directories(netconf2 PRIVATE ${PROJECT_BINARY_DIR}/src)
 
 # dependencies - pthread
 set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
 find_package(Threads REQUIRED)
-target_link_libraries(netconf2 ${CMAKE_THREAD_LIBS_INIT})
+target_link_libraries(netconf2 PRIVATE Threads::Threads)
+list(APPEND PKG_MODULE_DEPS Threads)
+if(CMAKE_THREAD_LIBS_INIT)
+    # the thread library flag for the .pc file
+    string(APPEND PC_LIBS_PRIVATE " ${CMAKE_THREAD_LIBS_INIT}")
+endif()
 
 # check availability for some pthread functions
 set(CMAKE_REQUIRED_LIBRARIES pthread)
@@ -250,70 +298,84 @@ check_function_exists(pthread_timedjoin_np HAVE_PTHREAD_TIMEDJOIN_NP)
 # header file compatibility
 check_include_file("shadow.h" HAVE_SHADOW)
 check_include_file("termios.h" HAVE_TERMIOS)
+if(ENABLE_IP_FREEBIND)
+    check_symbol_exists(IP_FREEBIND "netinet/in.h" NC_ENABLE_IP_FREEBIND)
+endif()
 
-if(ENABLE_SSH_TLS)
-    # dependencies - mbedTLS (higher preference) or OpenSSL
-    find_package(MbedTLS 3.5.0)
-    if (MBEDTLS_FOUND)
+# dependencies - libval
+if(ENABLE_DNSSEC)
+    find_package(LibVAL REQUIRED)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DENABLE_DNSSEC")
+    target_link_libraries(netconf2 PRIVATE LibNETCONF2::libval)
+    list(APPEND PKG_MODULE_DEPS LibVAL)
+    string(APPEND PC_LIBS_PRIVATE " -lval-threads -lsres")
+endif()
+
+if(ENABLE_SSH OR ENABLE_TLS)
+    # dependencies - mbedTLS (preferred normally) or OpenSSL (preferred and required with DNSSEC)
+    if(NOT ENABLE_DNSSEC)
+        find_package(MbedTLS 3.5.0)
+    endif()
+    if(MBEDTLS_FOUND)
         # dependencies - mbedtls
         set(HAVE_MBEDTLS TRUE)
-        list(APPEND libsrc src/session_mbedtls.c)
-        include_directories(${MBEDTLS_INCLUDE_DIRS})
-        target_link_libraries(netconf2 ${MBEDTLS_LIBRARIES})
-        list(APPEND CMAKE_REQUIRED_LIBRARIES ${MBEDTLS_LIBRARIES})
+        set(TLS_BACKEND MbedTLS)
+        list(APPEND libsrc src/session_crypto_mbedtls.c)
+        target_link_libraries(netconf2 PRIVATE LibNETCONF2::mbedtls)
+        list(APPEND PKG_MODULE_DEPS MbedTLS)
+        string(APPEND PC_LIBS_PRIVATE " -lmbedtls -lmbedx509 -lmbedcrypto")
     else()
         # dependencies - openssl
         find_package(OpenSSL 3.0.0 REQUIRED)
-        list(APPEND libsrc src/session_openssl.c)
-        include_directories(${OPENSSL_INCLUDE_DIR})
-        target_link_libraries(netconf2 ${OPENSSL_LIBRARIES})
-        list(APPEND CMAKE_REQUIRED_LIBRARIES ${OPENSSL_LIBRARIES})
+        set(TLS_BACKEND OpenSSL)
+        list(APPEND libsrc src/session_crypto_openssl.c)
+        target_link_libraries(netconf2 PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+        list(APPEND PKG_MODULE_DEPS OpenSSL)
+        string(APPEND PC_LIBS_PRIVATE " -lssl -lcrypto")
     endif()
+endif()
 
+if(ENABLE_SSH)
     # dependencies - libssh
-    find_package(LibSSH 0.9.5 REQUIRED)
-    target_link_libraries(netconf2 ${LIBSSH_LIBRARIES})
-    list(APPEND CMAKE_REQUIRED_LIBRARIES ${LIBSSH_LIBRARIES})
-    include_directories(${LIBSSH_INCLUDE_DIRS})
+    find_package(libssh ${LIBSSH_DEP_VERSION} CONFIG REQUIRED)
+    message(STATUS "Found libssh ${libssh_VERSION}: ${libssh_DIR}")
+    # public, the public headers include libssh
+    target_link_libraries(netconf2 PUBLIC ssh)
+    list(APPEND PKG_DEPS libssh ${LIBSSH_DEP_VERSION})
+    string(APPEND PC_REQUIRES " libssh")
 
-    if(LIBSSH_VERSION VERSION_GREATER_EQUAL "0.12.0")
+    if(libssh_VERSION VERSION_GREATER_EQUAL "0.12.0")
         list(APPEND libsrc src/session_server_ssh_auth_callback.c)
     else ()
         list(APPEND libsrc src/session_server_ssh_auth_message.c)
     endif()
 
-    # dependencies - libcurl
-    find_package(CURL 7.30.0 REQUIRED)
-    if(TARGET CURL::libcurl)
-        target_link_libraries(netconf2 CURL::libcurl)
-    else()
-        target_link_libraries(netconf2 ${CURL_LIBRARIES})
-        list(APPEND CMAKE_REQUIRED_LIBRARIES ${CURL_LIBRARY})
-        include_directories(${CURL_INCLUDE_DIRS})
+    # dependencies - crypt
+    check_function_exists(crypt HAVE_CRYPT)
+    if(NOT HAVE_CRYPT)
+        if(${CMAKE_SYSTEM_NAME} MATCHES "QNX")
+            set(LIBCRYPT login)
+        else()
+            set(LIBCRYPT crypt)
+        endif()
+        check_library_exists(${LIBCRYPT} crypt "" HAVE_LIBCRYPT)
+        if(NOT HAVE_LIBCRYPT)
+            message(FATAL_ERROR "Could NOT find Lib${LIBCRYPT} (library implementing crypt(3))")
+        endif()
+        target_link_libraries(netconf2 PRIVATE ${LIBCRYPT})
+        string(APPEND PC_LIBS_PRIVATE " -l${LIBCRYPT}")
     endif()
 
-    # crypt (if not found, assume no library needs to be linked)
-    if(${CMAKE_SYSTEM_NAME} MATCHES "QNX")
-        set(LIBCRYPT login)
-    else()
-        set(LIBCRYPT crypt)
-    endif()
-    check_library_exists(${LIBCRYPT} crypt "" HAVE_CRYPT)
-    if(HAVE_CRYPT)
-        target_link_libraries(netconf2 ${LIBCRYPT})
-        list(APPEND CMAKE_REQUIRED_LIBRARIES ${LIBCRYPT})
-    endif()
-
-    # libpam
+    # dependencies - libpam
     if(ENABLE_PAM)
         find_package(LibPAM)
     endif()
     if(LibPAM_FOUND)
         set(HAVE_LIBPAM TRUE)
 
-        target_link_libraries(netconf2 ${LIBPAM_LIBRARIES})
-        list(APPEND CMAKE_REQUIRED_LIBRARIES ${LIBPAM_LIBRARIES})
-        include_directories(${LIBPAM_INCLUDE_DIRS})
+        target_link_libraries(netconf2 PRIVATE LibNETCONF2::libpam)
+        list(APPEND PKG_MODULE_DEPS LibPAM)
+        string(APPEND PC_LIBS_PRIVATE " -lpam")
 
         message(STATUS "SSH Keyboard Interactive system method: Linux PAM")
     elseif(HAVE_SHADOW)
@@ -321,46 +383,71 @@ if(ENABLE_SSH_TLS)
     else()
         message(WARNING "SSH Keyboard Interactive system method: disabled")
     endif()
+endif()
 
-    # set compiler flag
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DNC_ENABLED_SSH_TLS")
-
-    # comply with the O-RAN WG11 security spec (e.g. client cert Extended Key Usage and Key Usage checks)
-    if(ENABLE_COMPLY_WITH_ORAN_WG11)
-        set(NC_COMPLY_WITH_ORAN_WG11 ON)
+# Stelleri DTLS-over-SCTP delta: PAM is used for the optional in-tunnel
+# password check, but upstream only detects/links libpam inside the
+# ENABLE_SSH block above. With SSH disabled and TLS enabled, do it here
+# so HAVE_LIBPAM and the linkage exist for session_server_sctp.c.
+if(ENABLE_TLS AND ENABLE_PAM AND NOT LibPAM_FOUND)
+    find_package(LibPAM)
+    if(LibPAM_FOUND)
+        set(HAVE_LIBPAM TRUE)
+        target_link_libraries(netconf2 PRIVATE LibNETCONF2::libpam)
+        list(APPEND PKG_MODULE_DEPS LibPAM)
+        string(APPEND PC_LIBS_PRIVATE " -lpam")
+        message(STATUS "DTLS-over-SCTP PAM password check: Linux PAM")
     endif()
 endif()
 
-# dependencies - libval
-if(ENABLE_DNSSEC)
-    find_package(LibVAL REQUIRED)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DENABLE_DNSSEC")
-    target_link_libraries(netconf2 ${LIBVAL_LIBRARIES})
-    include_directories(${LIBVAL_INCLUDE_DIRS})
+if(ENABLE_TLS AND ENABLE_CRL)
+    # dependencies - libcurl
+    find_package(CURL 7.30.0)
+    if(CURL_FOUND)
+        set(HAVE_CURL TRUE)
+        target_link_libraries(netconf2 PRIVATE CURL::libcurl)
+        list(APPEND PKG_MODULE_DEPS CURL)
+        string(APPEND PC_LIBS_PRIVATE " -lcurl")
+    else()
+        message(WARNING "CRL certificate verification disabled (LibCURL not found)")
+    endif()
 endif()
 
 # dependencies - libyang
-find_package(LibYANG ${LIBYANG_DEP_SOVERSION} REQUIRED)
-target_link_libraries(netconf2 ${LIBYANG_LIBRARIES})
-include_directories(${LIBYANG_INCLUDE_DIRS})
+find_package(LibYANG ${LIBYANG_DEP_SOVERSION} CONFIG REQUIRED)
+message(STATUS "Found LibYANG ${LibYANG_VERSION}: ${LibYANG_DIR}")
+target_link_libraries(netconf2 PUBLIC LibYANG::yang)
+list(APPEND PKG_DEPS LibYANG ${LIBYANG_DEP_SOVERSION})
+string(APPEND PC_REQUIRES " libyang")
+
+# set compiler flags
+if(ENABLE_SSH)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DNC_SSH")
+endif()
+if(ENABLE_TLS)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DNC_TLS")
+endif()
 
 # set sources
-target_sources(netconf2 PRIVATE ${libsrc} ${compatsrc})
+target_sources(netconf2 PRIVATE ${libsrc})
 
 # generate config file
 configure_file("${PROJECT_SOURCE_DIR}/src/config.h.in" "${PROJECT_BINARY_DIR}/src/config.h" ESCAPE_QUOTES @ONLY)
 
-# generate and copy public header files
+# generate and copy public headers, configure_file() refreshes the copies whenever they change
 configure_file("${PROJECT_SOURCE_DIR}/nc_client.h.in" "${PROJECT_BINARY_DIR}/include/nc_client.h")
 configure_file("${PROJECT_SOURCE_DIR}/nc_server.h.in" "${PROJECT_BINARY_DIR}/include/nc_server.h")
 configure_file("${PROJECT_SOURCE_DIR}/nc_version.h.in" "${PROJECT_BINARY_DIR}/include/nc_version.h")
-file(COPY ${headers} DESTINATION "${PROJECT_BINARY_DIR}/include/libnetconf2")
+foreach(h IN LISTS headers)
+    get_filename_component(h_name ${h} NAME)
+    configure_file(${PROJECT_SOURCE_DIR}/${h} ${PROJECT_BINARY_DIR}/include/libnetconf2/${h_name} COPYONLY)
+endforeach()
 
 # install YANG modules
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/modules/" DESTINATION ${YANG_MODULE_DIR} FILES_MATCHING PATTERN "*.yang")
 
 # install library
-install(TARGETS netconf2 DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS netconf2 EXPORT LibNETCONF2Targets DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 # install headers
 install(FILES ${PROJECT_BINARY_DIR}/include/nc_client.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -368,29 +455,37 @@ install(FILES ${PROJECT_BINARY_DIR}/include/nc_server.h DESTINATION ${CMAKE_INST
 install(FILES ${PROJECT_BINARY_DIR}/include/nc_version.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY ${PROJECT_BINARY_DIR}/include/libnetconf2 DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-# install pkg-config file
-find_package(PkgConfig)
-if(PKG_CONFIG_FOUND)
-    configure_file("libnetconf2.pc.in" "libnetconf2.pc" @ONLY)
-    install(FILES "${PROJECT_BINARY_DIR}/libnetconf2.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
-    # check that pkg-config includes the used path
-    execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE} --variable pc_path pkg-config RESULT_VARIABLE RETURN OUTPUT_VARIABLE PC_PATH ERROR_QUIET)
-    if(RETURN EQUAL 0)
-        string(REGEX MATCH "${CMAKE_INSTALL_LIBDIR}/pkgconfig" SUBSTR "${PC_PATH}")
-        string(LENGTH "${SUBSTR}" SUBSTR_LEN)
-        if(SUBSTR_LEN EQUAL 0)
-            message(WARNING "pkg-config will not detect the new package after installation, adjust PKG_CONFIG_PATH using \"export PKG_CONFIG_PATH=\${PKG_CONFIG_PATH}:${CMAKE_INSTALL_LIBDIR}/pkgconfig\".")
-        endif()
-    endif()
+# private dependencies are needed only to link the static library
+if(BUILD_SHARED_LIBS)
+    set(PKG_MODULE_DEPS "")
 endif()
+
+# CMake config package, for the build tree and the installation
+# the package version is the SO version, which all the dependent projects check
+gen_config_package(LibNETCONF2 ${LIBNETCONF2_SOVERSION_FULL}
+    CONFIG_DEPENDENCIES
+        ${PKG_DEPS}
+    MODULE_DEPENDENCIES
+        ${PKG_MODULE_DEPS}
+    VARS
+        "PROJECT_VERSION" "${LIBNETCONF2_VERSION}"
+        "SSH" "${ENABLE_SSH}"
+        "TLS" "${ENABLE_TLS}"
+        "TLS_BACKEND" "${TLS_BACKEND}"
+    PATH_VARS
+        "YANG_MODULE_DIR" "${PROJECT_SOURCE_DIR}/modules" "${YANG_MODULE_DIR}")
+
+# drop the leading spaces of the appended values, only cosmetic in the .pc file
+string(STRIP "${PC_REQUIRES}" PC_REQUIRES)
+string(STRIP "${PC_LIBS_PRIVATE}" PC_LIBS_PRIVATE)
+
+# generate and install pkg-config file
+configure_file("libnetconf2.pc.in" "libnetconf2.pc" @ONLY)
+install(FILES "${PROJECT_BINARY_DIR}/libnetconf2.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
 # examples
 if(ENABLE_EXAMPLES)
-    if(NOT ENABLE_SSH_TLS)
-        message(WARNING "Examples will not be compiled because SSH and TLS are disabled.")
-    else()
-        add_subdirectory(examples)
-    endif()
+    add_subdirectory(examples)
 endif()
 
 # tests
@@ -419,7 +514,7 @@ source_format(${format_sources})
 if(ENABLE_COMMON_TARGETS)
     add_custom_target(cleancache
             COMMAND make clean
-            COMMAND find . -iname '*cmake*' -not -name CMakeLists.txt -exec rm -rf {} +
+            COMMAND find . -iname '*cmake*' -not -name CMakeLists.txt -not -path './CMakeModules*' -exec rm -rf {} +
             COMMAND rm -rf Makefile Doxyfile
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif()

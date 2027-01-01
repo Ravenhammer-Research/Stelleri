@@ -771,7 +771,8 @@ lyplg_type_lypath_new(const struct ly_ctx *ctx, const char *value, uint32_t valu
     e = (struct ly_err_item *)ly_err_last(ctx);
 
     /* parse the value */
-    ret = ly_path_parse(ctx, ctx_node, value, value_len, 0, LY_PATH_BEGIN_ABSOLUTE, prefix_opt, LY_PATH_PRED_SIMPLE, &exp);
+    ret = ly_path_parse(ctx, ctx_node, value_len ? value : "", value_len, 0, LY_PATH_BEGIN_ABSOLUTE, prefix_opt,
+            LY_PATH_PRED_SIMPLE, &exp);
     if (ret) {
         err_fmt = "Invalid instance-identifier \"%.*s\" value - syntax error%s%s";
         goto cleanup;
@@ -829,6 +830,8 @@ lyplg_type_print_val(const struct lysc_node *node, const char *canon, LY_VALUE_F
     ly_bool dyn;
     struct lyplg_type *type_plg;
 
+    LY_CHECK_ARG_RET(NULL, node, canon, value, LY_EINVAL);
+
     type = ((struct lysc_node_leaf *)node)->type;
     type_plg = LYSC_GET_TYPE_PLG(type->plugin_ref);
 
@@ -860,6 +863,8 @@ lyplg_type_print_val(const struct lysc_node *node, const char *canon, LY_VALUE_F
 LIBYANG_API_DEF LY_ERR
 lyplg_type_make_implemented(struct lys_module *mod, const char **features, struct lys_glob_unres *unres)
 {
+    LY_CHECK_ARG_RET(NULL, mod, LY_EINVAL);
+
     if (mod->implemented) {
         return LY_SUCCESS;
     }
@@ -875,7 +880,7 @@ lyplg_type_identity_isderived(const struct lysc_ident *base, const struct lysc_i
 {
     LYA_COUNT_T u;
 
-    assert(base->module->ctx == der->module->ctx);
+    LY_CHECK_ARG_RET(NULL, base, der, (base->module->ctx == der->module->ctx), LY_EINVAL);
 
     LYA_FOR(base->derived, u) {
         if (der == base->derived[u]) {
@@ -970,7 +975,7 @@ cleanup:
 
 LIBYANG_API_DEF LY_ERR
 lyplg_type_resolve_leafref(const struct lysc_type_leafref *lref, const struct lyd_node *node, struct lyd_value *value,
-        const struct lyd_node *tree, struct ly_set **targets, char **errmsg)
+        const struct lyd_node *tree, const struct lyd_val_unres *val_unres, struct ly_set **targets, char **errmsg)
 {
     LY_ERR rc = LY_SUCCESS;
     struct lyxp_expr *target_path = NULL;
@@ -1005,8 +1010,10 @@ lyplg_type_resolve_leafref(const struct lysc_type_leafref *lref, const struct ly
 
     /* find the target data instance(s) */
     rc = lyxp_eval(LYD_CTX(node), target_path ? target_path : lref->path, node->schema->module,
-            LY_VALUE_SCHEMA_RESOLVED, lref->prefixes, node, node, tree, NULL, &set, LYXP_IGNORE_WHEN);
-    if (rc) {
+            LY_VALUE_SCHEMA_RESOLVED, lref->prefixes, node, node, tree, val_unres, NULL, &set, 0);
+    if (rc == LY_EINCOMPLETE) {
+        goto cleanup;
+    } else if (rc) {
         e = ly_err_last(LYD_CTX(node));
         if (e && (e->err == rc)) {
             xp_err_msg = e->msg;

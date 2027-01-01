@@ -180,7 +180,7 @@ yu_log_plg_err(const struct ly_ctx *ctx, LY_ERR err_code, const char *msg_start,
         const char *revision_old, const char *revision_new, const char **features)
 {
     char *feats_str = NULL, *msg = NULL;
-    const char *rev_type, *rev = NULL;
+    const char *rev_type = NULL, *rev = NULL;
     int r;
 
     assert(msg_start && mod_name && (!features || revision_old || revision_new));
@@ -918,7 +918,7 @@ yu_update_node(const struct lysc_node *snode1, const struct lyd_node *data1, con
     for (i = 0; i < rule_count; ++i) {
         if (node1) {
             /* evaluate compiled data path to check it is selected */
-            ly_path_eval(rule_paths[i], data1, NULL, &match1);
+            ly_path_eval(rule_paths[i], data1, NULL, NULL, &match1);
             if (node1 == match1) {
                 rule = &rules[i];
                 break;

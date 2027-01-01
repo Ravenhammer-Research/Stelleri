@@ -98,7 +98,7 @@ extern "C" {
 /**
  * @brief Extensions API version
  */
-#define LYPLG_EXT_API_VERSION 12
+#define LYPLG_EXT_API_VERSION 13
 
 /**
  * @brief Mask for an operation statement.
@@ -132,220 +132,220 @@ extern "C" {
 enum ly_stmt {
     LY_STMT_NONE = 0,
 
-    LY_STMT_NOTIFICATION = 0x0001,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_notif *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_notif *` */
-    LY_STMT_INPUT = 0x0002,     /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_action_inout *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_action_inout *` */
-    LY_STMT_OUTPUT = 0x0004,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_action_inout *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_action_inout *` */
-    LY_STMT_ACTION = 0x0008,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_action *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_action *` */
-    LY_STMT_RPC = 0x0010,       /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_action *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_action *` */
-    LY_STMT_ANYDATA = 0x0020,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_anydata *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_anydata *` */
-    LY_STMT_ANYXML = 0x0040,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_anydata *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_anydata *` */
-    LY_STMT_AUGMENT = 0x0080,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_augment *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_CASE = 0x0100,      /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_case *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_case *` */
-    LY_STMT_CHOICE = 0x0200,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_choice *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_choice *` */
-    LY_STMT_CONTAINER = 0x0400, /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_container *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_container *` */
-    LY_STMT_GROUPING = 0x0800,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_grp *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_LEAF = 0x1000,      /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_leaf *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_leaf *` */
-    LY_STMT_LEAF_LIST = 0x2000, /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_leaflist *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_leaflist *` */
-    LY_STMT_LIST = 0x4000,      /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_list *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node_list *` */
-    LY_STMT_USES = 0x8000,      /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_node_uses *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_NOTIFICATION = 0x0001,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_notif *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_notif *` */
+    LY_STMT_INPUT = 0x0002,     /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_action_inout *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_action_inout *` */
+    LY_STMT_OUTPUT = 0x0004,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_action_inout *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_action_inout *` */
+    LY_STMT_ACTION = 0x0008,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_action *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_action *` */
+    LY_STMT_RPC = 0x0010,       /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_action *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_action *` */
+    LY_STMT_ANYDATA = 0x0020,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_anydata *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_anydata *` */
+    LY_STMT_ANYXML = 0x0040,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_anydata *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_anydata *` */
+    LY_STMT_AUGMENT = 0x0080,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_augment *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_CASE = 0x0100,      /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_case *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_case *` */
+    LY_STMT_CHOICE = 0x0200,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_choice *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_choice *` */
+    LY_STMT_CONTAINER = 0x0400, /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_container *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_container *` */
+    LY_STMT_GROUPING = 0x0800,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_grp *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_LEAF = 0x1000,      /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_leaf *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_leaf *` */
+    LY_STMT_LEAF_LIST = 0x2000, /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_leaflist *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_leaflist *` */
+    LY_STMT_LIST = 0x4000,      /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_list *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node_list *` */
+    LY_STMT_USES = 0x8000,      /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_node_uses *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_node *` */
 
-    LY_STMT_ARGUMENT = 0x10000, /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_ext *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_ext *` */
-    LY_STMT_BASE = 0x20000,     /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char **`[]
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_ident *` */
-    LY_STMT_BELONGS_TO = 0x30000,   /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_submodule *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_BIT = 0x40000,      /**< ::lysp_ext_substmt.storage - `struct lysp_type_enum *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_type_enum *`
-                                     ::lysc_ext_substmt.storage - `struct lysc_type_bitenum_item *`[]
-                                     ::lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
-    LY_STMT_CONFIG = 0x50000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `uint16_t *`
-                                     ::lysc_ext_substmt.storage - `uint16_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_CONTACT = 0x60000,  /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_(sub)module *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_DEFAULT = 0x70000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_qname *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node *`, `struct lysc_type *` (typedef) */
-    LY_STMT_DESCRIPTION = 0x80000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - compiled parent statement */
-    LY_STMT_DEVIATE = 0x90000,  /**< ::lysp_ext_substmt.storage - `struct lysp_deviate *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_deviate *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_DEVIATION = 0xA0000,    /**< ::lysp_ext_substmt.storage - `struct lysp_deviation *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_deviation *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_ENUM = 0xB0000,     /**< ::lysp_ext_substmt.storage - `struct lysp_type_enum *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_type_enum *`
-                                     ::lysc_ext_substmt.storage - `struct lysc_type_bitenum_item *`[]
-                                     ::lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
-    LY_STMT_ERROR_APP_TAG = 0xC0000,    /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - compiled restriction structure */
-    LY_STMT_ERROR_MESSAGE = 0xD0000,    /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - compiled restriction structure */
-    LY_STMT_EXTENSION = 0xE0000,    /**< ::lysp_ext_substmt.storage - `struct lysp_ext *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_ext *`
-                                     ::lysc_ext_substmt.storage - not compiled explicitly
-                                     ::lysc_ext_instance.parent - `struct lysc_ext *` */
-    LY_STMT_EXTENSION_INSTANCE = 0xF0000,   /**< ::lysp_ext_substmt.storage - `struct lysp_ext_instance *`[]
-                                     ::lysc_ext_substmt.storage - `struct lysc_ext_instance *`[] */
-    LY_STMT_FEATURE = 0x100000, /**< ::lysp_ext_substmt.storage - `struct lysp_feature *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_feature *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_FRACTION_DIGITS = 0x110000, /**< ::lysp_ext_substmt.storage - `uint8_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_type *`
-                                     ::lysc_ext_substmt.storage - `uint8_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_type *` */
-    LY_STMT_IDENTITY = 0x120000,    /**< ::lysp_ext_substmt.storage - `struct lysp_ident *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_ident *`
-                                     ::lysc_ext_substmt.storage - `struct lysc_ident *`[]
-                                     ::lysc_ext_instance.parent - `struct lysc_ident *` */
-    LY_STMT_IF_FEATURE = 0x130000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_qname *`[]
-                                     ::lysc_ext_substmt.storage - no storage, evaluated when compiled
-                                     ::lysc_ext_instance.parent - compiled parent statement */
-    LY_STMT_IMPORT = 0x140000,  /**< ::lysp_ext_substmt.storage - `struct lysp_import *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_import *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_INCLUDE = 0x150000, /**< ::lysp_ext_substmt.storage - `struct lysp_include *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_include *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_KEY = 0x160000,     /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_node_list *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node_list *` */
-    LY_STMT_LENGTH = 0x170000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_range *` */
-    LY_STMT_MANDATORY = 0x180000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `uint16_t *`
-                                     ::lysc_ext_substmt.storage - `uint16_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_MAX_ELEMENTS = 0x190000,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `uint32_t *`
-                                     ::lysc_ext_substmt.storage - `uint32_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node_list *` */
-    LY_STMT_MIN_ELEMENTS = 0x1A0000,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `uint32_t *`
-                                     ::lysc_ext_substmt.storage - `uint32_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node_list *` */
-    LY_STMT_MODIFIER = 0x1B0000,    /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_pattern *` */
-    LY_STMT_MODULE = 0x1C0000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_module *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_MUST = 0x1D0000,    /**< ::lysp_ext_substmt.storage - `struct lysp_restr *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage - `struct lysc_must *`[]
-                                     ::lysc_ext_instance.parent - `struct lysc_must *` */
-    LY_STMT_NAMESPACE = 0x1E0000,   /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_module *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_ORDERED_BY = 0x1F0000,  /**< ::lysp_ext_substmt.storage - `uint16_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_node *`
-                                     ::lysc_ext_substmt.storage - `uint16_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_ORGANIZATION = 0x200000,    /**< ::lysp_ext_substmt.storage - `const char *`
-                                     ::lysp_ext_instance.parent - `struct lysp_(sub)module *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_PATH = 0x210000,    /**< ::lysp_ext_substmt.storage - `struct lyxp_expr *`
-                                     ::lysp_ext_instance.parent - `struct lysp_type *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_type *` */
-    LY_STMT_PATTERN = 0x220000, /**< ::lysp_ext_substmt.storage - `struct lysp_restr *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage - `struct lysc_pattern **`[]
-                                     ::lysc_ext_instance.parent - `struct lysc_pattern *` */
-    LY_STMT_POSITION = 0x230000,    /**< ::lysp_ext_substmt.storage - `int64_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_type_enum *`
-                                     ::lysc_ext_substmt.storage - `int64_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
-    LY_STMT_PREFIX = 0x240000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_PRESENCE = 0x250000,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node_container *` */
-    LY_STMT_RANGE = 0x260000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_restr *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_range *` */
-    LY_STMT_REFERENCE = 0x270000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - compiled parent statement */
-    LY_STMT_REFINE = 0x280000,  /**< ::lysp_ext_substmt.storage - `struct lysp_refine *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_refine *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node *` */
-    LY_STMT_REQUIRE_INSTANCE = 0x290000,    /**< ::lysp_ext_substmt.storage - `uint8_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_type *`
-                                     ::lysc_ext_substmt.storage - `uint8_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_type *` */
-    LY_STMT_REVISION = 0x2A0000,    /**< ::lysp_ext_substmt.storage - `struct lysp_revision *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_revision *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_REVISION_DATE = 0x2B0000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - not compiled */
-    LY_STMT_STATUS = 0x2C0000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `uint16_t *`
-                                     ::lysc_ext_substmt.storage - `uint16_t *`
-                                     ::lysc_ext_instance.parent - compiled parent statement */
-    LY_STMT_SUBMODULE = 0x2D0000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_submodule *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_TYPE = 0x2E0000,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_type *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_type *` */
-    LY_STMT_TYPEDEF = 0x2F0000, /**< ::lysp_ext_substmt.storage - `struct lysp_tpdf *`[]
-                                     ::lysp_ext_instance.parent - `struct lysp_tpdf *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_type *` */
-    LY_STMT_UNIQUE = 0x300000,  /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_qname *`[]
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_node_list *` */
-    LY_STMT_UNITS = 0x310000,   /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `const char *`
-                                     ::lysc_ext_substmt.storage - `const char *`
-                                     ::lysc_ext_instance.parent - `struct lysc_node *`, `struct lysc_type *` (typedef) */
-    LY_STMT_VALUE = 0x320000,   /**< ::lysp_ext_substmt.storage - `int64_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_type_enum *`
-                                     ::lysc_ext_substmt.storage - `int64_t *`
-                                     ::lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
-    LY_STMT_WHEN = 0x330000,    /**< ::lysp_ext_substmt.storage and ::lysp_ext_instance.parent - `struct lysp_when *`
-                                     ::lysc_ext_substmt.storage and ::lysc_ext_instance.parent - `struct lysc_when *` */
-    LY_STMT_YANG_VERSION = 0x340000,    /**< ::lysp_ext_substmt.storage - `uint8_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_(sub)module *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_module *` */
-    LY_STMT_YIN_ELEMENT = 0x350000, /**< ::lysp_ext_substmt.storage - `uint16_t *`
-                                     ::lysp_ext_instance.parent - `struct lysp_ext *`
-                                     ::lysc_ext_substmt.storage - not compiled
-                                     ::lysc_ext_instance.parent - `struct lysc_ext *` */
+    LY_STMT_ARGUMENT = 0x10000, /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_ext *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_ext *` */
+    LY_STMT_BASE = 0x20000,     /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char **`[]
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_ident *` */
+    LY_STMT_BELONGS_TO = 0x30000,   /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_submodule *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_BIT = 0x40000,      /**< lysp_ext_substmt.storage - `struct lysp_type_enum *`[]
+                                     lysp_ext_instance.parent - `struct lysp_type_enum *`
+                                     lysc_ext_substmt.storage - `struct lysc_type_bitenum_item *`[]
+                                     lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
+    LY_STMT_CONFIG = 0x50000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `uint16_t *`
+                                     lysc_ext_substmt.storage - `uint16_t *`
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_CONTACT = 0x60000,  /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_(sub)module *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_DEFAULT = 0x70000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_qname *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node *`, `struct lysc_type *` (typedef) */
+    LY_STMT_DESCRIPTION = 0x80000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - compiled parent statement */
+    LY_STMT_DEVIATE = 0x90000,  /**< lysp_ext_substmt.storage - `struct lysp_deviate *`[]
+                                     lysp_ext_instance.parent - `struct lysp_deviate *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_DEVIATION = 0xA0000,    /**< lysp_ext_substmt.storage - `struct lysp_deviation *`[]
+                                     lysp_ext_instance.parent - `struct lysp_deviation *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_ENUM = 0xB0000,     /**< lysp_ext_substmt.storage - `struct lysp_type_enum *`[]
+                                     lysp_ext_instance.parent - `struct lysp_type_enum *`
+                                     lysc_ext_substmt.storage - `struct lysc_type_bitenum_item *`[]
+                                     lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
+    LY_STMT_ERROR_APP_TAG = 0xC0000,    /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - compiled restriction structure */
+    LY_STMT_ERROR_MESSAGE = 0xD0000,    /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - compiled restriction structure */
+    LY_STMT_EXTENSION = 0xE0000,    /**< lysp_ext_substmt.storage - `struct lysp_ext *`[]
+                                     lysp_ext_instance.parent - `struct lysp_ext *`
+                                     lysc_ext_substmt.storage - not compiled explicitly
+                                     lysc_ext_instance.parent - `struct lysc_ext *` */
+    LY_STMT_EXTENSION_INSTANCE = 0xF0000,   /**< lysp_ext_substmt.storage - `struct lysp_ext_instance *`[]
+                                     lysc_ext_substmt.storage - `struct lysc_ext_instance *`[] */
+    LY_STMT_FEATURE = 0x100000, /**< lysp_ext_substmt.storage - `struct lysp_feature *`[]
+                                     lysp_ext_instance.parent - `struct lysp_feature *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_FRACTION_DIGITS = 0x110000, /**< lysp_ext_substmt.storage - `uint8_t *`
+                                     lysp_ext_instance.parent - `struct lysp_type *`
+                                     lysc_ext_substmt.storage - `uint8_t *`
+                                     lysc_ext_instance.parent - `struct lysc_type *` */
+    LY_STMT_IDENTITY = 0x120000,    /**< lysp_ext_substmt.storage - `struct lysp_ident *`[]
+                                     lysp_ext_instance.parent - `struct lysp_ident *`
+                                     lysc_ext_substmt.storage - `struct lysc_ident *`[]
+                                     lysc_ext_instance.parent - `struct lysc_ident *` */
+    LY_STMT_IF_FEATURE = 0x130000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_qname *`[]
+                                     lysc_ext_substmt.storage - no storage, evaluated when compiled
+                                     lysc_ext_instance.parent - compiled parent statement */
+    LY_STMT_IMPORT = 0x140000,  /**< lysp_ext_substmt.storage - `struct lysp_import *`[]
+                                     lysp_ext_instance.parent - `struct lysp_import *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_INCLUDE = 0x150000, /**< lysp_ext_substmt.storage - `struct lysp_include *`[]
+                                     lysp_ext_instance.parent - `struct lysp_include *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_KEY = 0x160000,     /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_node_list *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_node_list *` */
+    LY_STMT_LENGTH = 0x170000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_range *` */
+    LY_STMT_MANDATORY = 0x180000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `uint16_t *`
+                                     lysc_ext_substmt.storage - `uint16_t *`
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_MAX_ELEMENTS = 0x190000,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `uint32_t *`
+                                     lysc_ext_substmt.storage - `uint32_t *`
+                                     lysc_ext_instance.parent - `struct lysc_node_list *` */
+    LY_STMT_MIN_ELEMENTS = 0x1A0000,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `uint32_t *`
+                                     lysc_ext_substmt.storage - `uint32_t *`
+                                     lysc_ext_instance.parent - `struct lysc_node_list *` */
+    LY_STMT_MODIFIER = 0x1B0000,    /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_pattern *` */
+    LY_STMT_MODULE = 0x1C0000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_module *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_MUST = 0x1D0000,    /**< lysp_ext_substmt.storage - `struct lysp_restr *`[]
+                                     lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage - `struct lysc_must *`[]
+                                     lysc_ext_instance.parent - `struct lysc_must *` */
+    LY_STMT_NAMESPACE = 0x1E0000,   /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_module *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_ORDERED_BY = 0x1F0000,  /**< lysp_ext_substmt.storage - `uint16_t *`
+                                     lysp_ext_instance.parent - `struct lysp_node *`
+                                     lysc_ext_substmt.storage - `uint16_t *`
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_ORGANIZATION = 0x200000,    /**< lysp_ext_substmt.storage - `const char *`
+                                     lysp_ext_instance.parent - `struct lysp_(sub)module *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_PATH = 0x210000,    /**< lysp_ext_substmt.storage - `struct lyxp_expr *`
+                                     lysp_ext_instance.parent - `struct lysp_type *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_type *` */
+    LY_STMT_PATTERN = 0x220000, /**< lysp_ext_substmt.storage - `struct lysp_restr *`[]
+                                     lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage - `struct lysc_pattern **`[]
+                                     lysc_ext_instance.parent - `struct lysc_pattern *` */
+    LY_STMT_POSITION = 0x230000,    /**< lysp_ext_substmt.storage - `int64_t *`
+                                     lysp_ext_instance.parent - `struct lysp_type_enum *`
+                                     lysc_ext_substmt.storage - `int64_t *`
+                                     lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
+    LY_STMT_PREFIX = 0x240000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_PRESENCE = 0x250000,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_node_container *` */
+    LY_STMT_RANGE = 0x260000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_restr *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_range *` */
+    LY_STMT_REFERENCE = 0x270000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - compiled parent statement */
+    LY_STMT_REFINE = 0x280000,  /**< lysp_ext_substmt.storage - `struct lysp_refine *`[]
+                                     lysp_ext_instance.parent - `struct lysp_refine *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node *` */
+    LY_STMT_REQUIRE_INSTANCE = 0x290000,    /**< lysp_ext_substmt.storage - `uint8_t *`
+                                     lysp_ext_instance.parent - `struct lysp_type *`
+                                     lysc_ext_substmt.storage - `uint8_t *`
+                                     lysc_ext_instance.parent - `struct lysc_type *` */
+    LY_STMT_REVISION = 0x2A0000,    /**< lysp_ext_substmt.storage - `struct lysp_revision *`[]
+                                     lysp_ext_instance.parent - `struct lysp_revision *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_REVISION_DATE = 0x2B0000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - not compiled */
+    LY_STMT_STATUS = 0x2C0000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `uint16_t *`
+                                     lysc_ext_substmt.storage - `uint16_t *`
+                                     lysc_ext_instance.parent - compiled parent statement */
+    LY_STMT_SUBMODULE = 0x2D0000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_submodule *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_TYPE = 0x2E0000,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_type *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_type *` */
+    LY_STMT_TYPEDEF = 0x2F0000, /**< lysp_ext_substmt.storage - `struct lysp_tpdf *`[]
+                                     lysp_ext_instance.parent - `struct lysp_tpdf *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_type *` */
+    LY_STMT_UNIQUE = 0x300000,  /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_qname *`[]
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_node_list *` */
+    LY_STMT_UNITS = 0x310000,   /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `const char *`
+                                     lysc_ext_substmt.storage - `const char *`
+                                     lysc_ext_instance.parent - `struct lysc_node *`, `struct lysc_type *` (typedef) */
+    LY_STMT_VALUE = 0x320000,   /**< lysp_ext_substmt.storage - `int64_t *`
+                                     lysp_ext_instance.parent - `struct lysp_type_enum *`
+                                     lysc_ext_substmt.storage - `int64_t *`
+                                     lysc_ext_instance.parent - `struct lysc_type_bitenum_item *` */
+    LY_STMT_WHEN = 0x330000,    /**< lysp_ext_substmt.storage and lysp_ext_instance.parent - `struct lysp_when *`
+                                     lysc_ext_substmt.storage and lysc_ext_instance.parent - `struct lysc_when *` */
+    LY_STMT_YANG_VERSION = 0x340000,    /**< lysp_ext_substmt.storage - `uint8_t *`
+                                     lysp_ext_instance.parent - `struct lysp_(sub)module *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_module *` */
+    LY_STMT_YIN_ELEMENT = 0x350000, /**< lysp_ext_substmt.storage - `uint16_t *`
+                                     lysp_ext_instance.parent - `struct lysp_ext *`
+                                     lysc_ext_substmt.storage - not compiled
+                                     lysc_ext_instance.parent - `struct lysc_ext *` */
 
     /* separated from the list of statements
      * the following tokens are part of the syntax and parsers have to work
@@ -878,86 +878,107 @@ LIBYANG_API_DECL void lyplg_ext_cfree_instance_substatements(const struct ly_ctx
  * define this callback.
  *
  * @param[in] ext Compiled extension structure.
- * @param[in,out] addr_ht Hash table with addresses of shared structures that were already accounted for, can be added to.
+ * @param[in,out] ref_ht Hash table with addresses of shared structures that were already accounted for, can be added to.
  * @return Total size of the custom compiled structures and the substmts array. Always use ::LY_CTXP_MEM_SIZE when
  * adding to the size for correct alignment.
  * @return -1 on error.
  */
-typedef int (*lyplg_ext_compiled_size_clb)(const struct lysc_ext_instance *ext, struct ly_ht *addr_ht);
+typedef int (*lyplg_ext_compiled_size_clb)(const struct lysc_ext_instance *ext, struct ly_ht *ref_ht);
 
 /**
  * @brief Get the size of the compiled substatements storage.
  *
  * @param[in] substmts Compiled extension instance substatements array.
- * @param[in,out] addr_ht Hash table with addresses of shared structures that were already accounted for, can be added to.
+ * @param[in,out] ref_ht Hash table with addresses of shared structures that were already accounted for, can be added to.
  * @return Total size of the subtmts storage;
  * @return -1 on error.
  */
-LIBYANG_API_DECL int lyplg_ext_compiled_stmts_storage_size(const struct lysc_ext_substmt *substmts, struct ly_ht *addr_ht);
+LIBYANG_API_DECL int lyplg_ext_compiled_stmts_storage_size(const struct lysc_ext_substmt *substmts, struct ly_ht *ref_ht);
 
 /*
  * compiled print
  */
 
 /**
+ * @brief Context for the YANG context printer.
+ */
+struct ly_ctxp_ctx {
+    void *mem;              /**< pointer to mapped memory to write to, moved after every write */
+    int64_t addr_off;       /**< offset of the printed context address compared to the real mapped address @p mem */
+    struct ly_set *ptr_set; /**< set with pointers to the */
+    struct ly_ht *ref_ht;   /**< hash table with pairs of addresses of shared structures to be printed and their
+                                 printed addresses, can be added to */
+    struct ly_set *ref_set; /**< set with references to other structures to be set to printed context addresses */
+};
+
+/**
  * @brief Callback to print (serialize) the custom compiled structure and substmts array storage.
  *
  * @param[in] orig_ext Compiled extension structure to print.
  * @param[in,out] ext Printed extension structure to modify.
- * @param[in,out] mem Memory chunk of the size returned by ::lyplg_ext_compiled_size_clb() to print into, is moved
- * after all the printed data. Always use ::LY_CTXP_MEM_SIZE when moving @p mem for correct alignment.
- * @param[in,out] ptr_set Set with pointers to set to printed addresses.
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, can be added to.
+ * @param[in,out] pc Context for printing YANG context.
  * @return LY_SUCCESS on success.
  * @return LY_ERR on error.
  */
 typedef LY_ERR (*lyplg_ext_compiled_print_clb)(const struct lysc_ext_instance *orig_ext, struct lysc_ext_instance *ext,
-        struct ly_ht *addr_ht, struct ly_set *ptr_set, void **mem);
+        struct ly_ctxp_ctx *pc);
 
 /**
  * @brief Print the substatements array storage and assign it to the serialized extension instance substatements array.
  *
  * @param[in] orig_substmts Extension instance substatements to print.
  * @param[in,out] substmts Serialized extension structure substatements whose storage to modify.
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, can be added to.
- * @param[in,out] ptr_set Set with pointers to set to printed addresses.
- * @param[in,out] mem Memory chunk to print into, is moved after all the printed data.
+ * @param[in,out] pc Context for printing YANG context.
  * @return LY_SUCCESS on success;
  * @return LY_ERR on error.
  */
 LIBYANG_API_DECL LY_ERR lyplg_ext_compiled_stmts_storage_print(const struct lysc_ext_substmt *orig_substmts,
-        struct lysc_ext_substmt *substmts, struct ly_ht *addr_ht, struct ly_set *ptr_set, void **mem);
+        struct lysc_ext_substmt *substmts, struct ly_ctxp_ctx *pc);
+
+/**
+ * @brief Allocate memory for a printed context structure.
+ *
+ * @param[in] size Size of the memory.
+ * @param[in,out] pc Context for printing YANG context.
+ * @param[out] ptr Allocated pointer.
+ */
+LIBYANG_API_DECL void lyplg_ext_compiled_print_alloc(uint32_t size, struct ly_ctxp_ctx *pc, void **ptr);
 
 /**
  * @brief Get the printed address of a shared structure, in case it has already been printed.
  *
- * @param[in] addr_ht Hash table with all the printed addresses of shared structures.
  * @param[in] addr Address of the original shared structure to be printed.
- * @return Address of the printed shared structure;
- * @return NULL if the address was not found.
+ * @param[in,out] pc Context for printing YANG context.
+ * @param[out] ptr Pointer to the printed shared structure, set to NULL if not found.
  */
-LIBYANG_API_DECL void *lyplg_ext_compiled_print_get_addr(const struct ly_ht *addr_ht, const void *addr);
+LIBYANG_API_DECL void lyplg_ext_compiled_print_get_addr(const void *addr, struct ly_ctxp_ctx *pc, void **ptr);
 
 /**
  * @brief Add a printed address of a shared structure to be reused by later prints.
  *
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, is added to.
  * @param[in] orig_addr Address of the original shared structure that was printed.
  * @param[in] addr Address of the printed structure to be reused.
+ * @param[in,out] ref_ht Hash table with pairs of addresses of shared structures to be printed and their printed
+ * addresses, is added to.
  * @return LY_SUCCESS on success;
  * @return LY_ERR on error.
  */
-LIBYANG_API_DECL LY_ERR lyplg_ext_compiled_print_add_addr(struct ly_ht *addr_ht, const void *orig_addr,
-        const void *addr);
+LIBYANG_API_DECL LY_ERR lyplg_ext_compiled_print_add_addr(const void *orig_addr, const void *addr, struct ly_ht *ref_ht);
+
+/**
+ * @brief Assign a reference in the printed context to a structure in the printed context.
+ *
+ * @param[in] ctx_addr Address of the structure to assign.
+ * @param[in,out] pc Context for printing YANG context.
+ * @param[out] ptr Pointer to the reference to assign.
+ */
+LIBYANG_API_DECL void lyplg_ext_compiled_print_ptr_ref_addr(const void *ctx_addr, struct ly_ctxp_ctx *pc, void **ptr);
 
 /**
  * @brief Extension plugin implementing various aspects of a YANG extension.
  *
- * Every plugin should have at least either ::parse() or ::compile() callback defined but other than that **all**
- * the callbacks are **optional**.
+ * Every plugin should have at least either ::lyplg_ext.parse() or ::lyplg_ext.compile() callback defined
+ * but other than that **all** the callbacks are **optional**.
  */
 struct lyplg_ext {
     const char *id;                         /**< plugin identification (mainly for distinguish incompatible versions
@@ -1054,10 +1075,12 @@ LIBYANG_API_DECL LY_ERR lyplg_ext_get_data(const struct ly_ctx *ctx, const struc
  *
  * @param[in] ctx Context to change.
  * @param[in] parent_ctx Parent context to set.
+ * @param[in,out] pc Context for printing YANG context, if available.
  * @return LY_SUCCESS on success.
  * @return LY_ERR on error.
  */
-LIBYANG_API_DECL LY_ERR lyplg_ext_set_parent_ctx(struct ly_ctx *ctx, const struct ly_ctx *parent_ctx);
+LIBYANG_API_DECL LY_ERR lyplg_ext_set_parent_ctx(struct ly_ctx *ctx, const struct ly_ctx *parent_ctx,
+        struct ly_ctxp_ctx *pc);
 
 /**
  * @brief Expand parent-reference xpath expressions

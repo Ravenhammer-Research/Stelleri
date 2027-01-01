@@ -193,14 +193,13 @@ sudo STELLERI_PRIVILEGED_TESTS=1 ./build/tests/stelleri-privileged-tests
   through when upstreaming. No libssh: stelleri never uses libssh — no
   SSH endpoint exists, no SSH session path ever runs, and nothing in
   `src/` or the addons calls libssh; do not add code that uses it.
-  Build coupling, explicitly: the delta is compiled under libnetconf2's
-  `ENABLE_SSH_TLS` guard, so the build keeps it ON (OpenSSL backend
-  forced via `CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`), and that guard
-  requires and links libssh/libcurl (OpenSSL and PAM are genuinely used
-  by DTLS). libssh/libcurl staying linked is that guard's side effect,
-  not a stelleri dependency: do not modify the libnetconf2 subtree to
-  drop them — decoupling the delta from the guard is upstreaming work.
-  See `docs/libnetconf2-sctp-delta.md`.
+  Build coupling, explicitly: libnetconf2 v4.8.2 split the old
+  `ENABLE_SSH_TLS` into `ENABLE_SSH`/`ENABLE_TLS`; the delta compiles
+  under `ENABLE_TLS` (ON, OpenSSL backend forced via
+  `CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`) and `ENABLE_SSH` is OFF, so
+  libssh is not linked at all. PAM detection is repeated under the TLS
+  guard in the delta (upstream only detects it under SSH). See
+  `docs/libnetconf2-sctp-delta.md`.
 - `Datastore::loadStartup()` loads startup and reconciles it into the kernel at
   boot (including plugin-owned baseline such as loopback via
   `InterfacesPlugin::ensureLoopback()`). `stellerid --wait-online` only checks

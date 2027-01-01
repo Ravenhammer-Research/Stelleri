@@ -36,7 +36,7 @@
 #include "log_p.h"
 #include "session_client.h"
 #include "session_p.h"
-#include "session_wrapper.h"
+#include "session_crypto_wrapper.h"
 
 static int
 nc_sctp_connect_sock(const char *host, uint16_t port)
@@ -210,7 +210,7 @@ fail:
 }
 
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
 API struct nc_session *
 nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, const char *key_path,
         const char *ca_path, const char *username, const char *password, struct ly_ctx *ctx)
@@ -241,8 +241,8 @@ nc_connect_sctp_dtls(const char *host, uint16_t port, const char *cert_path, con
         goto fail;
     }
 
-    cert = nc_tls_import_cert_file_wrap(cert_path);
-    pkey = nc_tls_import_privkey_file_wrap(key_path);
+    cert = nc_import_cert_file_wrap(cert_path);
+    pkey = nc_import_privkey_file_wrap(key_path);
     cert_store = nc_tls_cert_store_new_wrap();
     if (!cert || !pkey || !cert_store) {
         ERR(NULL, "Loading the DTLS client certificate/key/CA failed.");
@@ -330,12 +330,12 @@ fail:
     }
     nc_tls_ctx_destroy_wrap(&tls_ctx);
     nc_tls_config_destroy_wrap(tls_cfg);
-    nc_tls_cert_destroy_wrap(cert);
-    nc_tls_privkey_destroy_wrap(pkey);
+    nc_cert_destroy_wrap(cert);
+    nc_privkey_destroy_wrap(pkey);
     nc_tls_cert_store_destroy_wrap(cert_store);
     if (sock > -1) {
         close(sock);
     }
     return NULL;
 }
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */

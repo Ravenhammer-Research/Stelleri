@@ -2937,6 +2937,39 @@ test_memory_bounds(void **state)
     lyd_free_all(parsed);
 }
 
+static void
+test_invalid_hash_parent(void **state)
+{
+    struct lyd_node *tree = NULL;
+
+    /* the hash algorithm used is stored in the header */
+#ifdef LY_XXHASH_SUPPORT
+# define HASH_ALG_BIT 0x08
+#else
+# define HASH_ALG_BIT 0x00
+#endif
+
+    /* top-level node with an empty module name */
+    const char empty_mod[] = {0x12 | HASH_ALG_BIT, 0x00, 0x03};
+
+    /* top-level node encoded as a child, so without any schema parent */
+    const char top_child[] = {0x02 | HASH_ALG_BIT, (char)0xfb, 0x02, (char)0xfb};
+
+#undef HASH_ALG_BIT
+
+    (void)state;
+
+    assert_int_equal(LY_EINVAL, lyd_parse_data_mem_len(UTEST_LYCTX, empty_mod, sizeof empty_mod, LYD_LYB,
+            LYD_PARSE_STRICT, 0, &tree));
+    assert_null(tree);
+    CHECK_LOG_CTX("Invalid LYB data, empty module name.", NULL, 0);
+
+    assert_int_equal(LY_EINVAL, lyd_parse_data_mem_len(UTEST_LYCTX, top_child, sizeof top_child, LYD_LYB,
+            LYD_PARSE_STRICT, 0, &tree));
+    assert_null(tree);
+    CHECK_LOG_CTX("Invalid LYB data, schema node hash without a schema parent.", NULL, 0);
+}
+
 int
 main(void)
 {
@@ -2955,6 +2988,7 @@ main(void)
         UTEST(test_different_contexts, setup),
         UTEST(test_skip_module_check, setup),
         UTEST(test_memory_bounds),
+        UTEST(test_invalid_hash_parent),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

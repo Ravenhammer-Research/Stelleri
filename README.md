@@ -700,8 +700,8 @@ All dependencies are git subtrees, never submodules, pinned to upstream tags:
 
 | Directory | Upstream | Tag |
 | --- | --- | --- |
-| `3rdparty/libyang` | CESNET/libyang | v6.4.13 |
-| `3rdparty/libnetconf2` | CESNET/libnetconf2 | v4.6.4 |
+| `3rdparty/libyang` | CESNET/libyang | v6.5.2 |
+| `3rdparty/libnetconf2` | CESNET/libnetconf2 | v4.8.2 |
 | `3rdparty/libyang-cpp` | CESNET/libyang-cpp | v12 |
 | `3rdparty/libnetconf2-cpp` | CESNET/libnetconf2-cpp | v6 |
 | `3rdparty/lldpd` | lldpd/lldpd | 1.0.23 |
@@ -741,13 +741,14 @@ its UNIX socket plus optional DTLS-over-SCTP listeners (`--sctp` with
 `--dtls-cert/--dtls-key/--dtls-ca`). DTLS clients authenticate with
 certificates that name their username, and optionally a PAM password.
 
-SSH-never build coupling, explicitly: stellerid will never serve SSH or
-plain-TLS endpoints, but the DTLS delta is compiled under libnetconf2's
-`ENABLE_SSH_TLS` guard (session storage, OpenSSL backend, accept
-dispatch, its CMake source list), so the build keeps
-`ENABLE_SSH_TLS=ON` (PAM on, OpenSSL backend forced) as a build-time
-coupling only. No SSH/TLS endpoint is ever configured, and
-libssh/libcurl/OpenSSL/PAM remain runtime dependencies of the installed
+SSH-never, explicitly: stellerid will never serve SSH or plain-TLS
+endpoints. libnetconf2 v4.8.2 split the old `ENABLE_SSH_TLS` into
+`ENABLE_SSH`/`ENABLE_TLS`, and the DTLS delta is compiled under the TLS
+guard (`NC_TLS`: session storage, OpenSSL backend, accept dispatch, its
+CMake source list), so the build sets `ENABLE_SSH=OFF` (no libssh
+dependency) and `ENABLE_TLS=ON` (PAM on, OpenSSL backend forced) as a
+build-time coupling only. No SSH/TLS endpoint is ever configured, and
+libcurl/OpenSSL/PAM remain runtime dependencies of the installed
 binaries until the delta is upstreamed as a proper transport.
 
 > **Warning:** before `git subtree pull`ing `3rdparty/libnetconf2`,

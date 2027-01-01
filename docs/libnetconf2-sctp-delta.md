@@ -10,7 +10,11 @@ Actual upstreaming cannot be done from this tree (it needs a CESNET
 issue/MR and review); this document is the patch-series record that
 makes that possible and keeps subtree pulls honest until then. The
 delta was 14 files, +1221/-19 at commits `808a165bd` + `7a606c735`
-(see TODO.md); the 2026-12-27 audit fixes are layered on top.
+(see TODO.md); the 2026-12-27 audit fixes are layered on top. It was
+re-applied on libnetconf2 v4.8.2 (with libyang v6.5.2) on 2027-01-01:
+14 files, +2391/-21 against the v4.8.2 tree, including the two SCTP
+source files. That update is where the SSH/TLS split below and the
+`session_crypto_*` file renames come from.
 The accept-dispatch fix (same day) additionally touches
 `session_server.c`, which is not an SCTP file: it is part of the
 delta and must be preserved/re-applied with it.
@@ -41,25 +45,32 @@ message on stream 0; only one stream is negotiated.
 
 ## SSH-never build coupling (explicit)
 
-stellerid will never serve SSH or plain-TLS NETCONF endpoints. The
-delta nevertheless builds with libnetconf2 `ENABLE_SSH_TLS=ON`,
-because the transport is compiled under that guard in places outside
-the SCTP files themselves: `session_p.h` (`ti.dtls`), the OpenSSL
-session backend selection, the server accept dispatch, session
-free/poll paths, and libnetconf2's own CMake source list. Decoupling
-means patching all of those (a new `NC_ENABLED_SCTP_DTLS` guard or an
-upstream transport option), which is upstreaming work, not a local
-CMake toggle. Until then: `ENABLE_SSH_TLS=ON` is a build-time coupling
-only, no SSH/TLS endpoint is ever configured, and libssh/libcurl/
-OpenSSL are runtime dependencies. `cmake/Dependencies.cmake` says the
-same at the point of decision.
+stellerid will never serve SSH or plain-TLS NETCONF endpoints. Up to
+libnetconf2 v4.6.4 the delta built with `ENABLE_SSH_TLS=ON`, because
+the transport was compiled under that combined guard. v4.8.2 split it
+into `ENABLE_SSH`/`ENABLE_TLS` (`NC_SSH`/`NC_TLS`), and the delta now
+compiles entirely under the TLS guard: `session_p.h` (`ti.dtls`), the
+OpenSSL crypto backend, the server accept dispatch, session free/poll
+paths, and libnetconf2's own CMake source list (the two SCTP files are
+added in its `ENABLE_TLS` block). So the build sets `ENABLE_SSH=OFF`
+-- no libssh dependency at all -- and `ENABLE_TLS=ON` as a build-time
+coupling only: no SSH/TLS endpoint is ever configured, and libcurl/
+OpenSSL/PAM are runtime dependencies. One delta hunk exists solely
+because of the split: upstream v4.8.2 detects and links libpam only
+inside its `ENABLE_SSH` CMake block, so libnetconf2's `CMakeLists.txt`
+repeats that detection for `ENABLE_TLS` builds, or the in-tunnel PAM
+password check would silently compile out (`HAVE_LIBPAM` unset).
+`cmake/Dependencies.cmake` says the same at the point of decision.
 
 ## Patch series (logical order)
 
 1. **Transport type and session storage** — `NC_TI_SCTP_DTLS`,
    `ti.dtls {session, config, ctx, sock}` in `session_p.h`, session
    free/poll/read/write dispatch treating it like TLS with an SCTP fd.
-2. **OpenSSL DTLS backend** — `session_openssl.c`: DTLS `SSL_CTX`
+2. **OpenSSL DTLS backend** — `session_crypto_openssl.c` (renamed
+   from `session_openssl.c` in v4.8.2; likewise `session_mbedtls.c`
+   → `session_crypto_mbedtls.c`, `session_wrapper.h` →
+   `session_crypto_wrapper.h`): DTLS `SSL_CTX`
    creation (1.2 floor, no compression), custom datagram BIO over the
    one-to-one SCTP socket (OpenSSL's `BIO_new_dgram_sctp()` fails on
    connected sockets with this kernel/OpenSSL), verify-peer setup,
@@ -67,10 +78,16 @@ same at the point of decision.
    wraps declared in `session_p.h`:
    `nc_tls_config_up_ref_wrap()` (share a cached server config) and
    `nc_tls_peer_cert_matches_username_wrap()` (cert-to-username).
-   The MbedTLS backend has no equivalents: it needs failing stubs for
-   both wraps, and a DTLS config constructor that fails, before it can
-   build this transport. stelleri forces OpenSSL
-   (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`).
+   The MbedTLS backend has no equivalents: it carries failing stubs
+   for all of these wraps and a DTLS config constructor that fails, so
+   the transport links and fails closed there. stelleri forces OpenSSL
+   (`CMAKE_DISABLE_FIND_PACKAGE_MbedTLS`). The delta's hostname/IP
+   verification hunk in this file was dropped in the v4.8.2 update:
+   upstream `nc_client_tls_set_hostname_wrap()` now does the
+   iPAddress-SAN matching itself. Upstream also renamed
+   `nc_tls_import_{cert,privkey}_file_wrap`/`nc_tls_{cert,privkey}_destroy_wrap`
+   to `nc_import_*`/`nc_*_destroy_wrap`; the SCTP files use the new
+   names.
 3. **Server transport** — `session_server_sctp.c`:
    `nc_server_sctp_set_dtls_params()` (validates and builds/caches the
    `SSL_CTX` at configuration time), `nc_sock_listen_sctp()`,
@@ -128,7 +145,8 @@ same at the point of decision.
    `nc_connect_sctp_dtls_ex(..., outbound_streams, inbound_streams)`.
 5. **Public API and build wiring** — declarations below in
    `nc_server.h` / `nc_client.h`, CMake source list entries for the
-   two SCTP files under the SSH/TLS guard, PAM linkage. The
+   two SCTP files under the TLS guard, PAM linkage (see the
+   SSH-never section for the libpam detection hunk). The
    subtree snapshot in this tree does not carry `nc_server.h` /
    `nc_client.h`, so stelleri repeats the declarations locally
    (`src/netconf/Server.cpp`, `src/client/Netconf.cpp`); delete
@@ -221,8 +239,8 @@ same at the point of decision.
    pinned upstream tag to regenerate the exact file list; update the
    counts at the top of this file.
 2. Re-apply on the new tag in the order above; resolve conflicts in
-   `session_p.h`/`session_openssl.c` by hand (they are the files
-   upstream also touches most).
+   `session_p.h`/`session_crypto_openssl.c` by hand (they are the
+   files upstream also touches most).
 3. Build with the OpenSSL backend, run the SCTP E2E tests (they
    self-skip without the SCTP kernel module — a skip is not a pass),
    and check plain SCTP is still absent:

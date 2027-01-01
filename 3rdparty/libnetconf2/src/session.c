@@ -36,15 +36,18 @@
 #include "netconf.h"
 #include "session_p.h"
 
-#ifdef NC_ENABLED_SSH_TLS
+#if defined (NC_SSH) || defined (NC_TLS)
+# include "session_crypto_wrapper.h"
+#endif /* NC_SSH or NC_TLS */
 
-#include "session_server_ssh_wrapper.h"
-#include "session_wrapper.h"
+#ifdef NC_SSH
+# include <libssh/libssh.h>
+# include "session_server_ssh_wrapper.h"
+#endif /* NC_SSH */
 
-#include <curl/curl.h>
-#include <libssh/libssh.h>
-
-#endif /* NC_ENABLED_SSH_TLS */
+#ifdef HAVE_CURL
+# include <curl/curl.h>
+#endif /* HAVE_CURL */
 
 /* in seconds */
 #define NC_CLIENT_HELLO_TIMEOUT 60
@@ -144,7 +147,7 @@ nc_poll(struct pollfd *pfd, uint16_t pfd_count, int timeout_ms)
     return rc;
 }
 
-#ifdef NC_ENABLED_SSH_TLS
+#if defined (NC_SSH) || defined (NC_TLS)
 
 void *
 nc_base64der_to_cert(const char *data)
@@ -159,7 +162,7 @@ nc_base64der_to_cert(const char *data)
         return NULL;
     }
 
-    cert = nc_tls_pem_to_cert_wrap(buf);
+    cert = nc_pem_to_cert_wrap(buf);
     free(buf);
     return cert;
 }
@@ -199,7 +202,7 @@ nc_is_pk_subject_public_key_info(const char *b64)
     tmp = bin;
 
     /* try to parse the supposed SubjectPublicKeyInfo binary data */
-    if (nc_tls_is_der_subpubkey_wrap(tmp, len)) {
+    if (nc_is_der_subpubkey_wrap(tmp, len)) {
         /* success, it's most likely SubjectPublicKeyInfo */
         ret = 1;
     } else {
@@ -212,7 +215,7 @@ cleanup:
     return ret;
 }
 
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_SSH or NC_TLS */
 
 int
 nc_sock_configure_ka(int sock, const struct nc_keepalives *ka)
@@ -285,17 +288,11 @@ nc_new_session(NC_SIDE side, int shared_ti)
     }
 
     if (!shared_ti) {
-        sess->io_rd_lock = malloc(sizeof *sess->io_rd_lock);
-        if (!sess->io_rd_lock) {
+        sess->io_lock = malloc(sizeof *sess->io_lock);
+        if (!sess->io_lock) {
             goto error;
         }
-        pthread_mutex_init(sess->io_rd_lock, NULL);
-
-        sess->io_wr_lock = malloc(sizeof *sess->io_wr_lock);
-        if (!sess->io_wr_lock) {
-            goto error;
-        }
-        pthread_mutex_init(sess->io_wr_lock, NULL);
+        pthread_mutex_init(sess->io_lock, NULL);
     }
 
     return sess;
@@ -678,7 +675,7 @@ nc_session_get_port(const struct nc_session *session)
     return session->port;
 }
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
 
 API const char *
 nc_session_ssh_get_protocol_string(const struct nc_session *session)
@@ -703,7 +700,7 @@ nc_session_ssh_get_banner(const struct nc_session *session)
     return nc_session_ssh_get_protocol_string(session);
 }
 
-#endif
+#endif /* NC_SSH */
 
 API const struct ly_ctx *
 nc_session_get_ctx(const struct nc_session *session)
@@ -785,7 +782,7 @@ nc_session_free_send_transport_shutdown(struct nc_session *session)
     case NC_TI_UNIX:
         /* nothing needed - the transport will be closed by caller */
         break;
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
     case NC_TI_SSH:
         if (session->ti.libssh.channel) {
             if (session->side == NC_SERVER) {
@@ -799,6 +796,8 @@ nc_session_free_send_transport_shutdown(struct nc_session *session)
             }
         }
         break;
+#endif /* NC_SSH */
+#ifdef NC_TLS
     case NC_TI_TLS:
         /* send TLS close_notify alert - we can still receive data from the peer, but not send */
         if (session->ti.tls.session) {
@@ -810,7 +809,7 @@ nc_session_free_send_transport_shutdown(struct nc_session *session)
             nc_tls_close_notify_wrap(session->ti.dtls.session);
         }
         break;
-#endif
+#endif /* NC_TLS */
     default:
         break;
     }
@@ -969,7 +968,7 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         sock = session->ti.unixsock.sock;
         break;
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
     case NC_TI_SSH: {
         int r;
         struct nc_session *siter;
@@ -980,14 +979,8 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
          * SSH channel). So destroy the SSH session only if there is no other NETCONF session using
          * it. Also, avoid concurrent free by multiple threads of sessions that share the SSH session.
          */
-        /* SESSION IO RD/WR LOCK */
-        r = nc_mutex_lock(session->io_rd_lock, NC_SESSION_FREE_LOCK_TIMEOUT, __func__);
-        if (r == 1) {
-            r = nc_mutex_lock(session->io_wr_lock, NC_SESSION_FREE_LOCK_TIMEOUT, __func__);
-            if (r != 1) {
-                nc_mutex_unlock(session->io_rd_lock, __func__);
-            }
-        }
+        /* SESSION IO LOCK */
+        r = nc_mutex_lock(session->io_lock, NC_SESSION_FREE_LOCK_TIMEOUT, __func__);
 
         if (session->ti.libssh.channel) {
             if ((session->side == NC_CLIENT) ||
@@ -998,8 +991,7 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
                  * NC_CLIENT: we are waiting for the server to acknowledge our SSH channel EOF
                  * by sending us its own SSH channel EOF. */
                 if (ssh_channel_poll_timeout(session->ti.libssh.channel, NC_SESSION_FREE_SSH_POLL_EOF_TIMEOUT, 0) != SSH_EOF) {
-                    WRN(session, "Timeout for receiving SSH channel EOF from the %s elapsed.",
-                            session->side == NC_CLIENT ? "server" : "client");
+                    WRN(session, "Timeout for receiving SSH channel EOF from the %s elapsed.", session->side == NC_CLIENT ? "server" : "client");
                 }
             }
             ssh_channel_free(session->ti.libssh.channel);
@@ -1097,13 +1089,14 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
 #endif
         }
 
-        /* SESSION IO RD/WR UNLOCK */
+        /* SESSION IO UNLOCK */
         if (r == 1) {
-            nc_mutex_unlock(session->io_rd_lock, __func__);
-            nc_mutex_unlock(session->io_wr_lock, __func__);
+            nc_mutex_unlock(session->io_lock, __func__);
         }
         break;
     }
+#endif /* NC_SSH */
+#ifdef NC_TLS
     case NC_TI_TLS:
         sock = nc_tls_get_fd_wrap(session);
 
@@ -1115,7 +1108,7 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         session->ti.tls.config = NULL;
 
         if (session->side == NC_SERVER) {
-            nc_tls_cert_destroy_wrap(session->opts.server.client_cert);
+            nc_cert_destroy_wrap(session->opts.server.client_cert);
         }
 
         break;
@@ -1130,7 +1123,7 @@ nc_session_free_transport(struct nc_session *session, int *multisession)
         session->ti.dtls.config = NULL;
 
         break;
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
     case NC_TI_NONE:
         break;
     }
@@ -1264,13 +1257,9 @@ nc_session_free(struct nc_session *session, void (*data_free)(void *))
         pthread_cond_destroy(&session->opts.server.rpc_cond);
     }
 
-    if (session->io_rd_lock && !multisession) {
-        pthread_mutex_destroy(session->io_rd_lock);
-        free(session->io_rd_lock);
-    }
-    if (session->io_wr_lock && !multisession) {
-        pthread_mutex_destroy(session->io_wr_lock);
-        free(session->io_wr_lock);
+    if (session->io_lock && !multisession) {
+        pthread_mutex_destroy(session->io_lock);
+        free(session->io_lock);
     }
 
     if (!(session->flags & NC_SESSION_SHAREDCTX)) {
@@ -1790,10 +1779,24 @@ nc_client_recv_hello_io(struct nc_session *session)
             goto cleanup;
         }
 
+        /* basic checks */
+        node = (struct lyd_node_opaq *)hello;
+        if (node->schema || strcmp(node->name.name, "hello") || !node->name.module_ns ||
+                strcmp(node->name.module_ns, NC_NS_BASE)) {
+            ERR(session, "Unexpected top-level element <%s> in the <hello> message.", node->name.name);
+            rc = NC_MSG_ERROR;
+            goto cleanup;
+        } else if (!lyd_child(hello)) {
+            ERR(session, "Parsed server <hello> without any capabilities.");
+            rc = NC_MSG_ERROR;
+            goto cleanup;
+        }
+
         LY_LIST_FOR(lyd_child(hello), iter) {
             node = (struct lyd_node_opaq *)iter;
 
-            if (!node->name.module_ns || strcmp(node->name.module_ns, NC_NS_BASE)) {
+            if (node->schema || !node->name.module_ns || strcmp(node->name.module_ns, NC_NS_BASE)) {
+                WRN(session, "Unknown <%s> element in server <hello>.", node->name.name);
                 continue;
             } else if (!strcmp(node->name.name, "session-id")) {
                 if (!node->value || !strlen(node->value)) {
@@ -1868,6 +1871,8 @@ nc_server_recv_hello_io(struct nc_session *session)
     int r, ver = -1, flag = 0, timeout_io;
     uint16_t idle_timeout;
 
+    assert(!session->cpblts);
+
     if (session->flags & NC_SESSION_CALLHOME) {
         timeout_io = NC_SERVER_CH_HELLO_TIMEOUT * 1000;
     } else {
@@ -1881,6 +1886,10 @@ nc_server_recv_hello_io(struct nc_session *session)
         /* parse <hello> data */
         if (lyd_parse_data(session->ctx, NULL, msg, LYD_XML, LYD_PARSE_ONLY | LYD_PARSE_OPAQ, 0, &hello)) {
             ERR(session, "Failed to parse client <hello>.");
+            rc = NC_MSG_ERROR;
+            goto cleanup;
+        } else if (!lyd_child(hello)) {
+            ERR(session, "Parsed client <hello> without any capabilities.");
             rc = NC_MSG_ERROR;
             goto cleanup;
         }
@@ -1966,7 +1975,7 @@ nc_ch_handshake_io(struct nc_session *session)
     return type;
 }
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef HAVE_CURL
 
 /**
  * @brief CURL callback for downloading data.
@@ -2575,7 +2584,15 @@ cleanup:
     return ret;
 }
 
-#endif /* NC_ENABLED_SSH_TLS */
+#else /* HAVE_CURL */
+
+int
+nc_session_tls_crl_verify_post_handshake(void *UNUSED(tls_session), void *UNUSED(cert_store))
+{
+    return 0;
+}
+
+#endif /* HAVE_CURL */
 
 /**
  * @brief Initialize or destroy the global state of the libraries used by libnetconf2.
@@ -2587,14 +2604,19 @@ cleanup:
 static int
 nc_global_init_destroy(NC_SIDE side, int destroy)
 {
-#ifdef NC_ENABLED_SSH_TLS
-    /* lock protecting the init flags and the global init of the libraries, which is not thread-safe */
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    int rc = 0, *inited;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* lock protecting the init flags and the init functions */
+    static int init_client = 0, init_server = 0; /* whether the client/server side has the libraries initialized */
 
-    /* whether the client/server side has the libraries initialized */
-    static int init_client = 0, init_server = 0;
-
-    int rc = 0, curl_inited = 0, tls_inited = 0, *inited;
+#ifdef HAVE_CURL
+    int curl_inited = 0;
+#endif /* HAVE_CURL */
+#if defined (NC_SSH) || defined (NC_TLS)
+    int tls_inited = 0;
+#endif /* NC_SSH or NC_TLS */
+#ifdef NC_SSH
+    int libssh_inited = 0;
+#endif /* NC_SSH */
 
     inited = (side == NC_CLIENT) ? &init_client : &init_server;
 
@@ -2610,9 +2632,15 @@ nc_global_init_destroy(NC_SIDE side, int destroy)
 
         if (!init_client && !init_server) {
             /* the last side using the libraries, destroy them in the reverse order */
+#ifdef NC_SSH
             ssh_finalize();
+#endif /* NC_SSH */
+#if defined (NC_SSH) || defined (NC_TLS)
             nc_tls_backend_destroy_wrap();
+#endif /* NC_SSH or NC_TLS */
+#ifdef HAVE_CURL
             curl_global_cleanup();
+#endif /* HAVE_CURL */
         }
         goto cleanup;
     }
@@ -2623,50 +2651,59 @@ nc_global_init_destroy(NC_SIDE side, int destroy)
         goto cleanup;
     }
 
+#ifdef HAVE_CURL
     if (curl_global_init(CURL_GLOBAL_SSL | CURL_GLOBAL_ACK_EINTR)) {
         ERR(NULL, "%s: failed to init CURL.", __func__);
         rc = -1;
         goto cleanup;
     }
     curl_inited = 1;
+#endif /* HAVE_CURL */
 
+#if defined (NC_SSH) || defined (NC_TLS)
     if (nc_tls_backend_init_wrap()) {
         ERR(NULL, "%s: failed to init the SSL library backend.", __func__);
         rc = -1;
         goto cleanup;
     }
     tls_inited = 1;
+#endif /* NC_SSH or NC_TLS */
 
+#ifdef NC_SSH
     /* optional for dynamic library, mandatory for static */
     if (ssh_init()) {
         ERR(NULL, "%s: failed to init libssh.", __func__);
         rc = -1;
         goto cleanup;
     }
+    libssh_inited = 1;
+#endif /* NC_SSH */
 
     *inited = 1;
 
 cleanup:
     if (rc) {
-        /* leave no library initialized behind */
+#ifdef NC_SSH
+        if (libssh_inited) {
+            ssh_finalize();
+        }
+#endif /* NC_SSH */
+#if defined (NC_SSH) || defined (NC_TLS)
         if (tls_inited) {
             nc_tls_backend_destroy_wrap();
         }
+#endif /* NC_SSH or NC_TLS */
+#ifdef HAVE_CURL
         if (curl_inited) {
             curl_global_cleanup();
         }
+#endif /* HAVE_CURL */
     }
 
     /* GLOBAL INIT UNLOCK */
     pthread_mutex_unlock(&lock);
 
     return rc;
-#else
-    (void)side;
-    (void)destroy;
-
-    return 0;
-#endif /* NC_ENABLED_SSH_TLS */
 }
 
 int

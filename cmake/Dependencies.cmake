@@ -45,6 +45,16 @@ add_subdirectory(${STELLERI_3RDPARTY}/pcre2 ${CMAKE_BINARY_DIR}/3rdparty/pcre2 E
 set(PCRE2_INCLUDE_DIRS ${STELLERI_3RDPARTY}/pcre2/src ${CMAKE_BINARY_DIR}/3rdparty/pcre2)
 set(PCRE2_LIBRARIES pcre2-8)
 
+# libyang v6.5.2 links LibYANG::pcre2/cbor/xxhash imported targets its
+# Find modules create from the variables above (IMPORTED_LOCATION would
+# be a bare target name); alias them to the vendored targets instead.
+foreach(_ly_dep pcre2 cbor xxhash)
+    add_library(LibYANG::${_ly_dep} INTERFACE IMPORTED)
+endforeach()
+target_link_libraries(LibYANG::pcre2 INTERFACE pcre2-8)
+target_link_libraries(LibYANG::cbor INTERFACE cbor)
+target_link_libraries(LibYANG::xxhash INTERFACE xxhash)
+
 add_subdirectory(${STELLERI_3RDPARTY}/libyang ${CMAKE_BINARY_DIR}/3rdparty/libyang EXCLUDE_FROM_ALL)
 unset(ENABLE_TESTS)
 unset(ENABLE_VALGRIND_TESTS)
@@ -61,6 +71,8 @@ file(CREATE_LINK ${STELLERI_3RDPARTY}/libyang/src ${STELLERI_LIBYANG_INCLUDE_ROO
 set(STELLERI_LIBYANG_INCLUDES
     ${STELLERI_LIBYANG_INCLUDE_ROOT}
     ${CMAKE_BINARY_DIR}/3rdparty/libyang
+    ${CMAKE_BINARY_DIR}/3rdparty/libyang/include
+    ${CMAKE_BINARY_DIR}/3rdparty/libyang/include/libyang
     ${CMAKE_BINARY_DIR}/3rdparty/libyang/libyang
     ${STELLERI_3RDPARTY}/libyang/src
 )
@@ -68,32 +80,49 @@ set(STELLERI_LIBYANG_INCLUDES
 # ---------------------------------------------------------------------------
 # libnetconf2 (C)
 # ---------------------------------------------------------------------------
-# Satisfy FindLibYANG with the in-tree target instead of the system library.
-set(LIBYANG_LIBRARIES yang)
-set(LIBYANG_INCLUDE_DIRS ${STELLERI_LIBYANG_INCLUDES})
-set(LIBYANG_FOUND TRUE)
+# Satisfy libnetconf2's find_package(LibYANG CONFIG) with the in-tree
+# target instead of a system library: libyang v6.5.2 dropped
+# FindLibYANG.cmake and its generated config includes an install-only
+# targets file, so generate a stub package pointing at `yang`.
+set(STELLERI_LIBYANG_PACKAGE ${CMAKE_BINARY_DIR}/cmake-packages/LibYANG)
+file(MAKE_DIRECTORY ${STELLERI_LIBYANG_PACKAGE})
+file(WRITE ${STELLERI_LIBYANG_PACKAGE}/LibYANGConfig.cmake
+    "if(NOT TARGET LibYANG::yang)\n"
+    "    add_library(LibYANG::yang ALIAS yang)\n"
+    "endif()\n"
+    "set(LibYANG_FOUND TRUE)\n")
+file(WRITE ${STELLERI_LIBYANG_PACKAGE}/LibYANGConfigVersion.cmake
+    "set(PACKAGE_VERSION \"5.13.21\")\n"
+    "if(PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)\n"
+    "    set(PACKAGE_VERSION_COMPATIBLE FALSE)\n"
+    "else()\n"
+    "    set(PACKAGE_VERSION_COMPATIBLE TRUE)\n"
+    "endif()\n")
+set(LibYANG_DIR ${STELLERI_LIBYANG_PACKAGE})
 
 set(ENABLE_TESTS OFF)
 set(ENABLE_VALGRIND_TESTS OFF)
 set(ENABLE_EXAMPLES OFF)
 set(ENABLE_COMMON_TARGETS OFF)
 set(ENABLE_PAM ON)
-# SSH-never build coupling, explicitly: stellerid will never serve SSH (or
-# plain TLS) NETCONF endpoints, and plain SCTP does not exist. But the
-# local DTLS-over-SCTP delta inside 3rdparty/libnetconf2 is compiled under
-# libnetconf2's ENABLE_SSH_TLS guard (session_p.h ti.dtls, the OpenSSL
-# session backend, the accept dispatch and libnetconf2's own CMake source
-# list), so decoupling it would mean patching all of those, not just the
-# SCTP files. Until the delta is upstreamed as a proper transport (see
-# docs/libnetconf2-sctp-delta.md), ENABLE_SSH_TLS stays ON as a build-time
-# coupling only: no SSH/TLS endpoint is ever configured by stellerid, and
-# libssh/libcurl/OpenSSL remain runtime dependencies of the binaries.
-# PAM is for the optional in-tunnel DTLS password check.
+# SSH-never, explicitly: stellerid will never serve SSH (or plain TLS)
+# NETCONF endpoints, and plain SCTP does not exist. libnetconf2 v4.8.2
+# split the old ENABLE_SSH_TLS into ENABLE_SSH/ENABLE_TLS, and the local
+# DTLS-over-SCTP delta inside 3rdparty/libnetconf2 is compiled under the
+# TLS guard (NC_TLS: session_p.h ti.dtls, the OpenSSL crypto backend,
+# the accept dispatch and libnetconf2's own CMake source list), so SSH
+# is off entirely -- no libssh dependency -- and TLS stays on as a
+# build-time coupling only: no SSH/TLS endpoint is ever configured by
+# stellerid. PAM is for the optional in-tunnel DTLS password check;
+# upstream only detects libpam inside its SSH block, so the delta
+# repeats that detection for the TLS build in libnetconf2's CMakeLists
+# (see docs/libnetconf2-sctp-delta.md).
 # Force the OpenSSL backend: the DTLS-over-SCTP support uses a custom
-# OpenSSL datagram BIO over SCTP; the MbedTLS backend has no equivalent
-# and no stubs for the delta's two extra wrap functions.
+# OpenSSL datagram BIO over SCTP; the MbedTLS backend has no equivalent,
+# only failing stubs for the delta's wrap functions.
 set(CMAKE_DISABLE_FIND_PACKAGE_MbedTLS TRUE)
-set(ENABLE_SSH_TLS ON)
+set(ENABLE_SSH OFF)
+set(ENABLE_TLS ON)
 add_subdirectory(${STELLERI_3RDPARTY}/libnetconf2 ${CMAKE_BINARY_DIR}/3rdparty/libnetconf2 EXCLUDE_FROM_ALL)
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     # FreeBSD's clang predefines `unix`, which collides with a struct member
@@ -105,11 +134,10 @@ unset(ENABLE_VALGRIND_TESTS)
 unset(ENABLE_EXAMPLES)
 unset(ENABLE_COMMON_TARGETS)
 unset(ENABLE_PAM)
-unset(ENABLE_SSH_TLS)
+unset(ENABLE_SSH)
+unset(ENABLE_TLS)
 unset(CMAKE_DISABLE_FIND_PACKAGE_MbedTLS)
-unset(LIBYANG_LIBRARIES)
-unset(LIBYANG_INCLUDE_DIRS)
-unset(LIBYANG_FOUND)
+unset(LibYANG_DIR)
 
 set(STELLERI_LIBNETCONF2_INCLUDES
     ${CMAKE_BINARY_DIR}/3rdparty/libnetconf2/include

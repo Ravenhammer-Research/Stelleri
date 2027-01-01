@@ -73,6 +73,11 @@ ipv4address_str2ip(const char *value, uint32_t value_len, uint32_t options, cons
     if ((zone_ptr = ly_strnchr(value, '%', value_len))) {
         /* there is a zone index */
         zone_len = value_len - (zone_ptr - value) - 1;
+        if (!zone_len) {
+            ret = ly_err_new(err, LY_EVALID, LYVE_DATA, NULL, NULL, "Missing zone following '%%' in IPv4 address \"%.*s\".",
+                    (int)value_len, value);
+            goto cleanup;
+        }
         ret = lydict_insert(ctx, zone_ptr + 1, zone_len, zone);
         LY_CHECK_GOTO(ret, cleanup);
 
@@ -251,7 +256,7 @@ lyplg_type_print_ipv4_address(const struct ly_ctx *ctx, const struct lyd_value *
         void *UNUSED(prefix_data), ly_bool *dynamic, uint64_t *value_size_bits)
 {
     struct lyd_value_ipv4_address *val;
-    uint32_t zone_len;
+    uint32_t zone_len, ret_size, ret_len;
     char *ret;
 
     LYD_VALUE_GET(value, val);
@@ -285,7 +290,8 @@ lyplg_type_print_ipv4_address(const struct ly_ctx *ctx, const struct lyd_value *
     if (!value->_canonical) {
         /* '%' + zone */
         zone_len = val->zone ? strlen(val->zone) + 1 : 0;
-        ret = malloc(INET_ADDRSTRLEN + zone_len);
+        ret_size = INET_ADDRSTRLEN + zone_len;
+        ret = malloc(ret_size);
         LY_CHECK_RET(!ret, NULL);
 
         /* get the address in string */
@@ -297,7 +303,8 @@ lyplg_type_print_ipv4_address(const struct ly_ctx *ctx, const struct lyd_value *
 
         /* add zone */
         if (zone_len) {
-            sprintf(ret + strlen(ret), "%%%s", val->zone);
+            ret_len = strlen(ret);
+            snprintf(ret + ret_len, ret_size - ret_len, "%%%s", val->zone);
         }
 
         /* store it */

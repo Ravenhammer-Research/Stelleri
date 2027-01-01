@@ -342,7 +342,7 @@ schema_mount_create_ctx(const struct lysc_ext_instance *ext, const struct lyd_no
     }
 
     /* set the parent context */
-    lyplg_ext_set_parent_ctx(*ext_ctx, ext->module->ctx);
+    lyplg_ext_set_parent_ctx(*ext_ctx, ext->module->ctx, NULL);
 
 cleanup:
     free(sdirs);
@@ -449,7 +449,7 @@ schema_mount_get_content_id(struct lysc_ext_instance *ext, const struct lyd_node
  * @param[in] ext Compiled extension instance.
  * @param[in] ext_data Extension data retrieved by the callback.
  * @param[in] config Whether the whole schema should keep its config or be set to false.
- * @param[out] ext_ctx Created/found context. If not set, no yang-library data are not considered an error.
+ * @param[out] ext_ctx Created/found context. If no 'yang-library' data found, set to NULL and no error reported.
  * @return LY_ERR value.
  */
 static LY_ERR
@@ -463,25 +463,16 @@ schema_mount_get_ctx_shared(struct lysc_ext_instance *ext, const struct lyd_node
     uint32_t i;
     const char *content_id;
     void *mem;
-    char *path;
 
     assert(sm_data && sm_data->shared);
 
-    if (ext_ctx) {
-        *ext_ctx = NULL;
-    }
+    *ext_ctx = NULL;
 
     /* get yang-library data */
     if ((r = schema_mount_get_yanglib(ext, ext_data, NULL, 1, &ext_yl_data))) {
         return r;
     }
     if (!ext_yl_data) {
-        if (ext_ctx) {
-            path = lysc_path(ext->parent, LYSC_PATH_DATA, NULL, 0);
-            lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EVALID, "Could not find 'yang-library' data in \"%s\".", path);
-            free(path);
-            rc = LY_EVALID;
-        }
         goto cleanup;
     }
 
@@ -553,9 +544,7 @@ schema_mount_get_ctx_shared(struct lysc_ext_instance *ext, const struct lyd_node
     }
 
     /* use the context */
-    if (ext_ctx) {
-        *ext_ctx = sm_data->shared->schemas[i].ctx;
-    }
+    *ext_ctx = sm_data->shared->schemas[i].ctx;
 
 cleanup:
     /* UNLOCK */
@@ -571,6 +560,7 @@ lyplg_ext_schema_mount_create_shared_context(struct lysc_ext_instance *ext, cons
 {
     LY_ERR ret = LY_SUCCESS;
     ly_bool config = 1, shared = 0;
+    const struct ly_ctx *ctx;
 
     LY_CHECK_ARG_RET(NULL, ext, ext_data, LY_EINVAL);
 
@@ -585,8 +575,8 @@ lyplg_ext_schema_mount_create_shared_context(struct lysc_ext_instance *ext, cons
         goto cleanup;
     }
 
-    /* create the context if it is not created yet */
-    ret = schema_mount_get_ctx_shared(ext, ext_data, config, NULL);
+    /* create the context if it is not created yet, ignore if fails to be created */
+    ret = schema_mount_get_ctx_shared(ext, ext_data, config, &ctx);
     if (ret) {
         goto cleanup;
     }
@@ -770,7 +760,7 @@ cleanup:
  * @param[in] ext Compiled extension instance.
  * @param[in] ext_data Extension data retrieved by the callback.
  * @param[in] config Whether the whole schema should keep its config or be set to false.
- * @param[out] ext_ctx Schema to use for parsing the data.
+ * @param[out] ext_ctx Created/found context. If no 'yang-library' data found, set to NULL and no error reported.
  * @return LY_ERR value.
  */
 static LY_ERR
@@ -786,8 +776,10 @@ schema_mount_get_ctx_inline(struct lysc_ext_instance *ext, const struct lyd_node
 
     assert(sm_data && sm_data->shared);
 
+    *ext_ctx = NULL;
+
     if (ly_ctx_is_printed(ext->module->ctx)) {
-        /* compiled print (::schema_mount_compiled_print()) doesnt print any inline contexts,
+        /* compiled print (::schema_mount_compiled_print()) does not print any inline contexts,
          * so they cannot be found nor created at this point
          * (in the future they could be printed and possibly found here and used) */
         lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EVALID,
@@ -820,8 +812,6 @@ schema_mount_get_ctx_inline(struct lysc_ext_instance *ext, const struct lyd_node
         rc = r;
         goto cleanup;
     } else if (!ext_yl_data) {
-        lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EVALID, "Could not find 'yang-library' data in \"<top-level>\".");
-        rc = LY_EVALID;
         goto cleanup;
     }
 
@@ -853,25 +843,18 @@ cleanup:
     return rc;
 }
 
-/**
- * @brief Get schema (context) for a mount point.
- *
- * @param[in] ext Compiled extension instance.
- * @param[in] parent Data parent node instance of a schema node with @p ext instance.
- * @param[out] ext_ctx Schema to use for parsing the data.
- * @return LY_ERR value.
- */
 LY_ERR
 lyplg_ext_schema_mount_get_ctx(struct lysc_ext_instance *ext, const struct lyd_node *parent, const struct ly_ctx **ext_ctx)
 {
-    LY_ERR ret = LY_SUCCESS;
+    LY_ERR rc = LY_SUCCESS;
     struct lyd_node *ext_data = NULL, *sm_root = NULL;
     ly_bool ext_data_free = 0, config, shared;
+    char *path;
 
     *ext_ctx = NULL;
 
     /* get operational data with ietf-yang-library and ietf-yang-schema-mount data */
-    if ((ret = lyplg_ext_get_data(ext->module->ctx, ext, parent, (void **)&ext_data, &ext_data_free))) {
+    if ((rc = lyplg_ext_get_data(ext->module->ctx, ext, parent, (void **)&ext_data, &ext_data_free))) {
         goto cleanup;
     }
 
@@ -880,9 +863,9 @@ lyplg_ext_schema_mount_get_ctx(struct lysc_ext_instance *ext, const struct lyd_n
         goto cleanup;
     }
 
-    if ((ret = lyd_find_path(ext_data, "/ietf-yang-schema-mount:schema-mounts", 0, &sm_root))) {
-        if (ret == LY_ENOTFOUND) {
-            lyplg_ext_compile_log(NULL, ext, LY_LLERR, ret,
+    if ((rc = lyd_find_path(ext_data, "/ietf-yang-schema-mount:schema-mounts", 0, &sm_root))) {
+        if (rc == LY_ENOTFOUND) {
+            lyplg_ext_compile_log(NULL, ext, LY_LLERR, rc,
                     "Missing \"ietf-yang-schema-mount:schema-mounts\" in provided extension data.");
         }
         goto cleanup;
@@ -891,30 +874,45 @@ lyplg_ext_schema_mount_get_ctx(struct lysc_ext_instance *ext, const struct lyd_n
     /* must be validated for the parent-reference prefix data to be stored, only sm data root check is sufficient */
     if (sm_root->flags & LYD_NEW) {
         lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EINVAL, "Provided ext data have not been validated.");
-        ret = LY_EINVAL;
+        rc = LY_EINVAL;
         goto cleanup;
     }
 
     /* learn about this mount point */
-    if ((ret = schema_mount_get_smount(ext, ext_data, &config, &shared))) {
+    if ((rc = schema_mount_get_smount(ext, ext_data, &config, &shared))) {
         goto cleanup;
     }
 
     /* create/get the context for parsing the data */
     if (shared) {
-        ret = schema_mount_get_ctx_shared(ext, ext_data, config, ext_ctx);
+        if ((rc = schema_mount_get_ctx_shared(ext, ext_data, config, ext_ctx))) {
+            goto cleanup;
+        }
+
+        /* ignore for schema, impossible for callback to distinguish between parents in schema */
+        if (!*ext_ctx && parent) {
+            path = lysc_path(ext->parent, LYSC_PATH_DATA, NULL, 0);
+            lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EVALID, "Could not find 'yang-library' data in \"%s\".", path);
+            free(path);
+            rc = LY_EVALID;
+            goto cleanup;
+        }
     } else {
-        ret = schema_mount_get_ctx_inline(ext, ext_data, config, ext_ctx);
-    }
-    if (ret) {
-        goto cleanup;
+        if ((rc = schema_mount_get_ctx_inline(ext, ext_data, config, ext_ctx))) {
+            goto cleanup;
+        }
+        if (!*ext_ctx && parent) {
+            lyplg_ext_compile_log(NULL, ext, LY_LLERR, LY_EVALID, "Could not find 'yang-library' data in \"<top-level>\".");
+            rc = LY_EVALID;
+            goto cleanup;
+        }
     }
 
 cleanup:
     if (ext_data_free) {
         lyd_free_all(ext_data);
     }
-    return ret;
+    return rc;
 }
 
 /**
@@ -1184,7 +1182,7 @@ schema_mount_validate(struct lysc_ext_instance *ext, struct lyd_node *node, cons
 {
     LY_ERR ret = LY_SUCCESS;
     uint32_t i;
-    struct lyd_node *iter, *ext_data = NULL, *ref_first = NULL, *orig_parent = node->parent, *op_tree;
+    struct lyd_node *iter, *ext_data = NULL, *ref_first = NULL, *orig_parent = node->parent, *op_tree = NULL;
     struct lyd_node *ext_diff = NULL, *diff_parent = NULL, *sm_root = NULL;
     ly_bool ext_data_free = 0;
     struct ly_set *ref_set = NULL;
@@ -1479,7 +1477,7 @@ schema_mount_compiled_size(const struct lysc_ext_instance *ext, struct ly_ht *ad
 
 static LY_ERR
 schema_mount_compiled_print(const struct lysc_ext_instance *orig_ext, struct lysc_ext_instance *ext,
-        struct ly_ht *addr_ht, struct ly_set *UNUSED(ptr_set), void **mem)
+        struct ly_ctxp_ctx *pc)
 {
     const struct lyplg_ext_sm *orig_sm_data = orig_ext->compiled;
     struct lyplg_ext_sm *sm_data;
@@ -1488,8 +1486,8 @@ schema_mount_compiled_print(const struct lysc_ext_instance *orig_ext, struct lys
     void *ctx_mem;
 
     /* sm_data */
-    ext->compiled = sm_data = *mem;
-    *mem = (char *)*mem + LY_CTXP_MEM_SIZE(sizeof *sm_data);
+    lyplg_ext_compiled_print_alloc(sizeof *sm_data, pc, (void **)&ext->compiled);
+    sm_data = ext->compiled;
 
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
@@ -1498,45 +1496,46 @@ schema_mount_compiled_print(const struct lysc_ext_instance *orig_ext, struct lys
     memset(&sm_data->inln, 0, sizeof sm_data->inln);
 
     /* use previously printed shared schema, if any */
-    sm_data->shared = lyplg_ext_compiled_print_get_addr(addr_ht, orig_sm_data->shared);
+    lyplg_ext_compiled_print_get_addr(orig_sm_data->shared, pc, (void **)&sm_data->shared);
     if (sm_data->shared) {
         return LY_SUCCESS;
     }
 
     /* sm_data->shared */
-    sm_data->shared = *mem;
-    *mem = (char *)*mem + LY_CTXP_MEM_SIZE(sizeof *sm_data->shared);
+    lyplg_ext_compiled_print_alloc(sizeof *sm_data->shared, pc, (void **)&sm_data->shared);
 
     sm_data->shared->schema_count = orig_sm_data->shared->schema_count;
     sm_data->shared->ref_count = orig_sm_data->shared->ref_count;
 
     /* sm_data->shared->schemas */
     if (orig_sm_data->shared->schemas) {
-        sm_data->shared->schemas = *mem;
-        *mem = (char *)*mem + LY_CTXP_MEM_SIZE(sm_data->shared->schema_count * sizeof *sm_data->shared->schemas);
+        lyplg_ext_compiled_print_alloc(sm_data->shared->schema_count * sizeof *sm_data->shared->schemas, pc,
+                (void **)&sm_data->shared->schemas);
 
         for (i = 0; i < sm_data->shared->schema_count; ++i) {
             /* ctx */
-            ctx_mem = *mem;
-            LY_CHECK_RET(ly_ctx_compiled_print(orig_sm_data->shared->schemas[i].ctx, ctx_mem, mem));
+            ctx_mem = pc->mem;
+            LY_CHECK_RET(ly_ctx_compiled_print_address(orig_sm_data->shared->schemas[i].ctx,
+                    (char *)ctx_mem + pc->addr_off, ctx_mem, &pc->mem));
             LY_CHECK_RET(ly_ctx_new_printed(ctx_mem, &sm_data->shared->schemas[i].ctx));
-            LY_CHECK_RET(lyplg_ext_set_parent_ctx(ctx_mem, ext->module->ctx));
-            sm_data->shared->schemas[i].ctx = ctx_mem;
+            assert(ext->module->ctx);
+            LY_CHECK_RET(lyplg_ext_set_parent_ctx(ctx_mem, ext->module->ctx, pc));
+            lyplg_ext_compiled_print_ptr_ref_addr(ctx_mem, pc, (void **)&sm_data->shared->schemas[i].ctx);
 
             /* mount_point */
-            strcpy(*mem, orig_sm_data->shared->schemas[i].mount_point);
-            sm_data->shared->schemas[i].mount_point = *mem;
-            *mem = (char *)*mem + LY_CTXP_MEM_SIZE(strlen(sm_data->shared->schemas[i].mount_point) + 1);
+            lyplg_ext_compiled_print_alloc(strlen(orig_sm_data->shared->schemas[i].mount_point) + 1, pc,
+                    (void **)&sm_data->shared->schemas[i].mount_point);
+            strcpy(sm_data->shared->schemas[i].mount_point, orig_sm_data->shared->schemas[i].mount_point);
 
             /* content_id */
-            strcpy(*mem, orig_sm_data->shared->schemas[i].content_id);
-            sm_data->shared->schemas[i].content_id = *mem;
-            *mem = (char *)*mem + LY_CTXP_MEM_SIZE(strlen(sm_data->shared->schemas[i].content_id) + 1);
+            lyplg_ext_compiled_print_alloc(strlen(orig_sm_data->shared->schemas[i].content_id) + 1, pc,
+                    (void **)&sm_data->shared->schemas[i].content_id);
+            strcpy(sm_data->shared->schemas[i].content_id, orig_sm_data->shared->schemas[i].content_id);
         }
     }
 
     /* store the shared schema to be reused by other extension instances */
-    LY_CHECK_RET(lyplg_ext_compiled_print_add_addr(addr_ht, orig_sm_data->shared, sm_data->shared));
+    LY_CHECK_RET(lyplg_ext_compiled_print_add_addr(orig_sm_data->shared, sm_data->shared, pc->ref_ht));
 
     return LY_SUCCESS;
 }

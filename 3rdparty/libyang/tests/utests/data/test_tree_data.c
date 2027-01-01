@@ -686,8 +686,13 @@ test_data_leafref_nodes(void **state)
     /* verify state after leafref plugin validation */
     assert_int_equal(LY_SUCCESS, lyd_leafref_get_links(target_node, &rec));
     assert_int_equal(2, LYA_COUNT(rec->leafref_nodes));
-    assert_ptr_equal(rec->leafref_nodes[1], leafref_node);
-    assert_ptr_equal(rec->leafref_nodes[0], leafref_node2);
+    if (rec->leafref_nodes[1] == leafref_node) {
+        assert_ptr_equal(rec->leafref_nodes[1], leafref_node);
+        assert_ptr_equal(rec->leafref_nodes[0], leafref_node2);
+    } else {
+        assert_ptr_equal(rec->leafref_nodes[0], leafref_node);
+        assert_ptr_equal(rec->leafref_nodes[1], leafref_node2);
+    }
     assert_int_equal(LY_SUCCESS, lyd_leafref_get_links(leafref_node, &rec));
     assert_int_equal(1, LYA_COUNT(rec->target_nodes));
     assert_ptr_equal(rec->target_nodes[0], target_node);
@@ -861,6 +866,34 @@ test_data_leafref_nodes2(void **state)
     lyd_free_all(tree);
 }
 
+static void
+test_time_str2time(void **state)
+{
+    /* the value ends at the terminator, the bytes after it are not part of it */
+    char short_value[] = "2024-01-01T00:00:0\0+02:00";
+    char *exact_value;
+    time_t t;
+
+    (void)state;
+
+    /* complete values */
+    assert_int_equal(LY_SUCCESS, ly_time_str2time("2024-01-01T00:00:00Z", &t, NULL));
+    assert_int_equal(1704067200, t);
+    assert_int_equal(LY_SUCCESS, ly_time_str2time("2024-01-01T00:00:00+02:00", &t, NULL));
+    assert_int_equal(1704060000, t);
+
+    /* 18 characters, the seconds are cut in half and there is no timezone offset */
+    assert_int_equal(LY_EINVAL, ly_time_str2time(short_value, &t, NULL));
+    exact_value = malloc(19);
+    assert_non_null(exact_value);
+    memcpy(exact_value, "2024-01-01T00:00:0", 19);
+    assert_int_equal(LY_EINVAL, ly_time_str2time(exact_value, &t, NULL));
+    free(exact_value);
+
+    /* 19 characters, the timezone offset is missing */
+    assert_int_equal(LY_EINVAL, ly_time_str2time("2024-01-01T00:00:00", &t, NULL));
+}
+
 int
 main(void)
 {
@@ -877,6 +910,7 @@ main(void)
         UTEST(test_lyxp_vars),
         UTEST(test_data_leafref_nodes),
         UTEST(test_data_leafref_nodes2),
+        UTEST(test_time_str2time),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

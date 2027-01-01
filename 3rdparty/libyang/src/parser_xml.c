@@ -235,17 +235,9 @@ lydxml_attrs(struct lyxml_ctx *xmlctx, const struct lyd_node *lnode, struct lyd_
         LY_CHECK_GOTO(ret = lyxml_ctx_next(xmlctx), cleanup);
         assert(xmlctx->status == LYXML_ATTR_CONTENT);
 
-        /* handle special "xml" attribute prefix */
-        if ((prefix_len == 3) && !strncmp(prefix, "xml", 3)) {
-            name = prefix;
-            name_len += 1 + prefix_len;
-            prefix = NULL;
-            prefix_len = 0;
-        }
-
-        /* find namespace of the attribute, if any */
+        /* find namespace of the attribute (unless special "xml"), if any */
         ns = NULL;
-        if (prefix_len) {
+        if (prefix_len && ((prefix_len != 3) || strncmp("xml", prefix, 3))) {
             ns = lyxml_ns_get(&xmlctx->ns, prefix, prefix_len);
             if (!ns) {
                 lydxml_log_namespace_err(xmlctx->ctx, lnode, prefix, prefix_len, name, name_len);
@@ -594,19 +586,21 @@ lydxml_subtree_get_snode(struct lyd_xml_ctx *lydctx, const struct lyd_node *pare
         prefix = NULL;
     }
     r = lys_find_child_node(parent ? LYD_CTX(parent) : ctx, sparent, NULL, prefix, prefix_len, LY_VALUE_XML,
-            &lydctx->xmlctx->ns, name, name_len, getnext_opts, snode, ext);
+            &lydctx->xmlctx->ns, name, name_len, getnext_opts, 0, snode, ext);
     LY_CHECK_RET(r && (r != LY_ENOT), r);
 
     if (!r) {
-        /* check that schema node is valid and can be used */
-        LY_CHECK_RET(lyd_parser_check_schema((struct lyd_ctx *)lydctx, *snode));
+        /* check that schema node is valid and can be used but rely on that implicitly for extensions */
+        if (!*ext) {
+            LY_CHECK_RET(lyd_parser_check_schema((struct lyd_ctx *)lydctx, *snode));
+        }
         LY_CHECK_RET(lydxml_data_check_opaq(lydctx, snode));
         return LY_SUCCESS;
     }
 
     /* generate error, check namespace */
     ns = lyxml_ns_get(&xmlctx->ns, prefix, prefix_len);
-    if (!ns && !(lydctx->int_opts & LYD_INTOPT_ANY)) {
+    if (!ns && !(lydctx->int_opts & LYD_INTOPT_ANY) && !(lydctx->parse_opts & LYD_PARSE_OPAQ)) {
         lydxml_log_namespace_err(xmlctx->ctx, parent, prefix, prefix_len, NULL, 0);
         return LY_EVALID;
     }
@@ -970,6 +964,8 @@ lydxml_subtree_any(struct lyd_xml_ctx *lydctx, const struct lysc_node *snode, co
         if (lydctx->parse_opts & LYD_PARSE_ANYDATA_STRICT) {
             /* explicit strict data parsing */
             lydctx->parse_opts |= LYD_PARSE_STRICT;
+        } else if ((lydctx->int_opts & LYD_INTOPT_YP_ENVELOPE) && !(lydctx->int_opts & LYD_INTOPT_ANY)) {
+            /* the notification in the envelope contents, parsed as data like any other notification */
         } else {
             /* make the parser process data as opaq nodes */
             lydctx->parse_opts &= ~LYD_PARSE_STRICT;
@@ -1152,7 +1148,7 @@ cleanup:
  * @param[in] name Name of the element.
  * @param[in] uri URI of the element.
  * @param[in] value Whether a value is expected in the element.
- * @param[out] evnp Parsed envelope (opaque node).
+ * @param[out] envp Parsed envelope (opaque node), set only on success.
  * @return LY_SUCCESS on success.
  * @return LY_ENOT if the specified element did not match.
  * @return LY_ERR value on error.
@@ -1163,6 +1159,7 @@ lydxml_envelope(struct lyxml_ctx *xmlctx, const char *name, const char *uri, ly_
     LY_ERR rc = LY_SUCCESS;
     const struct lyxml_ns *ns;
     struct lyd_attr *attr = NULL;
+    struct lyd_node *env = NULL;
     const char *prefix;
     size_t prefix_len;
 
@@ -1204,23 +1201,43 @@ lydxml_envelope(struct lyxml_ctx *xmlctx, const char *name, const char *uri, ly_
 
     /* create node */
     rc = lyd_create_opaq(xmlctx->ctx, name, strlen(name), prefix, prefix_len, uri, strlen(uri), xmlctx->value,
-            xmlctx->ws_only ? 0 : xmlctx->value_len, NULL, LY_VALUE_XML, NULL, 0, envp);
+            xmlctx->ws_only ? 0 : xmlctx->value_len, NULL, LY_VALUE_XML, NULL, 0, &env);
     LY_CHECK_GOTO(rc, cleanup);
 
     /* assign atributes */
-    ((struct lyd_node_opaq *)(*envp))->attr = attr;
+    ((struct lyd_node_opaq *)env)->attr = attr;
     attr = NULL;
 
     /* parser next element */
     LY_CHECK_GOTO(rc = lyxml_ctx_next(xmlctx), cleanup);
 
+    *envp = env;
+    env = NULL;
+
 cleanup:
     lyd_free_attr_siblings(xmlctx->ctx, attr);
-    if (rc) {
-        lyd_free_tree(*envp);
-        *envp = NULL;
-    }
+    lyd_free_tree(env);
     return rc;
+}
+
+/**
+ * @brief Learn whether the current XML element is the YANG-Push notification envelope.
+ *
+ * @param[in] xmlctx XML parser context.
+ * @return Whether the element is the 'envelope' of 'ietf-yp-notification'.
+ */
+static ly_bool
+lydxml_is_yp_envelope(const struct lyxml_ctx *xmlctx)
+{
+    const struct lyxml_ns *ns;
+
+    if (xmlctx->status != LYXML_ELEMENT) {
+        return 0;
+    }
+
+    ns = lyxml_ns_get(&xmlctx->ns, xmlctx->prefix, xmlctx->prefix_len);
+    return ns && !strcmp(ns->uri, "urn:ietf:params:xml:ns:yang:ietf-yp-notification") &&
+           !ly_strncmp("envelope", xmlctx->name, xmlctx->name_len);
 }
 
 LY_ERR
@@ -1243,6 +1260,8 @@ lyd_parse_xml(const struct ly_ctx *ctx, struct lyd_node *parent, struct lyd_node
     lydctx->parse_opts = parse_opts;
     lydctx->val_opts = val_opts;
     lydctx->int_opts = int_opts;
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_when), cleanup);
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_types), cleanup);
     lydctx->free = lyd_xml_ctx_free;
 
     /* find the operation node if it exists already */
@@ -1299,10 +1318,6 @@ lyd_parse_xml(const struct ly_ctx *ctx, struct lyd_node *parent, struct lyd_node
     }
 
 cleanup:
-    /* there should be no unres stored if validation should be skipped */
-    assert(!(parse_opts & LYD_PARSE_ONLY) || (!lydctx->node_types.count && !lydctx->meta_types.count &&
-            !lydctx->node_when.count));
-
     lyd_free_tree(act);
     if (rc && (!(lydctx->val_opts & LYD_VALIDATE_MULTI_ERROR) || (rc != LY_EVALID))) {
         lyd_xml_ctx_free((struct lyd_ctx *)lydctx);
@@ -1330,7 +1345,7 @@ static LY_ERR
 lydxml_env_netconf_rpc(struct lyxml_ctx *xmlctx, struct lyd_node **envp, uint32_t *int_opts, uint32_t *close_elem)
 {
     LY_ERR rc = LY_SUCCESS, r;
-    struct lyd_node *child;
+    struct lyd_node *child = NULL;
 
     assert(envp && !*envp);
 
@@ -1463,7 +1478,7 @@ lyd_parse_xml_netconf(const struct ly_ctx *ctx, struct lyd_node *parent, struct 
     struct lyd_xml_ctx *lydctx;
     struct lyd_node *node;
     uint32_t i, int_opts = 0, close_elem = 0;
-    ly_bool parsed_data_nodes = 0;
+    ly_bool parsed_data_nodes = 0, yp_envelope = 0;
 
     assert(ctx && in && lydctx_p);
     assert(!(parse_opts & ~LYD_PARSE_OPTS_MASK));
@@ -1475,6 +1490,8 @@ lyd_parse_xml_netconf(const struct ly_ctx *ctx, struct lyd_node *parent, struct 
     LY_CHECK_GOTO(rc = lyxml_ctx_new(ctx, in, &lydctx->xmlctx), cleanup);
     lydctx->parse_opts = parse_opts;
     lydctx->val_opts = val_opts;
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_when), cleanup);
+    LY_CHECK_GOTO(rc = lyd_val_unres_ht_new(&lydctx->node_types), cleanup);
     lydctx->free = lyd_xml_ctx_free;
 
     switch (data_type) {
@@ -1487,18 +1504,37 @@ lyd_parse_xml_netconf(const struct ly_ctx *ctx, struct lyd_node *parent, struct 
         LY_CHECK_GOTO(rc, cleanup);
         break;
     case LYD_TYPE_NOTIF_NETCONF:
+    case LYD_TYPE_NOTIF_ENVELOPE:
+    case LYD_TYPE_NOTIF_AUTO:
         assert(!parent);
 
-        /* parse "notification" */
-        rc = lydxml_envelope(lydctx->xmlctx, "notification", "urn:ietf:params:xml:ns:netconf:notification:1.0", 0, envp);
-        if (rc == LY_ENOT) {
-            LOGVAL(ctx, NULL, LYVE_DATA, "Missing NETCONF <notification> envelope or in incorrect namespace.");
+        if (data_type == LYD_TYPE_NOTIF_ENVELOPE) {
+            yp_envelope = 1;
+        } else if (data_type == LYD_TYPE_NOTIF_AUTO) {
+            yp_envelope = lydxml_is_yp_envelope(lydctx->xmlctx);
         }
-        LY_CHECK_GOTO(rc, cleanup);
+        if (yp_envelope) {
+            /* YANG-Push notification envelope */
+            LY_CHECK_GOTO(rc = lyd_parser_yp_envelope_check(ctx), cleanup);
+            int_opts = LYD_INTOPT_NOTIF | LYD_INTOPT_NO_SIBLINGS | LYD_INTOPT_YP_ENVELOPE;
+        } else {
+            /* parse "notification" */
+            rc = lydxml_envelope(lydctx->xmlctx, "notification", "urn:ietf:params:xml:ns:netconf:notification:1.0", 0,
+                    envp);
+            if (rc == LY_ENOT) {
+                if (data_type == LYD_TYPE_NOTIF_AUTO) {
+                    LOGVAL(ctx, NULL, LYVE_DATA, "Missing NETCONF <notification> or YANG-Push <envelope>, or in "
+                            "incorrect namespace.");
+                } else {
+                    LOGVAL(ctx, NULL, LYVE_DATA, "Missing NETCONF <notification> envelope or in incorrect namespace.");
+                }
+            }
+            LY_CHECK_GOTO(rc, cleanup);
 
-        /* NETCONF notification */
-        int_opts = LYD_INTOPT_WITH_SIBLINGS | LYD_INTOPT_NOTIF | LYD_INTOPT_EVENTTIME;
-        close_elem = 1;
+            /* NETCONF notification */
+            int_opts = LYD_INTOPT_WITH_SIBLINGS | LYD_INTOPT_NOTIF | LYD_INTOPT_EVENTTIME;
+            close_elem = 1;
+        }
         break;
     case LYD_TYPE_REPLY_NETCONF:
         assert(parent);
@@ -1601,10 +1637,6 @@ lyd_parse_xml_netconf(const struct ly_ctx *ctx, struct lyd_node *parent, struct 
     }
 
 cleanup:
-    /* there should be no unres stored if validation should be skipped */
-    assert(!(parse_opts & LYD_PARSE_ONLY) || (!lydctx->node_types.count && !lydctx->meta_types.count &&
-            !lydctx->node_when.count));
-
     if (rc) {
         lyd_xml_ctx_free((struct lyd_ctx *)lydctx);
     } else {

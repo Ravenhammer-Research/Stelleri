@@ -74,9 +74,19 @@ ipv4prefix_str2ip(const char *value, uint32_t value_len, struct in_addr *addr, u
     const char *pref_str;
     char *mask_str = NULL;
 
-    /* it passed the pattern validation */
+    /* validate separator and prefix length even under LYPLG_TYPE_STORE_ONLY */
     pref_str = ly_strnchr(value, '/', value_len);
-    ly_strntou8(pref_str + 1, value_len - (pref_str + 1 - value), prefix);
+    if (!pref_str || (pref_str == value) || (pref_str + 1 >= value + value_len)) {
+        ret = ly_err_new(err, LY_EVALID, LYVE_DATA, NULL, NULL,
+                "Invalid IPv4 prefix value \"%.*s\".", (int)value_len, value);
+        goto cleanup;
+    }
+    ret = ly_strntou8(pref_str + 1, value_len - (pref_str + 1 - value), prefix);
+    if (ret || (*prefix > 32)) {
+        ret = ly_err_new(err, LY_EVALID, LYVE_DATA, NULL, NULL,
+                "Invalid IPv4 prefix length in \"%.*s\".", (int)value_len, value);
+        goto cleanup;
+    }
 
     /* get just the network prefix */
     mask_str = strndup(value, pref_str - value);
@@ -265,7 +275,7 @@ lyplg_type_print_ipv4_address_prefix(const struct ly_ctx *ctx, const struct lyd_
     /* generate canonical value if not already */
     if (!value->_canonical) {
         /* IPv4 mask + '/' + prefix */
-        ret = malloc(INET_ADDRSTRLEN + 3);
+        ret = malloc(INET_ADDRSTRLEN + 4);
         LY_CHECK_RET(!ret, NULL);
 
         /* convert back to string */
@@ -275,7 +285,7 @@ lyplg_type_print_ipv4_address_prefix(const struct ly_ctx *ctx, const struct lyd_
         }
 
         /* add the prefix */
-        sprintf(ret + strlen(ret), "/%" PRIu8, val->prefix);
+        snprintf(ret + strlen(ret), INET_ADDRSTRLEN + 4 - strlen(ret), "/%" PRIu8, val->prefix);
 
         /* store it */
         if (lydict_insert_zc(ctx, ret, (const char **)&value->_canonical)) {

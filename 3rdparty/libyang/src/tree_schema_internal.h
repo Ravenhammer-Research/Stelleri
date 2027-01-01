@@ -305,13 +305,58 @@ LY_ERR lys_check_date(const struct ly_ctx *ctx, const char *date, uint32_t date_
 LY_ERR lysp_check_enum_name(struct lysp_ctx *ctx, const char *name, size_t name_len);
 
 /**
+ * @brief Set the parent of extension instances of a substatement.
+ *
+ * @param[in] EXTS Sized array of extension instances.
+ * @param[in] STMT Substatement of the extension instances to update.
+ * @param[in] PARENT Parent to set.
+ */
+#define LYSP_EXT_PARENTS_UPDATE(EXTS, STMT, PARENT) \
+    { \
+        LYA_COUNT_T v; \
+        LYA_FOR(EXTS, v) { \
+            if ((EXTS)[v].parent_stmt == (STMT)) { \
+                (EXTS)[v].parent = (PARENT); \
+            } \
+        } \
+    }
+
+/**
+ * @brief Set the parent of extension instances of a substatement for all the items of a sized array, which may have
+ * been reallocated.
+ *
+ * LYSP_ARRAY_EXT_PARENTS_UPDATE(ARRAY, EXTS, STMT[, MEMBER])
+ *
+ * @param[in] ARRAY Sized array of statements.
+ * @param[in] EXTS Member of an item with its sized array of extension instances.
+ * @param[in] STMT Substatement of the extension instances to update.
+ * @param[in] MEMBER Optional member of the item to set as the parent, the item itself if not set.
+ */
+#define LYSP_ARRAY_EXT_PARENTS_UPDATE(...) GETMACRO4(__VA_ARGS__, LYSP_ARRAY_EXT_PARENTS_UPDATE4, \
+    LYSP_ARRAY_EXT_PARENTS_UPDATE3, DUMMY)(__VA_ARGS__)
+#define LYSP_ARRAY_EXT_PARENTS_UPDATE3(ARRAY, EXTS, STMT) \
+    { \
+        LYA_COUNT_T u; \
+        LYA_FOR(ARRAY, u) { \
+            LYSP_EXT_PARENTS_UPDATE((ARRAY)[u].EXTS, STMT, &(ARRAY)[u]); \
+        } \
+    }
+#define LYSP_ARRAY_EXT_PARENTS_UPDATE4(ARRAY, EXTS, STMT, MEMBER) \
+    { \
+        LYA_COUNT_T u; \
+        LYA_FOR(ARRAY, u) { \
+            LYSP_EXT_PARENTS_UPDATE((ARRAY)[u].EXTS, STMT, &(ARRAY)[u].MEMBER); \
+        } \
+    }
+
+/**
  * @brief Find source data for a specific module, parse it, and add into the context.
  *
  * @param[in] ctx libyang context.
  * @param[in] name Name of the module to load.
  * @param[in] revision Optional revision of the module to load. If NULL, the newest revision is loaded.
  * @param[in,out] new_mods Set of all the new mods added to the context. Includes this module and all of its imports.
- * @param[out] mod Created module structure.
+ * @param[out] mod Created module structure if added into context (even on error).
  * @return LY_SUCCESS on success.
  * @return LY_ERR on error.
  */
@@ -507,6 +552,7 @@ LY_ERR lys_find_child_node_ext(const struct ly_ctx *ctx, const struct lys_module
  * @param[in] name Node name.
  * @param[in] name_len Optional length of @p name, if not 0-terminated.
  * @param[in] options ORed [lys_getnext options](@ref sgetnextflags).
+ * @param[in] is_xpath Set if searching for nodes in an XPath expression.
  * @param[out] snode Found schema node.
  * @param[out] ext Optional ext instance of @p snode.
  * @return LY_SUCCESS on success;
@@ -515,7 +561,7 @@ LY_ERR lys_find_child_node_ext(const struct ly_ctx *ctx, const struct lys_module
  */
 LY_ERR lys_find_child_node(const struct ly_ctx *ctx, const struct lysc_node *parent, const struct lys_module *mod,
         const char *prefix, uint32_t prefix_len, LY_VALUE_FORMAT format, void *prefix_data, const char *name,
-        uint32_t name_len, uint32_t options, const struct lysc_node **snode, struct lysc_ext_instance **ext);
+        uint32_t name_len, uint32_t options, ly_bool is_xpath, const struct lysc_node **snode, struct lysc_ext_instance **ext);
 
 /**
  * @brief When the module comes from YIN format, the argument name is unknown because of missing extension definition
@@ -615,7 +661,7 @@ struct lysp_load_module_data {
  * @param[in] format Format of the input data (YANG or YIN).
  * @param[in] mod_data Optional expected module data to check.
  * @param[in,out] new_mods Set of all the new mods added to the context. Includes this module and all of its imports.
- * @param[out] module Created module.
+ * @param[out] module Created module, always set if a new module was added to context (even on error).
  * @return LY_SUCCESS on success.
  * @return LY_ERR on error, @p new_mods may be modified.
  */
@@ -688,15 +734,6 @@ LY_ERR lys_parser_fill_filepath(struct ly_ctx *ctx, struct ly_in *in, const char
  * @param[in] pos Position (0-based) to specify from which position get the operator.
  */
 uint8_t lysc_iff_getop(uint8_t *list, size_t pos);
-
-/**
- * @brief match yang keyword
- *
- * @param[in,out] in Input structure, is updated.
- * @param[in,out] indent Pointer to the counter of current position on the line for YANG indentation (optional).
- * @return yang_keyword values.
- */
-enum ly_stmt lysp_match_kw(struct ly_in *in, uint64_t *indent);
 
 /**
  * @brief Generate path of the given node in the requested format.
@@ -852,79 +889,6 @@ LY_ERR lyplg_ext_get_storage_p(const struct lysc_ext_instance *ext, int stmt, vo
  */
 int lysc_value_cmp(const struct lysc_node *schema, const struct lyd_node *ctx_node, const struct lysc_value *val,
         const char *val2);
-
-/**
- * @brief Get the size of the printed context with all the nested structures.
- *
- * @param[in] ctx Context to print.
- * @param[in,out] addr_ht Hash table with printed addresses of all the shared structures, can be added to.
- * @param[in,out] size Resulting size of @p ctx, is added to.
- */
-void ly_ctx_compiled_size_context(const struct ly_ctx *ctx, struct ly_ht *addr_ht, int *size);
-
-/**
- * @brief Get the size of the compiled substatements storage of a compiled extension instance for serialization.
- *
- * @param[in] substmts Substatements to examine.
- * @param[in,out] addr_ht Hash table with printed addresses of all the shared structures, can be added to.
- * @return Total size of compiled substatements storage.
- */
-int ly_ctx_compiled_ext_stmts_storage_size(const struct lysc_ext_substmt *substmts, struct ly_ht *addr_ht);
-
-struct ctxp_ht_addr {
-    const void *orig_addr;  /**< address of the shared structure to be printed */
-    const void *addr;       /**< address of the printed shared structure */
-};
-
-/**
- * @brief Print context structure with all nested structures into a memory chunk.
- *
- * @param[in] orig_ctx Context to print.
- * @param[in,out] ctx Printed context, to fill.
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, can be added to.
- * @param[in,out] ptr_set Set with pointers to be set to printed addresses.
- * @param[in,out] mem Memory chunk to print into, is moved after all the printed data.
- */
-void ly_ctx_compiled_print_context(const struct ly_ctx *orig_ctx, struct ly_ctx *ctx, struct ly_ht *addr_ht,
-        struct ly_set *ptr_set, void **mem);
-
-/**
- * @brief Print the compiled substatements storage of a compiled extension instance.
- *
- * @param[in] orig_substmts Extension instance substatements to print.
- * @param[in,out] substmts Printed extension instance substatements with storage pointers to modify.
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, can be added to.
- * @param[in,out] ptr_set Set with pointers to be set to printed addresses.
- * @param[in,out] mem Memory chunk to print into, is moved after all the printed data.
- * @return LY_SUCCESS on success;
- * @return LY_ERR on error.
- */
-LY_ERR ly_ctx_compiled_ext_stmts_storage_print(const struct lysc_ext_substmt *orig_substmts,
-        struct lysc_ext_substmt *substmts, struct ly_ht *addr_ht, struct ly_set *ptr_set, void **mem);
-
-/**
- * @brief Get the printed address of a shared structure.
- *
- * @param[in] addr_ht Hash table with printed addresses of all the shared structures.
- * @param[in] addr Address of the shared structure to be printed.
- * @param[in] ignore_not_found Whether it is expected an address may not be found.
- * @return Printed address of the shared structure;
- * @return NULL if not found.
- */
-void *ly_ctx_compiled_addr_ht_get(const struct ly_ht *addr_ht, const void *addr, ly_bool ignore_not_found);
-
-/**
- * @brief Add the printed address of a shared structure.
- *
- * @param[in,out] addr_ht Hash table with pairs of addresses of shared structures to be printed and their printed
- * addresses, is added to.
- * @param[in] orig_addr Address fo the shared structure to be printed.
- * @param[in] addr Addres of the printed shared structure.
- * @return LY_ERR value.
- */
-LY_ERR ly_ctx_compiled_addr_ht_add(struct ly_ht *addr_ht, const void *orig_addr, const void *addr);
 
 /**
  * @brief Generate a .sid file data tree. Internal implementation of ::lys_sid_gen, expects arguments already validated.

@@ -42,7 +42,7 @@ struct lysp_ctx;
             err_cmd; \
             const struct ly_err_item *__eitem = ly_err_last(((struct lyd_ctx *)lydctx)->data_ctx->ctx); \
             if ((r != LY_EVALID) || !lydctx || !(lydctx->val_opts & LYD_VALIDATE_MULTI_ERROR) || \
-                    (__eitem->vecode == LYVE_SYNTAX)) { \
+                    !__eitem || (__eitem->vecode == LYVE_SYNTAX)) { \
                 goto label; \
             } \
         }
@@ -66,6 +66,7 @@ typedef void (*lyd_ctx_free_clb)(struct lyd_ctx *ctx);
 #define LYD_INTOPT_SKIP_SIBLINGS    0x40    /**< Perform the validation task only for the specfic subtree, skip other siblings. */
 #define LYD_INTOPT_NO_SIBLINGS      0x80    /**< If there are any siblings, return an error. */
 #define LYD_INTOPT_EVENTTIME        0x0100  /**< Parse notification eventTime node. */
+#define LYD_INTOPT_YP_ENVELOPE      0x0200  /**< YANG-Push notification envelope is being parsed. */
 
 /**
  * @brief Internal (common) context for YANG data parsers.
@@ -76,12 +77,8 @@ struct lyd_ctx {
     uint32_t parse_opts;           /**< various @ref dataparseroptions. */
     uint32_t val_opts;             /**< various @ref datavalidationoptions. */
     uint32_t int_opts;             /**< internal parser options */
-    uint32_t path_len;             /**< used bytes in the path buffer */
-
-#define LYD_PARSER_BUFSIZE 4078
-    char path[LYD_PARSER_BUFSIZE]; /**< buffer for the generated path */
-    struct ly_set node_when;       /**< set of nodes with "when" conditions */
-    struct ly_set node_types;      /**< set of nodes validated with LY_EINCOMPLETE result */
+    struct ly_ht *node_when;       /**< HT of nodes with "when" conditions */
+    struct ly_ht *node_types;      /**< HT of nodes validated with LY_EINCOMPLETE result */
     struct ly_set meta_types;      /**< set of metadata validated with LY_EINCOMPLETE result */
     struct ly_set ext_val;         /**< set of nested subtrees parsed by extensions to validate */
     struct lyd_node *op_node;      /**< if an RPC/action/notification is being parsed, store the pointer to it */
@@ -105,10 +102,8 @@ struct lyd_xml_ctx {
     uint32_t parse_opts;
     uint32_t val_opts;
     uint32_t int_opts;
-    uint32_t path_len;
-    char path[LYD_PARSER_BUFSIZE];
-    struct ly_set node_when;
-    struct ly_set node_types;
+    struct ly_ht *node_when;
+    struct ly_ht *node_types;
     struct ly_set meta_types;
     struct ly_set ext_val;
     struct lyd_node *op_node;
@@ -128,10 +123,8 @@ struct lyd_json_ctx {
     uint32_t parse_opts;
     uint32_t val_opts;
     uint32_t int_opts;
-    uint32_t path_len;
-    char path[LYD_PARSER_BUFSIZE];
-    struct ly_set node_when;
-    struct ly_set node_types;
+    struct ly_ht *node_when;
+    struct ly_ht *node_types;
     struct ly_set meta_types;
     struct ly_set ext_val;
     struct lyd_node *op_node;
@@ -157,10 +150,8 @@ struct lyd_lyb_ctx {
         uint32_t print_options;
     };
     uint32_t int_opts;
-    uint32_t path_len;
-    char path[LYD_PARSER_BUFSIZE];
-    struct ly_set node_when;
-    struct ly_set node_types;
+    struct ly_ht *node_when;
+    struct ly_ht *node_types;
     struct ly_set meta_types;
     struct ly_set ext_val;
     struct lyd_node *op_node;
@@ -183,10 +174,8 @@ struct lyd_cbor_ctx {
     uint32_t parse_opts;                 /**< various @ref dataparseroptions. */
     uint32_t val_opts;                   /**< various @ref datavalidationoptions. */
     uint32_t int_opts;                   /**< internal parser options */
-    uint32_t path_len;                   /**< used bytes in the path buffer */
-    char path[LYD_PARSER_BUFSIZE];       /**< buffer for the generated path */
-    struct ly_set node_when;             /**< set of nodes with "when" conditions */
-    struct ly_set node_types;            /**< set of nodes with unresolved types */
+    struct ly_ht *node_when;             /**< set of nodes with "when" conditions */
+    struct ly_ht *node_types;            /**< set of nodes with unresolved types */
     struct ly_set meta_types;            /**< set of metadata with unresolved types */
     struct ly_set ext_val;               /**< set of nested extension data to validate */
     struct lyd_node *op_node;            /**< if an operation is being parsed, its node */
@@ -214,6 +203,27 @@ struct lyd_ctx_ext_val {
  * @brief Common part to supplement the specific ::lyd_ctx_free_clb callbacks.
  */
 void lyd_ctx_free(struct lyd_ctx *ctx);
+
+/**
+ * @brief Match a YANG keyword.
+ *
+ * @param[in] ctx Context for logging.
+ * @param[in] in Input structure.
+ * @param[out] kw YANG keyword value.
+ * @param[in,out] indent Pointer to the counter of current position on the line for YANG indentation (optional).
+ * @return LY_ERR value.
+ */
+LY_ERR lysp_match_kw(const struct ly_ctx *ctx, struct ly_in *in, enum ly_stmt *kw, uint64_t *indent);
+
+/**
+ * @brief Check for no trailing characters after (sub)module parsing.
+ *
+ * @param[in] ctx Context for logging.
+ * @param[in] in Input structure.
+ * @param[in] is_submod Set if a submodule was parsed, otherwise a module.
+ * @return LY_ERR value.
+ */
+LY_ERR lysp_parser_check_trailing(const struct ly_ctx *ctx, struct ly_in *in, ly_bool is_submod);
 
 /**
  * @brief Parse submodule from YANG data.
@@ -287,7 +297,7 @@ LY_ERR lyd_parse_xml(const struct ly_ctx *ctx, struct lyd_node *parent, struct l
  * @param[in] in Input structure.
  * @param[in] parse_opts Options for parser, see @ref dataparseroptions.
  * @param[in] val_opts Options for the validation phase, see @ref datavalidationoptions.
- * @param[in] data_type Expected NETCONF data type of the data.
+ * @param[in] data_type Expected NETCONF data type of the data, ::LYD_TYPE_NOTIF_ENVELOPE, or ::LYD_TYPE_NOTIF_AUTO.
  * @param[out] envp Individual parsed envelopes tree, may be returned possibly even on an error.
  * @param[out] parsed Set to add all the parsed siblings into.
  * @param[out] lydctx_p Data parser context to finish validation.
@@ -325,7 +335,7 @@ LY_ERR lyd_parse_json(const struct ly_ctx *ctx, struct lyd_node *parent, const s
  * @param[in] in Input structure.
  * @param[in] parse_opts Options for parser, see @ref dataparseroptions.
  * @param[in] val_opts Options for the validation phase, see @ref datavalidationoptions.
- * @param[in] data_type Expected RESTCONF data type of the data.
+ * @param[in] data_type Expected RESTCONF data type of the data, ::LYD_TYPE_NOTIF_ENVELOPE, or ::LYD_TYPE_NOTIF_AUTO.
  * @param[out] envp Individual parsed envelopes tree, may be returned possibly even on an error.
  * @param[out] parsed Set to add all the parsed siblings into.
  * @param[out] lydctx_p Data parser context to finish validation.
@@ -376,6 +386,24 @@ LY_ERR lyd_parse_cbor(const struct ly_ctx *ctx, const struct lysc_ext_instance *
         struct ly_set *parsed, ly_bool *subtree_sibling, struct lyd_ctx **lydctx_p);
 
 /**
+ * @brief Parse CBOR data as a RESTCONF notification.
+ *
+ * @param[in] ctx libyang context.
+ * @param[in] in Input structure.
+ * @param[in] parse_opts Options for parser, see @ref dataparseroptions.
+ * @param[in] val_opts Options for the validation phase, see @ref datavalidationoptions.
+ * @param[in] data_type Expected RESTCONF data type of the data, ::LYD_TYPE_NOTIF_ENVELOPE, or ::LYD_TYPE_NOTIF_AUTO.
+ * @param[in,out] first_p Pointer to the first top-level parsed node.
+ * @param[out] envp Parsed envelope with eventTime, may be returned possibly even on an error.
+ * @param[out] parsed Set to add all the parsed siblings into.
+ * @param[out] lydctx_p Data parser context to finish validation.
+ * @return LY_ERR value.
+ */
+LY_ERR lyd_parse_cbor_restconf(const struct ly_ctx *ctx, struct ly_in *in, uint32_t parse_opts, uint32_t val_opts,
+        enum lyd_type data_type, struct lyd_node **first_p, struct lyd_node **envp, struct ly_set *parsed,
+        struct lyd_ctx **lydctx_p);
+
+/**
  * @brief Validate eventTime date-and-time value.
  *
  * @param[in] node Opaque eventTime node.
@@ -383,6 +411,15 @@ LY_ERR lyd_parse_cbor(const struct ly_ctx *ctx, const struct lysc_ext_instance *
  * @return LY_ERR value on error.
  */
 LY_ERR lyd_parser_notif_eventtime_validate(const struct lyd_node *node);
+
+/**
+ * @brief Check that a YANG-Push notification envelope can be parsed.
+ *
+ * @param[in] ctx libyang context.
+ * @return LY_SUCCESS on success.
+ * @return LY_EINVAL if the 'ietf-yp-notification' module is not implemented.
+ */
+LY_ERR lyd_parser_yp_envelope_check(const struct ly_ctx *ctx);
 
 /**
  * @brief Search all the parents for an operation node, check validity based on internal parser flags.
@@ -395,6 +432,26 @@ LY_ERR lyd_parser_notif_eventtime_validate(const struct lyd_node *node);
 LY_ERR lyd_parser_find_operation(const struct lyd_node *parent, uint32_t int_opts, struct lyd_node **op);
 
 /**
+ * @brief Get schema node corresponding to the input parameters.
+ *
+ * @param[in] lydctx Data parser context.
+ * @param[in] is_attr Flag if the reference to the node is an attribute, for logging only.
+ * @param[in] prefix Requested node's prefix (module name).
+ * @param[in] prefix_len Length of the @p prefix.
+ * @param[in] name Requested node's name.
+ * @param[in] name_len Length of the @p name.
+ * @param[in] parent Parent of the node being processed, can be NULL in case of top-level.
+ * @param[out] snode Found schema node corresponding to the input parameters. If NULL, parse as an opaque node.
+ * @param[out] ext Extension instance that provided @p snode, if any.
+ * @return LY_SUCCES on success.
+ * @return LY_ENOT if the whole object was parsed (skipped or as an extension).
+ * @return LY_ERR on error.
+ */
+LY_ERR lyd_parser_get_snode(struct lyd_ctx *lydctx, ly_bool is_attr, const char *prefix, uint32_t prefix_len,
+        const char *name, uint32_t name_len, struct lyd_node *parent, const struct lysc_node **snode,
+        struct lysc_ext_instance **ext);
+
+/**
  * @brief Check that a data node representing the @p snode is suitable based on options.
  *
  * @param[in] lydctx Common data parsers context.
@@ -402,6 +459,50 @@ LY_ERR lyd_parser_find_operation(const struct lyd_node *parent, uint32_t int_opt
  * @return LY_SUCCESS or LY_EVALID
  */
 LY_ERR lyd_parser_check_schema(struct lyd_ctx *lydctx, const struct lysc_node *snode);
+
+/**
+ * @brief Parse member-name as [\@][prefix:][name]
+ *
+ * \@ - metadata flag, maps to 1 in @p is_meta_p
+ * prefix - name of the module of the data node
+ * name - name of the data node
+ *
+ * All the output parameter are mandatory. Function only parse the member-name, all the appropriate checks are up to the caller.
+ *
+ * @param[in] value String to parse
+ * @param[in] value_len Length of the @p str.
+ * @param[out] name_p Pointer to the beginning of the parsed name.
+ * @param[out] name_len_p Pointer to the length of the parsed name.
+ * @param[out] prefix_p Pointer to the beginning of the parsed prefix. If the member-name does not contain prefix, result is NULL.
+ * @param[out] prefix_len_p Pointer to the length of the parsed prefix. If the member-name does not contain prefix, result is 0.
+ * @param[out] is_meta_p Pointer to the metadata flag, set to 1 if the member-name contains \@, 0 otherwise.
+ */
+void lyd_parser_parse_name(const char *value, uint32_t value_len, const char **name_p, uint32_t *name_len_p,
+        const char **prefix_p, uint32_t *prefix_len_p, ly_bool *is_meta_p);
+
+/**
+ * @brief Join the forward-referencing metadata with their target data nodes.
+ *
+ * Note that forward-referencing metadata are allowed only for leafs/leaf-lists.
+ *
+ * @param[in] lydctx Data parser context.
+ * @param[in,out] first_p Pointer to the first sibling node variable (top-level or in a particular parent node)
+ * as a starting point to search for the metadata's target data node
+ * @param[in,out] parsed Optional set with all the parsed siblings.
+ * @return LY_SUCCESS on success;
+ * @return LY_EVALID in case there are some metadata with unresolved target data node instance.
+ */
+LY_ERR lyd_parser_metadata_finish(struct lyd_ctx *lydctx, struct lyd_node **first_p, struct ly_set *parsed);
+
+/**
+ * @brief Finish parsing a newly created node.
+ *
+ * @param[in] lydctx Data parser.
+ * @param[in] parsed Optional set with all parsed nodes.
+ * @param[in] node Parsed node, may be NULL in some cases.
+ * @return LY_ERR value.
+ */
+LY_ERR lyd_parser_subtree_node_finish(struct lyd_ctx *lydctx, struct ly_set *parsed, struct lyd_node *node);
 
 /**
  * @brief Wrapper around ::lyd_create_term() for data parsers.

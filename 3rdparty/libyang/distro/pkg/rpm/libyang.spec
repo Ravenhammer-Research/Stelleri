@@ -9,8 +9,13 @@ License: BSD
 BuildRequires:  cmake
 BuildRequires:  doxygen
 BuildRequires:  gcc
-BuildRequires:  cmake(cmocka) >= 1.0.1
+BuildRequires:  make
+BuildRequires:  pkgconfig(cmocka) >= 1.0.1
 BuildRequires:  pkgconfig(libpcre2-8) >= 10.21
+BuildRequires:  pkgconfig(libcbor)
+BuildRequires:  pkgconfig(libxxhash)
+
+Requires:       %{name}-modules%{?_isa} = %{version}-%{release}
 
 %package modules
 Summary:    YANG modules for libyang
@@ -18,7 +23,6 @@ Summary:    YANG modules for libyang
 %package devel
 Summary:    Development files for libyang
 Requires:   %{name}%{?_isa} = %{version}-%{release}
-Requires:   pcre2-devel
 
 %package devel-doc
 Summary:    Documentation of libyang API
@@ -86,6 +90,7 @@ cp -a doc/html %{buildroot}/%{_docdir}/libyang/html
 %files devel
 %{_libdir}/libyang.so
 %{_libdir}/pkgconfig/libyang.pc
+%{_libdir}/cmake/LibYANG/
 %{_includedir}/libyang/*.h
 %dir %{_includedir}/libyang/
 

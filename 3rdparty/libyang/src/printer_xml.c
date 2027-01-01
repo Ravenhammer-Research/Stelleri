@@ -95,7 +95,9 @@ xml_print_ns(struct xmlpr_ctx *pctx, const char *ns, const char *new_prefix, uin
     }
 
     /* suitable namespace not found, must be printed */
-    ly_print_(pctx->out, " xmlns%s%s=\"%s\"", new_prefix ? ":" : "", new_prefix ? new_prefix : "", ns);
+    ly_print_(pctx->out, " xmlns%s%s=\"", new_prefix ? ":" : "", new_prefix ? new_prefix : "");
+    lyxml_dump_text(pctx->out, ns, 1);
+    ly_print_(pctx->out, "\"");
 
     /* and added into namespaces */
     if (new_prefix) {
@@ -290,6 +292,38 @@ xml_print_node_open(struct xmlpr_ctx *pctx, const struct lyd_node *node)
 }
 
 /**
+ * @brief Check that a string can be printed as an XML element or attribute name.
+ *
+ * Names of opaque nodes and attributes come from the parsed data (for example, any JSON member name), so they need not
+ * be valid XML names. There is no way to escape a name in XML.
+ *
+ * @param[in] ctx libyang context for logging.
+ * @param[in] name Name to check.
+ * @return LY_SUCCESS if @p name is a valid XML name without a colon;
+ * @return LY_EVALID otherwise.
+ */
+static LY_ERR
+xml_print_check_name(const struct ly_ctx *ctx, const char *name)
+{
+    const char *ptr = name;
+    uint32_t c, len;
+
+    if (ly_getutf8(&ptr, &c, &len) || !is_xmlqnamestartchar(c)) {
+        goto error;
+    }
+    while (ptr[0]) {
+        if (ly_getutf8(&ptr, &c, &len) || !is_xmlqnamechar(c)) {
+            goto error;
+        }
+    }
+    return LY_SUCCESS;
+
+error:
+    LOGERR(ctx, LY_EVALID, "Unable to print XML, \"%s\" is not a valid XML name.", name);
+    return LY_EVALID;
+}
+
+/**
  * @brief Print attributes of an opaque node.
  *
  * @param[in] pctx XML printer context.
@@ -302,10 +336,19 @@ xml_print_attr(struct xmlpr_ctx *pctx, const struct lyd_attr *attr)
     const char *pref;
 
     LY_LIST_FOR(attr, attr) {
-        pref = NULL;
-        if (attr->name.prefix) {
-            /* print attribute namespace */
-            pref = xml_print_ns_opaq(pctx, attr->format, &attr->name, 0);
+        LY_CHECK_RET(xml_print_check_name(pctx->ctx, attr->name.name));
+        if (!strcmp(attr->name.name, "xmlns")) {
+            /* it would be read back as a namespace declaration, not as an attribute */
+            LOGERR(pctx->ctx, LY_EVALID, "Unable to print XML, \"xmlns\" cannot be an attribute name.");
+            return LY_EVALID;
+        }
+
+        /* print attribute namespace */
+        pref = xml_print_ns_opaq(pctx, attr->format, &attr->name, 0);
+        if (!pref && attr->name.prefix) {
+            /* is no/unknown namespace, use the stored prefix */
+            LY_CHECK_RET(xml_print_check_name(pctx->ctx, attr->name.prefix));
+            pref = attr->name.prefix;
         }
 
         /* print namespaces connected with the value's prefixes */
@@ -325,6 +368,8 @@ xml_print_attr(struct xmlpr_ctx *pctx, const struct lyd_attr *attr)
 static LY_ERR
 xml_print_opaq_open(struct xmlpr_ctx *pctx, const struct lyd_node_opaq *node)
 {
+    LY_CHECK_RET(xml_print_check_name(pctx->ctx, node->name.name));
+
     /* print node name */
     ly_print_(pctx->out, "%*s<%s", INDENT, node->name.name);
 
@@ -581,6 +626,7 @@ xml_print_node(struct xmlpr_ctx *pctx, const struct lyd_node *node)
 LY_ERR
 xml_print_data(struct ly_out *out, const struct lyd_node *root, uint32_t options)
 {
+    LY_ERR ret = LY_SUCCESS;
     const struct lyd_node *node;
     struct xmlpr_ctx pctx = {0};
 
@@ -598,7 +644,10 @@ xml_print_data(struct ly_out *out, const struct lyd_node *root, uint32_t options
 
     /* content */
     LY_LIST_FOR(root, node) {
-        LY_CHECK_RET(xml_print_node(&pctx, node));
+        ret = xml_print_node(&pctx, node);
+        if (ret) {
+            goto finish;
+        }
         if (!(options & LYD_PRINT_SIBLINGS)) {
             break;
         }
@@ -609,5 +658,5 @@ finish:
     ly_set_erase(&pctx.prefix, NULL);
     ly_set_erase(&pctx.ns, NULL);
     ly_print_flush(out);
-    return LY_SUCCESS;
+    return ret;
 }

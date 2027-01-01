@@ -8,17 +8,19 @@ License: BSD
 
 BuildRequires:  cmake
 BuildRequires:  gcc
-BuildRequires:  libssh-devel
-BuildRequires:  openssl-devel
+BuildRequires:  make
+BuildRequires:  cmake(LibYANG) >= 5.13.19
+BuildRequires:  cmake(libssh) >= 0.9.5
+BuildRequires:  pkgconfig(openssl) >= 3.0.0
+BuildRequires:  pkgconfig(libcurl) >= 7.30.0
 BuildRequires:  pam-devel
-BuildRequires:  pkgconfig(libyang) >= 5
-BuildRequires: 	libcurl-devel
 
 %package devel
 Summary:    Headers of libnetconf2 library
 Conflicts:  libnetconf-devel
 Requires:   %{name}%{?_isa} = %{version}-%{release}
-Requires:   pkgconfig
+Requires:   cmake(LibYANG) >= 5.13.19
+Requires:   cmake(libssh) >= 0.9.5
 
 %description devel
 Headers of libnetconf library.
@@ -50,6 +52,7 @@ servers. NETCONF is the NETwork CONFiguration protocol introduced by IETF.
 %doc CODINGSTYLE.md
 %{_libdir}/libnetconf2.so
 %{_libdir}/pkgconfig/libnetconf2.pc
+%{_libdir}/cmake/LibNETCONF2/
 %{_includedir}/*.h
 %{_includedir}/libnetconf2/*.h
 %dir %{_includedir}/libnetconf2/

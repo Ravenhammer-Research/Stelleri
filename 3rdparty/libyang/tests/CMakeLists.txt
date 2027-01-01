@@ -5,6 +5,20 @@ configure_file("${PROJECT_SOURCE_DIR}/tests/tests_config.h.in" "${PROJECT_BINARY
 include_directories(SYSTEM ${CMOCKA_INCLUDE_DIR})
 include_directories(${PROJECT_BINARY_DIR}/tests/)
 
+if(WIN32 AND BUILD_SHARED_LIBS)
+    # There is no rpath on Windows
+    get_property(YANG_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(YANG_MULTI_CONFIG)
+        set(YANG_DLL_TESTS_DIR "${CMAKE_BINARY_DIR}/tests/$<CONFIG>")
+    else()
+        set(YANG_DLL_TESTS_DIR "${CMAKE_BINARY_DIR}/tests")
+    endif()
+    add_custom_target(yang_dll_for_tests
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${YANG_DLL_TESTS_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:yang> "${YANG_DLL_TESTS_DIR}"
+        DEPENDS yang)
+endif()
+
 function(ly_add_utest)
     cmake_parse_arguments(ADDTEST "" "NAME;WRAP" "SOURCES" ${ARGN})
     set(TEST_NAME utest_${ADDTEST_NAME})
@@ -13,29 +27,18 @@ function(ly_add_utest)
         list(APPEND TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/${TEST_SOURCE})
     endforeach()
 
-    add_executable(${TEST_NAME} ${TEST_SOURCES} $<TARGET_OBJECTS:yangobj>)
-    target_compile_definitions(${TEST_NAME} PRIVATE LIBYANG_BUILD)
+    add_executable(${TEST_NAME} ${TEST_SOURCES})
+    target_link_libraries(${TEST_NAME} yang yangcompat ${CMOCKA_LIBRARIES})
+    if(TARGET yang_dll_for_tests)
+        add_dependencies(${TEST_NAME} yang_dll_for_tests)
+    endif()
 
     # Set common attributes of all tests
     set_target_properties(${TEST_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
-    target_link_libraries(${TEST_NAME} ${CMOCKA_LIBRARIES} ${CMAKE_THREAD_LIBS_INIT} ${PCRE2_LIBRARIES} ${CMAKE_DL_LIBS})
-    if (CBOR_FOUND)
-        target_link_libraries(${TEST_NAME} ${CBOR_LIBRARY})
-    endif()
-    if (NOT WIN32)
-        target_link_libraries(${TEST_NAME} m)
-    else()
-        target_link_libraries(${TEST_NAME} ${COMPAT_WIN_LIBRARIES})
-    endif()
-    if (NOT APPLE)
-        if (ADDTEST_WRAP)
-            set_target_properties(${TEST_NAME} PROPERTIES LINK_FLAGS "${ADDTEST_WRAP}")
-        endif()
+    if (NOT APPLE AND ADDTEST_WRAP)
+        set_target_properties(${TEST_NAME} PROPERTIES LINK_FLAGS "${ADDTEST_WRAP}")
     endif()
 
-    if (XXHASH_FOUND)
-        target_link_libraries(${TEST_NAME} ${XXHASH_LIBRARY})
-    endif()
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_property(TEST ${TEST_NAME} APPEND PROPERTY ENVIRONMENT "MALLOC_CHECK_=3")
 

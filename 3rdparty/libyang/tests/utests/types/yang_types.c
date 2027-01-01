@@ -80,7 +80,8 @@
 static void
 test_data_xml(void **state)
 {
-    const char *schema;
+    const char *schema, *data;
+    struct lyd_node *tree;
 
     /* xml test */
     schema = MODULE_CREATE_YANG("a",
@@ -134,11 +135,32 @@ test_data_xml(void **state)
             "(\\.[0-9]+)?(Z|[\\+\\-]((1[0-3]|0[0-9]):([0-5][0-9])|14:00))?\".",
             "/a:l", 1);
 
+    /* invalid value in a dynamic buffer (entity reference) */
+    TEST_ERROR_XML("a", "l", "2005-05-31T23:15:15&amp;", LY_EVALID);
+    CHECK_LOG_CTX("Unsatisfied pattern - \"2005-05-31T23:15:15&\" does not match "
+            "\"[0-9]{4}-(1[0-2]|0[1-9])-(0[1-9]|[1-2][0-9]|3[0-1])T(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)"
+            "(\\.[0-9]+)?(Z|[\\+\\-]((1[0-3]|0[0-9]):([0-5][0-9])|14:00))?\".",
+            "/a:l", 1);
+
     /* date */
     TEST_SUCCESS_XML("a", "l2", "2005-05-31-01:00", STRING, "2005-05-30-02:00");
 #ifndef _WIN32
     TEST_SUCCESS_XML("a", "l2", "1950-01-01-02:00", STRING, "1950-01-01-02:00");
 #endif
+    TEST_ERROR_XML("a", "l2", "2005-05-31&amp;", LY_EVALID);
+    CHECK_LOG_CTX("Unsatisfied pattern - \"2005-05-31&\" does not match "
+            "\"[0-9]{4}-(1[0-2]|0[1-9])-(0[1-9]|[1-2][0-9]|3[0-1])(Z|[\\+\\-]((1[0-3]|0[0-9]):([0-5][0-9])|14:00))?\".",
+            "/a:l2", 1);
+
+    /* date stored only, shorter than a date */
+    data = "<l2 xmlns=\"urn:tests:a\">2</l2><l2nz xmlns=\"urn:tests:a\">2005-05-31</l2nz>";
+    CHECK_PARSE_LYD_PARAM(data, LYD_XML, LYD_PARSE_STORE_ONLY, 0, LY_EVALID, tree);
+    assert_null(tree);
+    CHECK_LOG_CTX("Failed to parse date value \"2\".", "/a:l2", 1);
+    data = "<l2 xmlns=\"urn:tests:a\">&#50;</l2>";
+    CHECK_PARSE_LYD_PARAM(data, LYD_XML, LYD_PARSE_STORE_ONLY, 0, LY_EVALID, tree);
+    assert_null(tree);
+    CHECK_LOG_CTX("Failed to parse date value \"2\".", "/a:l2", 1);
 
     /* date-no-zone */
     TEST_SUCCESS_XML("a", "l2nz", "2005-05-31", STRING, "2005-05-31");
@@ -149,6 +171,10 @@ test_data_xml(void **state)
     /* time */
     TEST_SUCCESS_XML("a", "l4", "23:15:15-01:00", STRING, "22:15:15-02:00");
     TEST_SUCCESS_XML("a", "l4", "00:59:59.001-02:00", STRING, "00:59:59.001-02:00");
+    TEST_ERROR_XML("a", "l4", "23:15:15&amp;", LY_EVALID);
+    CHECK_LOG_CTX("Unsatisfied pattern - \"23:15:15&\" does not match "
+            "\"(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|[\\+\\-]((1[0-3]|0[0-9]):([0-5][0-9])|14:00))?\".",
+            "/a:l4", 1);
 
     /* time-no-zone */
     TEST_SUCCESS_XML("a", "l4nz", "23:15:15", STRING, "23:15:15");
@@ -212,6 +238,67 @@ test_print(void **state)
     CHECK_LYD_STRING_PARAM(tree, expected, LYD_JSON, LYD_PRINT_SHRINK | LYD_PRINT_SIBLINGS);
 
     lyd_free_tree(tree);
+}
+
+static void
+test_print_long(void **state)
+{
+    const char *schema = MODULE_CREATE_YANG("a", "leaf l {type yang:xpath1.0;}");
+    const char *start = "<l xmlns=\"urn:tests:a\">", *end = "</l>";
+    const char *pred_start = "/l[.='", *pred_end = "']";
+    char *data, *expected;
+    struct lyd_node *tree;
+    uint32_t i, start_len, pred_len, exp_len;
+    const uint32_t lit_len = 70000, tok_cnt = 40000;
+
+    UTEST_ADD_MODULE(schema, LYS_IN_YANG, NULL, NULL);
+    start_len = strlen(start);
+    pred_len = strlen(pred_start);
+
+    /* a literal token longer than UINT16_MAX characters */
+    exp_len = pred_len + lit_len + strlen(pred_end);
+    expected = malloc(exp_len + 1);
+    assert_non_null(expected);
+    memcpy(expected, pred_start, pred_len);
+    memset(expected + pred_len, 'x', lit_len);
+    memcpy(expected + pred_len + lit_len, pred_end, strlen(pred_end) + 1);
+
+    data = malloc(start_len + exp_len + strlen(end) + 1);
+    assert_non_null(data);
+    memcpy(data, start, start_len);
+    memcpy(data + start_len, expected, exp_len);
+    memcpy(data + start_len + exp_len, end, strlen(end) + 1);
+
+    CHECK_PARSE_LYD_PARAM(data, LYD_XML, 0, LYD_VALIDATE_PRESENT, LY_SUCCESS, tree);
+    assert_string_equal(expected, lyd_get_value(tree));
+    lyd_free_tree(tree);
+    free(data);
+    free(expected);
+
+    /* an expression with more than UINT16_MAX tokens, union operators are printed with spaces */
+    exp_len = 1 + (tok_cnt * 4);
+    expected = malloc(exp_len + 1);
+    assert_non_null(expected);
+    expected[0] = '.';
+    for (i = 0; i < tok_cnt; ++i) {
+        memcpy(expected + 1 + (i * 4), " | .", 4);
+    }
+    expected[exp_len] = '\0';
+
+    data = malloc(start_len + 1 + (tok_cnt * 2) + strlen(end) + 1);
+    assert_non_null(data);
+    memcpy(data, start, start_len);
+    data[start_len] = '.';
+    for (i = 0; i < tok_cnt; ++i) {
+        memcpy(data + start_len + 1 + (i * 2), "|.", 2);
+    }
+    memcpy(data + start_len + 1 + (tok_cnt * 2), end, strlen(end) + 1);
+
+    CHECK_PARSE_LYD_PARAM(data, LYD_XML, 0, LYD_VALIDATE_PRESENT, LY_SUCCESS, tree);
+    assert_string_equal(expected, lyd_get_value(tree));
+    lyd_free_tree(tree);
+    free(data);
+    free(expected);
 }
 
 static void
@@ -362,6 +449,7 @@ main(void)
     const struct CMUnitTest tests[] = {
         UTEST(test_data_xml),
         UTEST(test_print),
+        UTEST(test_print_long),
         UTEST(test_duplicate),
         UTEST(test_lyb),
         UTEST(test_sort),

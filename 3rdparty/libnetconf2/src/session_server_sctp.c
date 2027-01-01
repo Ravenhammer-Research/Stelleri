@@ -52,7 +52,7 @@
 #include "log_p.h"
 #include "session_p.h"
 #include "session_server.h"
-#include "session_wrapper.h"
+#include "session_crypto_wrapper.h"
 
 #ifdef HAVE_LIBPAM
 #include <security/pam_appl.h>
@@ -92,7 +92,7 @@ nc_sctp_dtls_params_free(struct nc_sctp_dtls_params *params)
     if (!params) {
         return;
     }
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
     nc_tls_config_destroy_wrap(params->config);
 #endif
     free(params->pam_service);
@@ -122,7 +122,7 @@ nc_sctp_dtls_params_dup(const struct nc_sctp_dtls_params *params,
         return 1;
     }
     if (params->config) {
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
         if (nc_tls_config_up_ref_wrap(params->config)) {
             free(copy);
             return 1;
@@ -171,7 +171,7 @@ nc_sctp_dtls_params_dup(const struct nc_sctp_dtls_params *params,
     return 0;
 }
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
 /* Build an SSL_CTX from cert/key/CA paths. Returns NULL on error.
  * Ownership of the imported cert/key/store moves into tls_ctx and is
  * released by nc_tls_setup_config_from_ctx_wrap() on both paths. */
@@ -186,8 +186,8 @@ nc_sctp_build_dtls_config(const char *cert_path, const char *key_path, const cha
         ERR(NULL, "Creating the DTLS server configuration failed (OpenSSL backend required).");
         return NULL;
     }
-    cert = nc_tls_import_cert_file_wrap(cert_path);
-    pkey = nc_tls_import_privkey_file_wrap(key_path);
+    cert = nc_import_cert_file_wrap(cert_path);
+    pkey = nc_import_privkey_file_wrap(key_path);
     cert_store = nc_tls_cert_store_new_wrap();
     if (!cert || !pkey || !cert_store) {
         ERR(NULL, "Loading the DTLS server certificate/key/CA failed.");
@@ -211,12 +211,12 @@ nc_sctp_build_dtls_config(const char *cert_path, const char *key_path, const cha
 fail:
     nc_tls_config_destroy_wrap(tls_cfg);
     nc_tls_ctx_destroy_wrap(&tls_ctx);
-    nc_tls_cert_destroy_wrap(cert);
-    nc_tls_privkey_destroy_wrap(pkey);
+    nc_cert_destroy_wrap(cert);
+    nc_privkey_destroy_wrap(pkey);
     nc_tls_cert_store_destroy_wrap(cert_store);
     return NULL;
 }
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
 
 API int
 nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, const char *ca_path,
@@ -254,7 +254,7 @@ nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, cons
         goto fail;
     }
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
     if (cert_path) {
         /* Build (and thereby validate) the config now, at configuration
          * time, not on the first connection. */
@@ -265,7 +265,7 @@ nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, cons
     }
 #else
     if (cert_path) {
-        ERR(NULL, "DTLS-over-SCTP requires the SSH/TLS build (ENABLE_SSH_TLS) with the OpenSSL backend.");
+        ERR(NULL, "DTLS-over-SCTP requires the TLS build (ENABLE_TLS) with the OpenSSL backend.");
         goto fail;
     }
 #endif
@@ -284,7 +284,7 @@ nc_server_sctp_set_dtls_params(const char *cert_path, const char *key_path, cons
     pthread_mutex_unlock(&sctp_params_lock);
     /* Sessions hold their own up-ref, so dropping the cache reference is
      * safe even while sessions built from it are live. */
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
     nc_tls_config_destroy_wrap(old_config);
 #endif
     return 0;
@@ -294,7 +294,7 @@ fail:
     free(key_copy);
     free(ca_copy);
     free(pam_copy);
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
     nc_tls_config_destroy_wrap(new_config);
 #endif
     return 1;
@@ -323,8 +323,8 @@ nc_sctp_dtls_params_new(const char *cert_path, const char *key_path, const char 
         return NULL;
     }
 #endif
-#ifndef NC_ENABLED_SSH_TLS
-    ERR(NULL, "DTLS-over-SCTP requires the SSH/TLS build (ENABLE_SSH_TLS) with the OpenSSL backend.");
+#ifndef NC_TLS
+    ERR(NULL, "DTLS-over-SCTP requires the TLS build (ENABLE_TLS) with the OpenSSL backend.");
     return NULL;
 #else
     params = calloc(1, sizeof *params);
@@ -696,8 +696,8 @@ nc_server_add_sctp_listener(const char *address, uint16_t port, NC_TRANSPORT_IMP
         ERR(NULL, "Unsupported SCTP listener transport (only DTLS-over-SCTP is supported; plain SCTP does not exist).");
         return 1;
     }
-#ifndef NC_ENABLED_SSH_TLS
-    ERR(NULL, "DTLS-over-SCTP requires the SSH/TLS build (ENABLE_SSH_TLS) with the OpenSSL backend.");
+#ifndef NC_TLS
+    ERR(NULL, "DTLS-over-SCTP requires the TLS build (ENABLE_TLS) with the OpenSSL backend.");
     return 1;
 #else
     pthread_mutex_lock(&sctp_params_lock);
@@ -965,7 +965,7 @@ nc_sctp_pam_authenticate(struct nc_session *session, const char *username, const
 #endif /* HAVE_LIBPAM */
 
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_TLS
 int
 nc_accept_dtls_session_ex(struct nc_session *session, int sock,
         const struct nc_bind_entry *entry)
@@ -1204,4 +1204,4 @@ nc_accept_dtls_session(struct nc_session *session, int sock)
      * per-endpoint material, never this global set. */
     return nc_accept_dtls_session_ex(session, sock, NULL);
 }
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */

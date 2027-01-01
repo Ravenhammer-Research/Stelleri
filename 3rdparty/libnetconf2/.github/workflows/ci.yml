@@ -38,7 +38,7 @@ jobs:
         config:
           - {
             name: "Release, gcc, OpenSSL",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Release",
             dep-build-type: "Release",
             cc: "gcc",
@@ -51,11 +51,11 @@ jobs:
           }
           - {
             name: "Release, gcc, MbedTLS",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Release",
             dep-build-type: "Release",
             cc: "gcc",
-            options: "-DENABLE_TESTS=ON -DENABLE_DNSSEC=ON",
+            options: "-DENABLE_TESTS=ON",
             tls-lib: "MbedTLS",
             packages: "",
             snaps: "",
@@ -63,8 +63,8 @@ jobs:
             make-target: ""
           }
           - {
-            name: "Release, clang",
-            os: "ubuntu-24.04",
+            name: "Release, clang, OpenSSL",
+            os: "ubuntu-latest",
             build-type: "Release",
             dep-build-type: "Release",
             cc: "clang",
@@ -77,11 +77,50 @@ jobs:
           }
           - {
             name: "Debug, gcc, OpenSSL",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "gcc",
             options: "-DENABLE_DNSSEC=ON",
+            tls-lib: "OpenSSL",
+            packages: "uncrustify valgrind",
+            snaps: "",
+            make-prepend: "",
+            make-target: ""
+          }
+          - {
+            name: "Debug, gcc, OpenSSL, SSH only",
+            os: "ubuntu-latest",
+            build-type: "Debug",
+            dep-build-type: "Release",
+            cc: "gcc",
+            options: "-DENABLE_DNSSEC=ON -DENABLE_SSH=ON -DENABLE_TLS=OFF",
+            tls-lib: "OpenSSL",
+            packages: "valgrind",
+            snaps: "",
+            make-prepend: "",
+            make-target: ""
+          }
+          - {
+            name: "Debug, gcc, OpenSSL, TLS only",
+            os: "ubuntu-latest",
+            build-type: "Debug",
+            dep-build-type: "Release",
+            cc: "gcc",
+            options: "-DENABLE_SSH=OFF -DENABLE_TLS=ON",
+            tls-lib: "OpenSSL",
+            packages: "valgrind",
+            snaps: "",
+            make-prepend: "",
+            make-target: ""
+          }
+          - {
+            name: "Debug, gcc, OpenSSL, TLS only, no CRL",
+            os: "ubuntu-latest",
+            build-type: "Debug",
+            dep-build-type: "Release",
+            cc: "gcc",
+            options: "-DENABLE_SSH=OFF -DENABLE_TLS=ON -DENABLE_CRL=OFF",
             tls-lib: "OpenSSL",
             packages: "valgrind",
             snaps: "",
@@ -90,11 +129,37 @@ jobs:
           }
           - {
             name: "Debug, gcc, MbedTLS",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "gcc",
-            options: "-DENABLE_DNSSEC=ON",
+            options: "",
+            tls-lib: "MbedTLS",
+            packages: "valgrind",
+            snaps: "",
+            make-prepend: "",
+            make-target: ""
+          }
+          - {
+            name: "Debug, gcc, MbedTLS, SSH only",
+            os: "ubuntu-latest",
+            build-type: "Debug",
+            dep-build-type: "Release",
+            cc: "gcc",
+            options: "-DENABLE_SSH=ON -DENABLE_TLS=OFF",
+            tls-lib: "MbedTLS",
+            packages: "valgrind",
+            snaps: "",
+            make-prepend: "",
+            make-target: ""
+          }
+          - {
+            name: "Debug, gcc, MbedTLS, TLS only",
+            os: "ubuntu-latest",
+            build-type: "Debug",
+            dep-build-type: "Release",
+            cc: "gcc",
+            options: "-DENABLE_SSH=OFF -DENABLE_TLS=ON",
             tls-lib: "MbedTLS",
             packages: "valgrind",
             snaps: "",
@@ -103,7 +168,7 @@ jobs:
           }
           - {
             name: "Debug, clang",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "clang",
@@ -117,11 +182,11 @@ jobs:
           }
           - {
             name: "No SSH nor TLS",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "gcc",
-            options: "-DENABLE_SSH_TLS=OFF",
+            options: "-DENABLE_SSH=OFF -DENABLE_TLS=OFF",
             tls-lib: "",
             packages: "valgrind",
             snaps: "",
@@ -130,7 +195,7 @@ jobs:
           }
           - {
             name: "ASAN and UBSAN, OpenSSL",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "clang",
@@ -143,26 +208,13 @@ jobs:
           }
           - {
             name: "ASAN and UBSAN, MbedTLS",
-            os: "ubuntu-24.04",
+            os: "ubuntu-latest",
             build-type: "Debug",
             dep-build-type: "Release",
             cc: "clang",
             options: "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -DENABLE_VALGRIND_TESTS=OFF",
             tls-lib: "MbedTLS",
             packages: "",
-            snaps: "",
-            make-prepend: "",
-            make-target: ""
-          }
-          - {
-            name: "DEB Package",
-            os: "ubuntu-24.04",
-            build-type: "Release",
-            dep-build-type: "Release",
-            cc: "gcc",
-            options: "",
-            tls-lib: "OpenSSL",
-            packages: "cmake debhelper valgrind python3-pip",
             snaps: "",
             make-prepend: "",
             make-target: ""
@@ -181,47 +233,17 @@ jobs:
           if ${{ matrix.config.snaps != '' }}
             then sudo snap refresh; sudo snap install ${{ matrix.config.snaps }}
           fi
-          if ${{ matrix.config.name == 'DEB Package' }}; then
-            pip install apkg
-            apkg system-setup
-          fi
-
-      - name: Deps-uncrustify
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          git clone --branch uncrustify-0.77.1 https://github.com/uncrustify/uncrustify
-          cd uncrustify
-          mkdir build
-          cd build
-          CC=${{ matrix.config.cc }} cmake ..
-          make
-          sudo make install
-        if: ${{ matrix.config.name == 'Debug, gcc, OpenSSL' || matrix.config.name == 'Debug, gcc, MbedTLS' }}
 
       - name: Deps-libyang
         shell: bash
         run: |
           git clone -b ${{ needs.git-branch.outputs.branch-name }} https://github.com/CESNET/libyang.git
           cd libyang
-          if ${{ matrix.config.name == 'DEB Package' }}; then
-            apkg build
-            apkg install
-          else
-            mkdir build
-            cd build
-            CC=${{ matrix.config.cc }} cmake -DCMAKE_BUILD_TYPE=${{ matrix.config.dep-build-type }} -DENABLE_TESTS=OFF ..
-            make -j2
-            sudo make install
-          fi
-
-      - name: Build-and-install-package
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          apkg build
-          apkg install
-        if: ${{ matrix.config.name == 'DEB Package' }}
+          mkdir build
+          cd build
+          CC=${{ matrix.config.cc }} cmake -DCMAKE_BUILD_TYPE=${{ matrix.config.dep-build-type }} -DENABLE_TESTS=OFF ..
+          make -j2
+          sudo make install
 
       - name: Deps-libval
         shell: bash
@@ -231,7 +253,6 @@ jobs:
           ./configure
           make -j2
           sudo make install
-        if: ${{ matrix.config.name != 'DEB Package' }}
 
       - name: Deps-MbedTLS
         shell: bash
@@ -240,7 +261,7 @@ jobs:
           cd mbedtls
           mkdir build
           cd build
-          CC=${{ matrix.config.cc }} cmake -DUSE_SHARED_MBEDTLS_LIBRARY=On -DENABLE_TESTING=Off ..
+          CC=${{ matrix.config.cc }} cmake -DUSE_SHARED_MBEDTLS_LIBRARY=On -DENABLE_TESTING=Off -DENABLE_PROGRAMS=Off ..
           make -j2
           sudo make install
         if: ${{ matrix.config.tls-lib == 'MbedTLS' }}
@@ -252,7 +273,6 @@ jobs:
           mkdir build
           cd build
           CC=${{ matrix.config.cc }} cmake -DCMAKE_BUILD_TYPE=${{ matrix.config.build-type }} ${{ matrix.config.options }} ..
-        if: ${{ matrix.config.name != 'DEB Package' }}
 
       - name: Build
         shell: bash
@@ -261,7 +281,6 @@ jobs:
           export LC_ALL=C.UTF-8
           export PATH=/snap/bin:${{ github.workspace }}/coverity-tools/bin:$PATH
           ${{ matrix.config.make-prepend }} make ${{ matrix.config.make-target }}
-        if: ${{ matrix.config.name != 'DEB Package' }}
 
       - name: Test
         shell: bash
@@ -269,4 +288,54 @@ jobs:
         run: |
           export LSAN_OPTIONS=suppressions=${{ github.workspace }}/tests/library_lsan.supp
           ctest -j4 --output-on-failure
-        if: ${{ matrix.config.name != 'DEB Package' }}
+
+  build-packages:
+    name: ${{ matrix.config.name }}
+    runs-on: ubuntu-latest
+    needs: git-branch
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - {
+            name: "RPM build, Rocky Linux 9",
+            image: "rockylinux:9",
+            pkg-setup: "",
+            pkg-cmd: "dnf -y --enablerepo=crb --enablerepo=devel install",
+            pkg-packages: "python3-pip cmake gcc git doxygen libcmocka-devel pcre2-devel libcbor-devel xxhash-devel libssh-devel openssl-devel pam-devel libcurl-devel",
+            pipx-install: "python3 -m pip install pipx"
+          }
+          - {
+            name: "DEB build, Debian 13",
+            image: "debian:13",
+            pkg-setup: "apt-get update -q",
+            pkg-cmd: "apt-get install -yq",
+            pkg-packages: "pipx cmake git debhelper libcmocka-dev libpcre2-dev libcbor-dev libxxhash-dev zlib1g-dev libssh-dev libssl-dev libpam0g-dev libcurl4-openssl-dev",
+            pipx-install: ""
+          }
+    container:
+      image: ${{ matrix.config.image }}
+    steps:
+      - name: Deps-packages
+        run: |
+            ${{ matrix.config.pkg-setup }}
+            ${{ matrix.config.pkg-cmd }} ${{ matrix.config.pkg-packages }}
+            ${{ matrix.config.pipx-install }}
+            pipx install apkg
+            $HOME/.local/bin/apkg system-setup
+
+      - name: Deps-libyang
+        run: |
+          git clone -b ${{ needs.git-branch.outputs.branch-name }} https://github.com/CESNET/libyang.git
+          cd libyang
+          $HOME/.local/bin/apkg build
+          $HOME/.local/bin/apkg install
+
+      - uses: actions/checkout@main
+
+      - name: Build-and-install-package
+        run: |
+          # the container runs as root, the checked out workspace belongs to the runner user
+          git config --global --add safe.directory $GITHUB_WORKSPACE
+          $HOME/.local/bin/apkg build
+          $HOME/.local/bin/apkg install

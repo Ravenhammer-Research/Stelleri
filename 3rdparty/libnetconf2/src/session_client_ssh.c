@@ -1683,7 +1683,11 @@ _nc_connect_libssh(ssh_session ssh_session, struct ly_ctx *ctx, struct nc_keepal
 
     /* prepare session structure */
     session = nc_new_session(NC_CLIENT, 0);
-    NC_CHECK_ERRMEM_RET(!session, NULL);
+    if (!session) {
+        /* the SSH session is consumed even on failure */
+        ssh_free(ssh_session);
+        return NULL;
+    }
     NC_SESSION_STATUS_SET(session, NC_STATUS_STARTING);
     session->ti_type = NC_TI_SSH;
     session->ti.libssh.session = ssh_session;
@@ -1721,8 +1725,13 @@ _nc_connect_libssh(ssh_session ssh_session, struct ly_ctx *ctx, struct nc_keepal
         host = ip_host;
     }
 
+    /* the session owns the copied host and username from here, so every failure frees them */
+    session->host = host;
+    session->port = port;
+
     /* was username set? */
     ssh_options_get(ssh_session, SSH_OPTIONS_USER, &username);
+    session->username = username;
 
     if (!ssh_is_connected(ssh_session)) {
         /*
@@ -1742,13 +1751,12 @@ _nc_connect_libssh(ssh_session ssh_session, struct ly_ctx *ctx, struct nc_keepal
             } else {
                 username = strdup(opts->username);
             }
+            session->username = username;
             NC_CHECK_ERRMEM_GOTO(!username, , fail);
             ssh_options_set(session->ti.libssh.session, SSH_OPTIONS_USER, username);
         }
 
         /* connect and authenticate SSH session */
-        session->host = host;
-        session->username = username;
         if (connect_ssh_session(session, opts) != 1) {
             goto fail;
         }
@@ -1784,11 +1792,6 @@ _nc_connect_libssh(ssh_session ssh_session, struct ly_ctx *ctx, struct nc_keepal
     if (nc_client_monitoring_session_start(session)) {
         goto fail;
     }
-
-    /* store information if not previously */
-    session->host = host;
-    session->port = port;
-    session->username = username;
 
     return session;
 
@@ -1930,8 +1933,7 @@ nc_connect_ssh_channel(struct nc_session *session, struct ly_ctx *ctx)
     /* share some parameters including the IO lock (we are using one socket for both sessions) */
     new_session->ti_type = NC_TI_SSH;
     new_session->ti.libssh.session = session->ti.libssh.session;
-    new_session->io_rd_lock = session->io_rd_lock;
-    new_session->io_wr_lock = session->io_wr_lock;
+    new_session->io_lock = session->io_lock;
 
     /* append to the session ring list */
     if (!session->ti.libssh.next) {
@@ -1944,20 +1946,13 @@ nc_connect_ssh_channel(struct nc_session *session, struct ly_ctx *ctx)
     }
 
     /* create the channel safely */
-    if (nc_mutex_lock(new_session->io_rd_lock, -1, __func__) != 1) {
+    if (nc_mutex_lock(new_session->io_lock, -1, __func__) != 1) {
         goto fail;
     }
-    if (nc_mutex_lock(new_session->io_wr_lock, -1, __func__) != 1) {
-        nc_mutex_unlock(new_session->io_rd_lock, __func__);
-        goto fail;
-    }
-
     if (open_netconf_channel(new_session) != 1) {
         goto fail;
     }
-
-    nc_mutex_unlock(new_session->io_wr_lock, __func__);
-    nc_mutex_unlock(new_session->io_rd_lock, __func__);
+    nc_mutex_unlock(new_session->io_lock, __func__);
 
     if (nc_client_session_new_ctx(new_session, ctx) != EXIT_SUCCESS) {
         goto fail;

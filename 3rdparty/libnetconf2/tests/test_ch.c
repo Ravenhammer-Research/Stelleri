@@ -38,6 +38,7 @@ struct test_ch_data {
     pthread_barrier_t *barrier2;
 };
 
+pthread_mutex_t msg_lock = PTHREAD_MUTEX_INITIALIZER;
 char buffer[512];
 char expected[512];
 
@@ -50,9 +51,11 @@ test_msg_callback(const struct nc_session *session, NC_VERB_LEVEL level, const c
     (void) level;
     (void) session;
 
+    pthread_mutex_lock(&msg_lock);
     if (strstr(msg, expected)) {
         strncpy(buffer, msg, 511);
     }
+    pthread_mutex_unlock(&msg_lock);
 
     printf("%s\n", msg);
 }
@@ -89,7 +92,7 @@ ch_new_session_cb(const char *client_name, struct nc_session *new_session, void 
 static void *
 server_thread_ssh(void *arg)
 {
-    int ret;
+    int ret, new_msg;
     struct nc_session *session;
     struct nc_pollsession *ps;
     struct ln2_test_ctx *test_ctx = arg;
@@ -97,8 +100,10 @@ server_thread_ssh(void *arg)
 
     /* set print clb so we get access to messages */
     nc_set_print_clb_session(test_msg_callback);
+    pthread_mutex_lock(&msg_lock);
     buffer[0] = '\0';
     strcpy(expected, "reconnecting in");
+    pthread_mutex_unlock(&msg_lock);
 
     /* prepare data for deleting the call-home client */
     ret = nc_server_config_del_ch_client("ch_ssh", &test_data->tree);
@@ -115,15 +120,22 @@ server_thread_ssh(void *arg)
     assert_int_equal(ret, 0);
 
     /* poll */
+    new_msg = 0;
     do {
-        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT, &session);
+        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT_MS, &session);
         if (ret & NC_PSPOLL_SESSION_TERM) {
             /* the session was removed from ps and we own it now */
             nc_session_free(session, NULL);
         } else if (ret & (NC_PSPOLL_TIMEOUT | NC_PSPOLL_NOSESSIONS)) {
             usleep(500);
         }
-    } while (!strlen(buffer));
+
+        pthread_mutex_lock(&msg_lock);
+        if (strlen(buffer)) {
+            new_msg = 1;
+        }
+        pthread_mutex_unlock(&msg_lock);
+    } while (!new_msg);
 
     /* delete the call-home client, the thread should end */
     ret = nc_server_config_setup_data(test_data->tree);
@@ -163,7 +175,7 @@ client_thread_ssh(void *arg)
 
     pthread_barrier_wait(&test_ctx->barrier);
     /* connect */
-    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT, NULL, &session);
+    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT_MS, NULL, &session);
     assert_int_equal(ret, 1);
 
     ret = nc_client_ssh_ch_del_bind("127.0.0.1", TEST_PORT);
@@ -279,7 +291,7 @@ server_thread_tls(void *arg)
 
     /* poll */
     do {
-        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT, &session);
+        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT_MS, &session);
         if (ret & NC_PSPOLL_SESSION_TERM) {
             /* the session was removed from ps and we own it now */
             nc_session_free(session, NULL);
@@ -322,7 +334,7 @@ client_thread_tls(void *arg)
 
     pthread_barrier_wait(&test_ctx->barrier);
     /* connect */
-    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT, NULL, &session);
+    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT_MS, NULL, &session);
     assert_int_equal(ret, 1);
 
     ret = nc_client_tls_ch_del_bind("127.0.0.1", TEST_PORT_2);
@@ -433,8 +445,10 @@ server_thread_delete_while_session(void *arg)
     struct test_ch_data *test_data = test_ctx->test_data;
 
     nc_set_print_clb_session(test_msg_callback);
+    pthread_mutex_lock(&msg_lock);
     buffer[0] = '\0';
     strcpy(expected, "thread exit");
+    pthread_mutex_unlock(&msg_lock);
 
     ps = nc_ps_new();
     assert_non_null(ps);
@@ -450,7 +464,7 @@ server_thread_delete_while_session(void *arg)
     }
 
     do {
-        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT, &session);
+        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT_MS, &session);
         if (ret & NC_PSPOLL_SESSION_TERM) {
             /* the session was removed from ps and we own it now */
             nc_session_free(session, NULL);
@@ -496,7 +510,7 @@ client_thread_delete_while_session(void *arg)
 
     pthread_barrier_wait(&test_ctx->barrier);
 
-    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT, NULL, &session);
+    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT_MS, NULL, &session);
     assert_int_equal(ret, 1);
 
     /* wait until the server deletes the client */
@@ -628,7 +642,7 @@ server_thread_two_ch(void *arg)
         }
         pthread_mutex_unlock(&session_count_mutex);
 
-        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT, &session);
+        ret = nc_ps_poll(ps, NC_PS_POLL_TIMEOUT_MS, &session);
         if (ret & NC_PSPOLL_SESSION_TERM) {
             /* the session was removed from ps and we own it now */
             nc_session_free(session, NULL);
@@ -664,7 +678,7 @@ client_thread_two_ch(void *arg)
 
     pthread_barrier_wait(&ch_arg->test_ctx->barrier);
 
-    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT, NULL, &session);
+    ret = nc_accept_callhome(NC_ACCEPT_TIMEOUT_MS, NULL, &session);
     assert_int_equal(ret, 1);
 
     ret = nc_client_ssh_ch_del_bind("127.0.0.1", ch_arg->port);

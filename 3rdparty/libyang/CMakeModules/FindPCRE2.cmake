@@ -1,43 +1,48 @@
 # - Find pcre
 # Find the native PCRE2 headers and libraries.
 #
-# PCRE2_INCLUDE_DIRS    - where to find pcre.h, etc.
-# PCRE2_LIBRARIES   - List of libraries when using pcre.
-# PCRE2_FOUND   - True if pcre found.
+# PCRE2_INCLUDE_DIRS    - where to find pcre2.h, etc.
+# PCRE2_LIBRARIES       - List of libraries when using pcre2.
+# PCRE2_FOUND           - True if pcre2 found.
+# PCRE2_LY_MOCK         - Defined if found pcre2 is actually the LY mock version
+# LibYANG::pcre2        - Imported target of the library
 include(FindPackageHandleStandardArgs)
 
 if(PCRE2_LIBRARIES AND PCRE2_INCLUDE_DIRS)
     # in cache already
     set(PCRE2_FOUND TRUE)
 else()
-    find_path(PCRE2_INCLUDE_DIR
-        NAMES
-        pcre2.h
-        PATHS
-        /usr/include
-        /usr/local/include
-        /opt/local/include
-        /sw/include
-        ${CMAKE_INCLUDE_PATH}
-        ${CMAKE_INSTALL_PREFIX}/include)
-
-    # Look for the library.
-    if (WIN32 AND "${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
-        # For the Debug build, the pcre2 library is called pcre2-8d. The Release build should be pcre2-8.
-        find_library(PCRE2_LIBRARY pcre2-8d)
-    else()
-        find_library(PCRE2_LIBRARY
+    if(NOT PCRE2_INCLUDE_DIR)
+        find_path(PCRE2_INCLUDE_DIR
             NAMES
-            pcre2-8
+            pcre2.h
             PATHS
-            /usr/lib
-            /usr/lib64
-            /usr/local/lib
-            /usr/local/lib64
-            /opt/local/lib
-            /sw/lib
-            ${CMAKE_LIBRARY_PATH}
-            ${CMAKE_INSTALL_PREFIX}/lib)
+            /usr/include
+            /usr/local/include
+            /opt/local/include
+            /sw/include
+            ${CMAKE_INCLUDE_PATH}
+            ${CMAKE_INSTALL_PREFIX}/include)
+    endif()
+
+    if(NOT PCRE2_LIBRARY)
+        if (WIN32 AND "${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
+            # For the Debug build, the pcre2 library is called pcre2-8d. The Release build should be pcre2-8.
+            find_library(PCRE2_LIBRARY pcre2-8d)
+        else()
+            find_library(PCRE2_LIBRARY
+                NAMES
+                pcre2-8
+                PATHS
+                /usr/lib
+                /usr/lib64
+                /usr/local/lib
+                /usr/local/lib64
+                /opt/local/lib
+                /sw/lib
+                ${CMAKE_LIBRARY_PATH}
+                ${CMAKE_INSTALL_PREFIX}/lib)
+        endif()
     endif()
 
     if(PCRE2_INCLUDE_DIR AND PCRE2_LIBRARY)
@@ -53,14 +58,28 @@ else()
         string(STRIP "${PCRE2_VERSION_MINOR}" PCRE2_VERSION_MINOR)
 
         set(PCRE2_VERSION ${PCRE2_VERSION_MAJOR}.${PCRE2_VERSION_MINOR})
+
+        # check whether it is the LY mock version
+        file(STRINGS ${PCRE2_INCLUDE_DIR}/pcre2.h PCRE2_MOCK_HEADER_MACRO
+            REGEX "#define[ ]+LY_PCRE2_MOCK_H_")
+        if(PCRE2_MOCK_HEADER_MACRO)
+            set(PCRE2_LY_MOCK 1)
+        endif()
     endif()
 
     set(PCRE2_INCLUDE_DIRS ${PCRE2_INCLUDE_DIR})
     set(PCRE2_LIBRARIES ${PCRE2_LIBRARY})
-    mark_as_advanced(PCRE2_INCLUDE_DIRS PCRE2_LIBRARIES)
+    mark_as_advanced(PCRE2_INCLUDE_DIR PCRE2_LIBRARY)
 
     # Handle the QUIETLY and REQUIRED arguments and set PCRE2_FOUND to TRUE if all listed variables are TRUE.
     find_package_handle_standard_args(PCRE2 FOUND_VAR PCRE2_FOUND
         REQUIRED_VARS PCRE2_LIBRARY PCRE2_INCLUDE_DIR
         VERSION_VAR PCRE2_VERSION)
+endif()
+
+if(PCRE2_FOUND AND NOT TARGET LibYANG::pcre2)
+    add_library(LibYANG::pcre2 UNKNOWN IMPORTED)
+    set_target_properties(LibYANG::pcre2 PROPERTIES
+        IMPORTED_LOCATION "${PCRE2_LIBRARIES}"
+        INTERFACE_INCLUDE_DIRECTORIES "${PCRE2_INCLUDE_DIRS}")
 endif()

@@ -41,11 +41,9 @@
 #include "session.h"
 #include "session_p.h"
 
-#ifdef NC_ENABLED_SSH_TLS
-
-#include "session_wrapper.h"
-
-#endif /* NC_ENABLED_SSH_TLS */
+#ifdef NC_TLS
+# include "session_crypto_wrapper.h"
+#endif /* NC_TLS */
 
 const char *nc_msgtype2str[] = {
     "error",
@@ -129,7 +127,7 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
             }
             break;
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
         case NC_TI_SSH:
             /* read via libssh */
             r = ssh_channel_read(session->ti.libssh.channel, buf + readd, count - readd, 0);
@@ -151,7 +149,9 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
                 break;
             }
             break;
+#endif /* NC_SSH */
 
+#ifdef NC_TLS
         case NC_TI_TLS:
         case NC_TI_SCTP_DTLS:
             r = nc_tls_read_wrap(session, (unsigned char *)buf + readd, count - readd);
@@ -160,7 +160,7 @@ nc_read(struct nc_session *session, char *buf, uint32_t count, int no_wait, uint
                 return r;
             }
             break;
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
         }
 
         if (r == 0) {
@@ -331,8 +331,8 @@ nc_read_msg_io(struct nc_session *session, int io_timeout, int passing_io_lock, 
     nc_timeouttime_get(&ts_act_timeout, NC_READ_ACT_TIMEOUT * 1000);
 
     if (!passing_io_lock) {
-        /* SESSION IO RD LOCK */
-        ret = nc_mutex_lock(session->io_rd_lock, io_timeout, __func__);
+        /* SESSION IO LOCK */
+        ret = nc_mutex_lock(session->io_lock, io_timeout, __func__);
         if (ret < 1) {
             goto cleanup;
         }
@@ -423,8 +423,8 @@ nc_read_msg_io(struct nc_session *session, int io_timeout, int passing_io_lock, 
 
 cleanup:
     if (io_locked) {
-        /* SESSION IO RD UNLOCK */
-        nc_mutex_unlock(session->io_rd_lock, __func__);
+        /* SESSION IO UNLOCK */
+        nc_mutex_unlock(session->io_lock, __func__);
     }
     free(frame_size_buf);
     return ret;
@@ -445,7 +445,7 @@ nc_read_poll(struct nc_session *session, int io_timeout)
     }
 
     switch (session->ti_type) {
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
     case NC_TI_SSH:
         if (io_timeout == -1) {
             /* BUG libssh 0.11.0 replaces timeout -1 with 0 for non-blocking sessions */
@@ -472,6 +472,8 @@ nc_read_poll(struct nc_session *session, int io_timeout)
             fds.revents = 0;
         }
         break;
+#endif /* NC_SSH */
+#ifdef NC_TLS
     case NC_TI_TLS:
     case NC_TI_SCTP_DTLS:
         ret = nc_tls_get_num_pending_bytes_wrap(
@@ -484,7 +486,7 @@ nc_read_poll(struct nc_session *session, int io_timeout)
         }
 
         fds.fd = nc_tls_get_fd_wrap(session);
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
     /* fallthrough */
     case NC_TI_FD:
     case NC_TI_UNIX:
@@ -551,8 +553,8 @@ nc_read_msg_poll_io(struct nc_session *session, int io_timeout, struct ly_in **m
         return -1;
     }
 
-    /* SESSION IO RD LOCK */
-    ret = nc_mutex_lock(session->io_rd_lock, io_timeout, __func__);
+    /* SESSION IO LOCK */
+    ret = nc_mutex_lock(session->io_lock, io_timeout, __func__);
     if (ret < 1) {
         return ret;
     }
@@ -561,16 +563,16 @@ nc_read_msg_poll_io(struct nc_session *session, int io_timeout, struct ly_in **m
     if (ret < 1) {
         /* timed out or error */
 
-        /* SESSION IO RD UNLOCK */
-        nc_mutex_unlock(session->io_rd_lock, __func__);
+        /* SESSION IO UNLOCK */
+        nc_mutex_unlock(session->io_lock, __func__);
         return ret;
     }
 
     /* read msg */
     ret = nc_read_msg_io(session, io_timeout, 1, &buf, &buf_len);
 
-    /* SESSION IO RD UNLOCK */
-    nc_mutex_unlock(session->io_rd_lock, __func__);
+    /* SESSION IO UNLOCK */
+    nc_mutex_unlock(session->io_lock, __func__);
 
     if (ret > 0) {
         ret = 1;
@@ -602,15 +604,17 @@ nc_session_is_connected(const struct nc_session *session)
     case NC_TI_UNIX:
         fds.fd = session->ti.unixsock.sock;
         break;
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
     case NC_TI_SSH:
         fds.fd = ssh_get_fd(session->ti.libssh.session);
         break;
+#endif /* NC_SSH */
+#ifdef NC_TLS
     case NC_TI_TLS:
     case NC_TI_SCTP_DTLS:
         fds.fd = nc_tls_get_fd_wrap(session);
         break;
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
     default:
         return 0;
     }
@@ -681,7 +685,7 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
             }
             break;
 
-#ifdef NC_ENABLED_SSH_TLS
+#ifdef NC_SSH
         case NC_TI_SSH:
             if (ssh_channel_is_closed(session->ti.libssh.channel)) {
                 ERR(session, "SSH channel unexpectedly closed.");
@@ -695,6 +699,8 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
                 return -1;
             }
             break;
+#endif /* NC_SSH */
+#ifdef NC_TLS
         case NC_TI_TLS:
         case NC_TI_SCTP_DTLS:
             c = nc_tls_write_wrap(session, (const unsigned char *)buf + written, count - written);
@@ -703,7 +709,7 @@ nc_write(struct nc_session *session, const void *buf, uint32_t count)
                 return -1;
             }
             break;
-#endif /* NC_ENABLED_SSH_TLS */
+#endif /* NC_TLS */
         default:
             ERRINT;
             return -1;
@@ -904,10 +910,11 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
     va_list ap;
     int count, ret;
     const char *attrs, *str;
-    struct lyd_node *op, *reply_envp, *node, *next;
+    struct lyd_node *op, *reply_envp = NULL, *node, *next;
     struct lyd_node_opaq *rpc_envp;
     struct nc_server_notif *notif;
     struct nc_server_reply *reply;
+    const struct ly_ctx *ctx;
     char *buf;
     struct nc_wclb_arg arg;
     const char **capabilities;
@@ -926,8 +933,8 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
     arg.session = session;
     arg.len = 0;
 
-    /* SESSION IO WR LOCK */
-    ret = nc_mutex_lock(session->io_wr_lock, io_timeout, __func__);
+    /* SESSION IO LOCK */
+    ret = nc_mutex_lock(session->io_lock, io_timeout, __func__);
     if (ret < 0) {
         return NC_MSG_ERROR;
     } else if (!ret) {
@@ -983,17 +990,24 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
         rpc_envp = va_arg(ap, struct lyd_node_opaq *);
         reply = va_arg(ap, struct nc_server_reply *);
 
+        /* get correct context even for extension (schema-mount) data */
+        if (reply->type == NC_RPL_DATA) {
+            ctx = LYD_CTX(((struct nc_server_reply_data *)reply)->data);
+        } else if (reply->type == NC_RPL_ERROR) {
+            ctx = LYD_CTX(((struct nc_server_reply_error *)reply)->err);
+        } else {
+            ctx = session->ctx;
+        }
+
         /* build a rpc-reply opaque node that can be simply printed */
         if (rpc_envp) {
-            if (lyd_new_opaq2(NULL, session->ctx, "rpc-reply", NULL, rpc_envp->name.prefix, rpc_envp->name.module_ns,
-                    &reply_envp)) {
+            if (lyd_new_opaq2(NULL, ctx, "rpc-reply", NULL, rpc_envp->name.prefix, rpc_envp->name.module_ns, &reply_envp)) {
                 ERRINT;
                 ret = NC_MSG_ERROR;
                 goto cleanup;
             }
         } else {
-            if (lyd_new_opaq2(NULL, session->ctx, "rpc-reply", NULL, NULL, NC_NS_BASE,
-                    &reply_envp)) {
+            if (lyd_new_opaq2(NULL, ctx, "rpc-reply", NULL, NULL, NC_NS_BASE, &reply_envp)) {
                 ERRINT;
                 ret = NC_MSG_ERROR;
                 goto cleanup;
@@ -1004,8 +1018,6 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
         case NC_RPL_OK:
             assert(rpc_envp != NULL);
             if (lyd_new_opaq2(reply_envp, NULL, "ok", NULL, rpc_envp->name.prefix, rpc_envp->name.module_ns, NULL)) {
-                lyd_free_tree(reply_envp);
-
                 ERRINT;
                 ret = NC_MSG_ERROR;
                 goto cleanup;
@@ -1032,12 +1044,20 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
             assert(node->schema->nodetype & (LYS_RPC | LYS_ACTION));
             LY_LIST_FOR_SAFE(lyd_child(node), next, node) {
                 /* temporary */
-                lyd_insert_child(reply_envp, node);
+                if (lyd_insert_child(reply_envp, node)) {
+                    ERRINT;
+                    ret = NC_MSG_ERROR;
+                    goto cleanup;
+                }
             }
             break;
         case NC_RPL_ERROR:
             /* temporary */
-            lyd_insert_child(reply_envp, ((struct nc_server_reply_error *)reply)->err);
+            if (lyd_insert_child(reply_envp, ((struct nc_server_reply_error *)reply)->err)) {
+                ERRINT;
+                ret = NC_MSG_ERROR;
+                goto cleanup;
+            }
             break;
         default:
             ERRINT;
@@ -1057,21 +1077,19 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
 
         /* cleanup */
         switch (reply->type) {
-        case NC_RPL_OK:
-            /* just free everything */
-            lyd_free_tree(reply_envp);
-            break;
         case NC_RPL_DATA:
             LY_LIST_FOR_SAFE(lyd_child(reply_envp), next, node) {
                 /* connect back to the reply structure */
-                lyd_insert_child(((struct nc_server_reply_data *)reply)->data, node);
+                if (lyd_insert_child(((struct nc_server_reply_data *)reply)->data, node)) {
+                    ERRINT;
+                    ret = NC_MSG_ERROR;
+                    goto cleanup;
+                }
             }
-            lyd_free_tree(reply_envp);
             break;
         case NC_RPL_ERROR:
             /* unlink from the data reply */
             lyd_unlink_tree(lyd_child(reply_envp));
-            lyd_free_tree(reply_envp);
             break;
         default:
             break;
@@ -1153,7 +1171,8 @@ nc_write_msg_io(struct nc_session *session, int io_timeout, int type, ...)
 
 cleanup:
     va_end(ap);
-    nc_mutex_unlock(session->io_wr_lock, __func__);
+    lyd_free_tree(reply_envp);
+    nc_mutex_unlock(session->io_lock, __func__);
     return ret;
 }
 

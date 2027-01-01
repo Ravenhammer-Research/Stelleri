@@ -1,9 +1,10 @@
 /**
  * @file test_xml.c
- * @author: Radek Krejci <rkrejci@cesnet.cz>
+ * @author Radek Krejci <rkrejci@cesnet.cz>
+ * @author Michal Vasko <mvasko@cesnet.cz>
  * @brief unit tests for functions from xml.c
  *
- * Copyright (c) 2018 CESNET, z.s.p.o.
+ * Copyright (c) 2018 - 2026 CESNET, z.s.p.o.
  *
  * This source code is licensed under BSD 3-Clause License (the "License").
  * You may not use this file except in compliance with the License.
@@ -189,6 +190,9 @@ test_text(void **state)
             " namespace \"urn:test\";"
             " prefix t;"
             " anyxml e;"
+            " leaf l {"
+            "   type string;"
+            " }"
             "}";
 
     assert_int_equal(LY_SUCCESS, lys_parse_mem(ctx, yang, LYS_IN_YANG, NULL));
@@ -226,6 +230,14 @@ test_text(void **state)
     lyd_free_all(tree);
     tree = NULL;
 
+    /* characters following a reference must be copied from the input, not from their decoded code point */
+    str = "<l xmlns=\"urn:test\">&lt;€𠜎Øn&amp;|</l>";
+    assert_int_equal(LY_SUCCESS, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    assert_non_null(tree);
+    assert_string_equal("<€𠜎Øn&|", lyd_get_value(tree));
+    lyd_free_all(tree);
+    tree = NULL;
+
     /* test using n-bytes UTF8 hexadecimal code points */
     str = "<e xmlns=\"urn:test\" attr=\'&#x0024;&#x00A2;&#x20ac;&#x10348;\'/>";
     assert_int_equal(LY_SUCCESS, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
@@ -239,6 +251,25 @@ test_text(void **state)
     assert_non_null(tree);
     lyd_free_all(tree);
     tree = NULL;
+
+    str = "<e xmlns=\"urn:test\"><![CDATA[€𠜎Øn]]></e>";
+    assert_int_equal(LY_SUCCESS, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    assert_non_null(tree);
+    lyd_free_all(tree);
+    tree = NULL;
+
+    /* CDATA characters are checked the same as text */
+    str = "<e xmlns=\"urn:test\"><![CDATA[a\x01" "b]]></e>";
+    assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    CHECK_LOG_CTX("Invalid character 0x1.", NULL, 1);
+
+    str = "<e xmlns=\"urn:test\"><![CDATA[a\xff\xfe" "b]]></e>";
+    assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    CHECK_LOG_CTX("Invalid character 0xff.", NULL, 1);
+
+    str = "<e xmlns=\"urn:test\"><![CDATA[a\xf0]]></e>";
+    assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    CHECK_LOG_CTX("Invalid character 0xf0.", NULL, 1);
 
     /* invalid characters in string */
     str = "<e xmlns=\"urn:test\" attr=\'&#x52\'";
@@ -268,6 +299,22 @@ test_text(void **state)
     str = "<e xmlns=\"urn:test\" attr=\'&#xffff;\'";
     assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
     CHECK_LOG_CTX("Invalid character reference \"&#xffff;\'\" (0x0000ffff).", NULL, 1);
+
+    /* character references too large to fit, must not wrap around to "<" */
+    str = "<e xmlns=\"urn:test\" attr=\'&#4294967356;\'";
+    assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    CHECK_LOG_CTX("Invalid character reference \"&#4294967356\".", NULL, 1);
+
+    str = "<e xmlns=\"urn:test\">&#x10000003C;</e>";
+    assert_int_equal(LY_EVALID, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    CHECK_LOG_CTX("Invalid character reference \"&#x10000003C\".", NULL, 1);
+
+    /* leading zeros are fine */
+    str = "<e xmlns=\"urn:test\">&#00000000000000000060;&#x0000000000003C;</e>";
+    assert_int_equal(LY_SUCCESS, lyd_parse_data_mem(ctx, str, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    assert_non_null(tree);
+    lyd_free_all(tree);
+    tree = NULL;
 }
 
 static void
@@ -365,6 +412,134 @@ test_simple_xml(void **state)
     tree = NULL;
 }
 
+/**
+ * @brief Parse XML data from an exactly-sized buffer that is not NULL-terminated.
+ *
+ * @param[in] ctx Context to use.
+ * @param[in] str Data to parse, copied into the buffer.
+ * @param[out] tree Parsed data tree.
+ * @return LY_ERR value.
+ */
+static LY_ERR
+parse_chunk(struct ly_ctx *ctx, const char *str, struct lyd_node **tree)
+{
+    LY_ERR rc;
+    struct ly_in *in;
+    uint32_t len = strlen(str);
+    char *chunk;
+
+    chunk = malloc(len);
+    assert_non_null(chunk);
+    memcpy(chunk, str, len);
+
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(chunk, len, &in));
+    rc = lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, tree);
+    ly_in_free(in, 0);
+    free(chunk);
+
+    return rc;
+}
+
+static void
+test_bound_input(void **state)
+{
+    struct ly_ctx *ctx = UTEST_LYCTX;
+    struct lyd_node *tree;
+    struct ly_in *in;
+    const char *test_input;
+    const char *yang = "module test {"
+            " namespace \"urn:test\";"
+            " prefix t;"
+            " container elem1 {"
+            "   leaf elem2 {"
+            "     type string;"
+            "   }"
+            " }"
+            "}";
+
+    assert_int_equal(LY_SUCCESS, lys_parse_mem(UTEST_LYCTX, yang, LYS_IN_YANG, NULL));
+
+    /* valid */
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"> <elem2>value</elem2> </elem1>";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_SUCCESS, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+
+    lyd_free_all(tree);
+
+    /* invalid */
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"> <elem2>value</elem2> </elem1";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"> <elem2>value</elem2>";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"> <elem2>val";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"> <";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"value\"";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"va";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=\"";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1=";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    test_input = "<elem1 xmlns=\"urn:test\" attr1";
+    assert_int_equal(LY_SUCCESS, ly_in_new_memory_chunk(test_input, strlen(test_input), &in));
+    assert_int_equal(LY_EVALID, lyd_parse_data(ctx, NULL, in, LYD_XML, 0, LYD_VALIDATE_PRESENT, &tree));
+    ly_in_free(in, 0);
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    /* sections ending with the input, use a buffer with no terminating byte at all */
+    assert_int_equal(LY_EVALID, parse_chunk(ctx, "<!-- comment", &tree));
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    assert_int_equal(LY_EVALID, parse_chunk(ctx, "<!-- comment --", &tree));
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    assert_int_equal(LY_EVALID, parse_chunk(ctx, "<?pi data?", &tree));
+    CHECK_LOG_CTX("Unexpected end-of-input.", NULL, 1);
+
+    /* error messages printing the input that ends with it */
+    assert_int_equal(LY_EVALID, parse_chunk(ctx, "<!NONSENSE", &tree));
+    CHECK_LOG_CTX("Unknown XML section \"<!NONSENSE\".", NULL, 1);
+
+    assert_int_equal(LY_EVALID, parse_chunk(ctx, "<¢", &tree));
+    CHECK_LOG_CTX("Identifier \"¢\" starts with an invalid character.", NULL, 1);
+}
+
 int
 main(void)
 {
@@ -375,6 +550,7 @@ main(void)
         UTEST(test_ns),
         UTEST(test_ns2),
         UTEST(test_simple_xml),
+        UTEST(test_bound_input),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

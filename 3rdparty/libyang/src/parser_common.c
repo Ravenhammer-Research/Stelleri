@@ -62,9 +62,9 @@
 void
 lyd_ctx_free(struct lyd_ctx *lydctx)
 {
-    ly_set_erase(&lydctx->node_types, NULL);
+    lyht_free(lydctx->node_when, NULL);
+    lyht_free(lydctx->node_types, NULL);
     ly_set_erase(&lydctx->meta_types, NULL);
-    ly_set_erase(&lydctx->node_when, NULL);
     ly_set_erase(&lydctx->ext_val, free);
     lyd_val_getnext_ht_free(lydctx->val_getnext_ht);
 }
@@ -82,6 +82,17 @@ lyd_parser_notif_eventtime_validate(const struct lyd_node *node)
     /* validate the value, in JSON format */
     value = lyd_get_value(node);
     LY_CHECK_RET(lyd_value_validate(schema, value, strlen(value), NULL, NULL, NULL));
+
+    return LY_SUCCESS;
+}
+
+LY_ERR
+lyd_parser_yp_envelope_check(const struct ly_ctx *ctx)
+{
+    if (!ly_ctx_get_module_implemented(ctx, "ietf-yp-notification")) {
+        LOGERR(ctx, LY_EINVAL, "Module \"ietf-yp-notification\" is not implemented.");
+        return LY_EINVAL;
+    }
 
     return LY_SUCCESS;
 }
@@ -135,13 +146,115 @@ lyd_parser_find_operation(const struct lyd_node *parent, uint32_t int_opts, stru
 }
 
 LY_ERR
+lyd_parser_get_snode(struct lyd_ctx *lydctx, ly_bool is_attr, const char *prefix, uint32_t prefix_len, const char *name,
+        uint32_t name_len, struct lyd_node *parent, const struct lysc_node **snode, struct lysc_ext_instance **ext)
+{
+    LY_ERR r;
+    struct lys_module *mod = NULL;
+    const struct lysc_node *sparent;
+    uint32_t getnext_opts = lydctx->int_opts & LYD_INTOPT_REPLY ? LYS_GETNEXT_OUTPUT : 0;
+
+    *snode = NULL;
+    if (ext) {
+        *ext = NULL;
+    }
+
+    /* try to find parent schema node */
+    if (parent && parent->schema) {
+        /* use only a schema parent */
+        sparent = parent->schema;
+    } else {
+        sparent = NULL;
+    }
+    if (sparent && (sparent->nodetype & LYD_NODE_ANY)) {
+        if (!prefix_len) {
+            /* inherit the module */
+            mod = sparent->module;
+        }
+
+        /* do not search in children */
+        sparent = NULL;
+    }
+
+    if (!prefix_len) {
+        prefix = NULL;
+    }
+    if (!name_len) {
+        /* no schema node has an empty name and ::lys_find_child_node() would take the name for NULL-terminated */
+        r = LY_ENOT;
+    } else {
+        r = lys_find_child_node(parent ? LYD_CTX(parent) : lydctx->data_ctx->ctx, sparent, mod, prefix, prefix_len,
+                LY_VALUE_JSON, NULL, name, name_len, getnext_opts, 0, snode, ext);
+        LY_CHECK_RET(r && (r != LY_ENOT), r);
+    }
+
+    if (!r) {
+        /* check that schema node is valid and can be used but rely on that implicitly for extensions */
+        if (ext && !*ext) {
+            LY_CHECK_RET(lyd_parser_check_schema(lydctx, *snode));
+        }
+        return LY_SUCCESS;
+    }
+
+    /* generate error, find the module */
+    if (prefix_len) {
+        mod = ly_ctx_get_module_implemented2(parent ? LYD_CTX(parent) : lydctx->data_ctx->ctx, prefix, prefix_len);
+    } else if (parent) {
+        if (parent->schema) {
+            mod = parent->schema->module;
+        }
+    } else if (!(lydctx->int_opts & LYD_INTOPT_ANY)) {
+        LOGVAL(lydctx->data_ctx->ctx, parent, LYVE_SYNTAX_JSON,
+                "Top-level object member \"%.*s\" must be namespace-qualified.",
+                (int)(is_attr ? name_len + 1 : name_len), is_attr ? name - 1 : name);
+        return LY_EVALID;
+    }
+    if (!(lydctx->parse_opts & LYD_PARSE_STRICT)) {
+        return LY_SUCCESS;
+    }
+
+    if (!mod) {
+        /* unknown module */
+        LOGVAL(lydctx->data_ctx->ctx, parent, LYVE_REFERENCE, "No module named \"%.*s\" in the context.",
+                (int)prefix_len, prefix);
+        return LY_EVALID;
+    }
+
+    /* unknown node name */
+    if (sparent) {
+        LOGVAL(lydctx->data_ctx->ctx, parent, LYVE_REFERENCE, "Node \"%.*s\" not found as a child of \"%s\" node.",
+                (int)name_len, name, sparent->name);
+    } else {
+        LOGVAL(lydctx->data_ctx->ctx, parent, LYVE_REFERENCE, "Node \"%.*s\" not found in the \"%s\" module.",
+                (int)name_len, name, mod->name);
+    }
+    return LY_EVALID;
+}
+
+LY_ERR
 lyd_parser_check_schema(struct lyd_ctx *lydctx, const struct lysc_node *snode)
 {
     LY_ERR rc = LY_SUCCESS;
 
     if (lydctx->int_opts & LYD_INTOPT_ANY) {
-        /* nothing to check, everything is allowed */
+        if ((lydctx->int_opts & LYD_INTOPT_YP_ENVELOPE) && (snode->nodetype & (LYS_RPC | LYS_ACTION | LYS_NOTIF))) {
+            /* only one notification and no RPC/action in the envelope */
+            if (snode->nodetype != LYS_NOTIF) {
+                goto error_node_inval;
+            }
+            if (lydctx->op_node) {
+                goto error_node_dup;
+            }
+        }
+
+        /* nothing else to check, everything is allowed */
         goto cleanup;
+    }
+
+    if ((lydctx->int_opts & LYD_INTOPT_YP_ENVELOPE) && !snode->parent && (strcmp(snode->name, "envelope") ||
+            strcmp(snode->module->name, "ietf-yp-notification"))) {
+        /* the root must be the envelope */
+        goto error_node_inval;
     }
 
     if ((lydctx->parse_opts & LYD_PARSE_NO_STATE) && (snode->flags & LYS_CONFIG_R)) {
@@ -201,19 +314,242 @@ cleanup:
     return rc;
 }
 
+void
+lyd_parser_parse_name(const char *value, uint32_t value_len, const char **name_p, uint32_t *name_len_p, const char **prefix_p,
+        uint32_t *prefix_len_p, ly_bool *is_meta_p)
+{
+    const char *name, *prefix = NULL;
+    uint32_t name_len, prefix_len = 0;
+    ly_bool is_meta = 0;
+
+    name = memchr(value, ':', value_len);
+    if (name) {
+        prefix = value;
+        if (*prefix == '@') {
+            is_meta = 1;
+            prefix++;
+        }
+        prefix_len = name - prefix;
+        name++;
+        name_len = value_len - (prefix_len + 1) - is_meta;
+    } else {
+        name = value;
+        if (name[0] == '@') {
+            is_meta = 1;
+            name++;
+        }
+        name_len = value_len - is_meta;
+    }
+
+    *name_p = name;
+    *name_len_p = name_len;
+    *prefix_p = prefix;
+    *prefix_len_p = prefix_len;
+    *is_meta_p = is_meta;
+}
+
+LY_ERR
+lyd_parser_metadata_finish(struct lyd_ctx *lydctx, struct lyd_node **first_p, struct ly_set *parsed)
+{
+    LY_ERR ret = LY_SUCCESS;
+    const struct ly_ctx *ctx = lydctx->data_ctx->ctx;
+    struct lyd_node *node, *attr, *next, *meta_iter;
+    struct lyd_node_opaq *meta_container, *meta;
+    struct lys_module *mod;
+    uint64_t instance = 0, match;
+    uint32_t name_len, prefix_len;
+    const char *prev = NULL, *name, *prefix;
+    const struct lysc_node *snode;
+    ly_bool is_attr;
+
+    /* finish linking metadata */
+    LY_LIST_FOR_SAFE(*first_p, next, attr) {
+        meta_container = (struct lyd_node_opaq *)attr;
+
+        if (attr->schema || (meta_container->name.name[0] != '@')) {
+            /* not an opaq metadata node */
+            continue;
+        }
+
+        if (prev != meta_container->name.name) {
+            /* metas' names are stored in dictionary, so checking pointers must works */
+            lydict_remove(ctx, prev);
+            LY_CHECK_GOTO(ret = lydict_insert(ctx, meta_container->name.name, 0, &prev), cleanup);
+            instance = 1;
+        } else {
+            instance++;
+        }
+
+        /* find the corresponding data node */
+        match = 0;
+        LY_LIST_FOR(*first_p, node) {
+            if (!node->schema) {
+                /* opaq node - we are going to put into it just a generic attribute. */
+                if (strcmp(&meta_container->name.name[1], ((struct lyd_node_opaq *)node)->name.name)) {
+                    continue;
+                }
+
+                if (((struct lyd_node_opaq *)node)->hints & LYD_NODEHINT_LIST) {
+                    LOGVAL(ctx, attr, LYVE_SYNTAX, "Metadata container references a sibling list node %s.", LYD_NAME(node));
+                    ret = LY_EVALID;
+                    goto cleanup;
+                }
+
+                /* match */
+                match++;
+                if (match != instance) {
+                    continue;
+                }
+
+                LY_LIST_FOR(meta_container->child, meta_iter) {
+                    if (meta_iter->schema) {
+                        /* matched a top-level schema node, cannot be valid metadata */
+                        LOGVAL(ctx, attr, LYVE_SYNTAX, "Invalid metadata \"%s\".", LYD_NAME(meta_iter));
+                        ret = LY_EVALID;
+                        goto cleanup;
+                    }
+
+                    /* convert opaq node to a attribute of the opaq node */
+                    meta = (struct lyd_node_opaq *)meta_iter;
+
+                    ret = lyd_create_attr(node, NULL, ctx, meta->name.name, strlen(meta->name.name), meta->name.prefix,
+                            ly_strlen(meta->name.prefix), meta->name.module_name, ly_strlen(meta->name.module_name),
+                            meta->value, ly_strlen(meta->value), NULL, meta->format, NULL, meta->hints);
+                    LY_CHECK_GOTO(ret, cleanup);
+                }
+
+                /* done */
+                break;
+            } else {
+                /* this is the second time we are resolving the schema node, so it must succeed,
+                 * but remember that snode can be still NULL */
+                lyd_parser_parse_name(meta_container->name.name, strlen(meta_container->name.name), &name, &name_len,
+                        &prefix, &prefix_len, &is_attr);
+                assert(is_attr);
+                lyd_parser_get_snode((struct lyd_ctx *)lydctx, is_attr, prefix, prefix_len, name, name_len,
+                        (*first_p)->parent, &snode, NULL);
+
+                if (snode != node->schema) {
+                    continue;
+                }
+
+                /* match */
+                match++;
+                if (match != instance) {
+                    continue;
+                }
+
+                LY_LIST_FOR(meta_container->child, meta_iter) {
+                    if (meta_iter->schema) {
+                        /* matched a top-level schema node, cannot be valid metadata */
+                        LOGVAL(ctx, attr, LYVE_SYNTAX, "Invalid metadata \"%s\".", LYD_NAME(meta_iter));
+                        ret = LY_EVALID;
+                        goto cleanup;
+                    }
+
+                    /* convert node to a metadata of the node */
+                    meta = (struct lyd_node_opaq *)meta_iter;
+
+                    mod = ly_ctx_get_module_implemented(ctx, meta->name.prefix);
+                    if (mod) {
+                        ret = lyd_parser_create_meta((struct lyd_ctx *)lydctx, node, NULL, mod, meta->name.name,
+                                strlen(meta->name.name), meta->value, ly_strlen(meta->value) * 8, NULL, meta->format,
+                                NULL, meta->hints, node->schema, node);
+                        LY_CHECK_GOTO(ret, cleanup);
+                    } else if (lydctx->parse_opts & LYD_PARSE_STRICT) {
+                        if (meta->name.prefix) {
+                            LOGVAL(ctx, attr, LYVE_REFERENCE,
+                                    "Unknown (or not implemented) YANG module \"%s\" of metadata \"%s%s%s\".",
+                                    meta->name.prefix, meta->name.prefix, ly_strlen(meta->name.prefix) ? ":" : "",
+                                    meta->name.name);
+                        } else {
+                            LOGVAL(ctx, attr, LYVE_REFERENCE, "Missing YANG module of metadata \"%s\".", meta->name.name);
+                        }
+                        ret = LY_EVALID;
+                        goto cleanup;
+                    }
+                }
+
+                /* add/correct flags */
+                ret = lyd_parser_set_data_flags(node, &node->meta, (struct lyd_ctx *)lydctx, NULL);
+                LY_CHECK_GOTO(ret, cleanup);
+                break;
+            }
+        }
+
+        if (match != instance) {
+            /* there is no corresponding data node for the metadata */
+            if (instance > 1) {
+                LOGVAL(ctx, attr, LYVE_REFERENCE, "Missing data instance #%" PRIu64 " to be coupled with %s metadata.",
+                        instance, meta_container->name.name);
+            } else {
+                LOGVAL(ctx, attr, LYVE_REFERENCE, "Missing data instance to be coupled with %s metadata.",
+                        meta_container->name.name);
+            }
+            ret = LY_EVALID;
+        } else {
+            /* remove the opaq attr */
+            if (attr == (*first_p)) {
+                *first_p = attr->next;
+            }
+            if (parsed) {
+                ly_set_rm(parsed, attr, NULL);
+            }
+            lyd_free_tree(attr);
+        }
+    }
+
+cleanup:
+    lydict_remove(ctx, prev);
+    return ret;
+}
+
+LY_ERR
+lyd_parser_subtree_node_finish(struct lyd_ctx *lydctx, struct ly_set *parsed, struct lyd_node *node)
+{
+    struct lyd_node **child_p;
+
+    if (!node) {
+        /* no node actually parsed */
+        return LY_SUCCESS;
+    }
+
+    /* remember a successfully parsed node */
+    if (parsed) {
+        ly_set_add(parsed, node, 1, NULL);
+    }
+
+    /* finish metadata linking in the children in case they were parsed before the target nodes */
+    if (node->schema && (node->schema->nodetype & LYD_NODE_ANY)) {
+        child_p = &((struct lyd_node_any *)node)->child;
+    } else {
+        child_p = lyd_node_child_p(node);
+    }
+    if (child_p) {
+        LY_CHECK_RET(lyd_parser_metadata_finish(lydctx, child_p, parsed));
+    }
+
+    /* remember OP node */
+    if (node->schema && (node->schema->nodetype & (LYS_RPC | LYS_ACTION | LYS_NOTIF))) {
+        lydctx->op_node = node;
+    }
+
+    return LY_SUCCESS;
+}
+
 LY_ERR
 lyd_parser_create_term(struct lyd_ctx *lydctx, const struct lysc_node *schema, const struct lyd_node *lnode,
         const void *value, uint64_t value_size_bits, ly_bool *dynamic, LY_VALUE_FORMAT format, void *prefix_data,
         uint32_t hints, struct lyd_node **node)
 {
-    ly_bool incomplete;
+    ly_bool incomplete = 0;
     ly_bool store_only = (lydctx->parse_opts & LYD_PARSE_STORE_ONLY) == LYD_PARSE_STORE_ONLY ? 1 : 0;
 
     LY_CHECK_RET(lyd_create_term(schema, lnode, value, value_size_bits, 1, store_only, dynamic, format, prefix_data,
             hints, &incomplete, node));
 
     if (incomplete && !(lydctx->parse_opts & LYD_PARSE_ONLY)) {
-        LY_CHECK_RET(ly_set_add(&lydctx->node_types, *node, 1, NULL));
+        LY_CHECK_RET(lyd_val_unres_ht_add(*node, lydctx->node_types));
     }
     return LY_SUCCESS;
 }
@@ -299,7 +635,7 @@ lyd_parser_set_data_flags(struct lyd_node *node, struct lyd_meta **meta, struct 
         }
         if (!(lydctx->parse_opts & LYD_PARSE_ONLY)) {
             /* remember we need to evaluate this node's when */
-            LY_CHECK_RET(ly_set_add(&lydctx->node_when, node, 1, NULL));
+            LY_CHECK_RET(lyd_val_unres_ht_add(node, lydctx->node_when));
         }
     }
 
@@ -364,8 +700,9 @@ lyd_parser_validate_new_implicit(struct lyd_ctx *lydctx, struct lyd_node *node)
     LY_DPARSER_ERR_GOTO(r, rc = r, lydctx, cleanup);
 
     /* add any missing default children */
-    r = lyd_new_implicit_r(node, lyd_node_child_p(node), NULL, NULL, &lydctx->node_when, &lydctx->node_types,
-            &lydctx->ext_val, (lydctx->val_opts & LYD_VALIDATE_NO_STATE) ? LYD_IMPLICIT_NO_STATE : 0, lydctx->val_getnext_ht, NULL);
+    r = lyd_new_implicit_r(node, lyd_node_child_p(node), NULL, NULL, lydctx->node_when, lydctx->node_types,
+            &lydctx->ext_val, (lydctx->val_opts & LYD_VALIDATE_NO_STATE) ? LYD_IMPLICIT_NO_STATE : 0,
+            lydctx->val_getnext_ht, NULL);
     LY_CHECK_ERR_GOTO(r, rc = r, cleanup);
 
 cleanup:
@@ -463,7 +800,7 @@ lys_parser_fill_filepath(struct ly_ctx *ctx, struct ly_in *in, const char **file
         }
 #else
         /* get URI if there is /proc */
-        sprintf(proc_path, "/proc/self/fd/%d", in->method.fd);
+        snprintf(proc_path, sizeof proc_path, "/proc/self/fd/%d", in->method.fd);
         if ((len = readlink(proc_path, path, PATH_MAX - 1)) > 0) {
             LY_CHECK_RET(lysdict_insert(ctx, path, len, filepath));
         }
@@ -515,6 +852,276 @@ lysp_parser_dev_insert(struct lysp_deviate **devs, struct lysp_deviate *dev)
         for (iter = *devs; iter->next; iter = iter->next) {}
         iter->next = dev;
     }
+}
+
+LY_ERR
+lysp_match_kw(const struct ly_ctx *ctx, struct ly_in *in, enum ly_stmt *kw, uint64_t *indent)
+{
+/**
+ * @brief Move the input by COUNT items. Also updates the indent value in yang parser context
+ * @param[in] COUNT number of items for which the DATA pointer is supposed to move on.
+ *
+ * *INDENT-OFF*
+ */
+#define MOVE_IN(COUNT) \
+    in->current += COUNT; \
+    if (indent) { \
+        (*indent) += COUNT; \
+    }
+#define IF_KW(STR, LEN, STMT) \
+    if (!ly_in_check_read(in, LEN) && !strncmp(in->current, STR, LEN)) { \
+        MOVE_IN(LEN); \
+        (*kw) = STMT; \
+    }
+#define IF_KW_PREFIX(STR, LEN) \
+    if (!ly_in_check_read(in, LEN) && !strncmp(in->current, STR, LEN)) { \
+        MOVE_IN(LEN);
+#define IF_KW_PREFIX_END \
+    }
+
+    const char *start = in->current;
+    uint64_t start_indent = 0;
+
+    *kw = LY_STMT_NONE;
+    if (indent) {
+        start_indent = *indent;
+    }
+
+    if (ly_in_check_read(in, 1)) {
+        /* EOF */
+        LOGVAL(ctx, NULL, LY_VCODE_EOF);
+        return LY_EVALID;
+    }
+
+    /* read the keyword itself */
+    switch (in->current[0]) {
+    case 'a':
+        MOVE_IN(1);
+        IF_KW("rgument", 7, LY_STMT_ARGUMENT)
+        else IF_KW("ugment", 6, LY_STMT_AUGMENT)
+        else IF_KW("ction", 5, LY_STMT_ACTION)
+        else IF_KW_PREFIX("ny", 2)
+            IF_KW("data", 4, LY_STMT_ANYDATA)
+            else IF_KW("xml", 3, LY_STMT_ANYXML)
+        IF_KW_PREFIX_END
+        break;
+    case 'b':
+        MOVE_IN(1);
+        IF_KW("ase", 3, LY_STMT_BASE)
+        else IF_KW("elongs-to", 9, LY_STMT_BELONGS_TO)
+        else IF_KW("it", 2, LY_STMT_BIT)
+        break;
+    case 'c':
+        MOVE_IN(1);
+        IF_KW("ase", 3, LY_STMT_CASE)
+        else IF_KW("hoice", 5, LY_STMT_CHOICE)
+        else IF_KW_PREFIX("on", 2)
+            IF_KW("fig", 3, LY_STMT_CONFIG)
+            else IF_KW_PREFIX("ta", 2)
+                IF_KW("ct", 2, LY_STMT_CONTACT)
+                else IF_KW("iner", 4, LY_STMT_CONTAINER)
+            IF_KW_PREFIX_END
+        IF_KW_PREFIX_END
+        break;
+    case 'd':
+        MOVE_IN(1);
+        IF_KW_PREFIX("e", 1)
+            IF_KW("fault", 5, LY_STMT_DEFAULT)
+            else IF_KW("scription", 9, LY_STMT_DESCRIPTION)
+            else IF_KW_PREFIX("viat", 4)
+                IF_KW("e", 1, LY_STMT_DEVIATE)
+                else IF_KW("ion", 3, LY_STMT_DEVIATION)
+            IF_KW_PREFIX_END
+        IF_KW_PREFIX_END
+        break;
+    case 'e':
+        MOVE_IN(1);
+        IF_KW("num", 3, LY_STMT_ENUM)
+        else IF_KW_PREFIX("rror-", 5)
+            IF_KW("app-tag", 7, LY_STMT_ERROR_APP_TAG)
+            else IF_KW("message", 7, LY_STMT_ERROR_MESSAGE)
+        IF_KW_PREFIX_END
+        else IF_KW("xtension", 8, LY_STMT_EXTENSION)
+        break;
+    case 'f':
+        MOVE_IN(1);
+        IF_KW("eature", 6, LY_STMT_FEATURE)
+        else IF_KW("raction-digits", 14, LY_STMT_FRACTION_DIGITS)
+        break;
+    case 'g':
+        MOVE_IN(1);
+        IF_KW("rouping", 7, LY_STMT_GROUPING)
+        break;
+    case 'i':
+        MOVE_IN(1);
+        IF_KW("dentity", 7, LY_STMT_IDENTITY)
+        else IF_KW("f-feature", 9, LY_STMT_IF_FEATURE)
+        else IF_KW("mport", 5, LY_STMT_IMPORT)
+        else IF_KW_PREFIX("n", 1)
+            IF_KW("clude", 5, LY_STMT_INCLUDE)
+            else IF_KW("put", 3, LY_STMT_INPUT)
+        IF_KW_PREFIX_END
+        break;
+    case 'k':
+        MOVE_IN(1);
+        IF_KW("ey", 2, LY_STMT_KEY)
+        break;
+    case 'l':
+        MOVE_IN(1);
+        IF_KW_PREFIX("e", 1)
+            IF_KW("af-list", 7, LY_STMT_LEAF_LIST)
+            else IF_KW("af", 2, LY_STMT_LEAF)
+            else IF_KW("ngth", 4, LY_STMT_LENGTH)
+        IF_KW_PREFIX_END
+        else IF_KW("ist", 3, LY_STMT_LIST)
+        break;
+    case 'm':
+        MOVE_IN(1);
+        IF_KW_PREFIX("a", 1)
+            IF_KW("ndatory", 7, LY_STMT_MANDATORY)
+            else IF_KW("x-elements", 10, LY_STMT_MAX_ELEMENTS)
+        IF_KW_PREFIX_END
+        else IF_KW("in-elements", 11, LY_STMT_MIN_ELEMENTS)
+        else IF_KW("ust", 3, LY_STMT_MUST)
+        else IF_KW_PREFIX("od", 2)
+            IF_KW("ule", 3, LY_STMT_MODULE)
+            else IF_KW("ifier", 5, LY_STMT_MODIFIER)
+        IF_KW_PREFIX_END
+        break;
+    case 'n':
+        MOVE_IN(1);
+        IF_KW("amespace", 8, LY_STMT_NAMESPACE)
+        else IF_KW("otification", 11, LY_STMT_NOTIFICATION)
+        break;
+    case 'o':
+        MOVE_IN(1);
+        IF_KW_PREFIX("r", 1)
+            IF_KW("dered-by", 8, LY_STMT_ORDERED_BY)
+            else IF_KW("ganization", 10, LY_STMT_ORGANIZATION)
+        IF_KW_PREFIX_END
+        else IF_KW("utput", 5, LY_STMT_OUTPUT)
+        break;
+    case 'p':
+        MOVE_IN(1);
+        IF_KW("ath", 3, LY_STMT_PATH)
+        else IF_KW("attern", 6, LY_STMT_PATTERN)
+        else IF_KW("osition", 7, LY_STMT_POSITION)
+        else IF_KW_PREFIX("re", 2)
+            IF_KW("fix", 3, LY_STMT_PREFIX)
+            else IF_KW("sence", 5, LY_STMT_PRESENCE)
+        IF_KW_PREFIX_END
+        break;
+    case 'r':
+        MOVE_IN(1);
+        IF_KW("ange", 4, LY_STMT_RANGE)
+        else IF_KW_PREFIX("e", 1)
+            IF_KW_PREFIX("f", 1)
+                IF_KW("erence", 6, LY_STMT_REFERENCE)
+                else IF_KW("ine", 3, LY_STMT_REFINE)
+            IF_KW_PREFIX_END
+            else IF_KW("quire-instance", 14, LY_STMT_REQUIRE_INSTANCE)
+            else IF_KW("vision-date", 11, LY_STMT_REVISION_DATE)
+            else IF_KW("vision", 6, LY_STMT_REVISION)
+        IF_KW_PREFIX_END
+        else IF_KW("pc", 2, LY_STMT_RPC)
+        break;
+    case 's':
+        MOVE_IN(1);
+        IF_KW("tatus", 5, LY_STMT_STATUS)
+        else IF_KW("ubmodule", 8, LY_STMT_SUBMODULE)
+        break;
+    case 't':
+        MOVE_IN(1);
+        IF_KW("ypedef", 6, LY_STMT_TYPEDEF)
+        else IF_KW("ype", 3, LY_STMT_TYPE)
+        break;
+    case 'u':
+        MOVE_IN(1);
+        IF_KW_PREFIX("ni", 2)
+            IF_KW("que", 3, LY_STMT_UNIQUE)
+            else IF_KW("ts", 2, LY_STMT_UNITS)
+        IF_KW_PREFIX_END
+        else IF_KW("ses", 3, LY_STMT_USES)
+        break;
+    case 'v':
+        MOVE_IN(1);
+        IF_KW("alue", 4, LY_STMT_VALUE)
+        break;
+    case 'w':
+        MOVE_IN(1);
+        IF_KW("hen", 3, LY_STMT_WHEN)
+        break;
+    case 'y':
+        MOVE_IN(1);
+        IF_KW("ang-version", 11, LY_STMT_YANG_VERSION)
+        else IF_KW("in-element", 10, LY_STMT_YIN_ELEMENT)
+        break;
+    default:
+        /* if indent is not NULL we are matching keyword from YANG data */
+        if (indent) {
+            if (in->current[0] == ';') {
+                MOVE_IN(1);
+                *kw = LY_STMT_SYNTAX_SEMICOLON;
+            } else if (in->current[0] == '{') {
+                MOVE_IN(1);
+                *kw = LY_STMT_SYNTAX_LEFT_BRACE;
+            } else if (in->current[0] == '}') {
+                MOVE_IN(1);
+                *kw = LY_STMT_SYNTAX_RIGHT_BRACE;
+            }
+        }
+        break;
+    }
+
+    if ((*kw < LY_STMT_SYNTAX_SEMICOLON) && !ly_in_check_read(in, 1) && isalnum(in->current[0])) {
+        /* the keyword is not terminated */
+        *kw = LY_STMT_NONE;
+        in->current = start;
+        if (indent) {
+            *indent = start_indent;
+        }
+    }
+
+#undef IF_KW
+#undef IF_KW_PREFIX
+#undef IF_KW_PREFIX_END
+#undef MOVE_IN
+    /* *INDENT-ON* */
+
+    return LY_SUCCESS;
+}
+
+LY_ERR
+lysp_parser_check_trailing(const struct ly_ctx *ctx, struct ly_in *in, ly_bool is_submod)
+{
+    int len;
+    ly_bool in_end;
+
+    if (ly_in_check_read(in, 1) || !in->current[0]) {
+        return LY_SUCCESS;
+    }
+
+    /* get trailing characters length */
+    if (in->bounded) {
+        len = in->length - (in->current - in->start);
+    } else {
+        len = strlen(in->current);
+    }
+
+    /* shorten if needed */
+    if (len > 10) {
+        in_end = 0;
+        len = 10;
+    } else {
+        in_end = 1;
+    }
+
+    if (is_submod) {
+        LOGVAL(ctx, NULL, LY_VCODE_TRAILING_SUBMOD, len, in->current, in_end ? "" : "...");
+    } else {
+        LOGVAL(ctx, NULL, LY_VCODE_TRAILING_MOD, len, in->current, in_end ? "" : "...");
+    }
+    return LY_EVALID;
 }
 
 static LY_ERR lysp_stmt_container(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct lysp_node *parent,
@@ -1339,9 +1946,8 @@ lysp_stmt_type_pattern_modifier(struct lysp_ctx *ctx, const struct lysp_stmt *st
     }
 
     /* replace the value in the dictionary */
-    buf = malloc(strlen(*pat) + 1);
+    buf = strdup(*pat);
     LY_CHECK_ERR_RET(!buf, LOGMEM(PARSER_CTX(ctx)), LY_EMEM);
-    strcpy(buf, *pat);
     lysdict_remove(PARSER_CTX(ctx), *pat);
 
     assert(buf[0] == LYSP_RESTR_PATTERN_ACK);
@@ -1785,6 +2391,39 @@ lysp_stmt_identity(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct ly
 }
 
 /**
+ * @brief Parse the revision-date statement of an import or include.
+ *
+ * The value is validated before it is stored, @p rev has room only for a valid date.
+ *
+ * @param[in] ctx Parser context.
+ * @param[in] stmt Source statement data from the parsed extension instance.
+ * @param[in,out] rev Array to store the revision date in.
+ * @param[in,out] exts Extension instances to add to.
+ * @return LY_ERR value.
+ */
+static LY_ERR
+lysp_stmt_revision_date(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, char *rev, struct lysp_ext_instance **exts)
+{
+    const char *str = NULL;
+    LY_ERR rc;
+
+    if (rev[0]) {
+        LOGVAL_PARSER(ctx, LY_VCODE_DUPSTMT, "revision-date");
+        return LY_EVALID;
+    }
+
+    LY_CHECK_RET(lysp_stmt_text_field(ctx, stmt, 0, &str, Y_STR_ARG, exts));
+
+    rc = lys_check_date(PARSER_CTX(ctx), str, strlen(str), "revision-date");
+    if (!rc) {
+        memcpy(rev, str, LY_REV_SIZE);
+    }
+    lysdict_remove(PARSER_CTX(ctx), str);
+
+    return rc ? LY_EVALID : LY_SUCCESS;
+}
+
+/**
  * @brief Parse the import statement.
  *
  * @param[in] ctx parser context.
@@ -1796,7 +2435,6 @@ static LY_ERR
 lysp_stmt_import(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct lysp_import **imports)
 {
     struct lysp_import *imp;
-    const char *str = NULL;
 
     LYA_ADD_ITEM(*imports, imp, LOGMEM(PARSER_CTX(ctx)); return LY_EMEM);
 
@@ -1818,10 +2456,7 @@ lysp_stmt_import(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct lysp
             LY_CHECK_RET(lysp_stmt_text_field(ctx, child, 0, &imp->ref, Y_STR_ARG, &imp->exts));
             break;
         case LY_STMT_REVISION_DATE:
-            LY_CHECK_RET(lysp_stmt_text_field(ctx, stmt, 0, &str, Y_STR_ARG, &imp->exts));
-            strcpy(imp->rev, str);
-            lysdict_remove(PARSER_CTX(ctx), str);
-            LY_CHECK_RET(lys_check_date(PARSER_CTX(ctx), imp->rev, LY_REV_SIZE - 1, "revision-date"));
+            LY_CHECK_RET(lysp_stmt_revision_date(ctx, child, imp->rev, &imp->exts));
             break;
         case LY_STMT_EXTENSION_INSTANCE:
             LY_CHECK_RET(lysp_stmt_ext(ctx, child, stmt->kw, 0, &imp->exts));
@@ -1847,7 +2482,6 @@ static LY_ERR
 lysp_stmt_include(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct lysp_include **includes)
 {
     struct lysp_include *inc;
-    const char *str = NULL;
 
     LYA_ADD_ITEM(*includes, inc, LOGMEM(PARSER_CTX(ctx)); return LY_EMEM);
 
@@ -1865,10 +2499,7 @@ lysp_stmt_include(struct lysp_ctx *ctx, const struct lysp_stmt *stmt, struct lys
             LY_CHECK_RET(lysp_stmt_text_field(ctx, child, 0, &inc->ref, Y_STR_ARG, &inc->exts));
             break;
         case LY_STMT_REVISION_DATE:
-            LY_CHECK_RET(lysp_stmt_text_field(ctx, stmt, 0, &str, Y_STR_ARG, &inc->exts));
-            strcpy(inc->rev, str);
-            lysdict_remove(PARSER_CTX(ctx), str);
-            LY_CHECK_RET(lys_check_date(PARSER_CTX(ctx), inc->rev, LY_REV_SIZE - 1, "revision-date"));
+            LY_CHECK_RET(lysp_stmt_revision_date(ctx, child, inc->rev, &inc->exts));
             break;
         case LY_STMT_EXTENSION_INSTANCE:
             LY_CHECK_RET(lysp_stmt_ext(ctx, child, stmt->kw, 0, &inc->exts));
