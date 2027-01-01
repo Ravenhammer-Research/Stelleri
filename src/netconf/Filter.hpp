@@ -29,15 +29,11 @@ FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc);
 
 /// Apply a FilterSpec (XPath or subtree) to a data tree.
 Result<std::optional<libyang::DataNode>> applyFilter(
-    const std::optional<libyang::DataNode>& data,
-    const FilterSpec& filter,
-    libyang::Context& ctx);
+    const std::optional<libyang::DataNode>& data, const FilterSpec& filter, libyang::Context& ctx);
 
 /// Select nodes with an XPath expression, keeping their ancestors and keys.
 Result<std::optional<libyang::DataNode>> applyXPathFilter(
-    const std::optional<libyang::DataNode>& data,
-    const std::string& xpath,
-    libyang::Context& ctx);
+    const std::optional<libyang::DataNode>& data, const std::string& xpath, libyang::Context& ctx);
 
 /// Check that an XPath filter is valid and selects at least one notification,
 /// mirroring sysrepo's sr_subscr_notif_xpath_check().
@@ -48,7 +44,8 @@ Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpa
 Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath);
 
 /// True when a notification matches the filter. An empty filter matches all.
-Result<bool> matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx);
+Result<bool> matchesFilter(
+    const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx);
 
 /// Apply a NETCONF subtree filter to a data tree.
 ///

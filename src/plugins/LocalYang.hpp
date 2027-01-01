@@ -19,8 +19,8 @@ namespace stelleri::localyang {
 // and stelleri-if-type (st-ift); leaf names are the contract, and a leaf
 // in a module whose name starts with "stelleri" is preferred over a
 // same-named standard leaf.
-inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::optional<libyang::DataNode> child(
+    const libyang::DataNode& parent, std::string_view name)
 {
     std::optional<libyang::DataNode> fallback;
     for (auto node : parent.immediateChildren()) {
@@ -37,8 +37,8 @@ inline std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
     return fallback;
 }
 
-inline std::vector<libyang::DataNode> children(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::vector<libyang::DataNode> children(
+    const libyang::DataNode& parent, std::string_view name)
 {
     std::vector<libyang::DataNode> result;
     for (auto node : parent.immediateChildren()) {
@@ -50,8 +50,7 @@ inline std::vector<libyang::DataNode> children(const libyang::DataNode& parent,
     return result;
 }
 
-inline std::optional<std::string> value(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::optional<std::string> value(const libyang::DataNode& parent, std::string_view name)
 {
     auto node = child(parent, name);
     if (!node || !node->isTerm()) {
@@ -60,8 +59,7 @@ inline std::optional<std::string> value(const libyang::DataNode& parent,
     return node->asTerm().valueStr();
 }
 
-inline std::vector<std::string> values(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::vector<std::string> values(const libyang::DataNode& parent, std::string_view name)
 {
     std::vector<std::string> result;
     for (auto node : children(parent, name)) {
@@ -72,8 +70,7 @@ inline std::vector<std::string> values(const libyang::DataNode& parent,
     return result;
 }
 
-inline std::optional<bool> boolean(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::optional<bool> boolean(const libyang::DataNode& parent, std::string_view name)
 {
     auto text = value(parent, name);
     if (!text) {
@@ -82,8 +79,7 @@ inline std::optional<bool> boolean(const libyang::DataNode& parent,
     return *text == "true";
 }
 
-inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent, std::string_view name)
 {
     auto text = value(parent, name);
     if (!text) {
@@ -101,8 +97,7 @@ inline std::optional<std::uint32_t> u32(const libyang::DataNode& parent,
     }
 }
 
-inline std::optional<std::uint16_t> u16(const libyang::DataNode& parent,
-    std::string_view name)
+inline std::optional<std::uint16_t> u16(const libyang::DataNode& parent, std::string_view name)
 {
     auto number = u32(parent, name);
     if (!number || *number > 0xffff) {
@@ -130,8 +125,10 @@ inline const std::vector<std::string>& candidateModules()
 /// whichever local module defines it. Returns false when no candidate
 /// module defines the leaf (the augment does not exist in this schema);
 /// callers that require the leaf must surface that, not ignore it.
-inline bool add(libyang::DataNode& parent, const std::string& relativePath,
-    const std::string& leafValue, bool update = false)
+inline bool add(libyang::DataNode& parent,
+    const std::string& relativePath,
+    const std::string& leafValue,
+    bool update = false)
 {
     // If the first path element already exists, its module is authoritative.
     const auto slash = relativePath.find('/');
@@ -191,8 +188,7 @@ inline bool instanceEnabled(const libyang::DataNode& instance)
 /// addresses, IP ACLs) below a vsi-root is rejected rather than silently
 /// applied as if it were a VRF; likewise a bridge (L2) clone below a
 /// vrf-root is rejected.
-inline Result<> checkRootAllows(const std::string& rootName, bool layer3,
-    const std::string& what)
+inline Result<> checkRootAllows(const std::string& rootName, bool layer3, const std::string& what)
 {
     if (rootName == "vsi-root" && layer3) {
         return fail(std::format(

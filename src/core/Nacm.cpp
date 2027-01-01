@@ -142,7 +142,8 @@ Result<bool> Nacm::checkExec(const std::optional<libyang::DataNode>& nacm,
         }
 
         for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
-            const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+            const auto moduleName =
+                yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
             if (!matches(moduleName, module)) {
                 continue;
             }
@@ -166,7 +167,6 @@ Result<bool> Nacm::checkExec(const std::optional<libyang::DataNode>& nacm,
 
     return yang::value(*nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
 }
-
 
 bool Nacm::isConfigured(const libyang::DataNode& nacm)
 {
@@ -216,18 +216,14 @@ std::vector<std::string> NacmEvaluator::selectedPaths(const std::string& xpath) 
 
 bool NacmEvaluator::check(NacmOperation operation, const libyang::DataNode& node) const
 {
-    return check(operation, node.schema().module().name(), node.path(), std::nullopt,
-        std::nullopt, defaultDenyFor(node));
+    return check(operation, node.schema().module().name(), node.path(), std::nullopt, std::nullopt,
+        defaultDenyFor(node));
 }
 
 bool NacmEvaluator::checkNotification(const libyang::DataNode& notification) const
 {
-    return check(NacmOperation::Exec,
-        notification.schema().module().name(),
-        notification.path(),
-        std::nullopt,
-        notification.schema().name(),
-        defaultDenyFor(notification));
+    return check(NacmOperation::Exec, notification.schema().module().name(), notification.path(),
+        std::nullopt, notification.schema().name(), defaultDenyFor(notification));
 }
 
 NacmEvaluator::DefaultDeny NacmEvaluator::defaultDenyFor(const libyang::DataNode& node)
@@ -301,7 +297,8 @@ bool NacmEvaluator::check(NacmOperation operation,
         }
 
         for (auto rule : yang::children(ruleList, "rule", "ietf-netconf-acm")) {
-            const auto moduleName = yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
+            const auto moduleName =
+                yang::value(rule, "module-name", "ietf-netconf-acm").value_or("*");
             if (!matches(moduleName, module)) {
                 continue;
             }
@@ -384,19 +381,21 @@ bool NacmEvaluator::check(NacmOperation operation,
 
     switch (operation) {
     case NacmOperation::Exec:
-        return yang::value(m_nacm, "exec-default", "ietf-netconf-acm").value_or("permit") == "permit";
+        return yang::value(m_nacm, "exec-default", "ietf-netconf-acm").value_or("permit")
+            == "permit";
     case NacmOperation::Read:
-        return yang::value(m_nacm, "read-default", "ietf-netconf-acm").value_or("permit") == "permit";
+        return yang::value(m_nacm, "read-default", "ietf-netconf-acm").value_or("permit")
+            == "permit";
     case NacmOperation::Create:
     case NacmOperation::Update:
     case NacmOperation::Delete:
-        return yang::value(m_nacm, "write-default", "ietf-netconf-acm").value_or("deny") == "permit";
+        return yang::value(m_nacm, "write-default", "ietf-netconf-acm").value_or("deny")
+            == "permit";
     }
     return false;
 }
 
-std::optional<libyang::DataNode> Nacm::filterReadable(
-    const std::optional<libyang::DataNode>& data,
+std::optional<libyang::DataNode> Nacm::filterReadable(const std::optional<libyang::DataNode>& data,
     const libyang::DataNode& nacm,
     const NacmSubject& subject)
 {
@@ -445,9 +444,8 @@ std::optional<libyang::DataNode> Nacm::filterReadable(
     return kept.front();
 }
 
-Result<> Nacm::checkWritable(const libyang::DataNode& edit,
-    const libyang::DataNode& nacm,
-    const NacmSubject& subject)
+Result<> Nacm::checkWritable(
+    const libyang::DataNode& edit, const libyang::DataNode& nacm, const NacmSubject& subject)
 {
     if (!isConfigured(nacm)) {
         return {};

@@ -18,8 +18,8 @@ constexpr const char* kModule = "ietf-system";
 constexpr const char* kRootPath = "/ietf-system:system";
 constexpr const char* kStatePath = "/ietf-system:system-state";
 
-std::optional<libyang::DataNode> ensureTree(std::optional<libyang::DataNode>& root,
-    libyang::Context& ctx, const char* path)
+std::optional<libyang::DataNode> ensureTree(
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx, const char* path)
 {
     if (auto existing = yang::subtree(root, path)) {
         return existing;
@@ -75,22 +75,20 @@ SystemPlugin::SystemPlugin(kernel::SystemPaths paths,
         };
     }
     if (!m_daemons.applyNtpSources) {
-        m_daemons.applyNtpSources = [paths = m_paths](const std::vector<kernel::NtpServer>& servers) {
+        m_daemons.applyNtpSources = [paths = m_paths](
+                                        const std::vector<kernel::NtpServer>& servers) {
             return kernel::chronyReconcileSources(paths, servers);
         };
     }
     if (!m_daemons.readNtpSources) {
-        m_daemons.readNtpSources = [paths = m_paths] {
-            return kernel::chronyListSources(paths);
-        };
+        m_daemons.readNtpSources = [paths = m_paths] { return kernel::chronyListSources(paths); };
     }
     if (!m_daemons.applyGpsDevices) {
         // Desired-vs-pool reconcile in the kernel client
         // (gpsdListDevices + ACK/ERROR parsing there); no
         // reply translation in the plugin.
-        m_daemons.applyGpsDevices = [paths = m_paths](
-                                       const std::vector<std::string>& desired,
-                                       const std::vector<std::string>& previous) {
+        m_daemons.applyGpsDevices = [paths = m_paths](const std::vector<std::string>& desired,
+                                        const std::vector<std::string>& previous) {
             return kernel::gpsdReconcileDevices(paths, desired, previous);
         };
     }
@@ -110,15 +108,13 @@ SystemPlugin::SystemPlugin(kernel::SystemPaths paths,
 Result<> SystemPlugin::requestRestart(const std::string& user, std::uint32_t sessionId) const
 {
     return kernel::requestSparveriusPowerAction(
-        m_sparveriusSocketPath.value_or(""),
-        kernel::SystemPowerAction::Restart, user, sessionId);
+        m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Restart, user, sessionId);
 }
 
 Result<> SystemPlugin::requestShutdown(const std::string& user, std::uint32_t sessionId) const
 {
     return kernel::requestSparveriusPowerAction(
-        m_sparveriusSocketPath.value_or(""),
-        kernel::SystemPowerAction::Shutdown, user, sessionId);
+        m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Shutdown, user, sessionId);
 }
 
 std::vector<std::string> SystemPlugin::roots() const
@@ -142,8 +138,8 @@ SystemPlugin::Settings SystemPlugin::desiredSettings(
 
     if (auto clock = yang::child(*system, "clock", kModule)) {
         settings.timezoneName = yang::value(*clock, "timezone-name", kModule);
-        settings.timezoneUtcOffsetPresent
-            = yang::child(*clock, "timezone-utc-offset", kModule).has_value();
+        settings.timezoneUtcOffsetPresent =
+            yang::child(*clock, "timezone-utc-offset", kModule).has_value();
     }
 
     if (auto dns = yang::child(*system, "dns-resolver", kModule)) {
@@ -175,8 +171,8 @@ SystemPlugin::Settings SystemPlugin::desiredSettings(
             if (auto transport = yang::child(entry, "udp", kModule)) {
                 server.address = yang::value(*transport, "address", kModule).value_or("");
             }
-            server.associationType
-                = yang::value(entry, "association-type", kModule).value_or("server");
+            server.associationType =
+                yang::value(entry, "association-type", kModule).value_or("server");
             server.iburst = yang::boolean(entry, "iburst", kModule).value_or(false);
             server.prefer = yang::boolean(entry, "prefer", kModule).value_or(false);
             servers.push_back(std::move(server));
@@ -203,13 +199,15 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         // advertised, so the leaves are not in the schema); refuse
         // anyway rather than store user/password configuration nothing
         // applies.
-        return fail("ietf-system authentication/radius configuration is not supported: " "the authentication, local-users and radius features are not advertised " "(no password-database management from stellerid)");
+        return fail("ietf-system authentication/radius configuration is not supported: "
+                    "the authentication, local-users and radius features are not advertised "
+                    "(no password-database management from stellerid)");
     }
     if (settings.timezoneUtcOffsetPresent) {
-        return fail("ietf-system timezone-utc-offset is not supported: FreeBSD keeps the " "timezone as a TZif zone file, use clock/timezone-name");
+        return fail("ietf-system timezone-utc-offset is not supported: FreeBSD keeps the "
+                    "timezone as a TZif zone file, use clock/timezone-name");
     }
-    if (settings.hostname
-        && (settings.hostname->empty() || settings.hostname->size() > 255)) {
+    if (settings.hostname && (settings.hostname->empty() || settings.hostname->size() > 255)) {
         return fail(std::format("invalid hostname '{}'", *settings.hostname));
     }
     if (settings.timezoneName) {
@@ -225,12 +223,16 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
         // stelleri does not manage resolv.conf, so refuse plainly
         // instead of silently dropping them.
         if (!dns.search.empty() || dns.timeoutSeconds || dns.attempts) {
-            return fail("ietf-system dns-resolver search/options are not supported: they are " "stub-resolver (resolv.conf) settings, unbound forwarding has no " "equivalent, and stelleri does not manage resolv.conf; configure " "server addresses only");
+            return fail("ietf-system dns-resolver search/options are not supported: they are "
+                        "stub-resolver (resolv.conf) settings, unbound forwarding has no "
+                        "equivalent, and stelleri does not manage resolv.conf; configure "
+                        "server addresses only");
         }
         std::set<std::string> seen;
         for (const auto& server : dns.servers) {
             if (!seen.insert(server).second) {
-                return fail(std::format("dns-resolver server address '{}' is listed twice", server));
+                return fail(
+                    std::format("dns-resolver server address '{}' is listed twice", server));
             }
         }
     }
@@ -244,13 +246,12 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
                 return fail(std::format("invalid NTP server address '{}'", server.address));
             }
             if (!seen.emplace(server.associationType, server.address).second) {
-                return fail(std::format("NTP {} '{}' is listed twice",
-                    server.associationType, server.address));
+                return fail(std::format(
+                    "NTP {} '{}' is listed twice", server.associationType, server.address));
             }
             // chronyd cannot tell a pool member from a server, so
             // the same address as both is indistinguishable state.
-            if (server.associationType != "peer"
-                && !serverOrPool.insert(server.address).second) {
+            if (server.associationType != "peer" && !serverOrPool.insert(server.address).second) {
                 return fail(std::format(
                     "NTP address '{}' is listed as both server and pool; chronyd cannot distinguish pool members from servers, configure one association for it",
                     server.address));
@@ -260,8 +261,7 @@ Result<> SystemPlugin::validateSettings(const Settings& settings) const
     if (settings.gpsDevices) {
         std::set<std::string> seen;
         for (const auto& device : *settings.gpsDevices) {
-            if (device.empty()
-                || device.find_first_of(" \t\r\n") != std::string::npos) {
+            if (device.empty() || device.find_first_of(" \t\r\n") != std::string::npos) {
                 return fail(std::format("invalid gpsd device '{}'", device));
             }
             if (!seen.insert(device).second) {
@@ -326,8 +326,8 @@ Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     if (desired.dns || previous.dns) {
         // Removing dns-resolver removes unbound's root forward
         // zone (plain recursion); there is no file baseline.
-        const std::vector<std::string> servers
-            = desired.dns ? desired.dns->servers : std::vector<std::string>{};
+        const std::vector<std::string> servers =
+            desired.dns ? desired.dns->servers : std::vector<std::string>{};
         if (auto applied = m_daemons.applyDnsForwarders(servers); !applied) {
             return applied;
         }
@@ -337,9 +337,9 @@ Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         // enabled=false, or removing /system/ntp, reconciles
         // chronyd to no sources. Refclocks are never deleted
         // (kernel::chronyReconcileSources).
-        const std::vector<kernel::NtpServer> servers
-            = desired.ntpServers && desired.ntpEnabled ? *desired.ntpServers
-                                                        : std::vector<kernel::NtpServer>{};
+        const std::vector<kernel::NtpServer> servers = desired.ntpServers && desired.ntpEnabled
+            ? *desired.ntpServers
+            : std::vector<kernel::NtpServer>{};
         if (auto applied = m_daemons.applyNtpSources(servers); !applied) {
             return applied;
         }
@@ -350,20 +350,19 @@ Result<> SystemPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         // previous configuration: a restarted gpsd has an empty
         // pool and an unchanged desired set must be re-added.
         // Removing the gps container reconciles to an empty pool.
-        const std::vector<std::string> want
-            = desired.gpsDevices ? *desired.gpsDevices : std::vector<std::string>{};
-        const std::vector<std::string> had
-            = previous.gpsDevices ? *previous.gpsDevices : std::vector<std::string>{};
-        if (auto applied = m_daemons.applyGpsDevices(want, had);
-            !applied) {
+        const std::vector<std::string> want =
+            desired.gpsDevices ? *desired.gpsDevices : std::vector<std::string>{};
+        const std::vector<std::string> had =
+            previous.gpsDevices ? *previous.gpsDevices : std::vector<std::string>{};
+        if (auto applied = m_daemons.applyGpsDevices(want, had); !applied) {
             return applied;
         }
     }
     return {};
 }
 
-Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root,
-    libyang::Context& ctx)
+Result<> SystemPlugin::provideOperational(
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
     try {
         auto system = ensureTree(root, ctx, kRootPath);
@@ -388,8 +387,7 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
 
         // Timezone: report the installed name, or drop a configured leaf
         // that no longer matches the files rather than claim it does.
-        if (auto timezone = kernel::readTimezoneState(m_paths);
-            timezone && timezone->name) {
+        if (auto timezone = kernel::readTimezoneState(m_paths); timezone && timezone->name) {
             update(*system, "clock/timezone-name", *timezone->name);
         } else if (auto clock = yang::child(*system, "clock", kModule)) {
             unlinkChild(*clock, "timezone-name");
@@ -401,8 +399,7 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
         // datastore, and its container is absent rather than
         // claiming the configured values are in effect.
         unlinkChild(*system, "dns-resolver");
-        if (auto forwarders = m_daemons.readDnsForwarders();
-            forwarders && !forwarders->empty()) {
+        if (auto forwarders = m_daemons.readDnsForwarders(); forwarders && !forwarders->empty()) {
             for (const auto& server : *forwarders) {
                 const std::string base = std::format("dns-resolver/server[name='{}']", server);
                 update(*system, std::format("{}/udp-and-tcp/address", base), server);
@@ -421,20 +418,20 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
                 // one pool name; the ietf-system entry is the
                 // pool, reported once.
                 if (!reported.insert(std::format("{}:{}", source.associationType, source.name))
-                         .second) {
+                        .second) {
                     continue;
                 }
                 any = true;
-                const std::string base = std::format("ntp/server[name='{}:{}']",
-                    source.associationType, source.name);
+                const std::string base =
+                    std::format("ntp/server[name='{}:{}']", source.associationType, source.name);
                 update(*system, std::format("{}/udp/address", base), source.name);
                 update(*system, std::format("{}/association-type", base), source.associationType);
                 if (source.prefer) {
                     update(*system, std::format("{}/prefer", base), "true");
                 }
                 if (source.iburst) {
-                    update(*system, std::format("{}/iburst", base),
-                        *source.iburst ? "true" : "false");
+                    update(
+                        *system, std::format("{}/iburst", base), *source.iburst ? "true" : "false");
                 }
             }
             if (!any) {
@@ -448,13 +445,11 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
         std::optional<kernel::GpsFix> fix;
         {
             const auto now = std::chrono::steady_clock::now();
-            if (!m_gpsFixCache
-                || now - m_gpsFixPolled > std::chrono::seconds(2)) {
+            if (!m_gpsFixCache || now - m_gpsFixPolled > std::chrono::seconds(2)) {
                 if (auto polled = m_daemons.readGpsFix()) {
                     m_gpsFixCache = *polled;
                     m_gpsFixPolled = now;
-                } else if (m_gpsFixCache
-                    && now - m_gpsFixPolled > std::chrono::seconds(30)) {
+                } else if (m_gpsFixCache && now - m_gpsFixPolled > std::chrono::seconds(30)) {
                     m_gpsFixCache.reset();
                 }
             }
@@ -471,8 +466,8 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
                     update(*state, std::format("{}/timestamp", gps), *fix->time);
                 }
                 if (fix->latitude) {
-                    update(*state, std::format("{}/latitude", gps),
-                        formatDecimal(*fix->latitude, 9));
+                    update(
+                        *state, std::format("{}/latitude", gps), formatDecimal(*fix->latitude, 9));
                 }
                 if (fix->longitude) {
                     update(*state, std::format("{}/longitude", gps),

@@ -35,7 +35,8 @@ public:
     /// Add operational (read-only) nodes below `root`, which is a mutable copy
     /// of the running configuration tree. The plugin may create `root` itself
     /// when the running configuration is empty.
-    virtual Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) = 0;
+    virtual Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) = 0;
 };
 
 } // namespace stelleri

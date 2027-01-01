@@ -44,9 +44,7 @@ Result<> applyLldpSettings(const LldpSettings& settings)
         auto configuration = ctl.GetConfiguration();
         configuration.SetValue<int>(lldpctl_k_config_paused, settings.enabled ? 0 : 1);
         configuration.SetValue<int>(lldpctl_k_config_tx_interval, settings.helloTimer);
-        const int hold = settings.helloTimer > 0
-            ? settings.ttl / settings.helloTimer
-            : 4;
+        const int hold = settings.helloTimer > 0 ? settings.ttl / settings.helloTimer : 4;
         configuration.SetValue<int>(lldpctl_k_config_tx_hold, hold < 1 ? 1 : hold);
         configuration.SetValue<std::optional<std::string>>(
             lldpctl_k_config_hostname, settings.systemName);
@@ -54,12 +52,13 @@ Result<> applyLldpSettings(const LldpSettings& settings)
             lldpctl_k_config_description, settings.systemDescription);
         configuration.SetValue<std::optional<std::string>>(
             lldpctl_k_config_iface_pattern, settings.ifacePattern);
-        configuration.SetValue<int>(lldpctl_k_config_chassis_mgmt_advertise,
-            settings.advertiseManagement ? 1 : 0);
-        configuration.SetValue<int>(lldpctl_k_config_chassis_cap_advertise,
-            settings.advertiseCapabilities ? 1 : 0);
+        configuration.SetValue<int>(
+            lldpctl_k_config_chassis_mgmt_advertise, settings.advertiseManagement ? 1 : 0);
+        configuration.SetValue<int>(
+            lldpctl_k_config_chassis_cap_advertise, settings.advertiseCapabilities ? 1 : 0);
         if (settings.chassisId && !settings.chassisId->empty()) {
-            return fail("cannot configure lldpd: chassis-id is not supported by the vendored lldpd");
+            return fail(
+                "cannot configure lldpd: chassis-id is not supported by the vendored lldpd");
         }
         return {};
     } catch (const std::exception& exception) {
@@ -78,20 +77,18 @@ Result<LldpSettings> readLldpSettings()
         LldpSettings settings;
         const auto paused = configuration.GetValue<int>(lldpctl_k_config_paused);
         settings.enabled = !(paused && *paused != 0);
-        settings.helloTimer = configuration.GetValue<int>(lldpctl_k_config_tx_interval)
-            .value_or(30);
+        settings.helloTimer =
+            configuration.GetValue<int>(lldpctl_k_config_tx_interval).value_or(30);
         const int hold = configuration.GetValue<int>(lldpctl_k_config_tx_hold).value_or(4);
         settings.ttl = settings.helloTimer * (hold > 0 ? hold : 4);
         settings.systemName = configuration.GetValue<std::string>(lldpctl_k_config_hostname);
-        settings.systemDescription
-            = configuration.GetValue<std::string>(lldpctl_k_config_description);
-        settings.ifacePattern
-            = configuration.GetValue<std::string>(lldpctl_k_config_iface_pattern);
-        const auto advertise
-            = configuration.GetValue<int>(lldpctl_k_config_chassis_mgmt_advertise);
+        settings.systemDescription =
+            configuration.GetValue<std::string>(lldpctl_k_config_description);
+        settings.ifacePattern = configuration.GetValue<std::string>(lldpctl_k_config_iface_pattern);
+        const auto advertise = configuration.GetValue<int>(lldpctl_k_config_chassis_mgmt_advertise);
         settings.advertiseManagement = !advertise || *advertise != 0;
-        const auto advertiseCap
-            = configuration.GetValue<int>(lldpctl_k_config_chassis_cap_advertise);
+        const auto advertiseCap =
+            configuration.GetValue<int>(lldpctl_k_config_chassis_cap_advertise);
         settings.advertiseCapabilities = !advertiseCap || *advertiseCap != 0;
         return settings;
     } catch (const std::exception& exception) {
@@ -118,23 +115,31 @@ Result<std::vector<LldpNeighbor>> listLldpNeighbors()
                 out.portDescription = neighbor.GetValue<std::string>(lldpctl_k_port_descr);
                 if (auto chassis = neighbor.GetAtom(lldpctl_k_port_chassis)) {
                     out.chassisId = chassis->GetValue<std::string>(lldpctl_k_chassis_id);
-                    out.chassisIdType
-                        = chassis->GetValue<std::string>(lldpctl_k_chassis_id_subtype);
-                    const int available = chassis->GetValue<int>(
-                        lldpctl_k_chassis_cap_available).value_or(0);
-                    const int enabled = chassis->GetValue<int>(
-                        lldpctl_k_chassis_cap_enabled).value_or(0);
+                    out.chassisIdType =
+                        chassis->GetValue<std::string>(lldpctl_k_chassis_id_subtype);
+                    const int available =
+                        chassis->GetValue<int>(lldpctl_k_chassis_cap_available).value_or(0);
+                    const int enabled =
+                        chassis->GetValue<int>(lldpctl_k_chassis_cap_enabled).value_or(0);
                     // LLDP_CAP_* bit order (lldpctl.h) mapped to the
                     // openconfig-lldp LLDP_SYSTEM_CAPABILITY identities.
                     static constexpr const char* kCapabilities[] = {
-                        "OTHER", "REPEATER", "MAC_BRIDGE", "WLAN_ACCESS_POINT",
-                        "ROUTER", "TELEPHONE", "DOCSIS_CABLE_DEVICE",
-                        "STATION_ONLY", "C_VLAN", "S_VLAN", "TWO_PORT_MAC_RELAY",
+                        "OTHER",
+                        "REPEATER",
+                        "MAC_BRIDGE",
+                        "WLAN_ACCESS_POINT",
+                        "ROUTER",
+                        "TELEPHONE",
+                        "DOCSIS_CABLE_DEVICE",
+                        "STATION_ONLY",
+                        "C_VLAN",
+                        "S_VLAN",
+                        "TWO_PORT_MAC_RELAY",
                     };
                     for (int bit = 0; bit < 11; ++bit) {
                         if (available & (1 << bit)) {
-                            out.capabilities.emplace_back(kCapabilities[bit],
-                                (enabled & (1 << bit)) != 0);
+                            out.capabilities.emplace_back(
+                                kCapabilities[bit], (enabled & (1 << bit)) != 0);
                         }
                     }
                     out.systemName = chassis->GetValue<std::string>(lldpctl_k_chassis_name);

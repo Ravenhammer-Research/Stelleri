@@ -64,7 +64,8 @@ inline std::optional<NetworkInstanceInfo> findNetworkInstance(
 /// Map of enabled network-instance name to the FIB configured for it.
 /// Instances whose FIB does not fit in int are omitted (callers that need
 /// to distinguish that from "unknown" use networkInstances()).
-inline std::map<std::string, std::uint32_t> networkInstanceFibs(const std::optional<libyang::DataNode>& tree)
+inline std::map<std::string, std::uint32_t> networkInstanceFibs(
+    const std::optional<libyang::DataNode>& tree)
 {
     std::map<std::string, std::uint32_t> result;
     for (const auto& info : networkInstances(tree)) {

@@ -204,7 +204,8 @@ public:
     /// stelleri-ipfw nat-instance leaf. Exactly one of address /
     /// interface identifies the alias address source.
     Result<> configureNat44(std::uint16_t instance,
-        const std::optional<Address>& address, const std::string& interface);
+        const std::optional<Address>& address,
+        const std::string& interface);
     Result<> destroyNat44(std::uint16_t instance);
 
     /// Create/modify a dummynet pipe or queue (IP_DUMMYNET3

@@ -33,7 +33,8 @@ struct DesiredRoute {
     bool operator==(const DesiredRoute&) const = default;
 };
 
-std::optional<kernel::Address> parseAddress(const std::string& text, int family, [[maybe_unused]] bool prefix)
+std::optional<kernel::Address> parseAddress(
+    const std::string& text, int family, [[maybe_unused]] bool prefix)
 {
     kernel::Address address;
     address.family = family;
@@ -75,14 +76,18 @@ std::optional<kernel::Address> parseAddress(const std::string& text, int family,
     return address;
 }
 
-Result<> collectRoutes(const libyang::DataNode& protocol, const std::string& familyModule, int family,
-    int fib, std::vector<DesiredRoute>& out)
+Result<> collectRoutes(const libyang::DataNode& protocol,
+    const std::string& familyModule,
+    int family,
+    int fib,
+    std::vector<DesiredRoute>& out)
 {
     auto staticRoutes = yang::child(protocol, "static-routes", "ietf-routing");
     if (!staticRoutes) {
         return {};
     }
-    auto familyContainer = yang::child(*staticRoutes, family == AF_INET ? "ipv4" : "ipv6", familyModule);
+    auto familyContainer =
+        yang::child(*staticRoutes, family == AF_INET ? "ipv4" : "ipv6", familyModule);
     if (!familyContainer) {
         return {};
     }
@@ -152,7 +157,8 @@ Result<> collectRouting(const libyang::DataNode& routing,
         }
         auto type = yang::value(protocol, "type", "ietf-routing");
         if (type && type->find("static") == std::string::npos) {
-            return fail(std::format("unsupported control-plane-protocol type '{}' (only static is supported)", *type));
+            return fail(std::format(
+                "unsupported control-plane-protocol type '{}' (only static is supported)", *type));
         }
 
         int fib = forcedFib.value_or(0);
@@ -160,15 +166,19 @@ Result<> collectRouting(const libyang::DataNode& routing,
             if (auto networkInstance = localyang::value(protocol, "network-instance")) {
                 const auto it = fibs.find(*networkInstance);
                 if (it == fibs.end()) {
-                    return fail(std::format("unknown or disabled network-instance '{}' for static route", *networkInstance));
+                    return fail(
+                        std::format("unknown or disabled network-instance '{}' for static route",
+                            *networkInstance));
                 }
                 fib = static_cast<int>(it->second);
             }
         }
-        if (auto res = collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result); !res) {
+        if (auto res = collectRoutes(protocol, "ietf-ipv4-unicast-routing", AF_INET, fib, result);
+            !res) {
             return res;
         }
-        if (auto res = collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result); !res) {
+        if (auto res = collectRoutes(protocol, "ietf-ipv6-unicast-routing", AF_INET6, fib, result);
+            !res) {
             return res;
         }
     }
@@ -190,7 +200,8 @@ Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::Dat
     // instance's FIB.
     auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances");
     if (instances) {
-        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+        for (auto instance :
+            yang::children(*instances, "network-instance", "ietf-network-instance")) {
             if (!localyang::instanceEnabled(instance)) {
                 continue; // disabled: mounted routes are not desired
             }
@@ -199,7 +210,8 @@ Result<std::vector<DesiredRoute>> desiredRoutes(const std::optional<libyang::Dat
             if (name) {
                 const auto it = fibs.find(*name);
                 if (it == fibs.end()) {
-                    return fail(std::format("unknown network-instance '{}' for mounted routing", *name));
+                    return fail(
+                        std::format("unknown network-instance '{}' for mounted routing", *name));
                 }
                 fib = static_cast<int>(it->second);
             }
@@ -266,12 +278,14 @@ bool parseSystemRibName(const std::string& name, int& fib, int& family)
     return true;
 }
 
-Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
-    std::optional<int> mountedFib, RoutingSettings& settings)
+Result<> collectSettingsFromRouting(
+    const libyang::DataNode& routing, std::optional<int> mountedFib, RoutingSettings& settings)
 {
     if (auto multipath = localyang::boolean(routing, "multipath")) {
         if (mountedFib) {
-            return fail("stelleri-routing:multipath below a network " "instance: net.route.multipath is per-VNET, set " "it on the global routing container");
+            return fail("stelleri-routing:multipath below a network "
+                        "instance: net.route.multipath is per-VNET, set "
+                        "it on the global routing container");
         }
         if (settings.multipath && *settings.multipath != *multipath) {
             return fail("conflicting stelleri-routing:multipath values");
@@ -287,8 +301,7 @@ Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
         if (!algorithm) {
             continue;
         }
-        const auto ribName = yang::value(rib, "name", "ietf-routing")
-            .value_or("");
+        const auto ribName = yang::value(rib, "name", "ietf-routing").value_or("");
         DesiredAlgorithm desired;
         desired.name = *algorithm;
         desired.ribName = ribName;
@@ -297,10 +310,9 @@ Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
                 "lookup-algorithm on RIB '{}': only the system RIBs fib<N>-ipv4 / fib<N>-ipv6 name a kernel table",
                 ribName));
         }
-        if (auto family = yang::value(rib, "address-family",
-                "ietf-routing")) {
-            const std::string wanted = desired.family == AF_INET
-                ? "ietf-routing:ipv4" : "ietf-routing:ipv6";
+        if (auto family = yang::value(rib, "address-family", "ietf-routing")) {
+            const std::string wanted =
+                desired.family == AF_INET ? "ietf-routing:ipv4" : "ietf-routing:ipv6";
             if (*family != wanted) {
                 return fail(std::format(
                     "lookup-algorithm on RIB '{}' with address-family {} does not match the RIB name",
@@ -308,13 +320,12 @@ Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
             }
         }
         if (mountedFib && desired.fib != *mountedFib) {
-            return fail(std::format(
-                "lookup-algorithm on RIB '{}' below a network instance owning FIB {}",
-                ribName, *mountedFib));
+            return fail(
+                std::format("lookup-algorithm on RIB '{}' below a network instance owning FIB {}",
+                    ribName, *mountedFib));
         }
         for (const auto& existing : settings.algorithms) {
-            if (existing.fib == desired.fib
-                && existing.family == desired.family) {
+            if (existing.fib == desired.fib && existing.family == desired.family) {
                 if (existing.name != desired.name) {
                     return fail(std::format(
                         "conflicting lookup-algorithm values '{}' and '{}' for FIB {} {}",
@@ -332,28 +343,23 @@ Result<> collectSettingsFromRouting(const libyang::DataNode& routing,
     return {};
 }
 
-Result<RoutingSettings> desiredSettings(
-    const std::optional<libyang::DataNode>& tree)
+Result<RoutingSettings> desiredSettings(const std::optional<libyang::DataNode>& tree)
 {
     RoutingSettings settings;
     if (auto routing = yang::subtree(tree, "/ietf-routing:routing")) {
-        if (auto res = collectSettingsFromRouting(*routing, std::nullopt,
-                settings);
-            !res) {
+        if (auto res = collectSettingsFromRouting(*routing, std::nullopt, settings); !res) {
             return std::unexpected(res.error());
         }
     }
-    auto instances = yang::subtree(tree,
-        "/ietf-network-instance:network-instances");
+    auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances");
     if (instances) {
         const auto fibs = networkInstanceFibs(tree);
-        for (auto instance : yang::children(*instances,
-                 "network-instance", "ietf-network-instance")) {
+        for (auto instance :
+            yang::children(*instances, "network-instance", "ietf-network-instance")) {
             if (!localyang::instanceEnabled(instance)) {
                 continue;
             }
-            auto name = yang::value(instance, "name",
-                "ietf-network-instance");
+            auto name = yang::value(instance, "name", "ietf-network-instance");
             if (!name) {
                 continue;
             }
@@ -363,13 +369,12 @@ Result<RoutingSettings> desiredSettings(
             }
             for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
                 auto rootNode = mountedRoot.node;
-                if (auto mounted = yang::child(rootNode, "routing",
-                        "ietf-routing")) {
+                if (auto mounted = yang::child(rootNode, "routing", "ietf-routing")) {
                     if (mountedRoot.rootName == "vsi-root") {
                         continue; // desiredRoutes rejects L3 below vsi
                     }
-                    if (auto res = collectSettingsFromRouting(*mounted,
-                            static_cast<int>(it->second), settings);
+                    if (auto res = collectSettingsFromRouting(
+                            *mounted, static_cast<int>(it->second), settings);
                         !res) {
                         return std::unexpected(res.error());
                     }
@@ -397,8 +402,7 @@ Result<> applySettings(const std::optional<libyang::DataNode>& candidate)
             return std::unexpected(current.error());
         }
         if (*current != *settings->multipath) {
-            if (auto res = kernel::setRouteMultipath(*settings->multipath);
-                !res) {
+            if (auto res = kernel::setRouteMultipath(*settings->multipath); !res) {
                 return res;
             }
         }
@@ -406,8 +410,8 @@ Result<> applySettings(const std::optional<libyang::DataNode>& candidate)
     for (const auto& desired : settings->algorithms) {
         auto info = kernel::fibLookupAlgorithm(desired.fib, desired.family);
         if (!info) {
-            return fail(std::format("lookup-algorithm for RIB '{}': {}",
-                desired.ribName, info.error().message));
+            return fail(std::format(
+                "lookup-algorithm for RIB '{}': {}", desired.ribName, info.error().message));
         }
         bool available = false;
         std::string availableList;
@@ -421,16 +425,14 @@ Result<> applySettings(const std::optional<libyang::DataNode>& candidate)
         if (!available) {
             return fail(std::format(
                 "lookup-algorithm '{}' for RIB '{}' is not available for {} (available: {}; module algorithms need their kernel module loaded)",
-                desired.name, desired.ribName,
-                desired.family == AF_INET ? "IPv4" : "IPv6",
+                desired.name, desired.ribName, desired.family == AF_INET ? "IPv4" : "IPv6",
                 availableList));
         }
         if (info->current != desired.name) {
-            if (auto res = kernel::setFibLookupAlgorithm(desired.fib,
-                    desired.family, desired.name);
+            if (auto res = kernel::setFibLookupAlgorithm(desired.fib, desired.family, desired.name);
                 !res) {
-                return fail(std::format("lookup-algorithm for RIB '{}': {}",
-                    desired.ribName, res.error().message));
+                return fail(std::format(
+                    "lookup-algorithm for RIB '{}': {}", desired.ribName, res.error().message));
             }
         }
     }
@@ -499,7 +501,8 @@ Result<> RoutingPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     return {};
 }
 
-Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+Result<> RoutingPlugin::provideOperational(
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
     // Standard ietf-routing RIBs: one per FIB and address family,
     // named fib<N>-ipv4 / fib<N>-ipv6, with stelleri-routing:fib and
@@ -518,10 +521,9 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
     // without FIB_ALGO has no such sysctls and the leaves are omitted
     // rather than invented. Multipath state is global (per-VNET) and
     // only reported on the global routing container.
-    std::map<std::pair<int, int>,
-        std::optional<kernel::FibLookupAlgorithm>> algorithmCache;
-    auto algorithmInfo = [&](int fib, int family)
-        -> const std::optional<kernel::FibLookupAlgorithm>& {
+    std::map<std::pair<int, int>, std::optional<kernel::FibLookupAlgorithm>> algorithmCache;
+    auto algorithmInfo = [&](int fib,
+                             int family) -> const std::optional<kernel::FibLookupAlgorithm>& {
         const auto key = std::make_pair(fib, family);
         auto it = algorithmCache.find(key);
         if (it == algorithmCache.end()) {
@@ -545,15 +547,17 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
             }
             for (const int family : {AF_INET, AF_INET6}) {
                 const std::string familyName = family == AF_INET ? "ipv4" : "ipv6";
-                const std::string familyModule = family == AF_INET
-                    ? "ietf-ipv4-unicast-routing" : "ietf-ipv6-unicast-routing";
+                const std::string familyModule =
+                    family == AF_INET ? "ietf-ipv4-unicast-routing" : "ietf-ipv6-unicast-routing";
                 const std::string ribName = std::format("fib{}-{}", fib, familyName);
-                const std::string ribPath = std::format("/ietf-routing:routing/ribs/rib[name='{}']", ribName);
+                const std::string ribPath =
+                    std::format("/ietf-routing:routing/ribs/rib[name='{}']", ribName);
                 std::optional<libyang::DataNode> rib;
                 try {
                     if (parent) {
                         rib = parent->newPath(
-                            std::format("ietf-routing:routing/ribs/rib[name='{}']/address-family", ribName),
+                            std::format(
+                                "ietf-routing:routing/ribs/rib[name='{}']/address-family", ribName),
                             std::format("ietf-routing:{}", familyName),
                             libyang::CreationOptions::Update);
                     } else {
@@ -568,34 +572,30 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                 }
                 // newPath() returns the first created (topmost) node, so
                 // resolve the actual rib entry by path.
-                auto ribNodeOpt = rib->findPath(
-                    parent ? std::format("ietf-routing:routing/ribs/rib[name='{}']", ribName)
-                           : ribPath);
-                auto ribNode = ribNodeOpt ? *ribNodeOpt
-                                          : (rib->parent() ? *rib->parent() : *rib);
+                auto ribNodeOpt = rib->findPath(parent
+                        ? std::format("ietf-routing:routing/ribs/rib[name='{}']", ribName)
+                        : ribPath);
+                auto ribNode = ribNodeOpt ? *ribNodeOpt : (rib->parent() ? *rib->parent() : *rib);
                 localyang::add(ribNode, "fib", std::to_string(fib), true);
                 if (const auto& info = algorithmInfo(fib, family)) {
-                    localyang::add(ribNode, "current-lookup-algorithm",
-                        info->current, true);
+                    localyang::add(ribNode, "current-lookup-algorithm", info->current, true);
                     for (const auto& name : info->available) {
-                        localyang::add(ribNode,
-                            "available-lookup-algorithms", name);
+                        localyang::add(ribNode, "available-lookup-algorithms", name);
                     }
                 }
                 if (!parent && !multipathReported && multipath) {
                     auto routingNode = ribNode;
-                    while (routingNode.parent()
-                        && routingNode.schema().name() != "routing") {
+                    while (routingNode.parent() && routingNode.schema().name() != "routing") {
                         routingNode = *routingNode.parent();
                     }
-                    localyang::add(routingNode, "multipath-state",
-                        *multipath ? "true" : "false", true);
+                    localyang::add(
+                        routingNode, "multipath-state", *multipath ? "true" : "false", true);
                     multipathReported = true;
                 }
                 if (fib == 0) {
                     try {
-                        ribNode.newPath("ietf-routing:default-rib", "true",
-                            libyang::CreationOptions::Update);
+                        ribNode.newPath(
+                            "ietf-routing:default-rib", "true", libyang::CreationOptions::Update);
                     } catch (const std::exception&) {
                         // default-rib is if-feature multiple-ribs; absent
                         // when the feature is not enabled.
@@ -606,18 +606,20 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                         continue;
                     }
                     char destination[INET6_ADDRSTRLEN] = {};
-                    if (::inet_ntop(route.family, route.destination.bytes.data(),
-                            destination, sizeof(destination)) == nullptr) {
+                    if (::inet_ntop(route.family, route.destination.bytes.data(), destination,
+                            sizeof(destination))
+                        == nullptr) {
                         continue;
                     }
-                    const std::string prefix = std::format("{}/{}",
-                        destination, route.destination.prefixLength);
+                    const std::string prefix =
+                        std::format("{}/{}", destination, route.destination.prefixLength);
                     try {
                         // routes/route is a keyless list: each newPath
                         // creates a fresh entry, and the remaining
                         // leaves are added relative to that entry.
                         auto destNode = ribNode.newPath(
-                            std::format("ietf-routing:routes/route/{}:destination-prefix", familyModule),
+                            std::format(
+                                "ietf-routing:routes/route/{}:destination-prefix", familyModule),
                             prefix);
                         if (!destNode) {
                             continue;
@@ -641,39 +643,32 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                         auto entry = *lastRoute;
                         const bool isStatic = (route.flags & RTF_STATIC) != 0;
                         entry.newPath("ietf-routing:source-protocol",
-                            isStatic ? "ietf-routing:static"
-                                     : "ietf-routing:direct",
+                            isStatic ? "ietf-routing:static" : "ietf-routing:direct",
                             libyang::CreationOptions::Update);
-                        entry.newPath("ietf-routing:active", std::nullopt,
-                            libyang::CreationOptions::Update);
+                        entry.newPath(
+                            "ietf-routing:active", std::nullopt, libyang::CreationOptions::Update);
                         localyang::add(entry, "flags",
-                            std::to_string(static_cast<std::uint32_t>(route.flags)),
-                            true);
+                            std::to_string(static_cast<std::uint32_t>(route.flags)), true);
                         if ((route.flags & RTF_BLACKHOLE) != 0) {
-                            entry.newPath(
-                                "ietf-routing:next-hop/special-next-hop",
-                                "blackhole", libyang::CreationOptions::Update);
+                            entry.newPath("ietf-routing:next-hop/special-next-hop", "blackhole",
+                                libyang::CreationOptions::Update);
                         } else if ((route.flags & RTF_REJECT) != 0) {
-                            entry.newPath(
-                                "ietf-routing:next-hop/special-next-hop",
-                                "unreachable", libyang::CreationOptions::Update);
+                            entry.newPath("ietf-routing:next-hop/special-next-hop", "unreachable",
+                                libyang::CreationOptions::Update);
                         } else {
                             if (route.gateway) {
                                 char gateway[INET6_ADDRSTRLEN] = {};
-                                if (::inet_ntop(route.gateway->family,
-                                        route.gateway->bytes.data(), gateway,
-                                        sizeof(gateway))) {
+                                if (::inet_ntop(route.gateway->family, route.gateway->bytes.data(),
+                                        gateway, sizeof(gateway))) {
                                     entry.newPath(
-                                        std::format("ietf-routing:next-hop/{}:next-hop-address", familyModule),
-                                        gateway,
-                                        libyang::CreationOptions::Update);
+                                        std::format("ietf-routing:next-hop/{}:next-hop-address",
+                                            familyModule),
+                                        gateway, libyang::CreationOptions::Update);
                                 }
                             }
                             if (!route.interface.empty()) {
-                                entry.newPath(
-                                    "ietf-routing:next-hop/outgoing-interface",
-                                    route.interface,
-                                    libyang::CreationOptions::Update);
+                                entry.newPath("ietf-routing:next-hop/outgoing-interface",
+                                    route.interface, libyang::CreationOptions::Update);
                             }
                         }
                     } catch (const std::exception& e) {
@@ -705,15 +700,13 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
     }
     // Mounted RIBs below each enabled instance root.
     if (root) {
-        if (auto instancesNode = yang::subtree(
-                root, "/ietf-network-instance:network-instances")) {
-            for (auto instance : yang::children(*instancesNode,
-                     "network-instance", "ietf-network-instance")) {
+        if (auto instancesNode = yang::subtree(root, "/ietf-network-instance:network-instances")) {
+            for (auto instance :
+                yang::children(*instancesNode, "network-instance", "ietf-network-instance")) {
                 if (!localyang::instanceEnabled(instance)) {
                     continue;
                 }
-                auto name = yang::value(instance, "name",
-                    "ietf-network-instance");
+                auto name = yang::value(instance, "name", "ietf-network-instance");
                 if (!name) {
                     continue;
                 }
@@ -730,8 +723,7 @@ Result<> RoutingPlugin::provideOperational(std::optional<libyang::DataNode>& roo
                     if (mountedRoot.rootName == "vsi-root") {
                         continue;
                     }
-                    if (auto res = fillRibs(mountedRoot.node,
-                            {static_cast<int>(*fib)}); !res) {
+                    if (auto res = fillRibs(mountedRoot.node, {static_cast<int>(*fib)}); !res) {
                         return res;
                     }
                 }

@@ -53,8 +53,8 @@ std::optional<std::string> strippedPath(const std::string& path)
                 break;
             }
         }
-        const std::string segment = path.substr(start,
-            slash == std::string::npos ? std::string::npos : slash - start);
+        const std::string segment =
+            path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
         if (segment.empty() || segment == "." || segment == "..") {
             return std::nullopt;
         }
@@ -66,8 +66,7 @@ std::optional<std::string> strippedPath(const std::string& path)
             return std::nullopt;
         }
         if (bracket != std::string::npos
-            && (segment.back() != ']'
-                || segment.find('=', bracket) == std::string::npos)) {
+            && (segment.back() != ']' || segment.find('=', bracket) == std::string::npos)) {
             return std::nullopt;
         }
         if (!result.empty()) {
@@ -87,18 +86,18 @@ std::optional<std::string> strippedPath(const std::string& path)
 
 } // namespace
 
-Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
-    const std::vector<DomainFieldEdit>& edits, const char* what)
+Result<std::vector<LeafEdit>> domainLeafEdits(
+    const Domain& domain, const std::vector<DomainFieldEdit>& edits, const char* what)
 {
     std::vector<LeafEdit> leafEdits;
     for (const auto& edit : edits) {
         if (!validEntryName(edit.name)) {
-            return fail(std::format(
-                "{} edit requires a name with no dot, slash or whitespace, got '{}'",
-                what, edit.name));
+            return fail(
+                std::format("{} edit requires a name with no dot, slash or whitespace, got '{}'",
+                    what, edit.name));
         }
-        const std::string base = std::format("/{0}:{1}/{2}[name={3}]",
-            domain.module, domain.container, domain.list, keyLiteral(edit.name));
+        const std::string base = std::format("/{0}:{1}/{2}[name={3}]", domain.module,
+            domain.container, domain.list, keyLiteral(edit.name));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
             continue;
@@ -107,21 +106,19 @@ Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
         for (const auto& [path, value] : edit.fields) {
             const auto stripped = strippedPath(path);
             if (!stripped || !domain.leaves.contains(*stripped)) {
-                return fail(std::format("{} '{}': unknown or invalid field '{}'",
-                    what, edit.name, path));
+                return fail(
+                    std::format("{} '{}': unknown or invalid field '{}'", what, edit.name, path));
             }
-            leafEdits.push_back(
-                LeafEdit{std::format("{}/{}", base, path), value, "merge"});
+            leafEdits.push_back(LeafEdit{std::format("{}/{}", base, path), value, "merge"});
         }
         for (const auto& [path, values] : edit.lists) {
             const auto stripped = strippedPath(path);
             if (!stripped || !domain.leafLists.contains(*stripped)) {
-                return fail(std::format("{} '{}': unknown or invalid leaf-list '{}'",
-                    what, edit.name, path));
+                return fail(std::format(
+                    "{} '{}': unknown or invalid leaf-list '{}'", what, edit.name, path));
             }
             for (const auto& value : values) {
-                leafEdits.push_back(
-                    LeafEdit{std::format("{}/{}", base, path), value, "merge"});
+                leafEdits.push_back(LeafEdit{std::format("{}/{}", base, path), value, "merge"});
             }
         }
         for (const auto& path : edit.removeFields) {
@@ -129,25 +126,20 @@ Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
             // A whole sublist entry (mount[...], disk[...],
             // dataset[...]) may be removed by its key path.
             static const std::set<std::string> sublists = {
-                "mount", "rctl", "disk", "network", "vdev", "dataset",
-                "snapshot"};
+                "mount", "rctl", "disk", "network", "vdev", "dataset", "snapshot"};
             if (!stripped
-                || (!domain.leaves.contains(*stripped)
-                    && !domain.leafLists.contains(*stripped)
+                || (!domain.leaves.contains(*stripped) && !domain.leafLists.contains(*stripped)
                     && !sublists.contains(*stripped))) {
                 return fail(std::format(
-                    "{} '{}': unknown or invalid field to remove '{}'",
-                    what, edit.name, path));
+                    "{} '{}': unknown or invalid field to remove '{}'", what, edit.name, path));
             }
-            leafEdits.push_back(
-                LeafEdit{std::format("{}/{}", base, path), std::nullopt, "delete"});
+            leafEdits.push_back(LeafEdit{std::format("{}/{}", base, path), std::nullopt, "delete"});
         }
     }
     return leafEdits;
 }
 
-std::optional<libyang::DataNode> containerNode(const libyang::DataNode& data,
-    const Domain& domain)
+std::optional<libyang::DataNode> containerNode(const libyang::DataNode& data, const Domain& domain)
 {
     for (auto sibling : data.siblings()) {
         if (sibling.schema().name() == domain.container
@@ -158,21 +150,18 @@ std::optional<libyang::DataNode> containerNode(const libyang::DataNode& data,
     return std::nullopt;
 }
 
-std::string leaf(const libyang::DataNode& parent, const char* name,
-    const char* module)
+std::string leaf(const libyang::DataNode& parent, const char* name, const char* module)
 {
     return yang::value(parent, name, module).value_or("");
 }
 
-std::uint64_t u64Leaf(const libyang::DataNode& parent, const char* name,
-    const char* module)
+std::uint64_t u64Leaf(const libyang::DataNode& parent, const char* name, const char* module)
 {
     const auto text = yang::value(parent, name, module);
     return text ? std::strtoull(text->c_str(), nullptr, 10) : 0;
 }
 
-std::vector<std::pair<std::string, std::string>> flattened(
-    const libyang::DataNode& entry)
+std::vector<std::pair<std::string, std::string>> flattened(const libyang::DataNode& entry)
 {
     std::vector<std::pair<std::string, std::string>> result;
     for (auto node : entry.childrenDfs()) {
@@ -182,6 +171,5 @@ std::vector<std::pair<std::string, std::string>> flattened(
     }
     return result;
 }
-
 
 } // namespace stelleri::client::detail

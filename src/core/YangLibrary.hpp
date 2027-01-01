@@ -26,7 +26,7 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context);
 bool yangLibraryContentIdMatches(const libyang::DataNode& yangLibrary);
 
 /// Order a set of module names so that every module follows its imports.
-Result<std::vector<std::string>> dependencyOrder(libyang::Context& context,
-    const std::vector<std::string>& modules);
+Result<std::vector<std::string>> dependencyOrder(
+    libyang::Context& context, const std::vector<std::string>& modules);
 
 } // namespace stelleri

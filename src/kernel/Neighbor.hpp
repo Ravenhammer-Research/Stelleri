@@ -41,8 +41,8 @@ public:
     NeighborSocket(const NeighborSocket&) = delete;
     NeighborSocket& operator=(const NeighborSocket&) = delete;
 
-    Result<> add(const std::string& interface, const Address& ip,
-        const std::array<std::uint8_t, 6>& mac);
+    Result<> add(
+        const std::string& interface, const Address& ip, const std::array<std::uint8_t, 6>& mac);
     Result<> remove(const std::string& interface, const Address& ip);
     Result<std::vector<NeighborEntry>> list();
 
@@ -52,8 +52,11 @@ private:
     {
     }
 
-    Result<> request(std::uint16_t type, std::uint16_t flags, const std::string& interface,
-        const Address& ip, const std::optional<std::array<std::uint8_t, 6>>& mac);
+    Result<> request(std::uint16_t type,
+        std::uint16_t flags,
+        const std::string& interface,
+        const Address& ip,
+        const std::optional<std::array<std::uint8_t, 6>>& mac);
 
     UniqueFd m_fd;
     std::uint32_t m_seq = 0;

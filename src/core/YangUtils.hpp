@@ -135,12 +135,14 @@ inline std::string canonical(const std::optional<libyang::DataNode>& node)
     if (!node) {
         return {};
     }
-    return node->printStr(libyang::DataFormat::JSON,
-                      libyang::PrintFlags::WithDefaultsAll | libyang::PrintFlags::Siblings)
+    return node
+        ->printStr(libyang::DataFormat::JSON,
+            libyang::PrintFlags::WithDefaultsAll | libyang::PrintFlags::Siblings)
         .value_or(std::string{});
 }
 
-inline std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& root, const std::string& path)
+inline std::optional<libyang::DataNode> subtree(
+    const std::optional<libyang::DataNode>& root, const std::string& path)
 {
     if (!root) {
         return std::nullopt;

@@ -10,9 +10,9 @@ namespace stelleri::client {
 
 /// A Stelleri instance seen through LLDP.
 struct Instance {
-    std::string name;         ///< chassis/system name
-    std::string description;  ///< system description
-    std::string chassisId;    ///< chassis id as printed by lldpd
+    std::string name; ///< chassis/system name
+    std::string description; ///< system description
+    std::string chassisId; ///< chassis id as printed by lldpd
     std::vector<std::string> managementAddresses;
 };
 

@@ -77,8 +77,7 @@ public:
         std::function<Result<std::vector<std::string>>()> readDnsForwarders;
         std::function<Result<>(const std::vector<kernel::NtpServer>&)> applyNtpSources;
         std::function<Result<std::vector<kernel::ChronySource>>()> readNtpSources;
-        std::function<Result<>(const std::vector<std::string>&,
-            const std::vector<std::string>&)>
+        std::function<Result<>(const std::vector<std::string>&, const std::vector<std::string>&)>
             applyGpsDevices;
         std::function<Result<kernel::GpsFix>()> readGpsFix;
     };
@@ -110,8 +109,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root,
-        libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
     /// The settings a candidate tree asks for. Pure translation, kept
     /// separate from the host calls so it can be unit tested.

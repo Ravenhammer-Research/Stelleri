@@ -50,7 +50,26 @@ using Options = stelleri::daemon::Options;
 void usage(const char* program)
 {
     std::fprintf(stderr,
-        "usage: %s [options]\n" "  --yang-dir DIR             YANG module directory\n" "  --data-dir DIR             directory for startup/operational data (default /var/lib/stelleri)\n" "  --startup FILE             override the startup datastore path\n" "  --no-netconf               do not start the NETCONF server\n" "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n" "  --no-unix-socket           disable the NETCONF UNIX socket\n" "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown and jail/VM/ZFS lifecycle (default /var/run/sparverius/control.sock)\n" "  --no-sparverius-socket     refuse system-restart/shutdown and jail/VM/ZFS lifecycle (no sparverius IPC)\n" "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n" "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap; superseded by ietf-keystore material once endpoints are configured in the datastore)\n" "  --dtls-key PATH            DTLS server private key PEM (bootstrap)\n" "  --dtls-ca PATH             DTLS client CA PEM (bootstrap)\n" "  --dtls-material-dir DIR    directory for PEM material resolved from ietf-keystore/ietf-truststore (default <data-dir>/dtls)\n" "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n" "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n" "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n" "  --wait-online              exit 0 once stellerid is serving NETCONF (daemon up)\n" "  --wait-timeout SECONDS     --wait-online timeout (default: forever)\n" "  --help                     show this help\n",
+        "usage: %s [options]\n"
+        "  --yang-dir DIR             YANG module directory\n"
+        "  --data-dir DIR             directory for startup/operational data (default /var/lib/stelleri)\n"
+        "  --startup FILE             override the startup datastore path\n"
+        "  --no-netconf               do not start the NETCONF server\n"
+        "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
+        "  --no-unix-socket           disable the NETCONF UNIX socket\n"
+        "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown and jail/VM/ZFS lifecycle (default /var/run/sparverius/control.sock)\n"
+        "  --no-sparverius-socket     refuse system-restart/shutdown and jail/VM/ZFS lifecycle (no sparverius IPC)\n"
+        "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n"
+        "  --dtls-cert PATH           DTLS server certificate PEM (bootstrap; superseded by ietf-keystore material once endpoints are configured in the datastore)\n"
+        "  --dtls-key PATH            DTLS server private key PEM (bootstrap)\n"
+        "  --dtls-ca PATH             DTLS client CA PEM (bootstrap)\n"
+        "  --dtls-material-dir DIR    directory for PEM material resolved from ietf-keystore/ietf-truststore (default <data-dir>/dtls)\n"
+        "  --sctp-pam SERVICE         PAM service for DTLS password auth (e.g. stelleri-netconf)\n"
+        "  --max-sessions N           maximum concurrent NETCONF sessions (0 = unlimited)\n"
+        "  --idle-timeout SECONDS     terminate idle NETCONF sessions (0 = disabled)\n"
+        "  --wait-online              exit 0 once stellerid is serving NETCONF (daemon up)\n"
+        "  --wait-timeout SECONDS     --wait-online timeout (default: forever)\n"
+        "  --help                     show this help\n",
         program);
 }
 
@@ -72,7 +91,8 @@ int runWaitOnline(const Options& options)
     }
     const std::string socketPath = *options.netconfOptions.unixSocketPath;
     const bool bounded = options.waitTimeoutSeconds != 0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(options.waitTimeoutSeconds);
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(options.waitTimeoutSeconds);
     if (bounded) {
         std::fprintf(stdout, "stellerid: waiting for stellerid to come up (timeout %us)\n",
             options.waitTimeoutSeconds);
@@ -82,14 +102,16 @@ int runWaitOnline(const Options& options)
     std::fflush(stdout);
 
     while (!bounded || std::chrono::steady_clock::now() < deadline) {
-        auto session = stelleri::client::NetconfSession::connectUnix(socketPath, options.yangDir.string());
+        auto session =
+            stelleri::client::NetconfSession::connectUnix(socketPath, options.yangDir.string());
         if (session) {
             std::printf("stellerid: up, network-online\n");
             return 0;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
-    std::fprintf(stderr, "stellerid: network-online timeout after %us\n", options.waitTimeoutSeconds);
+    std::fprintf(
+        stderr, "stellerid: network-online timeout after %us\n", options.waitTimeoutSeconds);
     return 1;
 }
 
@@ -127,8 +149,8 @@ int main(int argc, char** argv)
 
     try {
         stelleri::SchemaContext schema(options.yangDir);
-        std::printf("stellerid: loaded %zu YANG modules from %s\n",
-            schema.loadedModules().size(), options.yangDir.c_str());
+        std::printf("stellerid: loaded %zu YANG modules from %s\n", schema.loadedModules().size(),
+            options.yangDir.c_str());
 
         // System first: hostname, timezone, DNS and NTP are in place
         // before interfaces and routes come up.
@@ -146,10 +168,10 @@ int main(int argc, char** argv)
         // plugins share the daemon's sparverius socket path with
         // the NETCONF server, so they can never disagree about
         // where the supervisor is.
-        const std::optional<std::filesystem::path> sparveriusSocket
-            = options.netconfOptions.sparveriusSocketPath
-                ? std::optional<std::filesystem::path>(*options.netconfOptions.sparveriusSocketPath)
-                : std::nullopt;
+        const std::optional<std::filesystem::path> sparveriusSocket =
+            options.netconfOptions.sparveriusSocketPath
+            ? std::optional<std::filesystem::path>(*options.netconfOptions.sparveriusSocketPath)
+            : std::nullopt;
         stelleri::ZfsPlugin zfs(sparveriusSocket);
         stelleri::JailPlugin jail(sparveriusSocket);
         stelleri::InterfacesPlugin interfaces;
@@ -175,7 +197,8 @@ int main(int argc, char** argv)
         // VMs last: a guest may attach to a tap/epair interface
         // the interfaces/vnet plugins created in the same commit.
         stelleri::VmPlugin vm(sparveriusSocket);
-        std::array<stelleri::Plugin*, 12> plugins{&system, &hardware, &zfs, &jail, &interfaces, &routing, &firewall, &lldp, &wireless, &netgraph, &vnet, &vm};
+        std::array<stelleri::Plugin*, 12> plugins{&system, &hardware, &zfs, &jail, &interfaces,
+            &routing, &firewall, &lldp, &wireless, &netgraph, &vnet, &vm};
 
         // Loopback is owned by stelleri unconditionally (kernel state only,
         // nothing in the datastore); do it before anything might need it.
@@ -183,7 +206,8 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "stellerid: warning: %s\n", res.error().message.c_str());
         }
 
-        stelleri::Datastore datastore(schema, plugins, options.startupPath, true, options.operationalPath);
+        stelleri::Datastore datastore(
+            schema, plugins, options.startupPath, true, options.operationalPath);
 
         // Start the NETCONF server before loading startup data: it implements
         // additional YANG modules in the shared context, and changing a
@@ -197,7 +221,8 @@ int main(int argc, char** argv)
             if (options.netconfOptions.unixSocketPath) {
                 std::error_code error;
                 std::filesystem::create_directories(
-                    std::filesystem::path(*options.netconfOptions.unixSocketPath).parent_path(), error);
+                    std::filesystem::path(*options.netconfOptions.unixSocketPath).parent_path(),
+                    error);
             }
             server.emplace(schema, datastore, options.netconfOptions);
             if (auto res = server->start(); !res) {
@@ -221,10 +246,11 @@ int main(int argc, char** argv)
             // Committed changes become netconf-config-change notifications,
             // like sysrepo generates them for its notification subscribers.
             datastore.setCommitNotification(
-                [&datastore, &server, &startupLoaded](const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
-                    const auto notification = stelleri::netconf::configChangeNotification(
-                        datastore.schema().context(), info,
-                        server->usernameForSession(sessionId), sessionId);
+                [&datastore, &server, &startupLoaded](
+                    const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
+                    const auto notification =
+                        stelleri::netconf::configChangeNotification(datastore.schema().context(),
+                            info, server->usernameForSession(sessionId), sessionId);
                     if (notification) {
                         server->sendNotification(*notification);
                     }
@@ -258,7 +284,9 @@ int main(int argc, char** argv)
         if (server) {
             if (auto res = server->validateStartupEndpoints(); !res) {
                 std::fprintf(stderr,
-                    "stellerid: error: startup DTLS configuration invalid: %s\n" "stellerid: affected DTLS endpoints will not bind; " "fix the configuration over the UNIX socket\n",
+                    "stellerid: error: startup DTLS configuration invalid: %s\n"
+                    "stellerid: affected DTLS endpoints will not bind; "
+                    "fix the configuration over the UNIX socket\n",
                     res.error().message.c_str());
             }
         }
@@ -319,7 +347,8 @@ int main(int argc, char** argv)
                 [[maybe_unused]] const auto currentFib = fib;
                 auto events = monitor.drain();
                 if (!events) {
-                    std::fprintf(stderr, "stellerid: route monitor: %s\n", events.error().message.c_str());
+                    std::fprintf(
+                        stderr, "stellerid: route monitor: %s\n", events.error().message.c_str());
                 } else if (server && !events->empty()) {
                     // No bespoke route-change notification: kernel
                     // routes are operational data under

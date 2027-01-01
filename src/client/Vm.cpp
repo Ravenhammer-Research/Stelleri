@@ -12,14 +12,11 @@ namespace {
 
 const detail::Domain& vmDomain()
 {
-    static const detail::Domain domain{
-        "stelleri-vm", "virtual-machines", "virtual-machine",
-        {"name", "enabled", "cpus", "memory-mib", "firmware", "bootrom",
-            "uuid", "restart-policy", "console", "framebuffer",
-            "framebuffer-resolution", "disk/name", "disk/source",
-            "disk/path", "disk/dataset", "disk/format", "disk/readonly",
-            "disk/boot", "network/name", "network/model",
-            "network/host-interface", "network/mac-address"},
+    static const detail::Domain domain{"stelleri-vm", "virtual-machines", "virtual-machine",
+        {"name", "enabled", "cpus", "memory-mib", "firmware", "bootrom", "uuid", "restart-policy",
+            "console", "framebuffer", "framebuffer-resolution", "disk/name", "disk/source",
+            "disk/path", "disk/dataset", "disk/format", "disk/readonly", "disk/boot",
+            "network/name", "network/model", "network/host-interface", "network/mac-address"},
         {"depends", "passthrough"}};
     return domain;
 }
@@ -31,8 +28,7 @@ Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits)
     return detail::domainLeafEdits(vmDomain(), edits, "virtual machine");
 }
 
-std::vector<VirtualMachine> parseVirtualMachines(
-    const libyang::DataNode& data)
+std::vector<VirtualMachine> parseVirtualMachines(const libyang::DataNode& data)
 {
     std::vector<VirtualMachine> result;
     const detail::Domain& domain = vmDomain();
@@ -43,8 +39,7 @@ std::vector<VirtualMachine> parseVirtualMachines(
     for (auto entry : yang::children(*container, domain.list, domain.module)) {
         VirtualMachine vm;
         vm.name = detail::leaf(entry, "name", domain.module);
-        vm.enabled
-            = yang::boolean(entry, "enabled", domain.module).value_or(true);
+        vm.enabled = yang::boolean(entry, "enabled", domain.module).value_or(true);
         vm.cpus = yang::u32(entry, "cpus", domain.module).value_or(0);
         vm.memoryMib = detail::u64Leaf(entry, "memory-mib", domain.module);
         if (auto state = yang::child(entry, "state", domain.module)) {
@@ -64,8 +59,7 @@ std::vector<VirtualMachine> parseVirtualMachines(
 Result<std::vector<VirtualMachine>> NetconfSession::virtualMachines()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
             return std::vector<VirtualMachine>{};
         }
@@ -75,8 +69,7 @@ Result<std::vector<VirtualMachine>> NetconfSession::virtualMachines()
     }
 }
 
-Result<> NetconfSession::applyVmEdits(const std::vector<VmEdit>& edits,
-    bool commit)
+Result<> NetconfSession::applyVmEdits(const std::vector<VmEdit>& edits, bool commit)
 {
     auto leafEdits = vmLeafEdits(edits);
     if (!leafEdits) {

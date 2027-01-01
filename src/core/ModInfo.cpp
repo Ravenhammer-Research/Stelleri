@@ -75,13 +75,16 @@ std::vector<const lys_module*> importedModules(const lys_module* module)
         }
     };
     LYA_COUNT_T u;
-    LYA_FOR (module->parsed->imports, u) {
+    LYA_FOR(module->parsed->imports, u)
+    {
         consider(module->parsed->imports[u].module);
     }
-    LYA_FOR (module->parsed->includes, u) {
+    LYA_FOR(module->parsed->includes, u)
+    {
         LYA_COUNT_T v;
         const lysp_submodule* submodule = module->parsed->includes[u].submodule;
-        LYA_FOR (submodule->imports, v) {
+        LYA_FOR(submodule->imports, v)
+        {
             consider(submodule->imports[v].module);
         }
     }
@@ -106,18 +109,16 @@ bool moduleImports(const lys_module* module, const lys_module* imported)
 /// and grafting the original children into it then mixes contexts
 /// (lyd_insert_child LY_EINVAL). The duplicate stays in the original
 /// contexts throughout.
-std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
-    const libyang::DataNode& node)
+std::optional<libyang::DataNode> selectWithAncestors(
+    libyang::Context&, const libyang::DataNode& node)
 {
     std::vector<libyang::DataNode> chain;
-    for (std::optional<libyang::DataNode> current = node; current;
-         current = current->parent()) {
+    for (std::optional<libyang::DataNode> current = node; current; current = current->parent()) {
         chain.push_back(*current);
     }
     std::reverse(chain.begin(), chain.end());
 
-    libyang::DataNode duplicate = chain.front().duplicate(
-        libyang::DuplicationOptions::Recursive);
+    libyang::DataNode duplicate = chain.front().duplicate(libyang::DuplicationOptions::Recursive);
     libyang::DataNode level = duplicate;
     for (std::size_t i = 1; i < chain.size(); ++i) {
         // Index of the next ancestor among its siblings in the original.
@@ -145,7 +146,8 @@ std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
                 continue;
             }
             // Keep list keys: the entry is meaningless without them.
-            if (children[j].schema().nodeType() == libyang::NodeType::Leaf && children[j].schema().asLeaf().isKey()) {
+            if (children[j].schema().nodeType() == libyang::NodeType::Leaf
+                && children[j].schema().asLeaf().isKey()) {
                 continue;
             }
             children[j].unlink();
@@ -417,10 +419,9 @@ Result<> ModInfo::populateDataHandles(libyang::Context& ctx)
                     try {
                         handle->mergeWithSiblings(std::move(*piece));
                     } catch (const std::exception& e) {
-                        throw std::runtime_error(std::format(
-                            "merge module {} node {} handle {} piece {}: {}",
-                            mod.module, node.path(), handle->path(),
-                            piece->path(), e.what()));
+                        throw std::runtime_error(
+                            std::format("merge module {} node {} handle {} piece {}: {}",
+                                mod.module, node.path(), handle->path(), piece->path(), e.what()));
                     }
                 }
             }

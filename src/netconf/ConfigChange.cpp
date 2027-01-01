@@ -51,8 +51,8 @@ std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
 
     ly_ctx* rawCtx = retrieveContext(ctx);
     lyd_node* notification = nullptr;
-    if (lyd_new_path(nullptr, rawCtx, "/ietf-netconf-notifications:netconf-config-change",
-            nullptr, 0, &notification)
+    if (lyd_new_path(nullptr, rawCtx, "/ietf-netconf-notifications:netconf-config-change", nullptr,
+            0, &notification)
         != LY_SUCCESS) {
         return std::nullopt;
     }
@@ -60,9 +60,12 @@ std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
     lyd_node* changedBy = nullptr;
     const auto sid = std::to_string(sessionId);
     if (lyd_new_inner(notification, nullptr, "changed-by", 0, &changedBy) != LY_SUCCESS
-        || lyd_new_term(changedBy, nullptr, "username", std::string(username).c_str(), 0, nullptr) != LY_SUCCESS
+        || lyd_new_term(changedBy, nullptr, "username", std::string(username).c_str(), 0, nullptr)
+            != LY_SUCCESS
         || lyd_new_term(changedBy, nullptr, "session-id", sid.c_str(), 0, nullptr) != LY_SUCCESS
-        || lyd_new_term(notification, nullptr, "datastore", std::string(datastore).c_str(), 0, nullptr) != LY_SUCCESS) {
+        || lyd_new_term(
+               notification, nullptr, "datastore", std::string(datastore).c_str(), 0, nullptr)
+            != LY_SUCCESS) {
         lyd_free_all(notification);
         return std::nullopt;
     }
@@ -126,7 +129,8 @@ std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
                 return std::nullopt;
             }
             if (lyd_new_term(edit, nullptr, "target", path.c_str(), 0, nullptr) != LY_SUCCESS
-                || lyd_new_term(edit, nullptr, "operation", editOperation.c_str(), 0, nullptr) != LY_SUCCESS) {
+                || lyd_new_term(edit, nullptr, "operation", editOperation.c_str(), 0, nullptr)
+                    != LY_SUCCESS) {
                 lyd_free_all(notification);
                 return std::nullopt;
             }
@@ -160,9 +164,9 @@ std::optional<libyang::DataNode> configChangeNotification(libyang::Context& ctx,
 {
     // libyang-cpp does not bind the data diff API (see AGENTS.md).
     lyd_node* diff = nullptr;
-    if (lyd_diff_siblings(before ? getRawNode(*before) : nullptr,
-            after ? getRawNode(*after) : nullptr, 0, &diff)
-        != LY_SUCCESS
+    if (lyd_diff_siblings(
+            before ? getRawNode(*before) : nullptr, after ? getRawNode(*after) : nullptr, 0, &diff)
+            != LY_SUCCESS
         || !diff) {
         return std::nullopt;
     }

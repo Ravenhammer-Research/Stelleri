@@ -42,8 +42,7 @@ std::optional<int> sysctlInt(const char* name)
 {
     int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0
-        || length != sizeof(value)) {
+    if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0 || length != sizeof(value)) {
         return std::nullopt;
     }
     return value;
@@ -117,10 +116,7 @@ private:
         std::set<devinfo_handle_t> visited;
     };
 
-    static std::string text(const char* value)
-    {
-        return value != nullptr ? value : "";
-    }
+    static std::string text(const char* value) { return value != nullptr ? value : ""; }
 
     static int collectChild(struct devinfo_dev* child, void* arg)
     {
@@ -153,8 +149,7 @@ private:
 bool endsWithNumber(const std::string& name, std::size_t& digitsBegin)
 {
     digitsBegin = name.size();
-    while (digitsBegin > 0
-        && name[digitsBegin - 1] >= '0' && name[digitsBegin - 1] <= '9') {
+    while (digitsBegin > 0 && name[digitsBegin - 1] >= '0' && name[digitsBegin - 1] <= '9') {
         --digitsBegin;
     }
     return digitsBegin < name.size();
@@ -168,8 +163,7 @@ bool naturalLess(const std::string& a, const std::string& b)
     std::size_t bDigits = 0;
     const bool aNumbered = endsWithNumber(a, aDigits);
     const bool bNumbered = endsWithNumber(b, bDigits);
-    if (aNumbered && bNumbered
-        && a.compare(0, aDigits, b, 0, bDigits) == 0) {
+    if (aNumbered && bNumbered && a.compare(0, aDigits, b, 0, bDigits) == 0) {
         const auto aValue = std::stoull(a.substr(aDigits));
         const auto bValue = std::stoull(b.substr(bDigits));
         if (aValue != bValue) {
@@ -215,10 +209,9 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
             cpus.push_back(std::move(cpu));
         }
     }
-    std::sort(cpus.begin(), cpus.end(),
-        [](const HardwareComponent& a, const HardwareComponent& b) {
-            return naturalLess(a.name, b.name);
-        });
+    std::sort(cpus.begin(), cpus.end(), [](const HardwareComponent& a, const HardwareComponent& b) {
+        return naturalLess(a.name, b.name);
+    });
     cpus.erase(std::unique(cpus.begin(), cpus.end(),
                    [](const HardwareComponent& a, const HardwareComponent& b) {
                        return a.name == b.name;
@@ -235,8 +228,8 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
     }
 
     // Network ports: a devinfo device that is also an interface.
-    const std::set<std::string> interfaces(facts.interfaceNames.begin(),
-        facts.interfaceNames.end());
+    const std::set<std::string> interfaces(
+        facts.interfaceNames.begin(), facts.interfaceNames.end());
     std::vector<HardwareComponent> ports;
     for (const auto& device : facts.devices) {
         if (device.name.empty() || !interfaces.contains(device.name)) {
@@ -250,8 +243,8 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
         }
         ports.push_back(std::move(port));
     }
-    std::sort(ports.begin(), ports.end(),
-        [](const HardwareComponent& a, const HardwareComponent& b) {
+    std::sort(
+        ports.begin(), ports.end(), [](const HardwareComponent& a, const HardwareComponent& b) {
             return naturalLess(a.name, b.name);
         });
     ports.erase(std::unique(ports.begin(), ports.end(),
@@ -260,10 +253,10 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
                     }),
         ports.end());
 
-    rest.insert(rest.end(), std::make_move_iterator(cpus.begin()),
-        std::make_move_iterator(cpus.end()));
-    rest.insert(rest.end(), std::make_move_iterator(ports.begin()),
-        std::make_move_iterator(ports.end()));
+    rest.insert(
+        rest.end(), std::make_move_iterator(cpus.begin()), std::make_move_iterator(cpus.end()));
+    rest.insert(
+        rest.end(), std::make_move_iterator(ports.begin()), std::make_move_iterator(ports.end()));
 
     // Parent and sibling position. The device-tree parent (a bus such
     // as pci0 or acpi0) is not itself a reported component, so every
@@ -279,17 +272,10 @@ std::vector<HardwareComponent> assembleHardwareInventory(const HardwareFacts& fa
         }
         component.parent = "chassis";
         switch (component.hardwareClass) {
-        case HardwareClass::Cpu:
-            component.parentRelPos = cpuPos++;
-            break;
-        case HardwareClass::Memory:
-            component.parentRelPos = memoryPos++;
-            break;
-        case HardwareClass::NetworkPort:
-            component.parentRelPos = portPos++;
-            break;
-        case HardwareClass::Chassis:
-            break;
+        case HardwareClass::Cpu: component.parentRelPos = cpuPos++; break;
+        case HardwareClass::Memory: component.parentRelPos = memoryPos++; break;
+        case HardwareClass::NetworkPort: component.parentRelPos = portPos++; break;
+        case HardwareClass::Chassis: break;
         }
         components.front().containsChild.push_back(component.name);
         components.push_back(std::move(component));

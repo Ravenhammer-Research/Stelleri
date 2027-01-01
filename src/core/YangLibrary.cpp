@@ -90,16 +90,15 @@ bool setRealLocations(ly_ctx* ctx, lyd_node* data)
             ok = false;
             break;
         }
-        const lys_module* module = ly_ctx_get_module(ctx, name->c_str(),
-            revision && !revision->empty() ? revision->c_str() : nullptr);
+        const lys_module* module = ly_ctx_get_module(
+            ctx, name->c_str(), revision && !revision->empty() ? revision->c_str() : nullptr);
         const std::string location = module && module->filepath
             ? std::string("file://") + module->filepath
             : "file://@internal";
         // Replace whatever location list generation produced with the
         // single real location.
         std::vector<lyd_node*> stale;
-        for (lyd_node* child = lyd_child(set->dnodes[i]); child;
-             child = child->next) {
+        for (lyd_node* child = lyd_child(set->dnodes[i]); child; child = child->next) {
             if (std::strcmp(LYD_NAME(child), "location") == 0) {
                 stale.push_back(child);
             }
@@ -108,8 +107,7 @@ bool setRealLocations(ly_ctx* ctx, lyd_node* data)
             lyd_unlink_tree(child);
             lyd_free_tree(child);
         }
-        ok = lyd_new_term(set->dnodes[i], nullptr, "location",
-                 location.c_str(), 0, nullptr)
+        ok = lyd_new_term(set->dnodes[i], nullptr, "location", location.c_str(), 0, nullptr)
             == LY_SUCCESS;
     }
     ly_set_free(set, nullptr);
@@ -182,8 +180,8 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
              "ietf-datastores:startup", "ietf-datastores:operational"}) {
         const std::string path = std::format("datastore[name='{}']/schema", datastore);
         const char* value = "complete";
-        if (lyd_new_path2(data, nullptr, path.c_str(), value, std::strlen(value) * 8,
-                0, 0, nullptr, nullptr)
+        if (lyd_new_path2(
+                data, nullptr, path.c_str(), value, std::strlen(value) * 8, 0, 0, nullptr, nullptr)
             != LY_SUCCESS) {
             lyd_free_all(data);
             return std::nullopt;
@@ -211,22 +209,20 @@ std::optional<libyang::DataNode> generateYangLibrary(libyang::Context& context)
                     + "/stelleri-mounted-deviations@2026-12-31.yang";
             }
         }
-        const std::string entry =
-            "module-set[name='complete']"
-            "/module[name='stelleri-mounted-deviations']";
+        const std::string entry = "module-set[name='complete']"
+                                  "/module[name='stelleri-mounted-deviations']";
         const struct {
             const char* leaf;
             std::string value;
         } leaves[] = {
             {"revision", "2026-12-31"},
-            {"namespace",
-                "urn:stelleri:params:xml:ns:yang:stelleri-mounted-deviations"},
+            {"namespace", "urn:stelleri:params:xml:ns:yang:stelleri-mounted-deviations"},
             {"location", location},
         };
         for (const auto& [leaf, value] : leaves) {
             const std::string path = entry + "/" + leaf;
-            if (lyd_new_path2(data, nullptr, path.c_str(), value.c_str(),
-                    value.size() * 8, 0, 0, nullptr, nullptr)
+            if (lyd_new_path2(data, nullptr, path.c_str(), value.c_str(), value.size() * 8, 0, 0,
+                    nullptr, nullptr)
                 != LY_SUCCESS) {
                 lyd_free_all(data);
                 return std::nullopt;
@@ -262,8 +258,8 @@ bool yangLibraryContentIdMatches(const libyang::DataNode& yangLibrary)
     return false;
 }
 
-Result<std::vector<std::string>> dependencyOrder(libyang::Context& context,
-    const std::vector<std::string>& modules)
+Result<std::vector<std::string>> dependencyOrder(
+    libyang::Context& context, const std::vector<std::string>& modules)
 {
     const ly_ctx* ctx = retrieveContext(context);
     const std::set<std::string> available(modules.begin(), modules.end());

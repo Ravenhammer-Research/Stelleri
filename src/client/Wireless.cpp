@@ -19,8 +19,7 @@ std::string leaf(const libyang::DataNode& parent, const char* name)
     return yang::value(parent, name, kModule).value_or("");
 }
 
-std::optional<std::int32_t> signedLeaf(const libyang::DataNode& parent,
-    const char* name)
+std::optional<std::int32_t> signedLeaf(const libyang::DataNode& parent, const char* name)
 {
     auto text = yang::value(parent, name, kModule);
     if (!text) {
@@ -32,13 +31,10 @@ std::optional<std::int32_t> signedLeaf(const libyang::DataNode& parent,
 std::uint32_t unsignedLeaf(const libyang::DataNode& parent, const char* name)
 {
     auto text = yang::value(parent, name, kModule);
-    return text ? static_cast<std::uint32_t>(
-                      std::strtoul(text->c_str(), nullptr, 10))
-                : 0;
+    return text ? static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 10)) : 0;
 }
 
-std::optional<libyang::DataNode> interfacesNode(
-    const std::optional<libyang::DataNode>& data)
+std::optional<libyang::DataNode> interfacesNode(const std::optional<libyang::DataNode>& data)
 {
     if (!data) {
         return std::nullopt;
@@ -63,15 +59,13 @@ std::string keyLiteral(const std::string& value)
 Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         std::vector<WirelessState> result;
         auto interfaces = interfacesNode(data);
         if (!interfaces) {
             return result;
         }
-        for (auto iface
-             : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+        for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
             auto wireless = yang::child(iface, "wireless", kModule);
             if (!wireless) {
                 continue;
@@ -81,26 +75,21 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                 continue;
             }
             WirelessState state;
-            state.interface
-                = yang::value(iface, "name", "ietf-interfaces").value_or("");
+            state.interface = yang::value(iface, "name", "ietf-interfaces").value_or("");
             state.available = true;
-            state.wpaSupplicantAvailable
-                = yang::boolean(*stateNode, "wpa-supplicant-available",
-                      kModule)
-                    .value_or(false);
-            state.clientState
-                = yang::identitySuffix(leaf(*stateNode, "client-state"));
+            state.wpaSupplicantAvailable =
+                yang::boolean(*stateNode, "wpa-supplicant-available", kModule).value_or(false);
+            state.clientState = yang::identitySuffix(leaf(*stateNode, "client-state"));
             state.wpaState = leaf(*stateNode, "wpa-state");
             state.ssid = leaf(*stateNode, "ssid");
             state.bssid = leaf(*stateNode, "bssid");
             state.frequency = unsignedLeaf(*stateNode, "frequency");
             state.channel = unsignedLeaf(*stateNode, "channel");
-            state.operatingFrequency = yang::identitySuffix(
-                leaf(*stateNode, "operating-frequency"));
+            state.operatingFrequency =
+                yang::identitySuffix(leaf(*stateNode, "operating-frequency"));
             state.signalDb = signedLeaf(*stateNode, "signal-db");
             state.noiseDb = signedLeaf(*stateNode, "noise-db");
-            if (auto txRate = yang::value(*stateNode, "tx-rate-mbps",
-                    kModule)) {
+            if (auto txRate = yang::value(*stateNode, "tx-rate-mbps", kModule)) {
                 state.txRateMbps = std::strtod(txRate->c_str(), nullptr);
             }
             state.keyManagement = leaf(*stateNode, "key-management");
@@ -109,49 +98,39 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
             state.parentDevice = leaf(*stateNode, "parent-device");
             state.operatingMode = leaf(*stateNode, "operating-mode");
             state.country = leaf(*stateNode, "country");
-            if (auto sku = yang::value(*stateNode, "regdomain-sku",
-                    kModule)) {
-                state.regdomainSku = static_cast<std::uint32_t>(
-                    std::strtoul(sku->c_str(), nullptr, 10));
+            if (auto sku = yang::value(*stateNode, "regdomain-sku", kModule)) {
+                state.regdomainSku =
+                    static_cast<std::uint32_t>(std::strtoul(sku->c_str(), nullptr, 10));
             }
-            for (auto node
-                 : yang::children(*stateNode, "scan-result", kModule)) {
+            for (auto node : yang::children(*stateNode, "scan-result", kModule)) {
                 WirelessScanResult scan;
                 scan.interface = state.interface;
                 scan.bssid = leaf(node, "bssid");
                 scan.ssid = leaf(node, "ssid");
                 scan.frequency = unsignedLeaf(node, "frequency");
                 scan.channel = unsignedLeaf(node, "channel");
-                scan.operatingFrequency = yang::identitySuffix(
-                    leaf(node, "operating-frequency"));
+                scan.operatingFrequency = yang::identitySuffix(leaf(node, "operating-frequency"));
                 scan.signalDb = signedLeaf(node, "signal-db");
                 scan.noiseDb = signedLeaf(node, "noise-db");
                 scan.security = leaf(node, "security");
-                scan.keyManagement
-                    = yang::values(node, "key-management", kModule);
-                scan.privacy
-                    = yang::boolean(node, "privacy", kModule).value_or(false);
-                if (auto beacon = yang::value(node,
-                        "beacon-interval-ms", kModule)) {
-                    scan.beaconIntervalMs = static_cast<std::uint32_t>(
-                        std::strtoul(beacon->c_str(), nullptr, 10));
+                scan.keyManagement = yang::values(node, "key-management", kModule);
+                scan.privacy = yang::boolean(node, "privacy", kModule).value_or(false);
+                if (auto beacon = yang::value(node, "beacon-interval-ms", kModule)) {
+                    scan.beaconIntervalMs =
+                        static_cast<std::uint32_t>(std::strtoul(beacon->c_str(), nullptr, 10));
                 }
                 if (!scan.bssid.empty()) {
                     state.scanResults.push_back(std::move(scan));
                 }
             }
-            if (auto longTail = yang::child(*wireless, "long-tail",
-                    kModule)) {
-                if (auto ltState = yang::child(*longTail, "state",
-                        kModule)) {
+            if (auto longTail = yang::child(*wireless, "long-tail", kModule)) {
+                if (auto ltState = yang::child(*longTail, "state", kModule)) {
                     for (auto node : ltState->immediateChildren()) {
                         const std::string name = node.schema().name();
                         if (node.isTerm()) {
                             // Leaf-list entries comma-join.
-                            const std::string value
-                                = node.asTerm().valueStr();
-                            auto [it, inserted]
-                                = state.longTail.emplace(name, value);
+                            const std::string value = node.asTerm().valueStr();
+                            auto [it, inserted] = state.longTail.emplace(name, value);
                             if (!inserted) {
                                 it->second = std::format("{},{}", it->second, value);
                             }
@@ -161,22 +140,20 @@ Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
                         // term leaves under name[key]/leaf (key
                         // is the first term leaf, when present).
                         std::string prefix = name;
-                        for (auto childNode :
-                             node.immediateChildren()) {
+                        for (auto childNode : node.immediateChildren()) {
                             if (childNode.isTerm()) {
-                                prefix = std::format("{}[{}='{}']",
-                                    name, childNode.schema().name(), childNode.asTerm().valueStr());
+                                prefix = std::format("{}[{}='{}']", name, childNode.schema().name(),
+                                    childNode.asTerm().valueStr());
                                 break;
                             }
                         }
                         if (name == "desired-channel") {
                             prefix = name;
                         }
-                        for (auto childNode :
-                             node.immediateChildren()) {
+                        for (auto childNode : node.immediateChildren()) {
                             if (childNode.isTerm()) {
-                                state.longTail[std::format("{}/{}", prefix, childNode.schema().name())]
-                                    = childNode.asTerm().valueStr();
+                                state.longTail[std::format("{}/{}", prefix,
+                                    childNode.schema().name())] = childNode.asTerm().valueStr();
                             }
                         }
                     }
@@ -201,36 +178,28 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
         if (!interfaces) {
             return result;
         }
-        for (auto iface
-             : yang::children(*interfaces, "interface", "ietf-interfaces")) {
+        for (auto iface : yang::children(*interfaces, "interface", "ietf-interfaces")) {
             auto wireless = yang::child(iface, "wireless", kModule);
             if (!wireless) {
                 continue;
             }
-            const std::string name
-                = yang::value(iface, "name", "ietf-interfaces").value_or("");
+            const std::string name = yang::value(iface, "name", "ietf-interfaces").value_or("");
             for (auto node : yang::children(*wireless, "network", kModule)) {
                 WirelessNetwork network;
                 network.interface = name;
                 network.ssid = leaf(node, "ssid");
                 network.security = leaf(node, "security");
-                network.enabled
-                    = yang::boolean(node, "enabled", kModule).value_or(true);
+                network.enabled = yang::boolean(node, "enabled", kModule).value_or(true);
                 network.priority = signedLeaf(node, "priority").value_or(0);
-                network.hidden
-                    = yang::boolean(node, "hidden", kModule).value_or(false);
+                network.hidden = yang::boolean(node, "hidden", kModule).value_or(false);
                 network.bssid = leaf(node, "bssid");
-                for (const auto& frequency
-                     : yang::values(node, "frequency", kModule)) {
+                for (const auto& frequency : yang::values(node, "frequency", kModule)) {
                     network.frequencies.push_back(
-                        static_cast<std::uint32_t>(
-                            std::strtoul(frequency.c_str(), nullptr, 10)));
+                        static_cast<std::uint32_t>(std::strtoul(frequency.c_str(), nullptr, 10)));
                 }
-                network.fastTransition
-                    = yang::boolean(node, "fast-transition", kModule)
-                          .value_or(false);
-                network.fils
-                    = yang::boolean(node, "fils", kModule).value_or(false);
+                network.fastTransition =
+                    yang::boolean(node, "fast-transition", kModule).value_or(false);
+                network.fils = yang::boolean(node, "fils", kModule).value_or(false);
                 network.mode = leaf(*wireless, "mode");
                 network.parentDevice = leaf(*wireless, "parent-device");
                 if (auto eap = yang::child(node, "eap", kModule)) {
@@ -248,7 +217,6 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
     }
 }
 
-
 /// Long-tail leaf allowlist for typed edits: first path segment
 /// must be one of these (scalar leaves, desired-channel,
 /// tx-params/roam-params/wme-ac/wep-key/app-ie lists, and the
@@ -257,38 +225,97 @@ Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
 bool validLongTailPath(const std::string& path)
 {
     static const std::set<std::string> kFirst = {
-        "ampdu-tx", "ampdu-rx", "amsdu-tx", "amsdu-rx", "vht",
-        "vht40", "vht80", "vht160", "vht80p80", "vht-stbc-tx",
-        "vht-stbc-rx", "ht-compat", "short-gi", "rifs",
-        "greenfield", "stbc", "ldpc", "uapsd", "pure-g", "pure-n",
-        "ap-bridge", "hide-ssid", "inactivity", "tsn", "dwds",
-        "burst", "fast-frames", "dynamic-turbo", "dfs", "dotd",
-        "doth", "wps", "quiet", "mesh-peering", "mesh-forward",
-        "mesh-gate", "wme", "ampdu-density", "ampdu-limit",
-        "amsdu-limit", "ht-conf", "smps", "ht-prot-mode",
-        "prot-mode", "auth-mode", "station-name",
-        "desired-channel", "chan-list", "beacon-interval",
-        "dtim-period", "bmiss-threshold", "bgscan-idle",
-        "bgscan-interval", "scan-valid", "frag-threshold",
-        "rts-threshold", "powersave-sleep", "quiet-period",
-        "quiet-count", "quiet-offset", "quiet-duration",
-        "mesh-ttl", "hwmp-max-hops", "hwmp-ttl", "tdma-slot",
-        "tdma-slot-count", "tdma-slot-length",
-        "tdma-beacon-interval", "wep-tx-key", "tx-power",
-        "wep-mode", "mesh-id", "mesh-metric", "mesh-path",
-        "hwmp-root-mode", "mac-acl-policy", "mac-acl-entry",
-        "tx-params", "roam-params", "wme-ac", "wep-key", "app-ie",
+        "ampdu-tx",
+        "ampdu-rx",
+        "amsdu-tx",
+        "amsdu-rx",
+        "vht",
+        "vht40",
+        "vht80",
+        "vht160",
+        "vht80p80",
+        "vht-stbc-tx",
+        "vht-stbc-rx",
+        "ht-compat",
+        "short-gi",
+        "rifs",
+        "greenfield",
+        "stbc",
+        "ldpc",
+        "uapsd",
+        "pure-g",
+        "pure-n",
+        "ap-bridge",
+        "hide-ssid",
+        "inactivity",
+        "tsn",
+        "dwds",
+        "burst",
+        "fast-frames",
+        "dynamic-turbo",
+        "dfs",
+        "dotd",
+        "doth",
+        "wps",
+        "quiet",
+        "mesh-peering",
+        "mesh-forward",
+        "mesh-gate",
+        "wme",
+        "ampdu-density",
+        "ampdu-limit",
+        "amsdu-limit",
+        "ht-conf",
+        "smps",
+        "ht-prot-mode",
+        "prot-mode",
+        "auth-mode",
+        "station-name",
+        "desired-channel",
+        "chan-list",
+        "beacon-interval",
+        "dtim-period",
+        "bmiss-threshold",
+        "bgscan-idle",
+        "bgscan-interval",
+        "scan-valid",
+        "frag-threshold",
+        "rts-threshold",
+        "powersave-sleep",
+        "quiet-period",
+        "quiet-count",
+        "quiet-offset",
+        "quiet-duration",
+        "mesh-ttl",
+        "hwmp-max-hops",
+        "hwmp-ttl",
+        "tdma-slot",
+        "tdma-slot-count",
+        "tdma-slot-length",
+        "tdma-beacon-interval",
+        "wep-tx-key",
+        "tx-power",
+        "wep-mode",
+        "mesh-id",
+        "mesh-metric",
+        "mesh-path",
+        "hwmp-root-mode",
+        "mac-acl-policy",
+        "mac-acl-entry",
+        "tx-params",
+        "roam-params",
+        "wme-ac",
+        "wep-key",
+        "app-ie",
     };
     if (path.empty() || path.front() == '/' || path.back() == '/'
-        || path.find("..") != std::string::npos
-        || path.find("//") != std::string::npos
+        || path.find("..") != std::string::npos || path.find("//") != std::string::npos
         || path.find(':') != std::string::npos) {
         return false;
     }
     for (const char ch : path) {
-        const bool ok = (ch >= 'a' && ch <= 'z')
-            || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-            || ch == '-' || ch == '_' || ch == '/' || ch == '['
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '/' || ch == '['
             || ch == ']' || ch == '=' || ch == '\'' || ch == '.';
         if (!ok) {
             return false;
@@ -298,12 +325,10 @@ bool validLongTailPath(const std::string& path)
     return kFirst.contains(path.substr(0, end));
 }
 
-Result<std::vector<LeafEdit>> wirelessLeafEdits(
-    const std::vector<WirelessEdit>& edits)
+Result<std::vector<LeafEdit>> wirelessLeafEdits(const std::vector<WirelessEdit>& edits)
 {
     std::vector<LeafEdit> leafEdits;
-    const auto set = [&leafEdits](const std::string& path,
-                         const std::string& value) {
+    const auto set = [&leafEdits](const std::string& path, const std::string& value) {
         leafEdits.push_back(LeafEdit{path, value, "merge"});
     };
     for (const auto& edit : edits) {
@@ -337,8 +362,7 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
             set(std::format("{}/mac-address", wireless), *edit.macAddress);
         }
         if (edit.uniqueBssid) {
-            set(std::format("{}/unique-bssid", wireless),
-                *edit.uniqueBssid ? "true" : "false");
+            set(std::format("{}/unique-bssid", wireless), *edit.uniqueBssid ? "true" : "false");
         }
         if (edit.vapBssid) {
             set(std::format("{}/vap-bssid", wireless), *edit.vapBssid);
@@ -405,14 +429,15 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
         if (edit.ssid.empty()) {
             continue;
         }
-        const std::string network = std::format("{}/network[ssid={}]", wireless, keyLiteral(edit.ssid));
+        const std::string network =
+            std::format("{}/network[ssid={}]", wireless, keyLiteral(edit.ssid));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{network, std::nullopt, "delete"});
             continue;
         }
         if (!edit.security) {
-            return fail(std::format(
-                "wireless network edit for '{}' requires a security mode", edit.ssid));
+            return fail(
+                std::format("wireless network edit for '{}' requires a security mode", edit.ssid));
         }
         set(std::format("{}/ssid", network), edit.ssid);
         set(std::format("{}/security", network), *edit.security);
@@ -435,8 +460,7 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
             set(std::format("{}/passphrase", network), *edit.passphrase);
         }
         if (edit.passphraseKeystoreRef) {
-            set(std::format("{}/passphrase-keystore-ref", network),
-                *edit.passphraseKeystoreRef);
+            set(std::format("{}/passphrase-keystore-ref", network), *edit.passphraseKeystoreRef);
         }
         if (edit.fastTransition) {
             set(std::format("{}/fast-transition", network),
@@ -450,8 +474,7 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
             set(std::format("{}/fils", network), *edit.fils ? "true" : "false");
         }
         if (edit.wpsDisabled) {
-            set(std::format("{}/wps-disabled", network),
-                *edit.wpsDisabled ? "true" : "false");
+            set(std::format("{}/wps-disabled", network), *edit.wpsDisabled ? "true" : "false");
         }
         if (edit.dppConnector) {
             set(std::format("{}/dpp-connector", network), *edit.dppConnector);
@@ -492,8 +515,7 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
             set(std::format("{}/private-key", eap), *edit.privateKey);
         }
         if (edit.privateKeyPassphrase) {
-            set(std::format("{}/private-key-passphrase", eap),
-                *edit.privateKeyPassphrase);
+            set(std::format("{}/private-key-passphrase", eap), *edit.privateKeyPassphrase);
         }
         if (edit.domainSuffixMatch) {
             set(std::format("{}/domain-suffix-match", eap), *edit.domainSuffixMatch);
@@ -517,8 +539,7 @@ Result<std::vector<LeafEdit>> wirelessLeafEdits(
     return leafEdits;
 }
 
-Result<> NetconfSession::applyWirelessEdits(
-    const std::vector<WirelessEdit>& edits, bool commit)
+Result<> NetconfSession::applyWirelessEdits(const std::vector<WirelessEdit>& edits, bool commit)
 {
     auto leafEdits = wirelessLeafEdits(edits);
     if (!leafEdits) {
@@ -530,12 +551,10 @@ Result<> NetconfSession::applyWirelessEdits(
     return applyLeafEdits(*leafEdits, commit);
 }
 
-
 Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         std::vector<WirelessRadio> result;
         if (!data) {
             return result;
@@ -552,8 +571,7 @@ Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
             return result;
         }
         const auto decimalLeaf = [](const libyang::DataNode& parent,
-                                     const char* name)
-            -> std::optional<double> {
+                                     const char* name) -> std::optional<double> {
             auto text = yang::value(parent, name, kModule);
             if (!text) {
                 return std::nullopt;
@@ -565,32 +583,23 @@ Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
             radio.name = leaf(node, "name");
             radio.configuredCountry = leaf(node, "country");
             radio.configuredRegdomain = leaf(node, "regdomain");
-            radio.configuredTxPowerMaxDb
-                = decimalLeaf(node, "tx-power-max");
+            radio.configuredTxPowerMaxDb = decimalLeaf(node, "tx-power-max");
             if (auto stateNode = yang::child(node, "state", kModule)) {
                 radio.driver = leaf(*stateNode, "driver");
-                radio.present
-                    = yang::boolean(*stateNode, "present", kModule)
-                          .value_or(false);
+                radio.present = yang::boolean(*stateNode, "present", kModule).value_or(false);
                 radio.vaps = yang::values(*stateNode, "vap", kModule);
-                radio.supportedModes
-                    = yang::values(*stateNode, "supported-mode", kModule);
-                for (const auto& band
-                     : yang::values(*stateNode, "band", kModule)) {
+                radio.supportedModes = yang::values(*stateNode, "supported-mode", kModule);
+                for (const auto& band : yang::values(*stateNode, "band", kModule)) {
                     radio.bands.push_back(yang::identitySuffix(band));
                 }
-                radio.capabilities
-                    = yang::values(*stateNode, "capability", kModule);
-                radio.cryptoCapabilities = yang::values(*stateNode,
-                    "crypto-capability", kModule);
-                const auto caps = [&stateNode](const char* name)
-                    -> std::optional<std::uint32_t> {
+                radio.capabilities = yang::values(*stateNode, "capability", kModule);
+                radio.cryptoCapabilities = yang::values(*stateNode, "crypto-capability", kModule);
+                const auto caps = [&stateNode](const char* name) -> std::optional<std::uint32_t> {
                     auto text = yang::value(*stateNode, name, kModule);
                     if (!text) {
                         return std::nullopt;
                     }
-                    return static_cast<std::uint32_t>(
-                        std::strtoul(text->c_str(), nullptr, 10));
+                    return static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 10));
                 };
                 radio.driverCaps = caps("driver-caps");
                 radio.cryptoCaps = caps("crypto-caps");
@@ -599,26 +608,18 @@ Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
                 radio.country = leaf(*stateNode, "country");
                 radio.regdomainSku = caps("regdomain-sku");
                 radio.txPowerDb = decimalLeaf(*stateNode, "tx-power");
-                radio.txPowerMaxDb
-                    = decimalLeaf(*stateNode, "tx-power-max");
-                radio.channelsTruncated
-                    = yang::boolean(*stateNode, "channels-truncated",
-                          kModule)
-                          .value_or(false);
-                for (auto channelNode
-                     : yang::children(*stateNode, "channel", kModule)) {
+                radio.txPowerMaxDb = decimalLeaf(*stateNode, "tx-power-max");
+                radio.channelsTruncated =
+                    yang::boolean(*stateNode, "channels-truncated", kModule).value_or(false);
+                for (auto channelNode : yang::children(*stateNode, "channel", kModule)) {
                     WirelessRadioChannel channel;
-                    channel.frequency
-                        = unsignedLeaf(channelNode, "frequency");
-                    channel.channel
-                        = unsignedLeaf(channelNode, "channel");
+                    channel.frequency = unsignedLeaf(channelNode, "frequency");
+                    channel.channel = unsignedLeaf(channelNode, "channel");
                     channel.flags = unsignedLeaf(channelNode, "flags");
-                    channel.operatingFrequency = yang::identitySuffix(
-                        leaf(channelNode, "operating-frequency"));
-                    channel.widthMhz
-                        = unsignedLeaf(channelNode, "width");
-                    channel.maxTxPowerDb
-                        = decimalLeaf(channelNode, "max-tx-power");
+                    channel.operatingFrequency =
+                        yang::identitySuffix(leaf(channelNode, "operating-frequency"));
+                    channel.widthMhz = unsignedLeaf(channelNode, "width");
+                    channel.maxTxPowerDb = decimalLeaf(channelNode, "max-tx-power");
                     radio.channels.push_back(std::move(channel));
                 }
             }
@@ -632,24 +633,22 @@ Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
     }
 }
 
-Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
-    const std::vector<WirelessRadioEdit>& edits)
+Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(const std::vector<WirelessRadioEdit>& edits)
 {
     std::vector<LeafEdit> leafEdits;
     for (const auto& edit : edits) {
         if (edit.name.empty()) {
             return fail("wireless radio edit requires a radio name");
         }
-        const std::string base = std::format(
-            "/stelleri-wireless:wireless/radio[name={}]", keyLiteral(edit.name));
+        const std::string base =
+            std::format("/stelleri-wireless:wireless/radio[name={}]", keyLiteral(edit.name));
         if (edit.remove) {
             leafEdits.push_back(LeafEdit{base, std::nullopt, "delete"});
             continue;
         }
         leafEdits.push_back(LeafEdit{std::format("{}/name", base), edit.name, "merge"});
         if (edit.country) {
-            leafEdits.push_back(
-                LeafEdit{std::format("{}/country", base), *edit.country, "merge"});
+            leafEdits.push_back(LeafEdit{std::format("{}/country", base), *edit.country, "merge"});
         }
         if (edit.regdomain) {
             leafEdits.push_back(
@@ -657,16 +656,14 @@ Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
         }
         if (edit.txPowerMaxDb) {
             char buffer[32] = {};
-            std::snprintf(buffer, sizeof(buffer), "%.1f",
-                *edit.txPowerMaxDb);
-            leafEdits.push_back(
-                LeafEdit{std::format("{}/tx-power-max", base), buffer, "merge"});
+            std::snprintf(buffer, sizeof(buffer), "%.1f", *edit.txPowerMaxDb);
+            leafEdits.push_back(LeafEdit{std::format("{}/tx-power-max", base), buffer, "merge"});
         }
         for (const auto& field : edit.removeFields) {
-            if (field != "country" && field != "regdomain"
-                && field != "tx-power-max") {
+            if (field != "country" && field != "regdomain" && field != "tx-power-max") {
                 return fail(std::format(
-                    "cannot delete wireless radio field '{}' (want country/regdomain/tx-power-max)", field));
+                    "cannot delete wireless radio field '{}' (want country/regdomain/tx-power-max)",
+                    field));
             }
             leafEdits.push_back(
                 LeafEdit{std::format("{}/{}", base, field), std::nullopt, "delete"});
@@ -688,18 +685,15 @@ Result<> NetconfSession::applyWirelessRadioEdits(
     return applyLeafEdits(*leafEdits, commit);
 }
 
-
 // stelleri-wireless RPCs (wireless-scan / wps-push-button / wps-pin /
 // dpp-bootstrap-qr-code): input trees are libyang data nodes built
 // by sendNetconfRpc, output read back as data nodes. No XML text.
-Result<std::vector<WirelessScanResult>> NetconfSession::wirelessScan(
-    const std::string& interface)
+Result<std::vector<WirelessScanResult>> NetconfSession::wirelessScan(const std::string& interface)
 {
     if (interface.empty()) {
         return fail("wireless-scan requires an interface");
     }
-    auto output = sendNetconfRpc(kModule, "wireless-scan",
-        {{"interface", interface}});
+    auto output = sendNetconfRpc(kModule, "wireless-scan", {{"interface", interface}});
     if (!output) {
         return std::unexpected(output.error());
     }
@@ -722,8 +716,8 @@ Result<std::vector<WirelessScanResult>> NetconfSession::wirelessScan(
     return result;
 }
 
-Result<> NetconfSession::wpsPushButton(const std::string& interface,
-    const std::optional<std::string>& bssid)
+Result<> NetconfSession::wpsPushButton(
+    const std::string& interface, const std::optional<std::string>& bssid)
 {
     if (interface.empty()) {
         return fail("wps-push-button requires an interface");
@@ -743,8 +737,7 @@ Result<std::string> NetconfSession::wpsPin(const std::string& interface,
     if (interface.empty()) {
         return fail("wps-pin requires an interface");
     }
-    if (pin && (pin->empty()
-            || pin->find_first_not_of("0123456789") != std::string::npos)) {
+    if (pin && (pin->empty() || pin->find_first_not_of("0123456789") != std::string::npos)) {
         return fail("wps-pin pin must be digits only (schema pattern [0-9]+)");
     }
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves = {
@@ -765,8 +758,7 @@ Result<std::string> NetconfSession::wpsPin(const std::string& interface,
     return yang::value(**output, "pin", kModule).value_or("");
 }
 
-Result<> NetconfSession::dppBootstrapQrCode(const std::string& interface,
-    const std::string& uri)
+Result<> NetconfSession::dppBootstrapQrCode(const std::string& interface, const std::string& uri)
 {
     if (interface.empty()) {
         return fail("dpp-bootstrap-qr-code requires an interface");
@@ -774,8 +766,8 @@ Result<> NetconfSession::dppBootstrapQrCode(const std::string& interface,
     if (uri.empty()) {
         return fail("dpp-bootstrap-qr-code requires a DPP: bootstrap URI");
     }
-    return sendNetconfRpcOk(kModule, "dpp-bootstrap-qr-code",
-        {{"interface", interface}, {"uri", uri}});
+    return sendNetconfRpcOk(
+        kModule, "dpp-bootstrap-qr-code", {{"interface", interface}, {"uri", uri}});
 }
 
 } // namespace stelleri::client

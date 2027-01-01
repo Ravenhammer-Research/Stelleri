@@ -18,7 +18,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
     /// Bring lo0 up with 127.0.0.1/8 and ::1/128 through ioctl(2).
     ///

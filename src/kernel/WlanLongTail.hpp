@@ -68,13 +68,13 @@ struct WlanLongTailConfig {
     std::optional<bool> vht80p80;
     std::optional<bool> vhtStbcTx;
     std::optional<bool> vhtStbcRx;
-    std::optional<bool> htCompat;   // IEEE80211_IOC_HTCOMPAT
-    std::optional<bool> shortGi;    // IEEE80211_IOC_SHORTGI
-    std::optional<bool> rifs;       // IEEE80211_IOC_RIFS
+    std::optional<bool> htCompat; // IEEE80211_IOC_HTCOMPAT
+    std::optional<bool> shortGi; // IEEE80211_IOC_SHORTGI
+    std::optional<bool> rifs; // IEEE80211_IOC_RIFS
     std::optional<bool> greenfield; // IEEE80211_IOC_GREENFIELD
-    std::optional<bool> stbc;       // IEEE80211_IOC_STBC
-    std::optional<bool> ldpc;       // IEEE80211_IOC_LDPC
-    std::optional<bool> uapsd;      // IEEE80211_IOC_UAPSD
+    std::optional<bool> stbc; // IEEE80211_IOC_STBC
+    std::optional<bool> ldpc; // IEEE80211_IOC_LDPC
+    std::optional<bool> uapsd; // IEEE80211_IOC_UAPSD
     /// off / static / dynamic (IEEE80211_IOC_SMPS,
     /// IEEE80211_HTCAP_SMPS_* values).
     std::optional<std::string> smps;
@@ -86,19 +86,19 @@ struct WlanLongTailConfig {
     std::optional<bool> pureN; // IEEE80211_IOC_PUREN
 
     // AP / station behaviour booleans.
-    std::optional<bool> apBridge;      // IEEE80211_IOC_APBRIDGE
-    std::optional<bool> hideSsid;      // IEEE80211_IOC_HIDESSID
-    std::optional<bool> inactivity;    // IEEE80211_IOC_INACTIVITY
-    std::optional<bool> tsn;           // IEEE80211_IOC_TSN
-    std::optional<bool> dwds;          // IEEE80211_IOC_DWDS
-    std::optional<bool> burst;         // IEEE80211_IOC_BURST
-    std::optional<bool> fastFrames;    // IEEE80211_IOC_FF
-    std::optional<bool> dynamicTurbo;  // IEEE80211_IOC_TURBOP
-    std::optional<bool> dfs;           // IEEE80211_IOC_DFS
-    std::optional<bool> dotd;          // IEEE80211_IOC_DOTD (802.11d)
-    std::optional<bool> doth;          // IEEE80211_IOC_DOTH (802.11h)
-    std::optional<bool> wps;           // IEEE80211_IOC_WPS
-    std::optional<bool> quiet;         // IEEE80211_IOC_QUIET
+    std::optional<bool> apBridge; // IEEE80211_IOC_APBRIDGE
+    std::optional<bool> hideSsid; // IEEE80211_IOC_HIDESSID
+    std::optional<bool> inactivity; // IEEE80211_IOC_INACTIVITY
+    std::optional<bool> tsn; // IEEE80211_IOC_TSN
+    std::optional<bool> dwds; // IEEE80211_IOC_DWDS
+    std::optional<bool> burst; // IEEE80211_IOC_BURST
+    std::optional<bool> fastFrames; // IEEE80211_IOC_FF
+    std::optional<bool> dynamicTurbo; // IEEE80211_IOC_TURBOP
+    std::optional<bool> dfs; // IEEE80211_IOC_DFS
+    std::optional<bool> dotd; // IEEE80211_IOC_DOTD (802.11d)
+    std::optional<bool> doth; // IEEE80211_IOC_DOTH (802.11h)
+    std::optional<bool> wps; // IEEE80211_IOC_WPS
+    std::optional<bool> quiet; // IEEE80211_IOC_QUIET
 
     /// none / open / shared / 8021x / wpa
     /// (IEEE80211_IOC_AUTHMODE, IEEE80211_AUTH_*).
@@ -128,17 +128,17 @@ struct WlanLongTailConfig {
     std::optional<std::vector<std::uint32_t>> chanList;
 
     // Timers / thresholds (units in the field names).
-    std::optional<std::uint32_t> beaconIntervalTu;   // IOC_BEACON_INTERVAL
-    std::optional<std::uint32_t> dtimPeriod;         // 1..15
-    std::optional<std::uint32_t> bmissThreshold;     // 1..255
-    std::optional<std::uint32_t> bgscanIdleMs;       // >= 100
-    std::optional<std::uint32_t> bgscanIntervalSec;  // >= 15
-    std::optional<std::uint32_t> scanValidSec;       // >= 10
+    std::optional<std::uint32_t> beaconIntervalTu; // IOC_BEACON_INTERVAL
+    std::optional<std::uint32_t> dtimPeriod; // 1..15
+    std::optional<std::uint32_t> bmissThreshold; // 1..255
+    std::optional<std::uint32_t> bgscanIdleMs; // >= 100
+    std::optional<std::uint32_t> bgscanIntervalSec; // >= 15
+    std::optional<std::uint32_t> scanValidSec; // >= 10
     std::optional<std::uint32_t> fragThresholdBytes; // 256..2346
-    std::optional<std::uint32_t> rtsThresholdBytes;  // 1..2346
-    std::optional<std::uint32_t> powersaveSleepTu;   // IOC_POWERSAVESLEEP
-    std::optional<std::uint32_t> quietPeriod;        // beacon intervals
-    std::optional<std::uint32_t> quietCount;         // TBTTs, != 0
+    std::optional<std::uint32_t> rtsThresholdBytes; // 1..2346
+    std::optional<std::uint32_t> powersaveSleepTu; // IOC_POWERSAVESLEEP
+    std::optional<std::uint32_t> quietPeriod; // beacon intervals
+    std::optional<std::uint32_t> quietCount; // TBTTs, != 0
     std::optional<std::uint32_t> quietOffsetTu;
     std::optional<std::uint32_t> quietDurationTu;
     /// Transmit power cap for this VAP, dBm in 0.5 steps
@@ -199,7 +199,7 @@ struct WlanLongTailConfig {
         std::string ac; // BE / BK / VI / VO
         // Self (channel) parameters.
         std::optional<bool> ackPolicy; // IOC_WME_ACKPOLICY
-        std::optional<bool> acm;       // IOC_WME_ACM (read-only on sta)
+        std::optional<bool> acm; // IOC_WME_ACM (read-only on sta)
         std::optional<std::uint32_t> aifs;
         std::optional<std::uint32_t> cwMinLog2;
         std::optional<std::uint32_t> cwMaxLog2;
@@ -229,7 +229,7 @@ struct WlanLongTailConfig {
     std::optional<std::uint32_t> meshTtl;
     std::optional<bool> meshPeering; // IOC_MESH_AP
     std::optional<bool> meshForward; // IOC_MESH_FWRD
-    std::optional<bool> meshGate;    // IOC_MESH_GATE
+    std::optional<bool> meshGate; // IOC_MESH_GATE
     /// Link metric / path selection protocol names, <= 11 chars
     /// (IOC_MESH_PR_METRIC / _PR_PATH; AIRTIME / HWMP today).
     std::optional<std::string> meshMetric;
@@ -242,8 +242,8 @@ struct WlanLongTailConfig {
 
     // TDMA (adhoc-demo VAP with TDMA properties; the vap-mode
     // enum gains tdma/ahdemo alongside this container).
-    std::optional<std::uint32_t> tdmaSlot;        // 0 = master
-    std::optional<std::uint32_t> tdmaSlotCount;   // 1..8
+    std::optional<std::uint32_t> tdmaSlot; // 0 = master
+    std::optional<std::uint32_t> tdmaSlotCount; // 1..8
     std::optional<std::uint32_t> tdmaSlotLengthUs; // 150..65000
     std::optional<std::uint32_t> tdmaBeaconInterval; // superframes, != 0
 
@@ -313,8 +313,7 @@ struct WlanIoctlOp {
     std::string description;
     bool operator==(const WlanIoctlOp&) const = default;
 };
-Result<std::vector<WlanIoctlOp>> planWlanLongTail(
-    const WlanLongTailConfig& config);
+Result<std::vector<WlanIoctlOp>> planWlanLongTail(const WlanLongTailConfig& config);
 
 /// Apply the complete desired long-tail config to one VAP.
 /// Validates first (nothing is touched on a validation error);
@@ -325,8 +324,7 @@ Result<std::vector<WlanIoctlOp>> planWlanLongTail(
 /// transaction), which the plugin reports as a commit error
 /// with the interface left at the partially applied state --
 /// same contract as the rest of applyWireless.
-Result<> applyWlanLongTail(const std::string& interface,
-    const WlanLongTailConfig& config);
+Result<> applyWlanLongTail(const std::string& interface, const WlanLongTailConfig& config);
 
 /// Best-effort operational readback (see WlanLongTailState).
 /// Errors only when the interface does not answer net80211
@@ -335,8 +333,7 @@ Result<WlanLongTailState> readWlanLongTail(const std::string& interface);
 
 /// mac:kick -- deauthenticate one station (IEEE80211_IOC_MLME,
 /// MLME_DEAUTH / REASON_AUTH_EXPIRE). An action, not config.
-Result<> kickWlanStation(const std::string& interface,
-    const std::string& macAddress);
+Result<> kickWlanStation(const std::string& interface, const std::string& macAddress);
 /// mac:flush -- empty the MAC ACL database (MACCMD_FLUSH).
 Result<> flushWlanMacAcl(const std::string& interface);
 /// Mesh routing-table flush (MESH_RTCMD_FLUSH).
@@ -354,9 +351,7 @@ std::string wlanPhyModeName(int index);
 int wlanWmeAcIndex(const std::string& ac);
 /// Chanlist bit vector (32 bytes, setbit numbering) for a
 /// channel list; inverse decoder for readback.
-Result<std::array<std::uint8_t, 32>> encodeChanList(
-    const std::vector<std::uint32_t>& channels);
-std::vector<std::uint32_t> decodeChanList(
-    const std::array<std::uint8_t, 32>& bits);
+Result<std::array<std::uint8_t, 32>> encodeChanList(const std::vector<std::uint32_t>& channels);
+std::vector<std::uint32_t> decodeChanList(const std::array<std::uint8_t, 32>& bits);
 
 } // namespace stelleri::kernel

@@ -31,8 +31,7 @@ thread_local std::vector<std::string> g_provisionedInstances;
 const SchemaMountPoint* findMountPoint(const char* module, const char* label)
 {
     for (const auto& point : schemaMountPoints()) {
-        if (std::strcmp(point.module, module) == 0
-            && std::strcmp(point.label, label) == 0) {
+        if (std::strcmp(point.module, module) == 0 && std::strcmp(point.label, label) == 0) {
             return &point;
         }
     }
@@ -41,16 +40,14 @@ const SchemaMountPoint* findMountPoint(const char* module, const char* label)
 
 std::string mountPointEntryPath(const SchemaMountPoint& point)
 {
-    return std::string("/ietf-yang-schema-mount:schema-mounts/mount-point[module='")
-        + point.module + "'][label='" + point.label + "']";
+    return std::string("/ietf-yang-schema-mount:schema-mounts/mount-point[module='") + point.module
+        + "'][label='" + point.label + "']";
 }
 
 bool isMountRootName(const char* name)
 {
-    return std::strcmp(name, "vrf-root") == 0
-        || std::strcmp(name, "vsi-root") == 0
-        || std::strcmp(name, "vv-root") == 0
-        || std::strcmp(name, "vnet-root") == 0;
+    return std::strcmp(name, "vrf-root") == 0 || std::strcmp(name, "vsi-root") == 0
+        || std::strcmp(name, "vv-root") == 0 || std::strcmp(name, "vnet-root") == 0;
 }
 
 /// Insert a yang-library below `target` in an ext-data copy: copied
@@ -60,8 +57,7 @@ bool isMountRootName(const char* name)
 /// not an inline schema: the schema-mounts entry in operational data
 /// already says shared-schema, and the generated tree is recorded
 /// so the Datastore persists it into the operational datastore.
-LY_ERR insertYangLibrary(lyd_node* operational, lyd_node* target,
-    const ly_ctx* rawCtx)
+LY_ERR insertYangLibrary(lyd_node* operational, lyd_node* target, const ly_ctx* rawCtx)
 {
     // Generate from the parent context rather than duplicating
     // another instance's mounted yang-library: that node lives in
@@ -78,18 +74,16 @@ LY_ERR insertYangLibrary(lyd_node* operational, lyd_node* target,
         return LY_EINT;
     }
     lyd_node* duplicate = nullptr;
-    return lyd_dup_single(libyang::getRawNode(*generated), target,
-        LYD_DUP_RECURSIVE, &duplicate);
+    return lyd_dup_single(libyang::getRawNode(*generated), target, LYD_DUP_RECURSIVE, &duplicate);
 }
-
 
 /// Find the mount root node for `instancePath` by walking siblings
 /// and children by schema name and list-key value. lyd_find_path
 /// on a tree containing mounted data can return LY_ERECOMPILE
 /// after the parent context recompiled, even for a node that was
 /// just merged in; walking does not recompile paths.
-lyd_node* findMountRootByWalk(lyd_node* root, const SchemaMountPoint& point,
-    const std::string& instancePath)
+lyd_node* findMountRootByWalk(
+    lyd_node* root, const SchemaMountPoint& point, const std::string& instancePath)
 {
     // Instance name from the [name='...'] predicate, if any.
     std::string instanceName;
@@ -112,11 +106,9 @@ lyd_node* findMountRootByWalk(lyd_node* root, const SchemaMountPoint& point,
                     return current;
                 }
                 for (lyd_node* ancestor = lyd_parent(current); ancestor;
-                     ancestor = lyd_parent(ancestor)) {
-                    for (lyd_node* child = lyd_child(ancestor); child;
-                         child = child->next) {
-                        if (std::strcmp(LYD_NAME(child), "name") == 0
-                            && lyd_get_value(child)
+                    ancestor = lyd_parent(ancestor)) {
+                    for (lyd_node* child = lyd_child(ancestor); child; child = child->next) {
+                        if (std::strcmp(LYD_NAME(child), "name") == 0 && lyd_get_value(child)
                             && instanceName == lyd_get_value(child)) {
                             return current;
                         }
@@ -141,7 +133,8 @@ lyd_node* findMountRootByWalk(lyd_node* root, const SchemaMountPoint& point,
 /// generated yang-library is added to the copy only; it is not
 /// recorded and never reaches the operational datastore.
 LY_ERR provisionMissingInstance(lyd_node** operational,
-    const SchemaMountPoint& point, const lyd_node* parent,
+    const SchemaMountPoint& point,
+    const lyd_node* parent,
     const ly_ctx* rawCtx)
 {
     const std::string entryPath = mountPointEntryPath(point);
@@ -212,8 +205,8 @@ LY_ERR provisionMissingInstance(lyd_node** operational,
         // The instance is not in operational data yet; add its mount chain.
         lyd_node* created = nullptr;
         g_extDataStage = "provision-new-path";
-        rc = lyd_new_path(nullptr, LYD_CTX(*operational), instancePath.c_str(),
-            nullptr, 0, &created);
+        rc = lyd_new_path(
+            nullptr, LYD_CTX(*operational), instancePath.c_str(), nullptr, 0, &created);
         if (rc != LY_SUCCESS) {
             return rc;
         }
@@ -250,16 +243,18 @@ LY_ERR provisionMissingInstance(lyd_node** operational,
     g_extDataStage = "provision-insert-yang-library";
     rc = insertYangLibrary(*operational, target, rawCtx);
     if (rc == LY_SUCCESS && parent
-        && std::find(g_provisionedInstances.begin(), g_provisionedInstances.end(),
-               instancePath)
+        && std::find(g_provisionedInstances.begin(), g_provisionedInstances.end(), instancePath)
             == g_provisionedInstances.end()) {
         g_provisionedInstances.push_back(instancePath);
     }
     return rc;
 }
 
-LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, void*,
-    void** extData, ly_bool* extDataFree)
+LY_ERR schemaMountExtData(const lysc_ext_instance* ext,
+    const lyd_node* parent,
+    void*,
+    void** extData,
+    ly_bool* extDataFree)
 {
     *extData = nullptr;
     *extDataFree = 0;
@@ -296,8 +291,7 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, 
     for (int attempt = 0; attempt < 2; ++attempt) {
         result = nullptr;
         g_extDataStage = "dup";
-        rc = lyd_dup_siblings(getRawNode(**operational), nullptr,
-            LYD_DUP_RECURSIVE, &result);
+        rc = lyd_dup_siblings(getRawNode(**operational), nullptr, LYD_DUP_RECURSIVE, &result);
         if (rc == LY_SUCCESS) {
             // The top-level yang-library/modules-state are the
             // parent context's RFC 8525 state, not mount data.
@@ -323,8 +317,8 @@ LY_ERR schemaMountExtData(const lysc_ext_instance* ext, const lyd_node* parent, 
             rc = provisionMissingInstance(&result, *point, parent, ext->module->ctx);
         }
         if (rc == LY_SUCCESS) {
-            const lys_module* schemaMount = ly_ctx_get_module_implemented(ext->module->ctx,
-                "ietf-yang-schema-mount");
+            const lys_module* schemaMount =
+                ly_ctx_get_module_implemented(ext->module->ctx, "ietf-yang-schema-mount");
             if (!schemaMount) {
                 rc = LY_EINT;
             } else {
@@ -492,33 +486,30 @@ void installSchemaMountCallback(libyang::Context& context)
     ly_ctx_set_ext_data_clb(retrieveContext(context), schemaMountExtData, nullptr);
 }
 
-Result<bool> provisionSchemaMountOperational(libyang::Context& context,
-    std::optional<libyang::DataNode>& operational)
+Result<bool> provisionSchemaMountOperational(
+    libyang::Context& context, std::optional<libyang::DataNode>& operational)
 {
     // Inserting a yang-library below a mount instance may consult
     // the ext-data callback; serve it the tree being provisioned.
     OperationalScope scope(operational);
     try {
         bool changed = false;
-        auto ensurePath = [&](const std::string& path,
-                              const std::optional<std::string>& value) {
+        auto ensurePath = [&](const std::string& path, const std::optional<std::string>& value) {
             // parent-reference is a leaf-list: findPath on it
             // without a predicate is LY_EVALID, and existence is
             // per value (checked by the caller), so skip the
             // existence check for it entirely.
-            if (operational
-                && path.find("parent-reference") == std::string::npos
+            if (operational && path.find("parent-reference") == std::string::npos
                 && operational->findPath(path)) {
                 return;
             }
             if (!operational) {
-                operational = value ? context.newPath(path, *value)
-                                    : context.newPath(path);
+                operational = value ? context.newPath(path, *value) : context.newPath(path);
             } else if (value && path.find("parent-reference") != std::string::npos) {
                 // Leaf-list entry: lyd_new_path adds an entry;
                 // CreationOptions::Update would replace the first.
-                if (lyd_new_path(getRawNode(*operational), retrieveContext(context),
-                        path.c_str(), value->c_str(), 0, nullptr)
+                if (lyd_new_path(getRawNode(*operational), retrieveContext(context), path.c_str(),
+                        value->c_str(), 0, nullptr)
                     != LY_SUCCESS) {
                     throw std::runtime_error("cannot add parent-reference " + *value);
                 }
@@ -548,8 +539,7 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
             for (const char* reference : point.parentReferences) {
                 // Leaf-list: existence is per value, not per path.
                 const std::string leafList = entry + "/shared-schema/parent-reference";
-                if (operational
-                    && operational->findPath(leafList + "[.='" + reference + "']")) {
+                if (operational && operational->findPath(leafList + "[.='" + reference + "']")) {
                     continue;
                 }
                 ensurePath(leafList, reference);
@@ -587,8 +577,7 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
                         return fail("cannot generate yang-library for schema-mount provisioning");
                     }
                 }
-                root.insertChild(yangLibrary->duplicate(
-                    libyang::DuplicationOptions::Recursive));
+                root.insertChild(yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
                 changed = true;
             }
         }
@@ -598,16 +587,15 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
         // implicitly and then requires the mandatory content-id.
         // It is also the server's RFC 8525 yang-library, which
         // operational reads serve.
-        if (!operational->findPath(
-                "/ietf-yang-library:yang-library/content-id")) {
+        if (!operational->findPath("/ietf-yang-library:yang-library/content-id")) {
             if (!yangLibrary) {
                 yangLibrary = generateYangLibrary(context);
                 if (!yangLibrary) {
                     return fail("cannot generate yang-library for schema-mount provisioning");
                 }
             }
-            operational->mergeWithSiblings(yangLibrary->duplicate(
-                libyang::DuplicationOptions::Recursive));
+            operational->mergeWithSiblings(
+                yangLibrary->duplicate(libyang::DuplicationOptions::Recursive));
             operational = operational->firstSibling();
             changed = true;
         }
@@ -618,8 +606,7 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
         // or mounted) fails Present/full validation without it.
         // Provision it with the yang-library content-id, which
         // changes exactly when the module set changes.
-        if (!operational->findPath(
-                "/ietf-yang-library:modules-state/module-set-id")) {
+        if (!operational->findPath("/ietf-yang-library:modules-state/module-set-id")) {
             if (!yangLibrary) {
                 yangLibrary = generateYangLibrary(context);
                 if (!yangLibrary) {
@@ -635,21 +622,18 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
             if (contentId.empty()) {
                 return fail("generated yang-library has no content-id");
             }
-            ensurePath("/ietf-yang-library:modules-state/module-set-id",
-                contentId);
+            ensurePath("/ietf-yang-library:modules-state/module-set-id", contentId);
         }
         return changed;
     } catch (const std::exception& e) {
-        return fail(std::string("cannot provision schema-mount operational data: ")
-            + e.what());
+        return fail(std::string("cannot provision schema-mount operational data: ") + e.what());
     }
 }
 
-Result<> createSharedMountContexts(libyang::Context& context,
-    const std::optional<libyang::DataNode>& operational)
+Result<> createSharedMountContexts(
+    libyang::Context& context, const std::optional<libyang::DataNode>& operational)
 {
-    if (!operational
-        || !operational->findPath("/ietf-yang-schema-mount:schema-mounts")) {
+    if (!operational || !operational->findPath("/ietf-yang-schema-mount:schema-mounts")) {
         return fail("schema-mount operational data is not provisioned; "
                     "refusing to parse mounted data without it");
     }
@@ -662,20 +646,18 @@ Result<> createSharedMountContexts(libyang::Context& context,
         for (auto root : operational->siblings()) {
             for (auto node : root.childrenDfs()) {
                 if (node.schema().name() == "yang-library"
-                    && node.schema().module().name() == "ietf-yang-library"
-                    && node.parent()
+                    && node.schema().module().name() == "ietf-yang-library" && node.parent()
                     && isMountRootName(node.parent()->schema().name().c_str())
                     && !yangLibraryContentIdMatches(node)) {
-                    return fail(std::format(
-                        "yang-library below {} does not match its content-id; "
-                        "refusing to create shared schema-mount contexts from it",
-                        node.parent()->path()));
+                    return fail(
+                        std::format("yang-library below {} does not match its content-id; "
+                                    "refusing to create shared schema-mount contexts from it",
+                            node.parent()->path()));
                 }
             }
         }
     } catch (const std::exception& e) {
-        return fail(std::string("cannot validate yang-library content-id: ")
-            + e.what());
+        return fail(std::string("cannot validate yang-library content-id: ") + e.what());
     }
 
     OperationalScope scope(operational);
@@ -715,8 +697,7 @@ Result<> createSharedMountContexts(libyang::Context& context,
         }
         if (rc == LY_SUCCESS) {
             stage = "create-shared-context";
-            rc = lyplg_ext_schema_mount_create_shared_context(ext,
-                static_cast<lyd_node*>(extData));
+            rc = lyplg_ext_schema_mount_create_shared_context(ext, static_cast<lyd_node*>(extData));
         }
         if (extDataFree) {
             lyd_free_all(static_cast<lyd_node*>(extData));
@@ -725,8 +706,7 @@ Result<> createSharedMountContexts(libyang::Context& context,
             const ly_err_item* last = ly_err_last(retrieveContext(context));
             failure = Error(std::format(
                 "cannot create shared schema-mount context for '{}' at {} (libyang error {}: {})",
-                label, stage, static_cast<int>(rc),
-                last && last->msg ? last->msg : "no detail"));
+                label, stage, static_cast<int>(rc), last && last->msg ? last->msg : "no detail"));
         }
     });
     if (failure) {
@@ -754,9 +734,8 @@ void recordProvisionedMountInstances(const std::vector<std::string>& instances)
 
 void destroySharedMountContexts(libyang::Context& context)
 {
-    forEachMountPoint(context, [](lysc_ext_instance* ext) {
-        lyplg_ext_schema_mount_destroy_shared_contexts(ext);
-    });
+    forEachMountPoint(context,
+        [](lysc_ext_instance* ext) { lyplg_ext_schema_mount_destroy_shared_contexts(ext); });
 }
 
 namespace {
@@ -799,8 +778,8 @@ std::string segmentLocalName(const std::string& segment)
     return colon == std::string::npos ? name : name.substr(colon + 1);
 }
 
-std::string joinSegments(const std::vector<std::string>& segments,
-    std::size_t first, std::size_t last, bool absolute)
+std::string joinSegments(
+    const std::vector<std::string>& segments, std::size_t first, std::size_t last, bool absolute)
 {
     std::string result;
     for (std::size_t i = first; i < last; ++i) {
@@ -823,8 +802,7 @@ libyang::DataNode treeRootOf(libyang::DataNode node)
 
 } // namespace
 
-std::optional<libyang::DataNode> createPathAcrossMount(
-    libyang::Context& context,
+std::optional<libyang::DataNode> createPathAcrossMount(libyang::Context& context,
     std::optional<libyang::DataNode>& tree,
     const std::string& path,
     const std::optional<std::string>& value,
@@ -846,15 +824,14 @@ std::optional<libyang::DataNode> createPathAcrossMount(
             tree = treeRootOf(created);
             return created;
         }
-        auto created = tree->newPath(path, value,
-            options.value_or(libyang::CreationOptions::Update));
+        auto created =
+            tree->newPath(path, value, options.value_or(libyang::CreationOptions::Update));
         tree = treeRootOf(*tree);
         return created;
     }
 
     const std::string head = joinSegments(segments, 0, mount + 2, true);
-    const std::string tail = joinSegments(segments, mount + 2,
-        segments.size(), false);
+    const std::string tail = joinSegments(segments, mount + 2, segments.size(), false);
     if (!tree) {
         tree = treeRootOf(context.newPath(head));
     } else {
@@ -865,8 +842,8 @@ std::optional<libyang::DataNode> createPathAcrossMount(
     if (!mountedTop) {
         throw std::runtime_error("cannot create mounted node " + head);
     }
-    auto created = mountedTop->newPath(tail, value,
-        options.value_or(libyang::CreationOptions::Update));
+    auto created =
+        mountedTop->newPath(tail, value, options.value_or(libyang::CreationOptions::Update));
     tree = treeRootOf(*tree);
     return created;
 }

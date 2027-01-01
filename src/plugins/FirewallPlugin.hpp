@@ -11,7 +11,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
 private:
     /// True when this plugin turned net.link.ether.ipfw on (it was

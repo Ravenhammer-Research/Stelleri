@@ -34,7 +34,8 @@ struct Attachment {
 
 using Attachments = std::vector<Attachment>;
 
-void collectDirections(const libyang::DataNode& acls, std::map<std::string, Attachments>& result,
+void collectDirections(const libyang::DataNode& acls,
+    std::map<std::string, Attachments>& result,
     const std::string& scope = {})
 {
     auto attachment = yang::child(acls, "attachment-points");
@@ -118,7 +119,8 @@ std::string identitySuffix(const std::string& value)
     return colon == std::string::npos ? value : value.substr(colon + 1);
 }
 
-Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(const libyang::DataNode& container)
+Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(
+    const libyang::DataNode& container)
 {
     if (!container.child()) {
         // libyang materializes empty non-presence containers for every case.
@@ -134,13 +136,13 @@ Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(const l
     if (port && op == "eq") {
         return std::optional(std::pair{*port, *port});
     }
-    return fail(std::format("unsupported port operator '{}' (ipfw supports equality and ranges)", op));
+    return fail(
+        std::format("unsupported port operator '{}' (ipfw supports equality and ranges)", op));
 }
 
 // Every leaf below matches/actions must be one the encoder honours;
 // anything else is an explicit error, never silently ignored.
-Result<> checkSupportedLeaves(const libyang::DataNode& node,
-    const std::string& path)
+Result<> checkSupportedLeaves(const libyang::DataNode& node, const std::string& path)
 {
     static const std::set<std::string> kSupported = {
         "matches/ipv4/protocol",
@@ -149,8 +151,10 @@ Result<> checkSupportedLeaves(const libyang::DataNode& node,
         "matches/ipv6/protocol",
         "matches/ipv6/source-ipv6-network",
         "matches/ipv6/destination-ipv6-network",
-        "matches/tcp/source-port", "matches/tcp/destination-port",
-        "matches/udp/source-port", "matches/udp/destination-port",
+        "matches/tcp/source-port",
+        "matches/tcp/destination-port",
+        "matches/udp/source-port",
+        "matches/udp/destination-port",
         "matches/tcp/source-port/lower-port",
         "matches/tcp/source-port/upper-port",
         "matches/tcp/source-port/operator",
@@ -172,18 +176,21 @@ Result<> checkSupportedLeaves(const libyang::DataNode& node,
         "matches/eth/source-mac-address",
         "matches/eth/source-mac-address-mask",
         "matches/eth/ethertype",
-        "matches/ingress-interface", "matches/egress-interface",
-        "actions/forwarding", "actions/logging",
-        "actions/nat-instance", "actions/pipe", "actions/queue",
+        "matches/ingress-interface",
+        "matches/egress-interface",
+        "actions/forwarding",
+        "actions/logging",
+        "actions/nat-instance",
+        "actions/pipe",
+        "actions/queue",
     };
     for (auto child = node.child(); child; child = child->nextSibling()) {
         const std::string name(child->schema().name());
         const std::string childPath = std::format("{}/{}", path, name);
         if (!child->child()) {
             // Leaf (or empty materialized container).
-            if (name == "ipv4" || name == "ipv6" || name == "tcp"
-                || name == "udp" || name == "eth" || name == "icmp"
-                || name == "mpls") {
+            if (name == "ipv4" || name == "ipv6" || name == "tcp" || name == "udp" || name == "eth"
+                || name == "icmp" || name == "mpls") {
                 continue; // empty non-presence container
             }
             if (!kSupported.contains(childPath)) {
@@ -273,22 +280,52 @@ std::optional<kernel::MacAddress> parseMac(const std::string& text)
 std::optional<std::uint16_t> etherTypeValue(const std::string& text)
 {
     static const std::map<std::string, std::uint16_t> kNamed = {
-        {"ipv4", 2048}, {"arp", 2054}, {"wlan", 2114}, {"trill", 8947},
-        {"srp", 8938}, {"decnet", 24579}, {"rarp", 32821},
-        {"appletalk", 32923}, {"aarp", 33011}, {"vlan", 33024},
-        {"ipx", 33079}, {"qnx", 33284}, {"ipv6", 34525}, {"efc", 34824},
-        {"esp", 34825}, {"cobranet", 34841}, {"mpls-unicast", 34887},
-        {"mpls-multicast", 34888}, {"pppoe-discovery", 34915},
-        {"pppoe-session", 34916}, {"intel-ans", 34925},
-        {"jumbo-frames", 34928}, {"homeplug", 34939}, {"eap", 34958},
-        {"profinet", 34962}, {"hyperscsi", 34970}, {"aoe", 34978},
-        {"ethercat", 34980}, {"provider-bridging", 34984},
-        {"ethernet-powerlink", 34987}, {"goose", 35000}, {"gse", 35001},
-        {"sv", 35002}, {"lldp", 35020}, {"sercos", 35021},
-        {"wsmp", 35036}, {"homeplug-av-mme", 35041}, {"mrp", 35043},
-        {"macsec", 35045}, {"pbb", 35047}, {"cfm", 35074},
-        {"fcoe", 35078}, {"fcoe-ip", 35092}, {"roce", 35093},
-        {"tte", 35101}, {"hsr", 35119},
+        {"ipv4", 2048},
+        {"arp", 2054},
+        {"wlan", 2114},
+        {"trill", 8947},
+        {"srp", 8938},
+        {"decnet", 24579},
+        {"rarp", 32821},
+        {"appletalk", 32923},
+        {"aarp", 33011},
+        {"vlan", 33024},
+        {"ipx", 33079},
+        {"qnx", 33284},
+        {"ipv6", 34525},
+        {"efc", 34824},
+        {"esp", 34825},
+        {"cobranet", 34841},
+        {"mpls-unicast", 34887},
+        {"mpls-multicast", 34888},
+        {"pppoe-discovery", 34915},
+        {"pppoe-session", 34916},
+        {"intel-ans", 34925},
+        {"jumbo-frames", 34928},
+        {"homeplug", 34939},
+        {"eap", 34958},
+        {"profinet", 34962},
+        {"hyperscsi", 34970},
+        {"aoe", 34978},
+        {"ethercat", 34980},
+        {"provider-bridging", 34984},
+        {"ethernet-powerlink", 34987},
+        {"goose", 35000},
+        {"gse", 35001},
+        {"sv", 35002},
+        {"lldp", 35020},
+        {"sercos", 35021},
+        {"wsmp", 35036},
+        {"homeplug-av-mme", 35041},
+        {"mrp", 35043},
+        {"macsec", 35045},
+        {"pbb", 35047},
+        {"cfm", 35074},
+        {"fcoe", 35078},
+        {"fcoe-ip", 35092},
+        {"roce", 35093},
+        {"tte", 35101},
+        {"hsr", 35119},
     };
     if (auto it = kNamed.find(text); it != kNamed.end()) {
         return it->second;
@@ -304,8 +341,8 @@ std::optional<std::uint16_t> etherTypeValue(const std::string& text)
     return std::nullopt;
 }
 
-Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t set,
-    const AclType& aclType)
+Result<kernel::IpfwRule> encodeAce(
+    const libyang::DataNode& ace, std::uint8_t set, const AclType& aclType)
 {
     kernel::IpfwRule rule;
     rule.set = set;
@@ -341,8 +378,9 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
             if (!aclType.eth) {
                 return fail("ACE has eth matches in an ACL type without eth");
             }
-            auto parseMacField = [&](const char* leaf, const char* maskLeaf)
-                -> Result<std::optional<kernel::MacMatch>> {
+            auto parseMacField =
+                [&](const char* leaf,
+                    const char* maskLeaf) -> Result<std::optional<kernel::MacMatch>> {
                 auto text = yang::value(*eth, leaf);
                 auto maskText = yang::value(*eth, maskLeaf);
                 if (!text) {
@@ -366,14 +404,13 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
                 }
                 return match;
             };
-            auto destinationMac = parseMacField("destination-mac-address",
-                "destination-mac-address-mask");
+            auto destinationMac =
+                parseMacField("destination-mac-address", "destination-mac-address-mask");
             if (!destinationMac) {
                 return std::unexpected(destinationMac.error());
             }
             rule.destinationMac = *destinationMac;
-            auto sourceMac = parseMacField("source-mac-address",
-                "source-mac-address-mask");
+            auto sourceMac = parseMacField("source-mac-address", "source-mac-address-mask");
             if (!sourceMac) {
                 return std::unexpected(sourceMac.error());
             }
@@ -391,15 +428,15 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
         // ACE is one ipfw rule, so it cannot carry both families.
         bool sawIpv4 = false;
         bool sawIpv6 = false;
-        for (const auto& [familyName, family, allowed] :
-            {std::tuple{"ipv4", AF_INET, aclType.ipv4},
-                std::tuple{"ipv6", AF_INET6, aclType.ipv6}}) {
+        for (const auto& [familyName, family, allowed] : {std::tuple{"ipv4", AF_INET, aclType.ipv4},
+                 std::tuple{"ipv6", AF_INET6, aclType.ipv6}}) {
             auto ip = yang::child(*matches, familyName);
             if (!ip || !ip->child()) {
                 continue;
             }
             if (!allowed) {
-                return fail(std::format("ACE has {} matches in an ACL type without {}", familyName, familyName));
+                return fail(std::format(
+                    "ACE has {} matches in an ACL type without {}", familyName, familyName));
             }
             (family == AF_INET ? sawIpv4 : sawIpv6) = true;
             rule.family = family;
@@ -407,8 +444,7 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
             if (auto protocol = yang::u16(*ip, "protocol")) {
                 rule.protocol = static_cast<int>(*protocol);
             }
-            auto parseField = [&](const char* leaf)
-                -> Result<std::optional<kernel::Address>> {
+            auto parseField = [&](const char* leaf) -> Result<std::optional<kernel::Address>> {
                 auto text = yang::value(*ip, leaf);
                 if (!text) {
                     return std::optional<kernel::Address>{};
@@ -426,14 +462,14 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
                 }
                 return parsed;
             };
-            auto source = parseField(fam == AF_INET
-                ? "source-ipv4-network" : "source-ipv6-network");
+            auto source =
+                parseField(fam == AF_INET ? "source-ipv4-network" : "source-ipv6-network");
             if (!source) {
                 return std::unexpected(source.error());
             }
             rule.source = *source;
-            auto destination = parseField(fam == AF_INET
-                ? "destination-ipv4-network" : "destination-ipv6-network");
+            auto destination = parseField(
+                fam == AF_INET ? "destination-ipv4-network" : "destination-ipv6-network");
             if (!destination) {
                 return std::unexpected(destination.error());
             }
@@ -451,14 +487,15 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
                 continue;
             }
             if (aclType.pureEth()) {
-                return fail(std::format("ACE has {} matches in an eth ACL (no layer-4 in eth-acl-type)", protocolName));
+                return fail(std::format(
+                    "ACE has {} matches in an eth ACL (no layer-4 in eth-acl-type)", protocolName));
             }
             const bool isTcp = std::string(protocolName) == "tcp";
             (isTcp ? sawTcp : sawUdp) = true;
             const int want = isTcp ? IPPROTO_TCP : IPPROTO_UDP;
             if (rule.protocol && *rule.protocol != want) {
-                return fail(std::format("ACE {} matches conflict with ip protocol {}",
-                    protocolName, *rule.protocol));
+                return fail(std::format(
+                    "ACE {} matches conflict with ip protocol {}", protocolName, *rule.protocol));
             }
             rule.protocol = want;
             if (auto sourcePort = yang::child(*transport, "source-port")) {
@@ -482,16 +519,14 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
         // Layer-4 matches in a single-family mixed ACL are that
         // family's; in mixed-eth-ipv4-ipv6 with no IP container they
         // stay family-less and match either at layer 2.
-        if ((sawTcp || sawUdp) && rule.family == 0
-            && aclType.ipv4 != aclType.ipv6) {
+        if ((sawTcp || sawUdp) && rule.family == 0 && aclType.ipv4 != aclType.ipv6) {
             rule.family = aclType.ipv4 ? AF_INET : AF_INET6;
         }
         // An ethertype that is not the family of the ACE's IP/L4
         // matches can never match them (ethertype arp + ipv4
         // source, ethertype ipv6 + tcp in a mixed-eth-ipv4 ACL).
         // Ethertype-only ACEs in a mixed ACL stay legal.
-        if (rule.etherType && rule.family != 0
-            && (sawIpv4 || sawIpv6 || sawTcp || sawUdp)) {
+        if (rule.etherType && rule.family != 0 && (sawIpv4 || sawIpv6 || sawTcp || sawUdp)) {
             const std::uint16_t want = rule.family == AF_INET ? 0x0800 : 0x86dd;
             if (*rule.etherType != want) {
                 return fail("ACE ethertype does not match its IP matches");
@@ -540,8 +575,8 @@ Result<kernel::IpfwRule> encodeAce(const libyang::DataNode& ace, std::uint8_t se
     return rule;
 }
 
-Result<Plan> planAcl(const libyang::DataNode& acl,
-    const Attachments& attachments, std::uint16_t set)
+Result<Plan> planAcl(
+    const libyang::DataNode& acl, const Attachments& attachments, std::uint16_t set)
 {
     if (set > 30) {
         return fail("ipfw set must be 0..30 (31 is the reserved set)");
@@ -556,8 +591,8 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
     plan.aclName = yang::value(acl, "name").value_or("");
     plan.fingerprint = std::format("{}/set={}", yang::canonical(acl), set);
     for (const auto& attachment : attachments) {
-        plan.fingerprint.append(std::format("/{}:{}",
-            static_cast<int>(attachment.direction), attachment.interface));
+        plan.fingerprint.append(
+            std::format("/{}:{}", static_cast<int>(attachment.direction), attachment.interface));
     }
 
     auto aces = yang::child(acl, "aces");
@@ -575,12 +610,12 @@ Result<Plan> planAcl(const libyang::DataNode& acl,
             targets.push_back(Attachment{rule->direction, rule->interface});
         }
         for (const auto& attachment : targets) {
-            if (rule->direction != kernel::IpfwDirection::None
-                && !attachments.empty()
+            if (rule->direction != kernel::IpfwDirection::None && !attachments.empty()
                 && (rule->direction != attachment.direction
-                    || (!rule->interface.empty()
-                        && rule->interface != attachment.interface))) {
-                return fail(std::format("ACE {}: ingress/egress-interface match conflicts with its attachment point", aceName));
+                    || (!rule->interface.empty() && rule->interface != attachment.interface))) {
+                return fail(std::format(
+                    "ACE {}: ingress/egress-interface match conflicts with its attachment point",
+                    aceName));
             }
             auto copy = *rule;
             copy.direction = attachment.direction;
@@ -611,7 +646,8 @@ struct AclDescriptor {
     std::string rootName;
 };
 
-Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode>& tree, bool strict)
+Result<std::map<std::uint8_t, Plan>> plans(
+    const std::optional<libyang::DataNode>& tree, bool strict)
 {
     std::map<std::string, Attachments> attachments;
     std::vector<AclDescriptor> descriptors;
@@ -623,11 +659,13 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         }
     }
     if (auto instances = yang::subtree(tree, "/ietf-network-instance:network-instances")) {
-        for (auto instance : yang::children(*instances, "network-instance", "ietf-network-instance")) {
+        for (auto instance :
+            yang::children(*instances, "network-instance", "ietf-network-instance")) {
             if (!localyang::instanceEnabled(instance)) {
                 continue;
             }
-            const auto instanceName = yang::value(instance, "name", "ietf-network-instance").value_or("");
+            const auto instanceName =
+                yang::value(instance, "name", "ietf-network-instance").value_or("");
             const auto firewallSet = localyang::u16(instance, "firewall-set");
             for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
                 auto acls = yang::child(mountedRoot.node, "acls", "ietf-access-control-list");
@@ -636,8 +674,8 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
                 }
                 collectDirections(*acls, attachments, instanceName);
                 for (auto acl : yang::children(*acls, "acl", "ietf-access-control-list")) {
-                    descriptors.push_back(AclDescriptor{acl, instanceName,
-                        firewallSet, mountedRoot.rootName});
+                    descriptors.push_back(
+                        AclDescriptor{acl, instanceName, firewallSet, mountedRoot.rootName});
                 }
             }
         }
@@ -653,14 +691,16 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         if (auto explicitSet = localyang::u16(descriptors[i].acl, "ipfw-set")) {
             if (*explicitSet > 30) {
                 if (strict) {
-                    return fail(std::format("ACL {}: ipfw set must be 0..30 (31 is reserved)", yang::value(descriptors[i].acl, "name").value_or("")));
+                    return fail(std::format("ACL {}: ipfw set must be 0..30 (31 is reserved)",
+                        yang::value(descriptors[i].acl, "name").value_or("")));
                 }
                 continue;
             }
             const auto set = static_cast<std::uint8_t>(*explicitSet);
             if (claimed.contains(set)) {
                 if (strict) {
-                    return fail(std::format("ipfw set {} is claimed by both '{}' and '{}'", set, claimed[set], yang::value(descriptors[i].acl, "name").value_or("")));
+                    return fail(std::format("ipfw set {} is claimed by both '{}' and '{}'", set,
+                        claimed[set], yang::value(descriptors[i].acl, "name").value_or("")));
                 }
                 continue;
             }
@@ -675,13 +715,14 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         const auto& descriptor = descriptors[i];
         if (!descriptor.instanceSet) {
             if (strict) {
-                return fail(std::format("ACL {} has no ipfw-set (and its network instance has no firewall-set)", yang::value(descriptor.acl, "name").value_or("")));
+                return fail(std::format(
+                    "ACL {} has no ipfw-set (and its network instance has no firewall-set)",
+                    yang::value(descriptor.acl, "name").value_or("")));
             }
             continue;
         }
         std::optional<std::uint16_t> chosen;
-        for (std::uint32_t candidate = *descriptor.instanceSet; candidate <= 30;
-             ++candidate) {
+        for (std::uint32_t candidate = *descriptor.instanceSet; candidate <= 30; ++candidate) {
             if (!claimed.contains(static_cast<std::uint8_t>(candidate))) {
                 chosen = static_cast<std::uint16_t>(candidate);
                 break;
@@ -690,13 +731,12 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
         if (!chosen) {
             if (strict) {
                 return fail(std::format("no free ipfw set at or above firewall-set {} for ACL {}",
-                    *descriptor.instanceSet,
-                    yang::value(descriptor.acl, "name").value_or("")));
+                    *descriptor.instanceSet, yang::value(descriptor.acl, "name").value_or("")));
             }
             continue;
         }
-        claimed[static_cast<std::uint8_t>(*chosen)]
-            = yang::value(descriptor.acl, "name").value_or("");
+        claimed[static_cast<std::uint8_t>(*chosen)] =
+            yang::value(descriptor.acl, "name").value_or("");
         allocated[i] = chosen;
     }
 
@@ -713,7 +753,8 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             // not), vv-root takes both.
             auto aclType = aclTypeOf(descriptor.acl);
             if (!aclType) {
-                return fail(std::format("ACL {}: {}", yang::value(descriptor.acl, "name").value_or(""), aclType.error().message));
+                return fail(std::format("ACL {}: {}",
+                    yang::value(descriptor.acl, "name").value_or(""), aclType.error().message));
             }
             if (descriptor.rootName == "vsi-root" && !aclType->pureEth()) {
                 return fail("IP/mixed ACL below a vsi-root (L2) network instance");
@@ -723,13 +764,12 @@ Result<std::map<std::uint8_t, Plan>> plans(const std::optional<libyang::DataNode
             }
         }
         const auto aclName = yang::value(descriptor.acl, "name").value_or("");
-        const auto key = descriptor.scope.empty()
-            ? aclName : std::format("{}{}", descriptor.scope, aclName);
+        const auto key =
+            descriptor.scope.empty() ? aclName : std::format("{}{}", descriptor.scope, aclName);
         const auto attachmentIt = attachments.find(key);
         static const Attachments none;
         auto plan = planAcl(descriptor.acl,
-            attachmentIt != attachments.end() ? attachmentIt->second : none,
-            *allocated[i]);
+            attachmentIt != attachments.end() ? attachmentIt->second : none, *allocated[i]);
         if (!plan) {
             if (strict) {
                 return fail(std::format("ACL {}: {}", aclName, plan.error().message));
@@ -793,7 +833,9 @@ Result<IpfwObjects> ipfwObjects(const std::optional<libyang::DataNode>& tree, bo
             if (auto address = localyang::value(entry, "address")) {
                 nat.address = parseNetwork(*address);
                 if (!nat.address || nat.address->family != AF_INET) {
-                    if (auto res = failOrSkip(std::format("NAT44 instance {}: invalid alias address '{}'", nat.instance, *address));
+                    if (auto res =
+                            failOrSkip(std::format("NAT44 instance {}: invalid alias address '{}'",
+                                nat.instance, *address));
                         !res) {
                         return std::unexpected(res.error());
                     }
@@ -803,7 +845,9 @@ Result<IpfwObjects> ipfwObjects(const std::optional<libyang::DataNode>& tree, bo
             nat.interface = localyang::value(entry, "interface").value_or("");
             if (nat.instance == 0 || nat.instance > 65534
                 || (nat.address.has_value() == !nat.interface.empty())) {
-                if (auto res = failOrSkip(std::format("NAT44 instance {}: needs a number 1..65534 and exactly one of address/interface", nat.instance));
+                if (auto res = failOrSkip(std::format(
+                        "NAT44 instance {}: needs a number 1..65534 and exactly one of address/interface",
+                        nat.instance));
                     !res) {
                     return std::unexpected(res.error());
                 }
@@ -835,10 +879,11 @@ Result<IpfwObjects> ipfwObjects(const std::optional<libyang::DataNode>& tree, bo
                 if (rate < 0.0 || rate > 1.0) {
                     throw std::out_of_range("plr");
                 }
-                pipe.packetLossRate = static_cast<std::int32_t>(std::llround(
-                    rate * std::numeric_limits<std::int32_t>::max()));
+                pipe.packetLossRate = static_cast<std::int32_t>(
+                    std::llround(rate * std::numeric_limits<std::int32_t>::max()));
             } catch (...) {
-                if (auto res = failOrSkip(std::format("dummynet pipe {}: invalid packet-loss-rate '{}'", pipe.number, *plr));
+                if (auto res = failOrSkip(std::format(
+                        "dummynet pipe {}: invalid packet-loss-rate '{}'", pipe.number, *plr));
                     !res) {
                     return std::unexpected(res.error());
                 }
@@ -880,15 +925,15 @@ Result<IpfwObjects> ipfwObjects(const std::optional<libyang::DataNode>& tree, bo
 /// Configure every desired object that differs from the previous
 /// configuration. On failure the objects changed so far are rolled
 /// back best-effort (previous value reconfigured, new one destroyed).
-Result<> configureObjects(kernel::IpfwSocket& socket,
-    const IpfwObjects& desired, const IpfwObjects& previous)
+Result<> configureObjects(
+    kernel::IpfwSocket& socket, const IpfwObjects& desired, const IpfwObjects& previous)
 {
     auto rollback = [&socket, &desired, &previous]() {
         for (const auto& [number, nat] : desired.nat) {
             const auto old = previous.nat.find(number);
             if (old != previous.nat.end() && !(old->second == nat)) {
-                [[maybe_unused]] auto restored = socket.configureNat44(
-                    number, old->second.address, old->second.interface);
+                [[maybe_unused]] auto restored =
+                    socket.configureNat44(number, old->second.address, old->second.interface);
             } else if (old == previous.nat.end()) {
                 [[maybe_unused]] auto destroyed = socket.destroyNat44(number);
             }
@@ -947,8 +992,8 @@ Result<> configureObjects(kernel::IpfwSocket& socket,
 /// Destroy objects present in the previous configuration but not in
 /// the desired one. Runs after the rule sets are updated, so no rule
 /// still references them.
-Result<> destroyRemovedObjects(kernel::IpfwSocket& socket,
-    const IpfwObjects& desired, const IpfwObjects& previous)
+Result<> destroyRemovedObjects(
+    kernel::IpfwSocket& socket, const IpfwObjects& desired, const IpfwObjects& previous)
 {
     for (const auto& [number, queue] : previous.queues) {
         [[maybe_unused]] const auto& unused = queue;
@@ -985,8 +1030,7 @@ bool hasLayer2Rules(const std::map<std::uint8_t, Plan>& plans)
     for (const auto& [set, plan] : plans) {
         [[maybe_unused]] const auto planSet = set;
         for (const auto& rule : plan.rules) {
-            if (rule.layer2 || rule.sourceMac || rule.destinationMac
-                || rule.etherType) {
+            if (rule.layer2 || rule.sourceMac || rule.destinationMac || rule.etherType) {
                 return true;
             }
         }
@@ -1058,8 +1102,7 @@ Result<> applyFirewall(kernel::IpfwSocket& socket,
     for (const auto set : sets) {
         const auto oldIt = previous.find(set);
         const auto newIt = desired.find(set);
-        const bool changed = newIt == desired.end()
-            || oldIt == previous.end()
+        const bool changed = newIt == desired.end() || oldIt == previous.end()
             || oldIt->second.fingerprint != newIt->second.fingerprint;
         if (!changed) {
             continue;
@@ -1079,10 +1122,10 @@ Result<> applyFirewall(kernel::IpfwSocket& socket,
                         }
                     }
                     if (objectsChanged) {
-                        [[maybe_unused]] auto objectsRestored = configureObjects(
-                            socket, previousObjects, desiredObjects);
-                        [[maybe_unused]] auto objectsDestroyed = destroyRemovedObjects(
-                            socket, previousObjects, desiredObjects);
+                        [[maybe_unused]] auto objectsRestored =
+                            configureObjects(socket, previousObjects, desiredObjects);
+                        [[maybe_unused]] auto objectsDestroyed =
+                            destroyRemovedObjects(socket, previousObjects, desiredObjects);
                     }
                     return res;
                 }
@@ -1093,8 +1136,7 @@ Result<> applyFirewall(kernel::IpfwSocket& socket,
     // Removed instances/pipes/queues are destroyed last, after the
     // rule sets no longer reference them.
     if (objectsChanged) {
-        if (auto res = destroyRemovedObjects(socket, desiredObjects, previousObjects);
-            !res) {
+        if (auto res = destroyRemovedObjects(socket, desiredObjects, previousObjects); !res) {
             return res;
         }
     }
@@ -1146,8 +1188,11 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
     if (desiredLayer2) {
         auto current = kernel::etherIpfw();
         if (!current) {
-            return fail(std::format("layer-2 ACL rules require net.link.ether.ipfw=1, but reading it failed: {}",
-                current.error().message), current.error().code);
+            return fail(
+                std::format(
+                    "layer-2 ACL rules require net.link.ether.ipfw=1, but reading it failed: {}",
+                    current.error().message),
+                current.error().code);
         }
         enableEther = *current == 0;
     } else if (m_etherIpfwOwned) {
@@ -1165,8 +1210,7 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
         }
     }
 
-    const bool changed = firewallChanged(*desired, *previous,
-        *desiredObjects, *previousObjects);
+    const bool changed = firewallChanged(*desired, *previous, *desiredObjects, *previousObjects);
     if (!changed && !enableEther && !disableEther) {
         return {};
     }
@@ -1185,8 +1229,7 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
         return std::unexpected(guard.error());
     }
 
-    auto res = applyFirewall(*socket, *desired, *previous,
-        *desiredObjects, *previousObjects);
+    auto res = applyFirewall(*socket, *desired, *previous, *desiredObjects, *previousObjects);
 
     if (res && enableEther) {
         if (auto set = kernel::setEtherIpfw(1); !set) {
@@ -1194,11 +1237,13 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
             // not be enabled: roll the rule sets back under the
             // guard rather than silently committing rules that
             // never match.
-            [[maybe_unused]] auto rolledBack = applyFirewall(*socket,
-                *previous, *desired, *previousObjects, *desiredObjects);
-            res = fail(std::format(
-                "layer-2 ACL rules require net.link.ether.ipfw=1, but setting it failed: {}",
-                set.error().message), set.error().code);
+            [[maybe_unused]] auto rolledBack =
+                applyFirewall(*socket, *previous, *desired, *previousObjects, *desiredObjects);
+            res = fail(
+                std::format(
+                    "layer-2 ACL rules require net.link.ether.ipfw=1, but setting it failed: {}",
+                    set.error().message),
+                set.error().code);
         } else {
             m_etherIpfwOwned = true;
         }
@@ -1210,11 +1255,13 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
             // is a default-deny cut, so reinstall the previous
             // rules under the guard and keep ownership for a
             // later retry.
-            [[maybe_unused]] auto rolledBack = applyFirewall(*socket,
-                *previous, *desired, *previousObjects, *desiredObjects);
-            res = fail(std::format(
-                "removing the last layer-2 ACL rule requires restoring net.link.ether.ipfw=0, but setting it failed: {}",
-                set.error().message), set.error().code);
+            [[maybe_unused]] auto rolledBack =
+                applyFirewall(*socket, *previous, *desired, *previousObjects, *desiredObjects);
+            res = fail(
+                std::format(
+                    "removing the last layer-2 ACL rule requires restoring net.link.ether.ipfw=0, but setting it failed: {}",
+                    set.error().message),
+                set.error().code);
         } else {
             m_etherIpfwOwned = false;
         }
@@ -1222,17 +1269,18 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
 
     // Guard last: only now is the configured policy restored.
     if (auto removed = guard->remove(); !removed) {
-        return fail(std::format(
-            "{}; also failed to remove the ipfw accept-all guard "
-            "(set {} rule {} remains, traffic is not filtered): {}",
-            res ? std::string("firewall applied") : res.error().message,
-            kernel::kIpfwGuardSet, kernel::kIpfwGuardRuleNumber,
-            removed.error().message), removed.error().code);
+        return fail(
+            std::format("{}; also failed to remove the ipfw accept-all guard "
+                        "(set {} rule {} remains, traffic is not filtered): {}",
+                res ? std::string("firewall applied") : res.error().message, kernel::kIpfwGuardSet,
+                kernel::kIpfwGuardRuleNumber, removed.error().message),
+            removed.error().code);
     }
     return res;
 }
 
-Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context&)
+Result<> FirewallPlugin::provideOperational(
+    std::optional<libyang::DataNode>& root, libyang::Context&)
 {
     if (!root) {
         return {};
@@ -1276,8 +1324,7 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
             }
             for (std::size_t i = 0; i < kernelRules->size(); ++i) {
                 const auto& kernelRule = (*kernelRules)[i];
-                if (consumed[i] || kernelRule.set != plan.set
-                    || kernelRule.number == 65535
+                if (consumed[i] || kernelRule.set != plan.set || kernelRule.number == 65535
                     || kernelRule.words != encoded->words) {
                     continue;
                 }
@@ -1293,12 +1340,14 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                     continue;
                 }
                 consumed[i] = true;
-                auto& agg = aggregate[std::format("{}{}{}", plan.scope, plan.aclName, planned.aceName)];
+                auto& agg =
+                    aggregate[std::format("{}{}{}", plan.scope, plan.aclName, planned.aceName)];
                 agg.packets += kernelRule.packets;
                 agg.bytes += kernelRule.bytes;
-                auto& per = perAttachment[std::format("{}{}{}{}{}",
-                    plan.scope, plan.aclName, planned.attachment.interface,
-                    std::to_string(static_cast<int>(planned.attachment.direction)), planned.aceName)];
+                auto& per = perAttachment[std::format("{}{}{}{}{}", plan.scope, plan.aclName,
+                    planned.attachment.interface,
+                    std::to_string(static_cast<int>(planned.attachment.direction)),
+                    planned.aceName)];
                 per.packets += kernelRule.packets;
                 per.bytes += kernelRule.bytes;
                 break;
@@ -1318,11 +1367,9 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                 const auto it = aggregate.find(std::format("{}{}{}", scope, aclName, aceName));
                 const Counters counters = it != aggregate.end() ? it->second : Counters{};
                 ace.newPath("ietf-access-control-list:statistics/matched-packets",
-                    std::to_string(counters.packets),
-                    libyang::CreationOptions::Update);
+                    std::to_string(counters.packets), libyang::CreationOptions::Update);
                 ace.newPath("ietf-access-control-list:statistics/matched-octets",
-                    std::to_string(counters.bytes),
-                    libyang::CreationOptions::Update);
+                    std::to_string(counters.bytes), libyang::CreationOptions::Update);
             }
         }
         // True per-interface counters from the count rules bound to
@@ -1346,9 +1393,8 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                 }
                 for (auto aclSet : yang::children(*aclSets, "acl-set")) {
                     const auto aclName = yang::value(aclSet, "name").value_or("");
-                    const std::string prefix = std::format("{}{}{}{}{}",
-                        scope, aclName, interfaceId,
-                        std::to_string(static_cast<int>(direction)), "");
+                    const std::string prefix = std::format("{}{}{}{}{}", scope, aclName,
+                        interfaceId, std::to_string(static_cast<int>(direction)), "");
                     for (const auto& [key, counters] : perAttachment) {
                         if (!key.starts_with(prefix)) {
                             continue;
@@ -1357,11 +1403,9 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
                         const std::string base = std::format("ace-statistics[name='{}']", aceName);
                         try {
                             aclSet.newPath(std::format("{}/matched-packets", base),
-                                std::to_string(counters.packets),
-                                libyang::CreationOptions::Update);
+                                std::to_string(counters.packets), libyang::CreationOptions::Update);
                             aclSet.newPath(std::format("{}/matched-octets", base),
-                                std::to_string(counters.bytes),
-                                libyang::CreationOptions::Update);
+                                std::to_string(counters.bytes), libyang::CreationOptions::Update);
                         } catch (const std::exception&) {
                             // interface-stats feature not enabled in schema
                         }
@@ -1375,13 +1419,13 @@ Result<> FirewallPlugin::provideOperational(std::optional<libyang::DataNode>& ro
         fillAcls(*acls, "");
     }
     if (auto instances = yang::subtree(root, "/ietf-network-instance:network-instances")) {
-        for (auto instance : yang::children(*instances, "network-instance",
-                "ietf-network-instance")) {
-            const auto instanceName = yang::value(instance, "name",
-                "ietf-network-instance").value_or("");
+        for (auto instance :
+            yang::children(*instances, "network-instance", "ietf-network-instance")) {
+            const auto instanceName =
+                yang::value(instance, "name", "ietf-network-instance").value_or("");
             for (const auto& mountedRoot : localyang::mountedRoots(instance)) {
-                if (auto mounted = yang::child(mountedRoot.node, "acls",
-                        "ietf-access-control-list")) {
+                if (auto mounted =
+                        yang::child(mountedRoot.node, "acls", "ietf-access-control-list")) {
                     fillAcls(*mounted, instanceName);
                 }
             }

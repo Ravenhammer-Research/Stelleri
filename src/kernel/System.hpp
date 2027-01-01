@@ -58,8 +58,8 @@ Result<std::optional<std::string>> readFileIfExists(const std::filesystem::path&
 /// Atomically replace `path` with `content` (mode applied to the new file).
 /// A symlink at `path` is replaced, not followed. Only the timezone
 /// code below uses this; daemon configuration goes over sockets.
-Result<> writeFileAtomic(const std::filesystem::path& path, std::string_view content,
-    int mode = 0644);
+Result<> writeFileAtomic(
+    const std::filesystem::path& path, std::string_view content, int mode = 0644);
 
 /// Remove `path` if present, fsyncing the directory afterwards.
 Result<> removeFileIfExists(const std::filesystem::path& path);
@@ -166,8 +166,7 @@ Result<std::vector<ChronySource>> chronyListSources(const SystemPaths& paths);
 /// the source once instead of silently doing nothing. A server
 /// and a pool with the same address cannot be told apart in
 /// chronyd at all and are refused by SystemPlugin validation.
-Result<> chronyReconcileSources(const SystemPaths& paths,
-    const std::vector<NtpServer>& servers);
+Result<> chronyReconcileSources(const SystemPaths& paths, const std::vector<NtpServer>& servers);
 
 /// Encode one unbound-control command line ("UBCT1 <command>\n",
 /// UNBOUND_CONTROL_VERSION 1). Pure, for tests.
@@ -175,8 +174,8 @@ std::string encodeUnboundCommand(std::string_view command);
 
 /// Parse `list_forwards` output ("<zone> IN forward [+i] <addr>...")
 /// into zone -> addresses. Pure, for tests.
-Result<std::vector<std::pair<std::string, std::vector<std::string>>>>
-parseUnboundForwards(std::string_view reply);
+Result<std::vector<std::pair<std::string, std::vector<std::string>>>> parseUnboundForwards(
+    std::string_view reply);
 
 /// True when the unbound control socket exists.
 bool unboundAvailable(const SystemPaths& paths);
@@ -189,8 +188,8 @@ Result<std::vector<std::string>> unboundRootForwarders(const SystemPaths& paths)
 /// (forward_remove + forward_add over the control socket); an
 /// empty list removes the forward zone (plain recursion). Other
 /// forward/stub zones are left alone.
-Result<> unboundReconcileForwarders(const SystemPaths& paths,
-    const std::vector<std::string>& servers);
+Result<> unboundReconcileForwarders(
+    const SystemPaths& paths, const std::vector<std::string>& servers);
 
 /// One gpsd TPV (time-position-velocity) report.
 struct GpsFix {
@@ -250,8 +249,7 @@ struct GpsdReconcilePlan {
     std::vector<std::string> remove;
     bool operator==(const GpsdReconcilePlan&) const = default;
 };
-GpsdReconcilePlan gpsdReconcilePlan(
-    const std::vector<std::string>& pool,
+GpsdReconcilePlan gpsdReconcilePlan(const std::vector<std::string>& pool,
     const std::vector<std::string>& desired,
     const std::vector<std::string>& previous);
 
@@ -345,9 +343,8 @@ inline constexpr std::string_view kDefaultSparveriusSocket = "/var/run/sparveriu
 /// authenticated NETCONF user the request is made for; it is
 /// percent-encoded so no username can inject protocol fields.
 /// Pure, for tests.
-std::string encodeSparveriusRequest(SystemPowerAction action,
-    std::string_view user,
-    std::uint32_t sessionId);
+std::string encodeSparveriusRequest(
+    SystemPowerAction action, std::string_view user, std::uint32_t sessionId);
 
 /// Parse one sparverius reply line (LF optional). Success only for
 /// an "OK" reply; an "ERR <code> <message>" reply and any malformed

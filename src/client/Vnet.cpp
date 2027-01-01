@@ -20,8 +20,7 @@ std::string leaf(const libyang::DataNode& parent, const char* name)
 std::optional<libyang::DataNode> vnetNode(const libyang::DataNode& data)
 {
     for (auto sibling : data.siblings()) {
-        if (sibling.schema().name() == "vnet"
-            && sibling.schema().module().name() == kModule) {
+        if (sibling.schema().name() == "vnet" && sibling.schema().module().name() == kModule) {
             return sibling;
         }
     }
@@ -56,8 +55,7 @@ bool validJailName(const std::string& name)
 
 bool validPairName(const std::string& name)
 {
-    if (!name.starts_with("epair") || name.size() <= 5
-        || name.size() > 14) {
+    if (!name.starts_with("epair") || name.size() <= 5 || name.size() > 14) {
         return false;
     }
     return name.find_first_not_of("0123456789", 5) == std::string::npos;
@@ -80,21 +78,17 @@ std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data)
         if (auto state = yang::child(entry, "jail-state", kModule)) {
             jail.present = true;
             if (auto jid = yang::value(*state, "jid", kModule)) {
-                jail.jid = static_cast<std::int32_t>(
-                    std::strtol(jid->c_str(), nullptr, 10));
+                jail.jid = static_cast<std::int32_t>(std::strtol(jid->c_str(), nullptr, 10));
             }
             jail.vnet = yang::boolean(*state, "vnet", kModule).value_or(false);
-            jail.persist
-                = yang::boolean(*state, "persist", kModule).value_or(false);
+            jail.persist = yang::boolean(*state, "persist", kModule).value_or(false);
             jail.path = leaf(*state, "path");
             jail.hostname = leaf(*state, "hostname");
-            jail.interfacesPresent
-                = yang::values(*state, "interfaces-present", kModule);
+            jail.interfacesPresent = yang::values(*state, "interfaces-present", kModule);
             jail.presentError = leaf(*state, "present-error");
-            for (auto assigned
-                 : yang::children(*state, "assigned-interface", kModule)) {
-                jail.assigned.push_back(VnetAssignedInterface{
-                    leaf(assigned, "name"), leaf(assigned, "location")});
+            for (auto assigned : yang::children(*state, "assigned-interface", kModule)) {
+                jail.assigned.push_back(
+                    VnetAssignedInterface{leaf(assigned, "name"), leaf(assigned, "location")});
             }
         }
         if (!jail.name.empty()) {
@@ -146,8 +140,7 @@ std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data)
 Result<std::vector<VnetJail>> NetconfSession::vnetJails()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
             return std::vector<VnetJail>{};
         }
@@ -160,8 +153,7 @@ Result<std::vector<VnetJail>> NetconfSession::vnetJails()
 Result<std::vector<EpairPair>> NetconfSession::epairPairs()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         if (!data) {
             return std::vector<EpairPair>{};
         }
@@ -172,12 +164,10 @@ Result<std::vector<EpairPair>> NetconfSession::epairPairs()
 }
 
 Result<std::vector<LeafEdit>> vnetLeafEdits(
-    const std::vector<VnetJailEdit>& jailEdits,
-    const std::vector<EpairPairEdit>& pairEdits)
+    const std::vector<VnetJailEdit>& jailEdits, const std::vector<EpairPairEdit>& pairEdits)
 {
     std::vector<LeafEdit> leafEdits;
-    const auto set = [&leafEdits](const std::string& path,
-                         const std::string& value) {
+    const auto set = [&leafEdits](const std::string& path, const std::string& value) {
         leafEdits.push_back(LeafEdit{path, value, "merge"});
     };
     for (const auto& edit : jailEdits) {
@@ -188,8 +178,7 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
         }
         for (const auto& interface : edit.interfaces) {
             if (interface.empty() || interface.size() >= 16) {
-                return fail(std::format(
-                    "interface name '{}' does not fit IFNAMSIZ", interface));
+                return fail(std::format("interface name '{}' does not fit IFNAMSIZ", interface));
             }
         }
         const std::string base = jailBase(edit.name);
@@ -208,8 +197,7 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
             set(std::format("{}/interfaces", base), interface);
         }
         for (const auto& interface : edit.removeInterfaces) {
-            leafEdits.push_back(
-                LeafEdit{std::format("{}/interfaces", base), interface, "delete"});
+            leafEdits.push_back(LeafEdit{std::format("{}/interfaces", base), interface, "delete"});
         }
     }
     for (const auto& edit : pairEdits) {
@@ -253,9 +241,9 @@ Result<std::vector<LeafEdit>> vnetLeafEdits(
     return leafEdits;
 }
 
-Result<> NetconfSession::applyVnetEdits(
-    const std::vector<VnetJailEdit>& jailEdits,
-    const std::vector<EpairPairEdit>& pairEdits, bool commit)
+Result<> NetconfSession::applyVnetEdits(const std::vector<VnetJailEdit>& jailEdits,
+    const std::vector<EpairPairEdit>& pairEdits,
+    bool commit)
 {
     auto leafEdits = vnetLeafEdits(jailEdits, pairEdits);
     if (!leafEdits) {

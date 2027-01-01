@@ -195,7 +195,6 @@ constexpr ifmedia_description kAtmSubtypeAliases[] = IFM_SUBTYPE_ATM_ALIASES;
 constexpr ifmedia_description kAtmOptionNames[] = IFM_SUBTYPE_ATM_OPTION_DESCRIPTIONS;
 #endif
 
-
 const char* lookupName(const ifmedia_description* table, std::size_t count, int word)
 {
     for (std::size_t i = 0; i < count; ++i) {
@@ -206,8 +205,8 @@ const char* lookupName(const ifmedia_description* table, std::size_t count, int 
     return nullptr;
 }
 
-std::optional<int> lookupWord(const ifmedia_description* table, std::size_t count,
-    const std::string& name)
+std::optional<int> lookupWord(
+    const ifmedia_description* table, std::size_t count, const std::string& name)
 {
     for (std::size_t i = 0; i < count; ++i) {
         if (table[i].ifmt_string && ::strcasecmp(table[i].ifmt_string, name.c_str()) == 0) {
@@ -281,14 +280,20 @@ Address addressFromSockaddr(const sockaddr* sa, const sockaddr* mask)
         result.family = AF_INET;
         std::memcpy(result.bytes.data(), &sin->sin_addr, 4);
         if (mask && mask->sa_family == AF_INET) {
-            result.prefixLength = maskToPrefix(reinterpret_cast<const std::uint8_t*>(&reinterpret_cast<const sockaddr_in*>(mask)->sin_addr), 4);
+            result.prefixLength =
+                maskToPrefix(reinterpret_cast<const std::uint8_t*>(
+                                 &reinterpret_cast<const sockaddr_in*>(mask)->sin_addr),
+                    4);
         }
     } else if (sa->sa_family == AF_INET6) {
         const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
         result.family = AF_INET6;
         std::memcpy(result.bytes.data(), &sin6->sin6_addr, 16);
         if (mask && mask->sa_family == AF_INET6) {
-            result.prefixLength = maskToPrefix(reinterpret_cast<const std::uint8_t*>(&reinterpret_cast<const sockaddr_in6*>(mask)->sin6_addr), 16);
+            result.prefixLength =
+                maskToPrefix(reinterpret_cast<const std::uint8_t*>(
+                                 &reinterpret_cast<const sockaddr_in6*>(mask)->sin6_addr),
+                    16);
         }
     }
     return result;
@@ -358,32 +363,36 @@ std::string mediaName(std::uint32_t media)
     const int subtype = static_cast<int>(IFM_SUBTYPE(media));
 
     std::string result;
-    if (const char* name = lookupName(kSharedSubtypeNames, std::size(kSharedSubtypeNames), subtype)) {
+    if (const char* name =
+            lookupName(kSharedSubtypeNames, std::size(kSharedSubtypeNames), subtype)) {
         result = name;
     } else if (type == IFM_ETHER) {
-        if (const char* name = lookupName(kEtherSubtypeNames, std::size(kEtherSubtypeNames), subtype)) {
+        if (const char* name =
+                lookupName(kEtherSubtypeNames, std::size(kEtherSubtypeNames), subtype)) {
             result = name;
         }
     }
-#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) \
-    || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS) \
+#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS)          \
     || defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
     if (result.empty() && type == IFM_IEEE80211) {
-        if (const char* name = lookupName(kWifiSubtypeNames, std::size(kWifiSubtypeNames), subtype)) {
+        if (const char* name =
+                lookupName(kWifiSubtypeNames, std::size(kWifiSubtypeNames), subtype)) {
             result = name;
         }
     }
 #endif
 #ifdef IFM_SUBTYPE_TOKENRING_DESCRIPTIONS
     if (result.empty() && type == IFM_TOKEN) {
-        if (const char* name = lookupName(kTokenSubtypeNames, std::size(kTokenSubtypeNames), subtype)) {
+        if (const char* name =
+                lookupName(kTokenSubtypeNames, std::size(kTokenSubtypeNames), subtype)) {
             result = name;
         }
     }
 #endif
 #ifdef IFM_SUBTYPE_FDDI_DESCRIPTIONS
     if (result.empty() && type == IFM_FDDI) {
-        if (const char* name = lookupName(kFddiSubtypeNames, std::size(kFddiSubtypeNames), subtype)) {
+        if (const char* name =
+                lookupName(kFddiSubtypeNames, std::size(kFddiSubtypeNames), subtype)) {
             result = name;
         }
     }
@@ -463,8 +472,7 @@ std::optional<std::uint32_t> parseMediaSubtype(const std::string& name)
     if (auto word = lookupWord(kEtherSubtypeNames, std::size(kEtherSubtypeNames), name)) {
         return static_cast<std::uint32_t>(*word);
     }
-#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) \
-    || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS) \
+#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS)          \
     || defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
     if (auto word = lookupWord(kWifiSubtypeNames, std::size(kWifiSubtypeNames), name)) {
         return static_cast<std::uint32_t>(*word);
@@ -489,9 +497,9 @@ std::optional<std::uint32_t> parseMediaSubtype(const std::string& name)
     // words may carry type/instance bits; composeMedia preserves
     // those from the current word, so strip them here and keep any
     // option bits the alias implies.
-    [[maybe_unused]] auto alias = [](const ifmedia_description* table, std::size_t count,
-                     const std::string& aliasName)
-        -> std::optional<std::uint32_t> {
+    [[maybe_unused]] auto alias =
+        [](const ifmedia_description* table, std::size_t count,
+            const std::string& aliasName) -> std::optional<std::uint32_t> {
         if (auto word = lookupWord(table, count, aliasName)) {
             return static_cast<std::uint32_t>(*word)
                 & ~static_cast<std::uint32_t>(IFM_TMASK | IFM_IMASK);
@@ -499,32 +507,27 @@ std::optional<std::uint32_t> parseMediaSubtype(const std::string& name)
         return std::nullopt;
     };
 #ifdef IFM_SUBTYPE_ETHERNET_ALIASES
-    if (auto word = alias(kEtherSubtypeAliases,
-            std::size(kEtherSubtypeAliases), name)) {
+    if (auto word = alias(kEtherSubtypeAliases, std::size(kEtherSubtypeAliases), name)) {
         return word;
     }
 #endif
 #ifdef IFM_SUBTYPE_IEEE80211_ALIASES
-    if (auto word = alias(kWifiSubtypeAliases,
-            std::size(kWifiSubtypeAliases), name)) {
+    if (auto word = alias(kWifiSubtypeAliases, std::size(kWifiSubtypeAliases), name)) {
         return word;
     }
 #endif
 #ifdef IFM_SUBTYPE_TOKENRING_ALIASES
-    if (auto word = alias(kTokenSubtypeAliases,
-            std::size(kTokenSubtypeAliases), name)) {
+    if (auto word = alias(kTokenSubtypeAliases, std::size(kTokenSubtypeAliases), name)) {
         return word;
     }
 #endif
 #ifdef IFM_SUBTYPE_FDDI_ALIASES
-    if (auto word = alias(kFddiSubtypeAliases,
-            std::size(kFddiSubtypeAliases), name)) {
+    if (auto word = alias(kFddiSubtypeAliases, std::size(kFddiSubtypeAliases), name)) {
         return word;
     }
 #endif
 #ifdef IFM_SUBTYPE_ATM_ALIASES
-    if (auto word = alias(kAtmSubtypeAliases,
-            std::size(kAtmSubtypeAliases), name)) {
+    if (auto word = alias(kAtmSubtypeAliases, std::size(kAtmSubtypeAliases), name)) {
         return word;
     }
 #endif
@@ -572,8 +575,7 @@ std::uint8_t mediaInstance(std::uint32_t media)
     return static_cast<std::uint8_t>((media & IFM_IMASK) >> IFM_ISHIFT);
 }
 
-Address eui64Address(const Address& prefix,
-    const std::array<std::uint8_t, 6>& mac)
+Address eui64Address(const Address& prefix, const std::array<std::uint8_t, 6>& mac)
 {
     Address result = prefix;
     result.family = AF_INET6;
@@ -626,8 +628,8 @@ Result<std::uint32_t> composeMedia(std::uint32_t current,
     }
     if (instance) {
         if (*instance > IFM_INST_MAX) {
-            return fail(std::format("media instance {} out of range (0..{})",
-                *instance, IFM_INST_MAX));
+            return fail(
+                std::format("media instance {} out of range (0..{})", *instance, IFM_INST_MAX));
         }
         media = (media & ~static_cast<std::uint32_t>(IFM_IMASK))
             | (static_cast<std::uint32_t>(*instance) << IFM_ISHIFT);
@@ -648,8 +650,8 @@ Result<std::uint32_t> composeMedia(std::uint32_t current,
     return media;
 }
 
-Result<int> applyCapabilityChanges(int enabled, int supported,
-    const std::vector<std::string>& changes)
+Result<int> applyCapabilityChanges(
+    int enabled, int supported, const std::vector<std::string>& changes)
 {
     for (const auto& change : changes) {
         const bool clear = !change.empty() && change.front() == '-';
@@ -663,8 +665,7 @@ Result<int> applyCapabilityChanges(int enabled, int supported,
             }
             return fail(std::format("unknown capability '{}'", name));
         }
-        if ((*bit & IFCAP_CANTCHANGE) != 0
-            && ((enabled & *bit) != 0) != !clear) {
+        if ((*bit & IFCAP_CANTCHANGE) != 0 && ((enabled & *bit) != 0) != !clear) {
             return fail(std::format("capability '{}' cannot be changed (IFCAP_CANTCHANGE)", name));
         }
         if ((*bit & supported) != *bit) {
@@ -728,8 +729,7 @@ constexpr std::pair<const char*, const char*> kCap2Aliases[] = {
 std::optional<std::string> cap2CanonicalName(const std::string& name)
 {
     for (const auto& [canonical, kernel] : kCap2Names) {
-        if (::strcasecmp(canonical, name.c_str()) == 0
-            || ::strcasecmp(kernel, name.c_str()) == 0) {
+        if (::strcasecmp(canonical, name.c_str()) == 0 || ::strcasecmp(kernel, name.c_str()) == 0) {
             return canonical;
         }
     }
@@ -753,12 +753,10 @@ std::optional<std::string> cap2KernelName(const std::string& canonical)
 
 bool isCap2Name(const std::string& name)
 {
-    return ::strcasecmp("rxtls", name.c_str()) == 0
-        || cap2CanonicalName(name).has_value();
+    return ::strcasecmp("rxtls", name.c_str()) == 0 || cap2CanonicalName(name).has_value();
 }
 
-Result<std::pair<std::vector<std::string>,
-    std::vector<std::pair<std::string, bool>>>>
+Result<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, bool>>>>
 splitCapabilityChanges(const std::vector<std::string>& changes)
 {
     std::vector<std::string> low;
@@ -797,7 +795,7 @@ Result<GlobalIpForwarding> globalIpForwarding()
     if (!ipv6) {
         return std::unexpected(ipv6.error());
     }
-    return GlobalIpForwarding { *ipv4, *ipv6 };
+    return GlobalIpForwarding{*ipv4, *ipv6};
 }
 
 std::string base64Encode(const std::uint8_t* data, std::size_t length)
@@ -861,8 +859,7 @@ Result<std::vector<std::uint8_t>> base64Decode(const std::string& text)
         }
         const std::uint32_t combined = (static_cast<std::uint32_t>(values[0]) << 18)
             | (static_cast<std::uint32_t>(values[1]) << 12)
-            | (static_cast<std::uint32_t>(values[2]) << 6)
-            | static_cast<std::uint32_t>(values[3]);
+            | (static_cast<std::uint32_t>(values[2]) << 6) | static_cast<std::uint32_t>(values[3]);
         result.push_back(static_cast<std::uint8_t>(combined >> 16));
         if (padding < 2) {
             result.push_back(static_cast<std::uint8_t>(combined >> 8));
@@ -1037,8 +1034,7 @@ UniqueNv makeNv()
     return UniqueNv(nvlist_create(0), &nvlist_destroy);
 }
 
-Result<std::pair<UniquePacked, std::size_t>> packNv(const nvlist_t* nvl,
-    const std::string& what)
+Result<std::pair<UniquePacked, std::size_t>> packNv(const nvlist_t* nvl, const std::string& what)
 {
     if (!nvl || nvlist_error(nvl) != 0) {
         return fail(std::format("{}: nvlist error {}", what, nvl ? nvlist_error(nvl) : ENOMEM));
@@ -1051,8 +1047,7 @@ Result<std::pair<UniquePacked, std::size_t>> packNv(const nvlist_t* nvl,
     return std::pair{std::move(packed), length};
 }
 
-Result<UniqueNv> unpackNv(const void* buffer, std::size_t length,
-    const std::string& what)
+Result<UniqueNv> unpackNv(const void* buffer, std::size_t length, const std::string& what)
 {
     UniqueNv nvl(nvlist_unpack(buffer, length, 0), &nvlist_destroy);
     if (!nvl) {
@@ -1064,8 +1059,11 @@ Result<UniqueNv> unpackNv(const void* buffer, std::size_t length,
 // One ifr_cap_nv ioctl (SIOCGIFCAPNV/SIOCSIFCAPNV/SIOC*PFSYNCNV):
 // request is packed into the buffer, the reply replaces it. Buffer
 // is IFR_CAP_NV_MAXBUFSIZE like ifconfig(8).
-Result<UniqueNv> capNvIoctl(UniqueFd& fd, const std::string& name,
-    unsigned long command, const nvlist_t* request, const std::string& what)
+Result<UniqueNv> capNvIoctl(UniqueFd& fd,
+    const std::string& name,
+    unsigned long command,
+    const nvlist_t* request,
+    const std::string& what)
 {
     std::vector<std::uint8_t> buffer(IFR_CAP_NV_MAXBUFSIZE);
     std::size_t length = 0;
@@ -1129,21 +1127,18 @@ Result<InterfaceCapabilities> Interface::getCapabilities() const
         // cap2Known false (lists empty) rather than failing the
         // whole read: low-32 state is still valid, and callers that
         // need cap2 must check cap2Known.
-        if (auto nvl = capNvIoctl(fd, m_name, SIOCGIFCAPNV, nullptr,
-                "SIOCGIFCAPNV")) {
+        if (auto nvl = capNvIoctl(fd, m_name, SIOCGIFCAPNV, nullptr, "SIOCGIFCAPNV")) {
             caps.cap2Known = true;
             void* cookie = nullptr;
             int type = 0;
             const char* capName = nullptr;
-            while ((capName = nvlist_next(nvl->get(), &type, &cookie))
-                   != nullptr) {
+            while ((capName = nvlist_next(nvl->get(), &type, &cookie)) != nullptr) {
                 if (!nvlist_exists_bool(nvl->get(), capName)) {
                     continue; // non-boolean capability: not modeled
                 }
                 // Canonical name when known; kernel name verbatim
                 // otherwise, never dropped.
-                const std::string canonical =
-                    cap2CanonicalName(capName).value_or(capName);
+                const std::string canonical = cap2CanonicalName(capName).value_or(capName);
                 caps.cap2Supported.push_back(canonical);
                 if (nvlist_get_bool(nvl->get(), capName)) {
                     caps.cap2Enabled.push_back(canonical);
@@ -1154,8 +1149,7 @@ Result<InterfaceCapabilities> Interface::getCapabilities() const
     return caps;
 }
 
-Result<> Interface::setCap2Capabilities(
-    const std::vector<std::pair<std::string, bool>>& changes)
+Result<> Interface::setCap2Capabilities(const std::vector<std::pair<std::string, bool>>& changes)
 {
     if (changes.empty()) {
         return {};
@@ -1166,15 +1160,13 @@ Result<> Interface::setCap2Capabilities(
     }
     auto nvl = makeNv();
     if (!nvl) {
-        return fail(std::format("SIOCSIFCAPNV {}: nvlist_create failed", m_name),
-            ENOMEM);
+        return fail(std::format("SIOCSIFCAPNV {}: nvlist_create failed", m_name), ENOMEM);
     }
     for (const auto& [name, on] : changes) {
         const std::string kernelName = cap2KernelName(name).value_or(name);
         nvlist_add_bool(nvl.get(), kernelName.c_str(), on);
     }
-    auto reply = capNvIoctl(fd, m_name, SIOCSIFCAPNV, nvl.get(),
-        "SIOCSIFCAPNV");
+    auto reply = capNvIoctl(fd, m_name, SIOCSIFCAPNV, nvl.get(), "SIOCSIFCAPNV");
     if (!reply) {
         return std::unexpected(reply.error());
     }
@@ -1197,8 +1189,8 @@ Result<> Interface::setCapabilities(int enabled)
             "SIOCSIFCAP {}: requested capabilities are not supported by this interface", m_name));
     }
     if (((enabled ^ ifr.ifr_curcap) & IFCAP_CANTCHANGE) != 0) {
-        return fail(std::format(
-            "SIOCSIFCAP {}: IFCAP_CANTCHANGE capabilities cannot be changed", m_name));
+        return fail(
+            std::format("SIOCSIFCAP {}: IFCAP_CANTCHANGE capabilities cannot be changed", m_name));
     }
     if (enabled == ifr.ifr_curcap) {
         return {};
@@ -1215,8 +1207,7 @@ Result<> Interface::addAddress(const Address& address)
     return addAddress(address, AddressOptions{});
 }
 
-Result<> Interface::addAddress(const Address& address,
-    const AddressOptions& options)
+Result<> Interface::addAddress(const Address& address, const AddressOptions& options)
 {
     if (options.vhid > 0) {
         // carp must be loaded before the vhid address add creates
@@ -1260,11 +1251,16 @@ Result<> Interface::addAddress(const Address& address,
                 ifaliasreq plain = ifra;
                 plain.ifra_vhid = 0;
                 if (::ioctl(fd.get(), SIOCAIFADDR, &plain) < 0) {
-                    return fail(errnoError(std::format("SIOCAIFADDR {} {}", m_name, formatAddress(address))).message, errno);
+                    return fail(
+                        errnoError(std::format("SIOCAIFADDR {} {}", m_name, formatAddress(address)))
+                            .message,
+                        errno);
                 }
                 return {};
             }
-            return fail(errnoError(std::format("SIOCAIFADDR {} {}", m_name, formatAddress(address))).message, errno);
+            return fail(errnoError(std::format("SIOCAIFADDR {} {}", m_name, formatAddress(address)))
+                            .message,
+                errno);
         }
         return {};
     }
@@ -1286,8 +1282,7 @@ Result<> Interface::addAddress(const Address& address,
         if (options.destination) {
             ifra6.ifra_dstaddr.sin6_family = AF_INET6;
             ifra6.ifra_dstaddr.sin6_len = sizeof(sockaddr_in6);
-            std::memcpy(&ifra6.ifra_dstaddr.sin6_addr,
-                options.destination->bytes.data(), 16);
+            std::memcpy(&ifra6.ifra_dstaddr.sin6_addr, options.destination->bytes.data(), 16);
         }
         if (options.deprecated) {
             ifra6.ifra_flags |= IN6_IFF_DEPRECATED;
@@ -1301,21 +1296,25 @@ Result<> Interface::addAddress(const Address& address,
         if (options.preferSource) {
             ifra6.ifra_flags |= IN6_IFF_PREFER_SOURCE;
         }
-        ifra6.ifra_lifetime.ia6t_vltime =
-            options.validLifetime.value_or(kInfiniteLifetime);
-        ifra6.ifra_lifetime.ia6t_pltime =
-            options.preferredLifetime.value_or(kInfiniteLifetime);
+        ifra6.ifra_lifetime.ia6t_vltime = options.validLifetime.value_or(kInfiniteLifetime);
+        ifra6.ifra_lifetime.ia6t_pltime = options.preferredLifetime.value_or(kInfiniteLifetime);
         ifra6.ifra_vhid = options.vhid;
         if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &ifra6) < 0) {
             if (options.vhid > 0 && (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
                 in6_aliasreq plain = ifra6;
                 plain.ifra_vhid = 0;
                 if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &plain) < 0) {
-                    return fail(errnoError(std::format("SIOCAIFADDR_IN6 {} {}", m_name, formatAddress(address))).message, errno);
+                    return fail(errnoError(std::format("SIOCAIFADDR_IN6 {} {}", m_name,
+                                               formatAddress(address)))
+                                    .message,
+                        errno);
                 }
                 return {};
             }
-            return fail(errnoError(std::format("SIOCAIFADDR_IN6 {} {}", m_name, formatAddress(address))).message, errno);
+            return fail(
+                errnoError(std::format("SIOCAIFADDR_IN6 {} {}", m_name, formatAddress(address)))
+                    .message,
+                errno);
         }
         return {};
     }
@@ -1336,7 +1335,9 @@ Result<> Interface::removeAddress(const Address& address)
         sin->sin_len = sizeof(sockaddr_in);
         std::memcpy(&sin->sin_addr, address.bytes.data(), 4);
         if (::ioctl(fd.get(), SIOCDIFADDR, &ifr) < 0) {
-            return fail(errnoError(std::format("SIOCDIFADDR {} {}", m_name, formatAddress(address))).message, errno);
+            return fail(errnoError(std::format("SIOCDIFADDR {} {}", m_name, formatAddress(address)))
+                            .message,
+                errno);
         }
         return {};
     }
@@ -1351,7 +1352,10 @@ Result<> Interface::removeAddress(const Address& address)
         ifr6.ifr_addr.sin6_len = sizeof(sockaddr_in6);
         std::memcpy(&ifr6.ifr_addr.sin6_addr, address.bytes.data(), 16);
         if (::ioctl(fd.get(), SIOCDIFADDR_IN6, &ifr6) < 0) {
-            return fail(errnoError(std::format("SIOCDIFADDR_IN6 {} {}", m_name, formatAddress(address))).message, errno);
+            return fail(
+                errnoError(std::format("SIOCDIFADDR_IN6 {} {}", m_name, formatAddress(address)))
+                    .message,
+                errno);
         }
         return {};
     }
@@ -1385,8 +1389,7 @@ struct NetlinkMessage {
 
     // Generic netlink (genetlink(4)): family id in nlmsg_type,
     // genlmsghdr command header, attributes after it.
-    void initGenl(std::uint16_t familyId, std::uint8_t cmd,
-        std::uint16_t flags, std::uint32_t seq)
+    void initGenl(std::uint16_t familyId, std::uint8_t cmd, std::uint16_t flags, std::uint32_t seq)
     {
         header = reinterpret_cast<nlmsghdr*>(buffer.data());
         header->nlmsg_len = NLMSG_LENGTH(sizeof(genlmsghdr));
@@ -1413,10 +1416,7 @@ struct NetlinkMessage {
         return offset;
     }
 
-    std::size_t addNested(std::uint16_t type)
-    {
-        return addAttr(type | NLA_F_NESTED, nullptr, 0);
-    }
+    std::size_t addNested(std::uint16_t type) { return addAttr(type | NLA_F_NESTED, nullptr, 0); }
 
     void endNested(std::size_t offset)
     {
@@ -1428,32 +1428,19 @@ struct NetlinkMessage {
     {
         addAttr(type, value.c_str(), value.size() + 1);
     }
-    void addU8(std::uint16_t type, std::uint8_t value)
-    {
-        addAttr(type, &value, sizeof(value));
-    }
+    void addU8(std::uint16_t type, std::uint8_t value) { addAttr(type, &value, sizeof(value)); }
     void addBool(std::uint16_t type, bool value)
     {
         // snl_add_msg_attr_bool encodes a u8.
         addU8(type, value ? 1 : 0);
     }
-    void addU16(std::uint16_t type, std::uint16_t value)
-    {
-        addAttr(type, &value, sizeof(value));
-    }
-    void addU32(std::uint16_t type, std::uint32_t value)
-    {
-        addAttr(type, &value, sizeof(value));
-    }
-    void addS32(std::uint16_t type, std::int32_t value)
-    {
-        addAttr(type, &value, sizeof(value));
-    }
+    void addU16(std::uint16_t type, std::uint16_t value) { addAttr(type, &value, sizeof(value)); }
+    void addU32(std::uint16_t type, std::uint32_t value) { addAttr(type, &value, sizeof(value)); }
+    void addS32(std::uint16_t type, std::int32_t value) { addAttr(type, &value, sizeof(value)); }
     void addIp(std::uint16_t type, const Address& address)
     {
         // snl_add_msg_attr_ip: raw address bytes, family by length.
-        addAttr(type, address.bytes.data(),
-            address.family == AF_INET ? 4 : 16);
+        addAttr(type, address.bytes.data(), address.family == AF_INET ? 4 : 16);
     }
 };
 
@@ -1471,13 +1458,13 @@ UniqueFd netlinkSocket()
     return fd;
 }
 
-Result<> netlinkSendAck(UniqueFd& fd, const NetlinkMessage& message,
-    const std::string& what)
+Result<> netlinkSendAck(UniqueFd& fd, const NetlinkMessage& message, const std::string& what)
 {
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len, 0,
-            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
+            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
+        < 0) {
         return fail(errnoError(std::format("netlink send {}", what)).message, errno);
     }
     std::array<std::uint8_t, 4096> reply{};
@@ -1490,14 +1477,13 @@ Result<> netlinkSendAck(UniqueFd& fd, const NetlinkMessage& message,
             return fail(errnoError(std::format("netlink recv {}", what)).message, errno);
         }
         int remaining = static_cast<int>(length);
-        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data());
-             NLMSG_OK(msg, remaining); msg = NLMSG_NEXT(msg, remaining)) {
+        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data()); NLMSG_OK(msg, remaining);
+            msg = NLMSG_NEXT(msg, remaining)) {
             if (msg->nlmsg_type == NLMSG_ERROR) {
-                const auto* error =
-                    reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
+                const auto* error = reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
                 if (error->error != 0) {
-                    return fail(std::format("{}: {}", what, std::strerror(-error->error)),
-                        -error->error);
+                    return fail(
+                        std::format("{}: {}", what, std::strerror(-error->error)), -error->error);
                 }
                 return {};
             }
@@ -1546,14 +1532,11 @@ std::vector<AttrView> parseAttrs(const std::uint8_t* start, std::size_t length)
     std::size_t offset = 0;
     while (offset + sizeof(nlattr) <= length) {
         const auto* attr = reinterpret_cast<const nlattr*>(start + offset);
-        if (attr->nla_len < sizeof(nlattr)
-            || offset + attr->nla_len > length) {
+        if (attr->nla_len < sizeof(nlattr) || offset + attr->nla_len > length) {
             break;
         }
-        result.push_back(AttrView{
-            static_cast<std::uint16_t>(attr->nla_type & NLA_TYPE_MASK),
-            start + offset + NLA_HDRLEN,
-            static_cast<std::size_t>(attr->nla_len - NLA_HDRLEN)});
+        result.push_back(AttrView{static_cast<std::uint16_t>(attr->nla_type & NLA_TYPE_MASK),
+            start + offset + NLA_HDRLEN, static_cast<std::size_t>(attr->nla_len - NLA_HDRLEN)});
         offset += NLA_ALIGN(attr->nla_len);
     }
     return result;
@@ -1613,7 +1596,8 @@ Result<> Interface::create(const std::string& name, const CreateParams& params)
         } else if (*params.laggType == "infiniband") {
             laggParam.lagg_type = LAGG_TYPE_INFINIBAND;
         } else {
-            return fail(std::format("unknown lagg type '{}' (ethernet, infiniband)", *params.laggType));
+            return fail(
+                std::format("unknown lagg type '{}' (ethernet, infiniband)", *params.laggType));
         }
         ifr.ifr_data = reinterpret_cast<caddr_t>(&laggParam);
     }
@@ -1648,7 +1632,8 @@ Result<> Interface::destroy() const
 Result<> Interface::renameTo(const std::string& newName) const
 {
     if (newName.empty() || newName.size() >= IFNAMSIZ) {
-        return fail(std::format("rename {}: new name '{}' must be 1..{} characters", m_name, newName, IFNAMSIZ - 1));
+        return fail(std::format(
+            "rename {}: new name '{}' must be 1..{} characters", m_name, newName, IFNAMSIZ - 1));
     }
     if (newName == m_name) {
         return fail(std::format("rename {}: new name is the current name", m_name));
@@ -1666,14 +1651,13 @@ Result<> Interface::renameTo(const std::string& newName) const
     fillName(ifr, m_name);
     ifr.ifr_data = buffer;
     if (::ioctl(fd.get(), SIOCSIFNAME, &ifr) < 0) {
-        return fail(errnoError(std::format("SIOCSIFNAME {} -> {}", m_name, newName)).message,
-            errno);
+        return fail(
+            errnoError(std::format("SIOCSIFNAME {} -> {}", m_name, newName)).message, errno);
     }
     return {};
 }
 
-Result<> Interface::setVlan(const std::string& parent, std::uint16_t tag,
-    std::uint16_t proto)
+Result<> Interface::setVlan(const std::string& parent, std::uint16_t tag, std::uint16_t proto)
 {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -1753,10 +1737,8 @@ Result<InterfaceState> Interface::get(const std::string& name)
             state.counters.outMulticast = data->ifi_omcasts;
             // ifi_ipackets/ifi_opackets are totals including multicast
             // and broadcast; unicast is the remainder.
-            state.counters.inUnicast =
-                unicastPackets(data->ifi_ipackets, data->ifi_imcasts);
-            state.counters.outUnicast =
-                unicastPackets(data->ifi_opackets, data->ifi_omcasts);
+            state.counters.inUnicast = unicastPackets(data->ifi_ipackets, data->ifi_imcasts);
+            state.counters.outUnicast = unicastPackets(data->ifi_opackets, data->ifi_omcasts);
             state.counters.inErrors = data->ifi_ierrors;
             state.counters.outErrors = data->ifi_oerrors;
             state.counters.inDrops = data->ifi_iqdrops;
@@ -1773,8 +1755,8 @@ Result<InterfaceState> Interface::get(const std::string& name)
                 char buffer[64] = {};
                 std::size_t offset = 0;
                 for (int i = 0; i < sdl->sdl_alen && offset + 4 < sizeof(buffer); ++i) {
-                    offset += std::snprintf(buffer + offset, sizeof(buffer) - offset,
-                        i ? ":%02x" : "%02x", mac[i]);
+                    offset += std::snprintf(
+                        buffer + offset, sizeof(buffer) - offset, i ? ":%02x" : "%02x", mac[i]);
                 }
                 state.physAddress = buffer;
             }
@@ -1782,7 +1764,8 @@ Result<InterfaceState> Interface::get(const std::string& name)
         if (ifa->ifa_addr->sa_family == AF_INET || ifa->ifa_addr->sa_family == AF_INET6) {
             auto addr = addressFromSockaddr(ifa->ifa_addr, ifa->ifa_netmask);
             if (addr.family != 0
-                && !(addr.family == AF_INET6 && IN6_IS_ADDR_MULTICAST(reinterpret_cast<in6_addr*>(addr.bytes.data())))) {
+                && !(addr.family == AF_INET6
+                    && IN6_IS_ADDR_MULTICAST(reinterpret_cast<in6_addr*>(addr.bytes.data())))) {
                 state.addresses.push_back(addr);
                 AddressInfo info;
                 info.address = addr;
@@ -1853,7 +1836,6 @@ Result<std::vector<InterfaceState>> Interface::list()
     return result;
 }
 
-
 Result<> Interface::clearVlan()
 {
     return setVlan("", 0);
@@ -1861,8 +1843,8 @@ Result<> Interface::clearVlan()
 
 namespace {
 
-Result<> bridgeRequest(const std::string& bridge, unsigned long command,
-    void* data, std::size_t length, bool set)
+Result<> bridgeRequest(
+    const std::string& bridge, unsigned long command, void* data, std::size_t length, bool set)
 {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
@@ -1902,15 +1884,15 @@ std::optional<Address> fromSockaddr(const sockaddr_storage& storage)
     if (storage.ss_family == AF_INET) {
         address.family = AF_INET;
         address.prefixLength = 32;
-        std::memcpy(address.bytes.data(),
-            &reinterpret_cast<const sockaddr_in*>(&storage)->sin_addr, 4);
+        std::memcpy(
+            address.bytes.data(), &reinterpret_cast<const sockaddr_in*>(&storage)->sin_addr, 4);
         return address;
     }
     if (storage.ss_family == AF_INET6) {
         address.family = AF_INET6;
         address.prefixLength = 128;
-        std::memcpy(address.bytes.data(),
-            &reinterpret_cast<const sockaddr_in6*>(&storage)->sin6_addr, 16);
+        std::memcpy(
+            address.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(&storage)->sin6_addr, 16);
         return address;
     }
     return std::nullopt;
@@ -2036,7 +2018,9 @@ Result<> Interface::setLaggProtocol(const std::string& protocol)
         }
     }
     if (!value) {
-        return fail(std::format("unknown lagg protocol '{}' (failover, lacp, loadbalance, roundrobin, broadcast, none)", protocol));
+        return fail(std::format(
+            "unknown lagg protocol '{}' (failover, lacp, loadbalance, roundrobin, broadcast, none)",
+            protocol));
     }
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
@@ -2288,9 +2272,9 @@ Result<> Interface::ensureCloneType(const std::string& name)
         return loaded;
     }
     if (!isCloneType(name)) {
-        return fail(std::format(
-            "'{}' is not a FreeBSD clone type (SIOCIFGCLONERS) "
-            "even after loading its module", name));
+        return fail(std::format("'{}' is not a FreeBSD clone type (SIOCIFGCLONERS) "
+                                "even after loading its module",
+            name));
     }
     return {};
 }
@@ -2336,8 +2320,21 @@ namespace {
 // only via netgraph, not if_clone. wlan is a VAP cloned from a parent
 // radio by the wireless plugin, not by name alone.
 constexpr const char* kStelleriIfTypes[] = {
-    "epair", "tap", "tun", "gif", "gre", "vxlan", "geneve", "wg",
-    "ovpn", "me", "disc", "enc", "faith", "pflog", "pfsync",
+    "epair",
+    "tap",
+    "tun",
+    "gif",
+    "gre",
+    "vxlan",
+    "geneve",
+    "wg",
+    "ovpn",
+    "me",
+    "disc",
+    "enc",
+    "faith",
+    "pflog",
+    "pfsync",
 };
 
 } // namespace
@@ -2525,8 +2522,7 @@ Result<> Interface::setFlag(const std::string& name, bool on)
         ifr.ifr_flags &= static_cast<short>(~flag->bit);
     }
     if (::ioctl(fd.get(), SIOCSIFFLAGS, &ifr) < 0) {
-        return fail(errnoError(std::format("SIOCSIFFLAGS {} {}", m_name, name)).message,
-            errno);
+        return fail(errnoError(std::format("SIOCSIFFLAGS {} {}", m_name, name)).message, errno);
     }
     return {};
 }
@@ -2640,8 +2636,8 @@ Result<> Interface::setMacLabel(const std::string& labelText)
 {
     MacLabel label;
     if (mac_from_text(&label.label, labelText.c_str()) < 0) {
-        return fail(std::format("maclabel '{}' on {}: {}", labelText, m_name, std::strerror(errno)),
-            errno);
+        return fail(
+            std::format("maclabel '{}' on {}: {}", labelText, m_name, std::strerror(errno)), errno);
     }
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -2662,11 +2658,15 @@ Result<> Interface::setMacLabel(const std::string& labelText)
         // the clear. A retained label is an explicit failure.
         auto current = macLabel();
         if (!current) {
-            return fail(std::format("clearing maclabel on {}: cannot verify the empty label: {}", m_name, current.error().message),
+            return fail(std::format("clearing maclabel on {}: cannot verify the empty label: {}",
+                            m_name, current.error().message),
                 current.error().code);
         }
         if (*current) {
-            return fail(std::format("clearing maclabel on {}: kernel retained label '{}' after setting the empty label (the labeling " "policy does not accept an empty ifnet label)", m_name, **current));
+            return fail(std::format(
+                "clearing maclabel on {}: kernel retained label '{}' after setting the empty label (the labeling "
+                "policy does not accept an empty ifnet label)",
+                m_name, **current));
         }
     }
     return {};
@@ -2708,8 +2708,7 @@ Result<> Interface::addGroup(const std::string& group)
     ::strlcpy(request.ifgr_name, m_name.c_str(), IFNAMSIZ);
     ::strlcpy(request.ifgr_group, group.c_str(), IFNAMSIZ);
     if (::ioctl(fd.get(), SIOCAIFGROUP, &request) < 0) {
-        return fail(errnoError(std::format("SIOCAIFGROUP {} {}", m_name, group)).message,
-            errno);
+        return fail(errnoError(std::format("SIOCAIFGROUP {} {}", m_name, group)).message, errno);
     }
     return {};
 }
@@ -2724,8 +2723,7 @@ Result<> Interface::removeGroup(const std::string& group)
     ::strlcpy(request.ifgr_name, m_name.c_str(), IFNAMSIZ);
     ::strlcpy(request.ifgr_group, group.c_str(), IFNAMSIZ);
     if (::ioctl(fd.get(), SIOCDIFGROUP, &request) < 0) {
-        return fail(errnoError(std::format("SIOCDIFGROUP {} {}", m_name, group)).message,
-            errno);
+        return fail(errnoError(std::format("SIOCDIFGROUP {} {}", m_name, group)).message, errno);
     }
     return {};
 }
@@ -2753,7 +2751,8 @@ Result<> Interface::setTunnelFib(std::uint32_t fib)
     // ifr_fib is an int; a larger FIB would wrap negative and the
     // kernel would reject it as EINVAL without saying why.
     if (fib > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
-        return fail(std::format("tunnel FIB {} for {} does not fit ifr_fib", std::to_string(fib), m_name));
+        return fail(
+            std::format("tunnel FIB {} for {} does not fit ifr_fib", std::to_string(fib), m_name));
     }
 #ifdef SIOCSTUNFIB
     auto fd = controlSocket(AF_INET);
@@ -2812,8 +2811,7 @@ Result<> Interface::setPcp(std::optional<std::uint8_t> pcp)
 #endif
 }
 
-Result<std::tuple<std::string, std::uint16_t, std::uint16_t>>
-Interface::vlan() const
+Result<std::tuple<std::string, std::uint16_t, std::uint16_t>> Interface::vlan() const
 {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -2826,8 +2824,7 @@ Interface::vlan() const
     if (::ioctl(fd.get(), SIOCGETVLAN, &ifr) < 0) {
         return fail(errnoError(std::format("SIOCGETVLAN {}", m_name)).message, errno);
     }
-    return std::tuple{std::string(request.vlr_parent), request.vlr_tag,
-        request.vlr_proto};
+    return std::tuple{std::string(request.vlr_parent), request.vlr_tag, request.vlr_proto};
 }
 
 namespace {
@@ -2899,8 +2896,8 @@ Result<std::vector<BridgeMember>> Interface::bridgeMemberState() const
         // Tagged VLAN set for this member.
         ifbif_vlan_req vlanRequest{};
         ::strlcpy(vlanRequest.bv_ifname, member.name.c_str(), IFNAMSIZ);
-        if (auto result = bridgeRequest(m_name, BRDGGIFVLANSET, &vlanRequest,
-                sizeof(vlanRequest), false);
+        if (auto result =
+                bridgeRequest(m_name, BRDGGIFVLANSET, &vlanRequest, sizeof(vlanRequest), false);
             result) {
             for (int vid = 1; vid <= 4094; ++vid) {
                 if (BRVLAN_TEST(&vlanRequest.bv_set, vid)) {
@@ -2922,13 +2919,11 @@ Result<> Interface::configureBridgeMember(const BridgeMember& member,
             ifbreq request{};
             ::strlcpy(request.ifbr_ifsname, member.name.c_str(), IFNAMSIZ);
             const auto command = on ? BRDGADDS : BRDGDELS;
-            if (auto result = bridgeRequest(m_name, command, &request,
-                    sizeof(request), true);
+            if (auto result = bridgeRequest(m_name, command, &request, sizeof(request), true);
                 !result) {
                 // Adding an existing span port / removing a non-span
                 // port is not an error worth failing the apply for.
-                if (result.error().code != EEXIST
-                    && result.error().code != ENOENT) {
+                if (result.error().code != EEXIST && result.error().code != ENOENT) {
                     return result;
                 }
             }
@@ -3142,11 +3137,9 @@ Result<std::vector<BridgeCacheEntry>> Interface::bridgeAddressCache() const
     std::vector<ifbareq> entries(256);
     for (;;) {
         ifbaconf config{};
-        config.ifbac_len =
-            static_cast<std::uint32_t>(entries.size() * sizeof(ifbareq));
+        config.ifbac_len = static_cast<std::uint32_t>(entries.size() * sizeof(ifbareq));
         config.ifbac_req = entries.data();
-        if (auto result = bridgeRequest(m_name, BRDGRTS, &config,
-                sizeof(config), false); !result) {
+        if (auto result = bridgeRequest(m_name, BRDGRTS, &config, sizeof(config), false); !result) {
             return fail(result.error().message, result.error().code);
         }
         const std::size_t count = config.ifbac_len / sizeof(ifbareq);
@@ -3225,7 +3218,9 @@ Result<LaggOptions> Interface::laggOptions() const
 
 Result<> Interface::setLaggOptions(const LaggOptions& options,
     const std::vector<std::pair<std::string, bool>>& optionChanges,
-    bool applyHash, bool applyFlowidShift, bool applyRrLimit)
+    bool applyHash,
+    bool applyFlowidShift,
+    bool applyRrLimit)
 {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -3249,7 +3244,10 @@ Result<> Interface::setLaggOptions(const LaggOptions& options,
             return fail(errnoError(std::format("SIOCSLAGGHASH {}", m_name)).message, errno);
         }
     }
-    struct OptionName { const char* name; int bit; };
+    struct OptionName {
+        const char* name;
+        int bit;
+    };
     constexpr OptionName kOptions[] = {
         {"use-flowid", LAGG_OPT_USE_FLOWID},
         {"use-numa", LAGG_OPT_USE_NUMA},
@@ -3274,8 +3272,8 @@ Result<> Interface::setLaggOptions(const LaggOptions& options,
         // Negative option id disables (net/if_lagg.h).
         opts.ro_opts = on ? bit : -bit;
         if (::ioctl(fd.get(), SIOCSLAGGOPTS, &opts) < 0) {
-            return fail(errnoError(std::format("SIOCSLAGGOPTS {} {}", m_name, name)).message,
-                errno);
+            return fail(
+                errnoError(std::format("SIOCSLAGGOPTS {} {}", m_name, name)).message, errno);
         }
     }
     if (applyFlowidShift) {
@@ -3284,7 +3282,9 @@ Result<> Interface::setLaggOptions(const LaggOptions& options,
         opts.ro_opts = LAGG_OPT_FLOWIDSHIFT;
         opts.ro_flowid_shift = options.flowidShift;
         if (::ioctl(fd.get(), SIOCSLAGGOPTS, &opts) < 0) {
-            return fail(errnoError(std::format("SIOCSLAGGOPTS {}{}", m_name, " flowid-shift")).message, errno);
+            return fail(
+                errnoError(std::format("SIOCSLAGGOPTS {}{}", m_name, " flowid-shift")).message,
+                errno);
         }
     }
     if (applyRrLimit) {
@@ -3293,7 +3293,8 @@ Result<> Interface::setLaggOptions(const LaggOptions& options,
         opts.ro_opts = LAGG_OPT_RR_LIMIT;
         opts.ro_bkt = options.rrLimit;
         if (::ioctl(fd.get(), SIOCSLAGGOPTS, &opts) < 0) {
-            return fail(errnoError(std::format("SIOCSLAGGOPTS {}{}", m_name, " rr-limit")).message, errno);
+            return fail(
+                errnoError(std::format("SIOCSLAGGOPTS {}{}", m_name, " rr-limit")).message, errno);
         }
     }
     return {};
@@ -3317,8 +3318,8 @@ Result<int> gifGreOptionBits(const std::string& name, unsigned long command)
     return opts;
 }
 
-Result<> setGifGreOptionBits(const std::string& name, unsigned long getCommand,
-    unsigned long setCommand, int bit, bool on)
+Result<> setGifGreOptionBits(
+    const std::string& name, unsigned long getCommand, unsigned long setCommand, int bit, bool on)
 {
     auto current = gifGreOptionBits(name, getCommand);
     if (!current) {
@@ -3365,8 +3366,7 @@ Result<> Interface::setGifOption(const std::string& name, bool on)
 #endif
 #ifdef GIF_IGNORE_SOURCE
     if (name == "ignore-source") {
-        return setGifGreOptionBits(m_name, GIFGOPTS, GIFSOPTS,
-            GIF_IGNORE_SOURCE, on);
+        return setGifGreOptionBits(m_name, GIFGOPTS, GIFSOPTS, GIF_IGNORE_SOURCE, on);
     }
 #endif
     return fail(std::format("unknown gif option '{}' (noclamp, ignore-source)", name));
@@ -3450,14 +3450,12 @@ Result<> Interface::setGreOption(const std::string& name, bool on)
 {
 #ifdef GRE_ENABLE_CSUM
     if (name == "checksum") {
-        return setGifGreOptionBits(m_name, GREGOPTS, GRESOPTS,
-            GRE_ENABLE_CSUM, on);
+        return setGifGreOptionBits(m_name, GREGOPTS, GRESOPTS, GRE_ENABLE_CSUM, on);
     }
 #endif
 #ifdef GRE_ENABLE_SEQ
     if (name == "sequence") {
-        return setGifGreOptionBits(m_name, GREGOPTS, GRESOPTS,
-            GRE_ENABLE_SEQ, on);
+        return setGifGreOptionBits(m_name, GREGOPTS, GRESOPTS, GRE_ENABLE_SEQ, on);
     }
 #endif
     return fail(std::format("unknown gre option '{}' (checksum, sequence)", name));
@@ -3465,8 +3463,7 @@ Result<> Interface::setGreOption(const std::string& name, bool on)
 
 namespace {
 
-Result<> vxlanCommand(const std::string& name, std::uint32_t cmd,
-    ifvxlancmd& command)
+Result<> vxlanCommand(const std::string& name, std::uint32_t cmd, ifvxlancmd& command)
 {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
@@ -3538,10 +3535,8 @@ Result<VxlanConfig> Interface::vxlanConfig() const
     }
     VxlanConfig result;
     result.vni = config.vxlc_vni;
-    result.local = vxlanSockaddr(
-        reinterpret_cast<const sockaddr&>(config.vxlc_local_sa));
-    result.remote = vxlanSockaddr(
-        reinterpret_cast<const sockaddr&>(config.vxlc_remote_sa));
+    result.local = vxlanSockaddr(reinterpret_cast<const sockaddr&>(config.vxlc_local_sa));
+    result.remote = vxlanSockaddr(reinterpret_cast<const sockaddr&>(config.vxlc_remote_sa));
     result.portRangeLow = config.vxlc_port_min;
     result.portRangeHigh = config.vxlc_port_max;
     result.ftableTimeout = config.vxlc_ftable_timeout;
@@ -3558,8 +3553,8 @@ Result<VxlanConfig> Interface::vxlanConfig() const
     return result;
 }
 
-Result<> Interface::setVxlanConfig(const VxlanConfig& config,
-    const std::vector<std::string>& fields)
+Result<> Interface::setVxlanConfig(
+    const VxlanConfig& config, const std::vector<std::string>& fields)
 {
     for (const auto& field : fields) {
         ifvxlancmd command{};
@@ -3595,8 +3590,7 @@ Result<> Interface::setVxlanConfig(const VxlanConfig& config,
             command.vxlcmd_ftable_max = config.ftableMax;
         } else if (field == "multicast-interface") {
             cmd = VXLAN_CMD_SET_MULTICAST_IF;
-            ::strlcpy(command.vxlcmd_ifname, config.multicastInterface.c_str(),
-                IFNAMSIZ);
+            ::strlcpy(command.vxlcmd_ifname, config.multicastInterface.c_str(), IFNAMSIZ);
         } else if (field == "ttl") {
             cmd = VXLAN_CMD_SET_TTL;
             command.vxlcmd_ttl = config.ttl;
@@ -3651,7 +3645,8 @@ Result<GeneveConfig> Interface::geneveConfig() const
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len, 0,
-            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
+            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
+        < 0) {
         return std::unexpected(errnoError(std::format("netlink send geneve {}", m_name)));
     }
     GeneveConfig config;
@@ -3666,35 +3661,34 @@ Result<GeneveConfig> Interface::geneveConfig() const
             return std::unexpected(errnoError(std::format("netlink recv geneve {}", m_name)));
         }
         int remaining = static_cast<int>(length);
-        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data());
-             NLMSG_OK(msg, remaining); msg = NLMSG_NEXT(msg, remaining)) {
+        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data()); NLMSG_OK(msg, remaining);
+            msg = NLMSG_NEXT(msg, remaining)) {
             if (msg->nlmsg_type == NLMSG_DONE) {
                 if (!found) {
-                    return fail(std::format("geneve {}: no geneve linkinfo in netlink reply", m_name));
+                    return fail(
+                        std::format("geneve {}: no geneve linkinfo in netlink reply", m_name));
                 }
                 return config;
             }
             if (msg->nlmsg_type == NLMSG_ERROR) {
-                const auto* error =
-                    reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
+                const auto* error = reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
                 if (error->error != 0) {
-                    return fail(std::format("geneve {}: {}", m_name, std::strerror(-error->error), -error->error));
+                    return fail(std::format(
+                        "geneve {}: {}", m_name, std::strerror(-error->error), -error->error));
                 }
                 continue;
             }
             if (msg->nlmsg_type != RTM_NEWLINK) {
                 continue;
             }
-            const auto* info =
-                reinterpret_cast<const ifinfomsg*>(NLMSG_DATA(msg));
+            const auto* info = reinterpret_cast<const ifinfomsg*>(NLMSG_DATA(msg));
             const auto* attrsStart =
                 reinterpret_cast<const std::uint8_t*>(info) + NLA_ALIGN(sizeof(ifinfomsg));
-            const auto attrsLength = static_cast<std::size_t>(msg->nlmsg_len)
-                - NLMSG_HDRLEN - NLA_ALIGN(sizeof(ifinfomsg));
+            const auto attrsLength = static_cast<std::size_t>(msg->nlmsg_len) - NLMSG_HDRLEN
+                - NLA_ALIGN(sizeof(ifinfomsg));
             for (const auto& attr : parseAttrs(attrsStart, attrsLength)) {
                 if (attr.type == IFLA_IFNAME) {
-                    const std::string name(
-                        reinterpret_cast<const char*>(attr.data),
+                    const std::string name(reinterpret_cast<const char*>(attr.data),
                         attr.length > 0 ? attr.length - 1 : 0);
                     if (name != m_name) {
                         found = false;
@@ -3706,8 +3700,7 @@ Result<GeneveConfig> Interface::geneveConfig() const
                 }
                 for (const auto& linkinfo : parseAttrs(attr.data, attr.length)) {
                     if (linkinfo.type == IFLA_INFO_KIND) {
-                        const std::string kind(
-                            reinterpret_cast<const char*>(linkinfo.data),
+                        const std::string kind(reinterpret_cast<const char*>(linkinfo.data),
                             linkinfo.length > 0 ? linkinfo.length - 1 : 0);
                         if (kind != "geneve") {
                             continue;
@@ -3717,8 +3710,7 @@ Result<GeneveConfig> Interface::geneveConfig() const
                     if (linkinfo.type != IFLA_INFO_DATA) {
                         continue;
                     }
-                    for (const auto& field
-                         : parseAttrs(linkinfo.data, linkinfo.length)) {
+                    for (const auto& field : parseAttrs(linkinfo.data, linkinfo.length)) {
                         switch (field.type) {
                         case IFLA_GENEVE_ID:
                             if (auto v = attrValue<std::uint32_t>(field);
@@ -3728,29 +3720,23 @@ Result<GeneveConfig> Interface::geneveConfig() const
                             break;
                         case IFLA_GENEVE_PROTOCOL:
                             if (auto v = attrValue<std::uint16_t>(field)) {
-                                config.mode = *v == GENEVE_PROTO_INHERIT
-                                    ? "l3" : "l2";
+                                config.mode = *v == GENEVE_PROTO_INHERIT ? "l3" : "l2";
                             }
                             break;
-                        case IFLA_GENEVE_LOCAL:
-                            config.local = attrIp(field);
-                            break;
+                        case IFLA_GENEVE_LOCAL: config.local = attrIp(field); break;
                         case IFLA_GENEVE_REMOTE:
                             config.remote = attrIp(field);
-                            config.remoteIsGroup = config.remote
-                                && isMulticastAddress(*config.remote);
+                            config.remoteIsGroup =
+                                config.remote && isMulticastAddress(*config.remote);
                             break;
                         case IFLA_GENEVE_LOCAL_PORT:
-                            config.localPort =
-                                attrValue<std::uint16_t>(field).value_or(0);
+                            config.localPort = attrValue<std::uint16_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_PORT:
-                            config.remotePort =
-                                attrValue<std::uint16_t>(field).value_or(0);
+                            config.remotePort = attrValue<std::uint16_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_PORT_RANGE:
-                            if (field.length
-                                >= sizeof(ifla_geneve_port_range)) {
+                            if (field.length >= sizeof(ifla_geneve_port_range)) {
                                 ifla_geneve_port_range range{};
                                 std::memcpy(&range, field.data, sizeof(range));
                                 config.portRangeLow = range.low;
@@ -3760,45 +3746,36 @@ Result<GeneveConfig> Interface::geneveConfig() const
                         case IFLA_GENEVE_DF:
                             if (auto v = attrValue<std::uint8_t>(field)) {
                                 config.df = *v == IFLA_GENEVE_DF_SET ? "set"
-                                    : *v == IFLA_GENEVE_DF_UNSET ? "unset"
-                                    : "inherit";
+                                    : *v == IFLA_GENEVE_DF_UNSET     ? "unset"
+                                                                     : "inherit";
                             }
                             break;
                         case IFLA_GENEVE_TTL:
-                            config.ttl =
-                                attrValue<std::uint8_t>(field).value_or(0);
+                            config.ttl = attrValue<std::uint8_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_TTL_INHERIT:
-                            config.ttlInherit =
-                                attrValue<std::uint8_t>(field).value_or(0) != 0;
+                            config.ttlInherit = attrValue<std::uint8_t>(field).value_or(0) != 0;
                             break;
                         case IFLA_GENEVE_DSCP_INHERIT:
-                            config.dscpInherit =
-                                attrValue<std::uint8_t>(field).value_or(0) != 0;
+                            config.dscpInherit = attrValue<std::uint8_t>(field).value_or(0) != 0;
                             break;
                         case IFLA_GENEVE_COLLECT_METADATA:
-                            config.external =
-                                attrValue<std::uint8_t>(field).value_or(0) != 0;
+                            config.external = attrValue<std::uint8_t>(field).value_or(0) != 0;
                             break;
                         case IFLA_GENEVE_FTABLE_LEARN:
-                            config.learn =
-                                attrValue<std::uint8_t>(field).value_or(0) != 0;
+                            config.learn = attrValue<std::uint8_t>(field).value_or(0) != 0;
                             break;
                         case IFLA_GENEVE_FTABLE_MAX:
-                            config.ftableMax =
-                                attrValue<std::uint32_t>(field).value_or(0);
+                            config.ftableMax = attrValue<std::uint32_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_FTABLE_TIMEOUT:
-                            config.ftableTimeout =
-                                attrValue<std::uint32_t>(field).value_or(0);
+                            config.ftableTimeout = attrValue<std::uint32_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_FTABLE_COUNT:
-                            config.ftableCount =
-                                attrValue<std::uint32_t>(field).value_or(0);
+                            config.ftableCount = attrValue<std::uint32_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_FTABLE_NOSPACE_CNT:
-                            config.ftableNospace =
-                                attrValue<std::uint32_t>(field).value_or(0);
+                            config.ftableNospace = attrValue<std::uint32_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_FTABLE_LOCK_UP_FAIL_CNT:
                             config.ftableLockUpgradeFailed =
@@ -3810,19 +3787,15 @@ Result<GeneveConfig> Interface::geneveConfig() const
                                 field.length > 0 ? field.length - 1 : 0);
                             break;
                         case IFLA_GENEVE_TXCSUM_CNT:
-                            config.txcsumCount =
-                                attrValue<std::uint64_t>(field).value_or(0);
+                            config.txcsumCount = attrValue<std::uint64_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_TSO_CNT:
-                            config.tsoCount =
-                                attrValue<std::uint64_t>(field).value_or(0);
+                            config.tsoCount = attrValue<std::uint64_t>(field).value_or(0);
                             break;
                         case IFLA_GENEVE_RXCSUM_CNT:
-                            config.rxcsumCount =
-                                attrValue<std::uint64_t>(field).value_or(0);
+                            config.rxcsumCount = attrValue<std::uint64_t>(field).value_or(0);
                             break;
-                        default:
-                            break;
+                        default: break;
                         }
                     }
                 }
@@ -3837,8 +3810,8 @@ Result<GeneveConfig> Interface::geneveConfig() const
     }
 }
 
-Result<> Interface::setGeneveConfig(const GeneveConfig& config,
-    const std::vector<std::string>& fields)
+Result<> Interface::setGeneveConfig(
+    const GeneveConfig& config, const std::vector<std::string>& fields)
 {
     if (fields.empty()) {
         return {};
@@ -3866,7 +3839,8 @@ Result<> Interface::setGeneveConfig(const GeneveConfig& config,
             message.addIp(IFLA_GENEVE_LOCAL, *config.local);
         } else if (field == "remote") {
             if (!config.remote || isMulticastAddress(*config.remote)) {
-                return fail(std::format("geneve {}: remote address cannot be multicast (use group)", m_name));
+                return fail(std::format(
+                    "geneve {}: remote address cannot be multicast (use group)", m_name));
             }
             message.addIp(IFLA_GENEVE_REMOTE, *config.remote);
         } else if (field == "group") {
@@ -3891,8 +3865,7 @@ Result<> Interface::setGeneveConfig(const GeneveConfig& config,
         } else if (field == "ftable-max") {
             message.addU32(IFLA_GENEVE_FTABLE_MAX, config.ftableMax);
         } else if (field == "multicast-interface") {
-            message.addString(IFLA_GENEVE_MC_IFNAME,
-                config.multicastInterface);
+            message.addString(IFLA_GENEVE_MC_IFNAME, config.multicastInterface);
         } else if (field == "df") {
             std::uint8_t df = IFLA_GENEVE_DF_INHERIT;
             if (config.df == "set") {
@@ -3900,7 +3873,8 @@ Result<> Interface::setGeneveConfig(const GeneveConfig& config,
             } else if (config.df == "unset") {
                 df = IFLA_GENEVE_DF_UNSET;
             } else if (config.df != "inherit") {
-                return fail(std::format("geneve {}: unknown df '{}' (set, unset, inherit)", m_name, config.df));
+                return fail(std::format(
+                    "geneve {}: unknown df '{}' (set, unset, inherit)", m_name, config.df));
             }
             message.addU8(IFLA_GENEVE_DF, df);
         } else if (field == "ttl") {
@@ -3948,13 +3922,13 @@ UniqueFd genlSocket()
     return fd;
 }
 
-Result<> genlSend(UniqueFd& fd, const NetlinkMessage& message,
-    const std::string& what)
+Result<> genlSend(UniqueFd& fd, const NetlinkMessage& message, const std::string& what)
 {
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len, 0,
-            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
+            reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
+        < 0) {
         return fail(errnoError(std::format("netlink send {}", what)).message, errno);
     }
     return {};
@@ -3976,17 +3950,16 @@ Result<> genlReadReplies(UniqueFd& fd, const std::string& what, Visit&& visit)
             return fail(errnoError(std::format("netlink recv {}", what)).message, errno);
         }
         int remaining = static_cast<int>(length);
-        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data());
-             NLMSG_OK(msg, remaining); msg = NLMSG_NEXT(msg, remaining)) {
+        for (auto* msg = reinterpret_cast<nlmsghdr*>(reply.data()); NLMSG_OK(msg, remaining);
+            msg = NLMSG_NEXT(msg, remaining)) {
             if (msg->nlmsg_type == NLMSG_DONE) {
                 return {};
             }
             if (msg->nlmsg_type == NLMSG_ERROR) {
-                const auto* error =
-                    reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
+                const auto* error = reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(msg));
                 if (error->error != 0) {
-                    return fail(std::format("{}: {}", what, std::strerror(-error->error)),
-                        -error->error);
+                    return fail(
+                        std::format("{}: {}", what, std::strerror(-error->error)), -error->error);
                 }
                 return {}; // ACK
             }
@@ -4000,8 +3973,7 @@ Result<> genlReadReplies(UniqueFd& fd, const std::string& what, Visit&& visit)
 std::vector<AttrView> genlAttrs(const nlmsghdr* msg)
 {
     const auto* start = reinterpret_cast<const std::uint8_t*>(NLMSG_DATA(msg)) + GENL_HDRLEN;
-    const auto length = static_cast<std::size_t>(msg->nlmsg_len)
-        - NLMSG_HDRLEN - GENL_HDRLEN;
+    const auto length = static_cast<std::size_t>(msg->nlmsg_len) - NLMSG_HDRLEN - GENL_HDRLEN;
     return parseAttrs(start, length);
 }
 
@@ -4014,21 +3986,19 @@ Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name)
         return std::unexpected(res.error());
     }
     std::optional<std::uint16_t> familyId;
-    auto res = genlReadReplies(fd, std::string("genl resolve ") + name,
-        [&](const nlmsghdr* msg) {
-            for (const auto& attr : genlAttrs(msg)) {
-                if (attr.type == CTRL_ATTR_FAMILY_ID) {
-                    familyId = attrValue<std::uint16_t>(attr);
-                }
+    auto res = genlReadReplies(fd, std::string("genl resolve ") + name, [&](const nlmsghdr* msg) {
+        for (const auto& attr : genlAttrs(msg)) {
+            if (attr.type == CTRL_ATTR_FAMILY_ID) {
+                familyId = attrValue<std::uint16_t>(attr);
             }
-            return !familyId.has_value();
-        });
+        }
+        return !familyId.has_value();
+    });
     if (!res) {
         return std::unexpected(res.error());
     }
     if (!familyId) {
-        return fail(std::format("generic netlink family '{}' not found", name),
-            EPROTONOSUPPORT);
+        return fail(std::format("generic netlink family '{}' not found", name), EPROTONOSUPPORT);
     }
     return *familyId;
 }
@@ -4036,17 +4006,14 @@ Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name)
 std::string carpStateName(std::uint32_t state)
 {
     switch (state) {
-    case 2:
-        return "master";
-    case 1:
-        return "backup";
-    default:
-        return "init";
+    case 2: return "master";
+    case 1: return "backup";
+    default: return "init";
     }
 }
 
-Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
-    const std::string& name)
+Result<std::vector<CarpVhid>> carpGenlGet(
+    UniqueFd& fd, std::uint16_t familyId, const std::string& name)
 {
     NetlinkMessage message;
     // CARP_NL_CMD_GET is a single-shot command (the kernel's dump
@@ -4060,89 +4027,74 @@ Result<std::vector<CarpVhid>> carpGenlGet(UniqueFd& fd, std::uint16_t familyId,
         return std::unexpected(res.error());
     }
     std::vector<CarpVhid> vhids;
-    auto res = genlReadReplies(fd, std::format("carp get {}", name),
-        [&](const nlmsghdr* msg) {
-            CarpVhid vhid;
-            bool haveVhid = false;
-            for (const auto& attr : genlAttrs(msg)) {
-                switch (attr.type) {
-                case CARP_NL_VHID:
-                    if (auto v = attrValue<std::uint32_t>(attr)) {
-                        vhid.vhid = static_cast<int>(*v);
-                        haveVhid = true;
-                    }
-                    break;
-                case CARP_NL_STATE:
-                    if (auto v = attrValue<std::uint32_t>(attr)) {
-                        vhid.state = carpStateName(*v);
-                    }
-                    break;
-                case CARP_NL_ADVBASE:
-                    vhid.advBase = attrValue<std::int32_t>(attr).value_or(1);
-                    break;
-                case CARP_NL_ADVSKEW:
-                    vhid.advSkew = attrValue<std::int32_t>(attr).value_or(0);
-                    break;
-                case CARP_NL_KEY: {
-                    // Byte array, NUL-padded to CARP_KEY_LEN. Filled
-                    // for setCarpVhid merge; never reported by the
-                    // plugin.
-                    const std::size_t len = std::min<std::size_t>(
-                        attr.length, CARP_KEY_LEN);
-                    std::size_t end = 0;
-                    while (end < len && attr.data[end] != 0) {
-                        ++end;
-                    }
-                    vhid.password.assign(
-                        reinterpret_cast<const char*>(attr.data), end);
-                    break;
+    auto res = genlReadReplies(fd, std::format("carp get {}", name), [&](const nlmsghdr* msg) {
+        CarpVhid vhid;
+        bool haveVhid = false;
+        for (const auto& attr : genlAttrs(msg)) {
+            switch (attr.type) {
+            case CARP_NL_VHID:
+                if (auto v = attrValue<std::uint32_t>(attr)) {
+                    vhid.vhid = static_cast<int>(*v);
+                    haveVhid = true;
                 }
-                case CARP_NL_ADDR:
-                    if (auto ip = attrIp(attr); ip && ip->family == AF_INET) {
-                        ip->prefixLength = 32;
-                        vhid.peer = ip;
-                    }
-                    break;
-                case CARP_NL_ADDR6:
-                    if (auto ip = attrIp(attr); ip && ip->family == AF_INET6) {
-                        ip->prefixLength = 128;
-                        vhid.peer6 = ip;
-                    }
-                    break;
-                case CARP_NL_VERSION:
-                    if (auto v = attrValue<std::uint8_t>(attr)) {
-                        vhid.version = *v == 3 ? "vrrpv3"
-                            : *v == 2 ? "carp" : std::to_string(*v);
-                    }
-                    break;
-                case CARP_NL_VRRP_PRIORITY:
-                    vhid.vrrpPriority = attrValue<std::uint8_t>(attr);
-                    break;
-                case CARP_NL_VRRP_ADV_INTER:
-                    vhid.vrrpInterval = attrValue<std::uint16_t>(attr);
-                    break;
-                default:
-                    break;
+                break;
+            case CARP_NL_STATE:
+                if (auto v = attrValue<std::uint32_t>(attr)) {
+                    vhid.state = carpStateName(*v);
                 }
+                break;
+            case CARP_NL_ADVBASE: vhid.advBase = attrValue<std::int32_t>(attr).value_or(1); break;
+            case CARP_NL_ADVSKEW: vhid.advSkew = attrValue<std::int32_t>(attr).value_or(0); break;
+            case CARP_NL_KEY: {
+                // Byte array, NUL-padded to CARP_KEY_LEN. Filled
+                // for setCarpVhid merge; never reported by the
+                // plugin.
+                const std::size_t len = std::min<std::size_t>(attr.length, CARP_KEY_LEN);
+                std::size_t end = 0;
+                while (end < len && attr.data[end] != 0) {
+                    ++end;
+                }
+                vhid.password.assign(reinterpret_cast<const char*>(attr.data), end);
+                break;
             }
-            if (haveVhid) {
-                vhids.push_back(vhid);
+            case CARP_NL_ADDR:
+                if (auto ip = attrIp(attr); ip && ip->family == AF_INET) {
+                    ip->prefixLength = 32;
+                    vhid.peer = ip;
+                }
+                break;
+            case CARP_NL_ADDR6:
+                if (auto ip = attrIp(attr); ip && ip->family == AF_INET6) {
+                    ip->prefixLength = 128;
+                    vhid.peer6 = ip;
+                }
+                break;
+            case CARP_NL_VERSION:
+                if (auto v = attrValue<std::uint8_t>(attr)) {
+                    vhid.version = *v == 3 ? "vrrpv3" : *v == 2 ? "carp" : std::to_string(*v);
+                }
+                break;
+            case CARP_NL_VRRP_PRIORITY: vhid.vrrpPriority = attrValue<std::uint8_t>(attr); break;
+            case CARP_NL_VRRP_ADV_INTER: vhid.vrrpInterval = attrValue<std::uint16_t>(attr); break;
+            default: break;
             }
-            // Single-shot command: one reply message, no NLMSG_DONE.
-            return false;
-        });
+        }
+        if (haveVhid) {
+            vhids.push_back(vhid);
+        }
+        // Single-shot command: one reply message, no NLMSG_DONE.
+        return false;
+    });
     if (!res) {
         // No vhids on the interface (or no such interface) is an
         // empty list for state reporting, like SIOCGVH's ENXIO.
-        if (res.error().code == ENOENT || res.error().code == ENXIO
-            || res.error().code == ENODEV) {
+        if (res.error().code == ENOENT || res.error().code == ENXIO || res.error().code == ENODEV) {
             return std::vector<CarpVhid>{};
         }
         return std::unexpected(res.error());
     }
     return vhids;
 }
-
 
 Address carpMulticastPeer()
 {
@@ -4206,10 +4158,12 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
         return ensured;
     }
     if (vhid.vhid < 1 || vhid.vhid > CARP_MAXVHID) {
-        return fail(std::format("carp {}: vhid {} out of range 1..{}", m_name, std::to_string(vhid.vhid), std::to_string(CARP_MAXVHID)));
+        return fail(std::format("carp {}: vhid {} out of range 1..{}", m_name,
+            std::to_string(vhid.vhid), std::to_string(CARP_MAXVHID)));
     }
     if (vhid.password.size() > CARP_KEY_LEN) {
-        return fail(std::format("carp {} vhid {}: password longer than CARP_KEY_LEN ({})", m_name, std::to_string(vhid.vhid), std::to_string(CARP_KEY_LEN)));
+        return fail(std::format("carp {} vhid {}: password longer than CARP_KEY_LEN ({})", m_name,
+            std::to_string(vhid.vhid), std::to_string(CARP_KEY_LEN)));
     }
     if (vhid.peer && vhid.peer->family != AF_INET) {
         return fail(std::format("carp {}: peer must be an IPv4 address", m_name));
@@ -4221,8 +4175,8 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
     if (version != "carp" && version != "vrrpv3") {
         return fail(std::format("carp {}: unknown version '{}' (carp, vrrpv3)", m_name, version));
     }
-    const bool netlinkOnly = vhid.peer || vhid.peer6 || vhid.version
-        || vhid.vrrpPriority || vhid.vrrpInterval;
+    const bool netlinkOnly =
+        vhid.peer || vhid.peer6 || vhid.version || vhid.vrrpPriority || vhid.vrrpInterval;
 
     auto fd = genlSocket();
     std::optional<std::uint16_t> familyId;
@@ -4230,8 +4184,8 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
         familyId = carpFamilyId(fd);
     }
     if (!familyId) {
-        return fail(std::format("carp {} vhid {}: generic netlink carp family unavailable", m_name, std::to_string(vhid.vhid)));
-
+        return fail(std::format("carp {} vhid {}: generic netlink carp family unavailable", m_name,
+            std::to_string(vhid.vhid)));
     }
 
     // CARP_NL_CMD_SET takes the whole vhid (libifconfig sends every
@@ -4251,21 +4205,18 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
     }
     const Address peer = vhid.peer.value_or(carpMulticastPeer());
     const Address peer6 = vhid.peer6.value_or(carpMulticastPeer6());
-    const std::string state = !vhid.state.empty() ? vhid.state
-        : current ? current->state : "init";
-    const auto vrrpPriority = vhid.vrrpPriority
-        ? vhid.vrrpPriority
-        : current ? current->vrrpPriority : std::nullopt;
-    const auto vrrpInterval = vhid.vrrpInterval
-        ? vhid.vrrpInterval
-        : current ? current->vrrpInterval : std::nullopt;
+    const std::string state = !vhid.state.empty() ? vhid.state : current ? current->state : "init";
+    const auto vrrpPriority = vhid.vrrpPriority ? vhid.vrrpPriority
+        : current                               ? current->vrrpPriority
+                                                : std::nullopt;
+    const auto vrrpInterval = vhid.vrrpInterval ? vhid.vrrpInterval
+        : current                               ? current->vrrpInterval
+                                                : std::nullopt;
 
     NetlinkMessage message;
     message.initGenl(*familyId, CARP_NL_CMD_SET, NLM_F_ACK, 3);
     message.addU32(CARP_NL_VHID, static_cast<std::uint32_t>(vhid.vhid));
-    const std::uint32_t stateValue = state == "master" ? 2u
-        : state == "backup"                         ? 1u
-                                                    : 0u;
+    const std::uint32_t stateValue = state == "master" ? 2u : state == "backup" ? 1u : 0u;
     message.addU32(CARP_NL_STATE, stateValue);
     message.addS32(CARP_NL_ADVBASE, vhid.advBase);
     message.addS32(CARP_NL_ADVSKEW, vhid.advSkew);
@@ -4285,7 +4236,8 @@ Result<> Interface::setCarpVhid(const CarpVhid& vhid)
     if (auto res = genlSend(fd, message, std::format("carp set {}", m_name)); !res) {
         return res;
     }
-    return genlReadReplies(fd, std::format("carp set {} vhid {}", m_name, std::to_string(vhid.vhid)),
+    return genlReadReplies(fd,
+        std::format("carp set {} vhid {}", m_name, std::to_string(vhid.vhid)),
         [](const nlmsghdr*) { return true; });
 }
 
@@ -4296,8 +4248,7 @@ Result<PfsyncConfig> Interface::pfsyncConfig() const
         return fail(errnoError("socket").message, errno);
     }
     auto empty = makeNv();
-    auto nvl = capNvIoctl(fd, m_name, SIOCGETPFSYNCNV, empty.get(),
-        "SIOCGETPFSYNCNV");
+    auto nvl = capNvIoctl(fd, m_name, SIOCGETPFSYNCNV, empty.get(), "SIOCGETPFSYNCNV");
     if (!nvl) {
         return std::unexpected(nvl.error());
     }
@@ -4305,8 +4256,7 @@ Result<PfsyncConfig> Interface::pfsyncConfig() const
     if (nvlist_exists_string(nvl->get(), "syncdev")) {
         config.syncDevice = nvlist_get_string(nvl->get(), "syncdev");
     }
-    config.maxUpdates = static_cast<std::uint32_t>(
-        nvNumber(nvl->get(), "maxupdates").value_or(0));
+    config.maxUpdates = static_cast<std::uint32_t>(nvNumber(nvl->get(), "maxupdates").value_or(0));
     const auto flags = nvNumber(nvl->get(), "flags").value_or(0);
     config.defer = (flags & PFSYNCF_DEFER) != 0;
     config.syncOk = (flags & PFSYNCF_OK) != 0;
@@ -4318,7 +4268,8 @@ Result<PfsyncConfig> Interface::pfsyncConfig() const
         const auto af = nvNumber(peer, "af").value_or(0);
         std::size_t size = 0;
         const void* address = nvlist_exists_binary(peer, "address")
-            ? nvlist_get_binary(peer, "address", &size) : nullptr;
+            ? nvlist_get_binary(peer, "address", &size)
+            : nullptr;
         // address is a whole sockaddr_in/sockaddr_in6.
         if (address && af == AF_INET && size >= sizeof(sockaddr_in)) {
             sockaddr_in sin{};
@@ -4330,8 +4281,7 @@ Result<PfsyncConfig> Interface::pfsyncConfig() const
                 std::memcpy(syncPeer.bytes.data(), &sin.sin_addr, 4);
                 config.syncPeer = syncPeer;
             }
-        } else if (address && af == AF_INET6
-                   && size >= sizeof(sockaddr_in6)) {
+        } else if (address && af == AF_INET6 && size >= sizeof(sockaddr_in6)) {
             sockaddr_in6 sin6{};
             std::memcpy(&sin6, address, sizeof(sin6));
             if (!IN6_IS_ADDR_UNSPECIFIED(&sin6.sin6_addr)) {
@@ -4354,21 +4304,19 @@ Result<> Interface::setPfsyncConfig(const PfsyncConfig& config)
     }
     auto nvl = makeNv();
     if (!nvl) {
-        return fail(std::format("SIOCSETPFSYNCNV {}: nvlist_create failed", m_name),
-            ENOMEM);
+        return fail(std::format("SIOCSETPFSYNCNV {}: nvlist_create failed", m_name), ENOMEM);
     }
     // The kernel reader requires maxupdates/flags and reads version
     // unconditionally (absent would mean 0), so always send them.
     nvlist_add_string(nvl.get(), "syncdev", config.syncDevice.c_str());
     nvlist_add_number(nvl.get(), "maxupdates", config.maxUpdates);
-    nvlist_add_number(nvl.get(), "flags",
-        config.defer ? PFSYNCF_DEFER : 0);
-    nvlist_add_number(nvl.get(), "version",
-        config.version.value_or(PFSYNC_MSG_VERSION_DEFAULT));
+    nvlist_add_number(nvl.get(), "flags", config.defer ? PFSYNCF_DEFER : 0);
+    nvlist_add_number(nvl.get(), "version", config.version.value_or(PFSYNC_MSG_VERSION_DEFAULT));
     if (config.syncPeer) {
         auto peer = makeNv();
         if (!peer) {
-            return fail(std::format("SIOCSETPFSYNCNV {}{}", m_name, ": nvlist_create failed", ENOMEM));
+            return fail(
+                std::format("SIOCSETPFSYNCNV {}{}", m_name, ": nvlist_create failed", ENOMEM));
         }
         if (config.syncPeer->family == AF_INET) {
             sockaddr_in sin{};
@@ -4385,12 +4333,12 @@ Result<> Interface::setPfsyncConfig(const PfsyncConfig& config)
             nvlist_add_number(peer.get(), "af", AF_INET6);
             nvlist_add_binary(peer.get(), "address", &sin6, sizeof(sin6));
         } else {
-            return fail(std::format("pfsync {}: syncpeer family {} is not IPv4 or IPv6", m_name, std::to_string(config.syncPeer->family)));
+            return fail(std::format("pfsync {}: syncpeer family {} is not IPv4 or IPv6", m_name,
+                std::to_string(config.syncPeer->family)));
         }
         nvlist_move_nvlist(nvl.get(), "syncpeer", peer.release());
     }
-    auto reply = capNvIoctl(fd, m_name, SIOCSETPFSYNCNV, nvl.get(),
-        "SIOCSETPFSYNCNV");
+    auto reply = capNvIoctl(fd, m_name, SIOCSETPFSYNCNV, nvl.get(), "SIOCSETPFSYNCNV");
     if (!reply) {
         return std::unexpected(reply.error());
     }
@@ -4399,8 +4347,7 @@ Result<> Interface::setPfsyncConfig(const PfsyncConfig& config)
 
 namespace {
 
-std::optional<std::array<std::uint8_t, 32>> nvKey(const nvlist_t* nvl,
-    const char* name)
+std::optional<std::array<std::uint8_t, 32>> nvKey(const nvlist_t* nvl, const char* name)
 {
     if (!nvlist_exists_binary(nvl, name)) {
         return std::nullopt;
@@ -4417,8 +4364,7 @@ std::optional<std::array<std::uint8_t, 32>> nvKey(const nvlist_t* nvl,
 
 bool keyIsZero(const std::array<std::uint8_t, 32>& key)
 {
-    return std::all_of(key.begin(), key.end(),
-        [](std::uint8_t byte) { return byte == 0; });
+    return std::all_of(key.begin(), key.end(), [](std::uint8_t byte) { return byte == 0; });
 }
 
 } // namespace
@@ -4458,8 +4404,7 @@ Result<WgConfig> Interface::wgConfig() const
     }
     if (nvlist_exists_nvlist_array(nvl->get(), "peers")) {
         std::size_t count = 0;
-        const nvlist_t* const* peers =
-            nvlist_get_nvlist_array(nvl->get(), "peers", &count);
+        const nvlist_t* const* peers = nvlist_get_nvlist_array(nvl->get(), "peers", &count);
         for (std::size_t i = 0; i < count; ++i) {
             const nvlist_t* peerNv = peers[i];
             WgPeer peer;
@@ -4467,51 +4412,40 @@ Result<WgConfig> Interface::wgConfig() const
                 peer.publicKey = *key;
             }
             // "preshared-key" is likewise never read back.
-            if (auto keepalive = nvNumber(peerNv,
-                    "persistent-keepalive-interval")) {
-                peer.persistentKeepalive =
-                    static_cast<std::uint16_t>(*keepalive);
+            if (auto keepalive = nvNumber(peerNv, "persistent-keepalive-interval")) {
+                peer.persistentKeepalive = static_cast<std::uint16_t>(*keepalive);
             }
             peer.rxBytes = nvNumber(peerNv, "rx-bytes").value_or(0);
             peer.txBytes = nvNumber(peerNv, "tx-bytes").value_or(0);
             if (nvlist_exists_binary(peerNv, "last-handshake-time")) {
                 std::size_t size = 0;
-                const void* data = nvlist_get_binary(peerNv,
-                    "last-handshake-time", &size);
+                const void* data = nvlist_get_binary(peerNv, "last-handshake-time", &size);
                 if (data && size >= sizeof(timespec)) {
                     timespec handshake{};
                     std::memcpy(&handshake, data, sizeof(handshake));
-                    peer.lastHandshake =
-                        static_cast<std::int64_t>(handshake.tv_sec);
+                    peer.lastHandshake = static_cast<std::int64_t>(handshake.tv_sec);
                 }
             }
             if (nvlist_exists_binary(peerNv, "endpoint")) {
                 std::size_t size = 0;
-                const void* data =
-                    nvlist_get_binary(peerNv, "endpoint", &size);
+                const void* data = nvlist_get_binary(peerNv, "endpoint", &size);
                 if (data && size >= sizeof(sockaddr)) {
                     sockaddr_storage storage{};
-                    std::memcpy(&storage, data,
-                        std::min(size, sizeof(storage)));
-                    if (storage.ss_family == AF_INET
-                        && size >= sizeof(sockaddr_in)) {
-                        const auto& sin =
-                            reinterpret_cast<const sockaddr_in&>(storage);
+                    std::memcpy(&storage, data, std::min(size, sizeof(storage)));
+                    if (storage.ss_family == AF_INET && size >= sizeof(sockaddr_in)) {
+                        const auto& sin = reinterpret_cast<const sockaddr_in&>(storage);
                         Address endpoint;
                         endpoint.family = AF_INET;
                         endpoint.prefixLength = 32;
                         std::memcpy(endpoint.bytes.data(), &sin.sin_addr, 4);
                         peer.endpointAddress = endpoint;
                         peer.endpointPort = ntohs(sin.sin_port);
-                    } else if (storage.ss_family == AF_INET6
-                               && size >= sizeof(sockaddr_in6)) {
-                        const auto& sin6 =
-                            reinterpret_cast<const sockaddr_in6&>(storage);
+                    } else if (storage.ss_family == AF_INET6 && size >= sizeof(sockaddr_in6)) {
+                        const auto& sin6 = reinterpret_cast<const sockaddr_in6&>(storage);
                         Address endpoint;
                         endpoint.family = AF_INET6;
                         endpoint.prefixLength = 128;
-                        std::memcpy(endpoint.bytes.data(), &sin6.sin6_addr,
-                            16);
+                        std::memcpy(endpoint.bytes.data(), &sin6.sin6_addr, 16);
                         peer.endpointAddress = endpoint;
                         peer.endpointPort = ntohs(sin6.sin6_port);
                     }
@@ -4519,25 +4453,23 @@ Result<WgConfig> Interface::wgConfig() const
             }
             if (nvlist_exists_nvlist_array(peerNv, "allowed-ips")) {
                 std::size_t ipCount = 0;
-                const nvlist_t* const* ips = nvlist_get_nvlist_array(
-                    peerNv, "allowed-ips", &ipCount);
+                const nvlist_t* const* ips =
+                    nvlist_get_nvlist_array(peerNv, "allowed-ips", &ipCount);
                 for (std::size_t j = 0; j < ipCount; ++j) {
                     const nvlist_t* ipNv = ips[j];
                     const auto cidr = nvNumber(ipNv, "cidr").value_or(0);
                     for (const auto& [key, family, length] :
-                         {std::tuple{"ipv4", AF_INET, std::size_t{4}},
-                          std::tuple{"ipv6", AF_INET6, std::size_t{16}}}) {
+                        {std::tuple{"ipv4", AF_INET, std::size_t{4}},
+                            std::tuple{"ipv6", AF_INET6, std::size_t{16}}}) {
                         if (!nvlist_exists_binary(ipNv, key)) {
                             continue;
                         }
                         std::size_t size = 0;
-                        const void* data =
-                            nvlist_get_binary(ipNv, key, &size);
+                        const void* data = nvlist_get_binary(ipNv, key, &size);
                         if (data && size == length) {
                             Address allowed;
                             allowed.family = family;
-                            allowed.prefixLength =
-                                static_cast<std::uint8_t>(cidr);
+                            allowed.prefixLength = static_cast<std::uint8_t>(cidr);
                             std::memcpy(allowed.bytes.data(), data, length);
                             peer.allowedIps.push_back(allowed);
                         }
@@ -4564,8 +4496,7 @@ Result<> Interface::setWgConfig(const WgConfig& config)
     // an empty key file; callers pass the full desired state.
     const std::array<std::uint8_t, 32> zeroKey{};
     const auto& privateKey = config.privateKey ? *config.privateKey : zeroKey;
-    nvlist_add_binary(nvl.get(), "private-key", privateKey.data(),
-        privateKey.size());
+    nvlist_add_binary(nvl.get(), "private-key", privateKey.data(), privateKey.size());
     if (config.listenPort) {
         nvlist_add_number(nvl.get(), "listen-port", *config.listenPort);
     }
@@ -4578,18 +4509,14 @@ Result<> Interface::setWgConfig(const WgConfig& config)
     for (const auto& peer : config.peers) {
         auto peerNv = makeNv();
         if (!peerNv) {
-            return fail(std::format("SIOCSWG {}: nvlist_create failed", m_name),
-                ENOMEM);
+            return fail(std::format("SIOCSWG {}: nvlist_create failed", m_name), ENOMEM);
         }
-        nvlist_add_binary(peerNv.get(), "public-key", peer.publicKey.data(),
-            peer.publicKey.size());
+        nvlist_add_binary(peerNv.get(), "public-key", peer.publicKey.data(), peer.publicKey.size());
         if (peer.remove) {
             nvlist_add_bool(peerNv.get(), "remove", true);
         } else {
-            const auto& preshared =
-                peer.presharedKey ? *peer.presharedKey : zeroKey;
-            nvlist_add_binary(peerNv.get(), "preshared-key",
-                preshared.data(), preshared.size());
+            const auto& preshared = peer.presharedKey ? *peer.presharedKey : zeroKey;
+            nvlist_add_binary(peerNv.get(), "preshared-key", preshared.data(), preshared.size());
             nvlist_add_number(peerNv.get(), "persistent-keepalive-interval",
                 peer.persistentKeepalive.value_or(0));
             if (peer.endpointAddress) {
@@ -4598,19 +4525,15 @@ Result<> Interface::setWgConfig(const WgConfig& config)
                     sin.sin_len = sizeof(sin);
                     sin.sin_family = AF_INET;
                     sin.sin_port = htons(peer.endpointPort);
-                    std::memcpy(&sin.sin_addr,
-                        peer.endpointAddress->bytes.data(), 4);
-                    nvlist_add_binary(peerNv.get(), "endpoint", &sin,
-                        sizeof(sin));
+                    std::memcpy(&sin.sin_addr, peer.endpointAddress->bytes.data(), 4);
+                    nvlist_add_binary(peerNv.get(), "endpoint", &sin, sizeof(sin));
                 } else if (peer.endpointAddress->family == AF_INET6) {
                     sockaddr_in6 sin6{};
                     sin6.sin6_len = sizeof(sin6);
                     sin6.sin6_family = AF_INET6;
                     sin6.sin6_port = htons(peer.endpointPort);
-                    std::memcpy(&sin6.sin6_addr,
-                        peer.endpointAddress->bytes.data(), 16);
-                    nvlist_add_binary(peerNv.get(), "endpoint", &sin6,
-                        sizeof(sin6));
+                    std::memcpy(&sin6.sin6_addr, peer.endpointAddress->bytes.data(), 16);
+                    nvlist_add_binary(peerNv.get(), "endpoint", &sin6, sizeof(sin6));
                 } else {
                     return fail(std::format("wg {}: endpoint family is not IPv4 or IPv6", m_name));
                 }
@@ -4619,26 +4542,26 @@ Result<> Interface::setWgConfig(const WgConfig& config)
             for (const auto& allowed : peer.allowedIps) {
                 auto ipNv = makeNv();
                 if (!ipNv) {
-                    return fail(std::format("SIOCSWG {}{}", m_name, ": nvlist_create failed", ENOMEM));
+                    return fail(
+                        std::format("SIOCSWG {}{}", m_name, ": nvlist_create failed", ENOMEM));
                 }
                 nvlist_add_number(ipNv.get(), "cidr", allowed.prefixLength);
                 if (allowed.family == AF_INET) {
-                    nvlist_add_binary(ipNv.get(), "ipv4",
-                        allowed.bytes.data(), 4);
+                    nvlist_add_binary(ipNv.get(), "ipv4", allowed.bytes.data(), 4);
                 } else if (allowed.family == AF_INET6) {
-                    nvlist_add_binary(ipNv.get(), "ipv6",
-                        allowed.bytes.data(), 16);
+                    nvlist_add_binary(ipNv.get(), "ipv6", allowed.bytes.data(), 16);
                 } else {
-                    return fail(std::format("wg {}: allowed-ips family is not IPv4 or IPv6", m_name));
+                    return fail(
+                        std::format("wg {}: allowed-ips family is not IPv4 or IPv6", m_name));
                 }
-                nvlist_append_nvlist_array(peerNv.get(), "allowed-ips",
-                    ipNv.get());
+                nvlist_append_nvlist_array(peerNv.get(), "allowed-ips", ipNv.get());
             }
         }
         nvlist_append_nvlist_array(nvl.get(), "peers", peerNv.get());
     }
     if (nvlist_error(nvl.get()) != 0) {
-        return fail(std::format("SIOCSWG {}: nvlist error {}", m_name, std::to_string(nvlist_error(nvl.get()))));
+        return fail(std::format(
+            "SIOCSWG {}: nvlist error {}", m_name, std::to_string(nvlist_error(nvl.get()))));
     }
     auto packed = packNv(nvl.get(), std::format("SIOCSWG {}", m_name));
     if (!packed) {
@@ -4659,8 +4582,10 @@ namespace {
 // if_ovpn ifdrv request (net/if_ovpn.h): packed nvlist in ifd_data.
 // Get commands retry with a doubled buffer on ENOSPC, like
 // OpenVPN's dco_freebsd.c.
-Result<UniqueNv> ovpnRequest(const std::string& name, unsigned long command,
-    const nvlist_t* request, const std::string& what)
+Result<UniqueNv> ovpnRequest(const std::string& name,
+    unsigned long command,
+    const nvlist_t* request,
+    const std::string& what)
 {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -4686,11 +4611,9 @@ Result<UniqueNv> ovpnRequest(const std::string& name, unsigned long command,
         drv.ifd_cmd = command;
         drv.ifd_len = length;
         drv.ifd_data = buffer.data();
-        const unsigned long ioctlCommand =
-            request ? SIOCSDRVSPEC : SIOCGDRVSPEC;
+        const unsigned long ioctlCommand = request ? SIOCSDRVSPEC : SIOCGDRVSPEC;
         if (::ioctl(fd.get(), ioctlCommand, &drv) < 0) {
-            if (errno == ENOSPC && !request
-                && bufferSize < 1024 * 1024) {
+            if (errno == ENOSPC && !request && bufferSize < 1024 * 1024) {
                 bufferSize *= 2;
                 continue;
             }
@@ -4703,8 +4626,7 @@ Result<UniqueNv> ovpnRequest(const std::string& name, unsigned long command,
     }
 }
 
-std::uint64_t ovpnCounterPair(const nvlist_t* nvl, const char* name,
-    const char* direction)
+std::uint64_t ovpnCounterPair(const nvlist_t* nvl, const char* name, const char* direction)
 {
     if (!nvlist_exists_nvlist(nvl, name)) {
         return 0;
@@ -4722,16 +4644,15 @@ Result<> Interface::setOvpnIfmode(const std::string& mode)
     } else if (mode == "broadcast") {
         ifmode = IFF_BROADCAST | IFF_MULTICAST;
     } else {
-        return fail(std::format("ovpn {}: unknown ifmode '{}' (pointopoint, broadcast)", m_name, mode));
+        return fail(
+            std::format("ovpn {}: unknown ifmode '{}' (pointopoint, broadcast)", m_name, mode));
     }
     auto nvl = makeNv();
     if (!nvl) {
-        return fail(std::format("OVPN_SET_IFMODE {}: nvlist_create failed", m_name),
-            ENOMEM);
+        return fail(std::format("OVPN_SET_IFMODE {}: nvlist_create failed", m_name), ENOMEM);
     }
     nvlist_add_number(nvl.get(), "ifmode", ifmode);
-    auto reply = ovpnRequest(m_name, OVPN_SET_IFMODE, nvl.get(),
-        "OVPN_SET_IFMODE");
+    auto reply = ovpnRequest(m_name, OVPN_SET_IFMODE, nvl.get(), "OVPN_SET_IFMODE");
     if (!reply) {
         return std::unexpected(reply.error());
     }
@@ -4764,20 +4685,17 @@ Result<OvpnCounters> Interface::ovpnCounters() const
 
 Result<std::vector<OvpnPeerStats>> Interface::ovpnPeerStats() const
 {
-    auto nvl = ovpnRequest(m_name, OVPN_GET_PEER_STATS, nullptr,
-        "OVPN_GET_PEER_STATS");
+    auto nvl = ovpnRequest(m_name, OVPN_GET_PEER_STATS, nullptr, "OVPN_GET_PEER_STATS");
     if (!nvl) {
         return std::unexpected(nvl.error());
     }
     std::vector<OvpnPeerStats> result;
     if (nvlist_exists_nvlist_array(nvl->get(), "peers")) {
         std::size_t count = 0;
-        const nvlist_t* const* peers =
-            nvlist_get_nvlist_array(nvl->get(), "peers", &count);
+        const nvlist_t* const* peers = nvlist_get_nvlist_array(nvl->get(), "peers", &count);
         for (std::size_t i = 0; i < count; ++i) {
             OvpnPeerStats stats;
-            stats.peerId = static_cast<std::uint32_t>(
-                nvNumber(peers[i], "peerid").value_or(0));
+            stats.peerId = static_cast<std::uint32_t>(nvNumber(peers[i], "peerid").value_or(0));
             stats.packetsIn = ovpnCounterPair(peers[i], "packets", "in");
             stats.packetsOut = ovpnCounterPair(peers[i], "packets", "out");
             stats.bytesIn = ovpnCounterPair(peers[i], "bytes", "in");

@@ -21,27 +21,20 @@ std::string leaf(const libyang::DataNode& parent, const char* name)
 std::uint32_t unsignedLeaf(const libyang::DataNode& parent, const char* name)
 {
     auto text = yang::value(parent, name, kModule);
-    return text ? static_cast<std::uint32_t>(
-                      std::strtoul(text->c_str(), nullptr, 10))
-                : 0;
+    return text ? static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 10)) : 0;
 }
 
-std::optional<std::uint32_t> optionalUnsignedLeaf(
-    const libyang::DataNode& parent, const char* name)
+std::optional<std::uint32_t> optionalUnsignedLeaf(const libyang::DataNode& parent, const char* name)
 {
-    if (!yang::value(parent, name, kModule))
-        return std::nullopt;
+    if (!yang::value(parent, name, kModule)) return std::nullopt;
     return unsignedLeaf(parent, name);
 }
 
-std::optional<libyang::DataNode> netgraphNode(
-    const std::optional<libyang::DataNode>& data)
+std::optional<libyang::DataNode> netgraphNode(const std::optional<libyang::DataNode>& data)
 {
-    if (!data)
-        return std::nullopt;
+    if (!data) return std::nullopt;
     for (auto sibling : data->siblings()) {
-        if (sibling.schema().name() == "netgraph"
-            && sibling.schema().module().name() == kModule)
+        if (sibling.schema().name() == "netgraph" && sibling.schema().module().name() == kModule)
             return sibling;
     }
     return std::nullopt;
@@ -58,11 +51,9 @@ std::string keyLiteral(const std::string& value)
 
 bool validToken(const std::string& value)
 {
-    if (value.empty() || value.size() > 31)
-        return false;
+    if (value.empty() || value.size() > 31) return false;
     for (const char c : value) {
-        if (c == '.' || c == ':' || c == ' ' || c == '\t')
-            return false;
+        if (c == '.' || c == ':' || c == ' ' || c == '\t') return false;
     }
     return true;
 }
@@ -74,43 +65,36 @@ std::string boolText(bool value)
 
 } // namespace
 
-Result<std::vector<LeafEdit>> netgraphLeafEdits(
-    const std::vector<NetgraphEdit>& edits)
+Result<std::vector<LeafEdit>> netgraphLeafEdits(const std::vector<NetgraphEdit>& edits)
 {
     std::vector<LeafEdit> leafEdits;
     const auto set = [&leafEdits](std::string path, std::string value) {
-        leafEdits.push_back({ std::move(path), std::move(value), "merge" });
+        leafEdits.push_back({std::move(path), std::move(value), "merge"});
     };
-    const auto setBool = [&set](const std::string& path,
-                             const std::optional<bool>& value) {
-        if (value)
-            set(path, boolText(*value));
+    const auto setBool = [&set](const std::string& path, const std::optional<bool>& value) {
+        if (value) set(path, boolText(*value));
     };
-    const auto setText = [&set](const std::string& path,
-                             const std::optional<std::string>& value) {
-        if (value)
-            set(path, *value);
+    const auto setText = [&set](const std::string& path, const std::optional<std::string>& value) {
+        if (value) set(path, *value);
     };
-    const auto setNumber = [&set](const std::string& path,
-                               const std::optional<std::uint32_t>& value) {
-        if (value)
-            set(path, std::to_string(*value));
+    const auto setNumber = [&set](
+                               const std::string& path, const std::optional<std::uint32_t>& value) {
+        if (value) set(path, std::to_string(*value));
     };
 
     for (const auto& edit : edits) {
         if (!edit.peerNode.empty()) {
             // Connection edit: create or delete the edge entry.
-            if (!validToken(edit.name) || !validToken(edit.hook)
-                || !validToken(edit.peerNode) || !validToken(edit.peerHook))
+            if (!validToken(edit.name) || !validToken(edit.hook) || !validToken(edit.peerNode)
+                || !validToken(edit.peerHook))
                 return fail(std::format(
                     "netgraph connection {}:{} <-> {}:{} has an invalid node or hook name",
                     edit.name, edit.hook, edit.peerNode, edit.peerHook));
-            const std::string path = std::format(
-                "{}/connection[node={}][hook={}][peer-node={}][peer-hook={}]",
-                kRoot, keyLiteral(edit.name), keyLiteral(edit.hook),
-                keyLiteral(edit.peerNode), keyLiteral(edit.peerHook));
-            leafEdits.push_back(
-                { path, std::nullopt, edit.remove ? "delete" : "merge" });
+            const std::string path =
+                std::format("{}/connection[node={}][hook={}][peer-node={}][peer-hook={}]", kRoot,
+                    keyLiteral(edit.name), keyLiteral(edit.hook), keyLiteral(edit.peerNode),
+                    keyLiteral(edit.peerHook));
+            leafEdits.push_back({path, std::nullopt, edit.remove ? "delete" : "merge"});
             continue;
         }
         if (!validToken(edit.name))
@@ -119,7 +103,7 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
             return fail(std::format("invalid netgraph node type '{}'", *edit.type));
         const std::string base = std::format("{}/node[name={}]", kRoot, keyLiteral(edit.name));
         if (edit.remove) {
-            leafEdits.push_back({ base, std::nullopt, "delete" });
+            leafEdits.push_back({base, std::nullopt, "delete"});
             continue;
         }
         setText(std::format("{}/type", base), edit.type);
@@ -142,26 +126,23 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
         setBool(std::format("{}/vlan/encap-from-filter", base), edit.vlanEncapFromFilter);
         setBool(std::format("{}/vlan/encap-from-nomatch", base), edit.vlanEncapFromNomatch);
         for (const auto& filter : edit.vlanFilters) {
-            const std::string path = std::format("{}/vlan/filter[vid='{}'][hook={}]",
-                base, filter.vid, keyLiteral(filter.hook));
+            const std::string path = std::format(
+                "{}/vlan/filter[vid='{}'][hook={}]", base, filter.vid, keyLiteral(filter.hook));
             if (filter.remove) {
-                leafEdits.push_back({ path, std::nullopt, "delete" });
+                leafEdits.push_back({path, std::nullopt, "delete"});
                 continue;
             }
-            if (filter.pcp)
-                set(std::format("{}/pcp", path), std::to_string(*filter.pcp));
-            if (filter.cfi)
-                set(std::format("{}/cfi", path), std::to_string(*filter.cfi));
-            if (!filter.pcp && !filter.cfi)
-                leafEdits.push_back({ path, std::nullopt, "merge" });
+            if (filter.pcp) set(std::format("{}/pcp", path), std::to_string(*filter.pcp));
+            if (filter.cfi) set(std::format("{}/cfi", path), std::to_string(*filter.cfi));
+            if (!filter.pcp && !filter.cfi) leafEdits.push_back({path, std::nullopt, "merge"});
         }
         setText(std::format("{}/pppoe/mode", base), edit.pppoeMode);
         setText(std::format("{}/pppoe/ethernet-address", base), edit.pppoeAddress);
         for (const auto& session : edit.pppoeSessions) {
-            const std::string path = std::format("{}/pppoe/session[hook={}]",
-                base, keyLiteral(session.hook));
+            const std::string path =
+                std::format("{}/pppoe/session[hook={}]", base, keyLiteral(session.hook));
             if (session.remove) {
-                leafEdits.push_back({ path, std::nullopt, "delete" });
+                leafEdits.push_back({path, std::nullopt, "delete"});
                 continue;
             }
             set(std::format("{}/role", path), session.role);
@@ -177,56 +158,50 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
         setNumber(std::format("{}/ksocket/connect-port", base), edit.ksocketConnectPort);
         setNumber(std::format("{}/ksocket/listen-backlog", base), edit.ksocketListenBacklog);
         for (const auto& program : edit.bpfPrograms) {
-            const std::string path = std::format("{}/bpf/program[hook={}]",
-                base, keyLiteral(program.hook));
+            const std::string path =
+                std::format("{}/bpf/program[hook={}]", base, keyLiteral(program.hook));
             if (program.remove) {
-                leafEdits.push_back({ path, std::nullopt, "delete" });
+                leafEdits.push_back({path, std::nullopt, "delete"});
                 continue;
             }
             setText(std::format("{}/match-hook", path), program.matchHook);
             setText(std::format("{}/not-match-hook", path), program.notMatchHook);
             for (const auto& instruction : program.instructions) {
-                const std::string insn = std::format("{}/instruction[index='{}']",
-                    path, instruction.index);
+                const std::string insn =
+                    std::format("{}/instruction[index='{}']", path, instruction.index);
                 set(std::format("{}/code", insn), std::to_string(instruction.code));
                 if (instruction.jt)
                     set(std::format("{}/jt", insn), std::to_string(*instruction.jt));
                 if (instruction.jf)
                     set(std::format("{}/jf", insn), std::to_string(*instruction.jf));
-                if (instruction.k)
-                    set(std::format("{}/k", insn), std::to_string(*instruction.k));
+                if (instruction.k) set(std::format("{}/k", insn), std::to_string(*instruction.k));
             }
-            if (!program.matchHook && !program.notMatchHook
-                && program.instructions.empty())
-                leafEdits.push_back({ path, std::nullopt, "merge" });
+            if (!program.matchHook && !program.notMatchHook && program.instructions.empty())
+                leafEdits.push_back({path, std::nullopt, "merge"});
         }
-        setText(std::format("{}/one2many/transmit-algorithm", base),
-            edit.one2manyTransmitAlgorithm);
-        setText(std::format("{}/one2many/failure-algorithm", base),
-            edit.one2manyFailureAlgorithm);
+        setText(
+            std::format("{}/one2many/transmit-algorithm", base), edit.one2manyTransmitAlgorithm);
+        setText(std::format("{}/one2many/failure-algorithm", base), edit.one2manyFailureAlgorithm);
         for (const auto link : edit.one2manyEnabledLinks)
             set(std::format("{}/one2many/enabled-link", base), std::to_string(link));
 
         for (const auto& leafEdit : edit.leafEdits) {
             const std::string& path = leafEdit.path;
             const bool valid = !path.empty() && path.front() != '/'
-                && path.find("..") == std::string::npos
-                && path.find("//") == std::string::npos
+                && path.find("..") == std::string::npos && path.find("//") == std::string::npos
                 && path.find(':') == std::string::npos
                 && path.find_first_of(" \t\n\"") == std::string::npos;
             if (!valid)
-                return fail(std::format("invalid netgraph leaf path '{}' for node '{}'",
-                    path, edit.name));
-            leafEdits.push_back(
-                { std::format("{}/{}", base, path), leafEdit.value, "merge" });
+                return fail(
+                    std::format("invalid netgraph leaf path '{}' for node '{}'", path, edit.name));
+            leafEdits.push_back({std::format("{}/{}", base, path), leafEdit.value, "merge"});
         }
         for (std::size_t i = 0; i < edit.removeFields.size(); ++i) {
             std::optional<std::string> value;
-            if (i < edit.removeValues.size()
-                && !edit.removeValues[i].empty())
+            if (i < edit.removeValues.size() && !edit.removeValues[i].empty())
                 value = edit.removeValues[i];
             leafEdits.push_back(
-                { std::format("{}/{}", base, edit.removeFields[i]), value, "delete" });
+                {std::format("{}/{}", base, edit.removeFields[i]), value, "delete"});
         }
     }
     return leafEdits;
@@ -235,62 +210,48 @@ Result<std::vector<LeafEdit>> netgraphLeafEdits(
 Result<NetgraphState> NetconfSession::netgraphState()
 {
     try {
-        auto data = session_->getData(libnetconf::NmdaDatastore::Operational,
-            std::nullopt);
+        auto data = session_->getData(libnetconf::NmdaDatastore::Operational, std::nullopt);
         NetgraphState result;
         auto container = netgraphNode(data);
-        if (!container)
-            return result;
-        result.available = yang::boolean(*container, "available", kModule)
-                               .value_or(false);
+        if (!container) return result;
+        result.available = yang::boolean(*container, "available", kModule).value_or(false);
         result.error = leaf(*container, "error");
         for (auto entry : yang::children(*container, "node", kModule)) {
             NetgraphConfiguredNode node;
             node.name = leaf(entry, "name");
             node.type = leaf(entry, "type");
-            node.managed = yang::boolean(entry, "managed", kModule)
-                               .value_or(true);
+            node.managed = yang::boolean(entry, "managed", kModule).value_or(true);
             node.manageHooks = yang::boolean(entry, "manage-hooks", kModule);
             node.description = leaf(entry, "description");
             node.interface = leaf(entry, "interface");
-            node.present = yang::boolean(entry, "present", kModule)
-                               .value_or(false);
+            node.present = yang::boolean(entry, "present", kModule).value_or(false);
             node.id = optionalUnsignedLeaf(entry, "id");
             node.hookCount = optionalUnsignedLeaf(entry, "hook-count");
             if (auto ppp = yang::child(entry, "ppp", kModule)) {
-                if (auto sessionNode = yang::child(*ppp, "session",
-                        kModule)) {
-                    if (auto state = yang::child(*sessionNode, "state",
-                            kModule)) {
-                        node.pppDaemonReachable = yang::boolean(*state,
-                            "daemon-reachable", kModule);
+                if (auto sessionNode = yang::child(*ppp, "session", kModule)) {
+                    if (auto state = yang::child(*sessionNode, "state", kModule)) {
+                        node.pppDaemonReachable =
+                            yang::boolean(*state, "daemon-reachable", kModule);
                         node.pppSessionPhase = leaf(*state, "phase");
                         node.pppSessionError = leaf(*state, "error");
                         if (node.pppSessionError.empty())
-                            node.pppSessionError = leaf(*state,
-                                "last-error");
+                            node.pppSessionError = leaf(*state, "last-error");
                         node.pppBypassNode = leaf(*state, "bypass-node");
-                        node.pppLocalAddress = leaf(*state,
-                            "local-address");
-                        node.pppPeerAddress = leaf(*state,
-                            "peer-address");
+                        node.pppLocalAddress = leaf(*state, "local-address");
+                        node.pppPeerAddress = leaf(*state, "peer-address");
                         node.pppPrimaryDns = leaf(*state, "primary-dns");
-                        node.pppSecondaryDns = leaf(*state,
-                            "secondary-dns");
+                        node.pppSecondaryDns = leaf(*state, "secondary-dns");
                         node.pppCompression = leaf(*state, "compression");
-                        node.pppMultilinkBundle = leaf(*state,
-                            "multilink-bundle");
-                        node.pppLinksUp = optionalUnsignedLeaf(*state,
-                            "links-up");
+                        node.pppMultilinkBundle = leaf(*state, "multilink-bundle");
+                        node.pppLinksUp = optionalUnsignedLeaf(*state, "links-up");
                     }
                 }
             }
             result.configured.push_back(std::move(node));
         }
         for (auto entry : yang::children(*container, "connection", kModule)) {
-            result.connections.push_back({ leaf(entry, "node"),
-                leaf(entry, "hook"), leaf(entry, "peer-node"),
-                leaf(entry, "peer-hook") });
+            result.connections.push_back({leaf(entry, "node"), leaf(entry, "hook"),
+                leaf(entry, "peer-node"), leaf(entry, "peer-hook")});
         }
         if (auto state = yang::child(*container, "state", kModule)) {
             for (auto entry : yang::children(*state, "node", kModule)) {
@@ -300,16 +261,14 @@ Result<NetgraphState> NetconfSession::netgraphState()
                 node.type = leaf(entry, "type");
                 node.hookCount = unsignedLeaf(entry, "hook-count");
                 for (auto hook : yang::children(entry, "hook", kModule)) {
-                    node.hooks.push_back({ leaf(hook, "name"),
-                        leaf(hook, "peer-node"), leaf(hook, "peer-hook"),
-                        unsignedLeaf(hook, "peer-id"),
-                        leaf(hook, "peer-type") });
+                    node.hooks.push_back(
+                        {leaf(hook, "name"), leaf(hook, "peer-node"), leaf(hook, "peer-hook"),
+                            unsignedLeaf(hook, "peer-id"), leaf(hook, "peer-type")});
                 }
                 result.nodes.push_back(std::move(node));
             }
             for (auto entry : yang::children(*state, "type", kModule)) {
-                result.types.push_back(
-                    { leaf(entry, "name"), unsignedLeaf(entry, "hook-count") });
+                result.types.push_back({leaf(entry, "name"), unsignedLeaf(entry, "hook-count")});
             }
         }
         return result;
@@ -318,14 +277,11 @@ Result<NetgraphState> NetconfSession::netgraphState()
     }
 }
 
-Result<> NetconfSession::applyNetgraphEdits(
-    const std::vector<NetgraphEdit>& edits, bool commit)
+Result<> NetconfSession::applyNetgraphEdits(const std::vector<NetgraphEdit>& edits, bool commit)
 {
     auto leafEdits = netgraphLeafEdits(edits);
-    if (!leafEdits)
-        return std::unexpected(leafEdits.error());
-    if (leafEdits->empty())
-        return {};
+    if (!leafEdits) return std::unexpected(leafEdits.error());
+    if (leafEdits->empty()) return {};
     return applyLeafEdits(*leafEdits, commit);
 }
 

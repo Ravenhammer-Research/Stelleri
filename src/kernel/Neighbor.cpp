@@ -68,8 +68,10 @@ Result<NeighborSocket> NeighborSocket::open()
     return NeighborSocket(std::move(fd));
 }
 
-Result<> NeighborSocket::request(std::uint16_t type, std::uint16_t flags,
-    const std::string& interface, const Address& ip,
+Result<> NeighborSocket::request(std::uint16_t type,
+    std::uint16_t flags,
+    const std::string& interface,
+    const Address& ip,
     const std::optional<std::array<std::uint8_t, 6>>& mac)
 {
     const unsigned index = ::if_nametoindex(interface.c_str());
@@ -115,9 +117,8 @@ Result<> NeighborSocket::request(std::uint16_t type, std::uint16_t flags,
         return fail(errnoText("netlink recv"), errno);
     }
     int remaining = static_cast<int>(length);
-    for (auto* message = reinterpret_cast<nlmsghdr*>(reply.data());
-         NLMSG_OK(message, remaining);
-         message = NLMSG_NEXT(message, remaining)) {
+    for (auto* message = reinterpret_cast<nlmsghdr*>(reply.data()); NLMSG_OK(message, remaining);
+        message = NLMSG_NEXT(message, remaining)) {
         if (message->nlmsg_type != NLMSG_ERROR) {
             continue;
         }
@@ -130,8 +131,8 @@ Result<> NeighborSocket::request(std::uint16_t type, std::uint16_t flags,
     return {};
 }
 
-Result<> NeighborSocket::add(const std::string& interface, const Address& ip,
-    const std::array<std::uint8_t, 6>& mac)
+Result<> NeighborSocket::add(
+    const std::string& interface, const Address& ip, const std::array<std::uint8_t, 6>& mac)
 {
     return request(RTM_NEWNEIGH, NLM_F_CREATE | NLM_F_REPLACE, interface, ip, mac);
 }
@@ -172,15 +173,15 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
         }
         int remaining = static_cast<int>(length);
         for (auto* message = reinterpret_cast<nlmsghdr*>(reply.data());
-             NLMSG_OK(message, remaining);
-             message = NLMSG_NEXT(message, remaining)) {
+            NLMSG_OK(message, remaining); message = NLMSG_NEXT(message, remaining)) {
             if (message->nlmsg_type == NLMSG_DONE) {
                 return result;
             }
             if (message->nlmsg_type == NLMSG_ERROR) {
                 const auto* error = reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(message));
                 if (error->error != 0) {
-                    return fail(std::string("netlink: ") + std::strerror(-error->error), -error->error);
+                    return fail(
+                        std::string("netlink: ") + std::strerror(-error->error), -error->error);
                 }
                 continue;
             }
@@ -193,7 +194,8 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
             bool haveIp = false;
             bool haveMac = false;
 
-            auto* attributesStart = reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry)) + NLA_ALIGN(sizeof(ndmsg));
+            auto* attributesStart = reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry))
+                + NLA_ALIGN(sizeof(ndmsg));
             const int attributesLength = static_cast<int>(message->nlmsg_len)
                 - static_cast<int>(NLMSG_HDRLEN) - static_cast<int>(NLA_ALIGN(sizeof(ndmsg)));
             AttributeIterator attributes{
@@ -201,7 +203,8 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
                 .remaining = attributesLength,
             };
             for (; attributes.valid(); attributes.next()) {
-                if (attributes.type() == NDA_DST && (attributes.length() == 4 || attributes.length() == 16)) {
+                if (attributes.type() == NDA_DST
+                    && (attributes.length() == 4 || attributes.length() == 16)) {
                     parsed.ip.family = attributes.length() == 4 ? AF_INET : AF_INET6;
                     std::memcpy(parsed.ip.bytes.data(), attributes.data(), attributes.length());
                     haveIp = true;
@@ -219,18 +222,18 @@ Result<std::vector<NeighborEntry>> NeighborSocket::list()
             parsed.state = entry->ndm_state;
             parsed.flags = entry->ndm_flags;
             parsed.isRouter = (entry->ndm_flags & NTF_ROUTER) != 0;
-            parsed.permanent = (entry->ndm_flags & NTF_STICKY) != 0
-                || entry->ndm_state == NUD_PERMANENT;
+            parsed.permanent =
+                (entry->ndm_flags & NTF_STICKY) != 0 || entry->ndm_state == NUD_PERMANENT;
             parsed.ip.prefixLength = parsed.ip.family == AF_INET ? 32 : 128;
             char name[IFNAMSIZ] = {};
-            if (entry->ndm_ifindex > 0 && ::if_indextoname(static_cast<unsigned>(entry->ndm_ifindex), name)) {
+            if (entry->ndm_ifindex > 0
+                && ::if_indextoname(static_cast<unsigned>(entry->ndm_ifindex), name)) {
                 parsed.interface = name;
             }
             result.push_back(std::move(parsed));
         }
     }
 }
-
 
 std::optional<std::string> neighborStateName(std::uint16_t nudState, bool hasMac)
 {
@@ -243,8 +246,9 @@ std::optional<std::string> neighborStateName(std::uint16_t nudState, bool hasMac
     case NUD_FAILED: return "incomplete";
     case NUD_PERMANENT: return "reachable";
     case NUD_NOARP: return "reachable";
-    case NUD_NONE: return hasMac ? std::optional<std::string>("stale")
-                                 : std::optional<std::string>("incomplete");
+    case NUD_NONE:
+        return hasMac ? std::optional<std::string>("stale")
+                      : std::optional<std::string>("incomplete");
     default: return std::nullopt;
     }
 }

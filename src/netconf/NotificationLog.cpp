@@ -17,13 +17,13 @@ std::optional<std::time_t> parseDateTime(const std::string& value)
     int minute = 0;
     int second = 0;
     int consumed = 0;
-    if (std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n",
-            &year, &month, &day, &hour, &minute, &second, &consumed)
+    if (std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &year, &month, &day, &hour, &minute,
+            &second, &consumed)
         != 6) {
         return std::nullopt;
     }
-    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31
-        || hour > 23 || minute > 59 || second > 60) {
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59
+        || second > 60) {
         return std::nullopt;
     }
     std::string rest = value.substr(static_cast<std::size_t>(consumed));
@@ -73,8 +73,8 @@ void NotificationLog::record(std::time_t timestamp, const libyang::DataNode& not
     if (m_capacity == 0) {
         return;
     }
-    m_entries.push_back({timestamp,
-        notification.duplicate(libyang::DuplicationOptions::Recursive)});
+    m_entries.push_back(
+        {timestamp, notification.duplicate(libyang::DuplicationOptions::Recursive)});
     while (m_entries.size() > m_capacity) {
         m_entries.pop_front();
     }
@@ -89,7 +89,8 @@ std::optional<std::time_t> NotificationLog::agedTime() const
     return m_entries.front().timestamp;
 }
 
-std::vector<LoggedNotification> NotificationLog::replay(std::time_t start, std::optional<std::time_t> stop) const
+std::vector<LoggedNotification> NotificationLog::replay(
+    std::time_t start, std::optional<std::time_t> stop) const
 {
     std::lock_guard lock(m_mutex);
     std::vector<LoggedNotification> result;

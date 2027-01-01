@@ -55,9 +55,7 @@ public:
     /// Kernel backends, injectable so unit tests never need root,
     /// a VIMAGE kernel, or a real jail.
     struct Backend {
-        std::function<Result<std::optional<kernel::JailInfo>>(
-            const std::string&)>
-            findJail;
+        std::function<Result<std::optional<kernel::JailInfo>>(const std::string&)> findJail;
         std::function<Result<>(const std::string&, int)> moveInterface;
         std::function<Result<>(const std::string&, int)> reclaimInterface;
         std::function<Result<std::vector<std::string>>(int)> listJailInterfaces;
@@ -69,24 +67,20 @@ public:
         Backend()
             : findJail([](const std::string& name) { return kernel::findJail(name); })
             , moveInterface([](const std::string& interface, int jid) {
-                  return kernel::moveInterfaceToJail(interface, jid);
-              })
+                return kernel::moveInterfaceToJail(interface, jid);
+            })
             , reclaimInterface([](const std::string& interface, int jid) {
-                  return kernel::reclaimInterfaceFromJail(interface, jid);
-              })
+                return kernel::reclaimInterfaceFromJail(interface, jid);
+            })
             , listJailInterfaces([](int jid) { return kernel::listJailInterfaces(jid); })
-            , interfaceExists([](const std::string& name) {
-                  return kernel::Interface::exists(name);
-              })
-            , createEpair([](const std::string& name) {
-                  return kernel::Interface::create(name);
-              })
-            , destroyInterface([](const std::string& name) {
-                  return kernel::Interface(name).destroy();
-              })
+            , interfaceExists(
+                  [](const std::string& name) { return kernel::Interface::exists(name); })
+            , createEpair([](const std::string& name) { return kernel::Interface::create(name); })
+            , destroyInterface(
+                  [](const std::string& name) { return kernel::Interface(name).destroy(); })
             , applyInJail([](int jid, const kernel::JailNetworkOps& ops) {
-                  return kernel::applyInJail(jid, ops);
-              })
+                return kernel::applyInJail(jid, ops);
+            })
         {
         }
     };
@@ -97,8 +91,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root,
-        libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
     /// One configured jail binding, translated from a tree.
     struct JailBinding {
@@ -123,8 +117,7 @@ public:
 
     /// Pure translation of the /stelleri-vnet:vnet subtree, kept
     /// separate from the kernel calls so it can be unit tested.
-    static Desired desiredConfig(
-        const std::optional<libyang::DataNode>& tree);
+    static Desired desiredConfig(const std::optional<libyang::DataNode>& tree);
 
     /// Desired in-jail network state from one jail's mounted
     /// vnet-root tree, translated to worker operations.

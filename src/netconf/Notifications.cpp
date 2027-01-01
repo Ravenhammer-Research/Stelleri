@@ -66,20 +66,19 @@ void collectChanges(const libyang::DataNode& node,
             if (!excluded(excludedChange, operation)) {
                 changes.push_back({operation, node.path(),
                     operation == "create"
-                        ? std::optional(node.duplicate(
-                              libyang::DuplicationOptions::Recursive))
+                        ? std::optional(node.duplicate(libyang::DuplicationOptions::Recursive))
                         : std::nullopt});
             }
         } else if (!excluded(excludedChange, "replace")) {
-            changes.push_back({"replace", node.path(),
-                node.duplicate(libyang::DuplicationOptions::Recursive)});
+            changes.push_back(
+                {"replace", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
     }
     if (operation == "create") {
         if (!excluded(excludedChange, "create")) {
-            changes.push_back({"create", node.path(),
-                node.duplicate(libyang::DuplicationOptions::Recursive)});
+            changes.push_back(
+                {"create", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
     }
@@ -91,8 +90,8 @@ void collectChanges(const libyang::DataNode& node,
     }
     if (operation == "replace" && node.isTerm()) {
         if (!excluded(excludedChange, "replace")) {
-            changes.push_back({"replace", node.path(),
-                node.duplicate(libyang::DuplicationOptions::Recursive)});
+            changes.push_back(
+                {"replace", node.path(), node.duplicate(libyang::DuplicationOptions::Recursive)});
         }
         return;
     }
@@ -111,7 +110,8 @@ bool setAnydata(libyang::Context& ctx,
 {
     lyd_node* forest = nullptr;
     if (value) {
-        if (lyd_dup_siblings(getRawNode(*value), nullptr, LYD_DUP_RECURSIVE, &forest) != LY_SUCCESS) {
+        if (lyd_dup_siblings(getRawNode(*value), nullptr, LYD_DUP_RECURSIVE, &forest)
+            != LY_SUCCESS) {
             return false;
         }
     }
@@ -154,9 +154,9 @@ std::vector<PushChange> datastoreChanges(const std::optional<libyang::DataNode>&
 {
     std::vector<PushChange> changes;
     lyd_node* diff = nullptr;
-    if (lyd_diff_siblings(before ? getRawNode(*before) : nullptr,
-            after ? getRawNode(*after) : nullptr, 0, &diff)
-        != LY_SUCCESS
+    if (lyd_diff_siblings(
+            before ? getRawNode(*before) : nullptr, after ? getRawNode(*after) : nullptr, 0, &diff)
+            != LY_SUCCESS
         || !diff) {
         return changes;
     }
@@ -173,15 +173,14 @@ std::optional<libyang::DataNode> pushUpdate(libyang::Context& ctx,
     bool incomplete)
 {
     auto notification = makeNotification(ctx, "/ietf-yang-push:push-update");
-    if (!notification
-        || !setLeaf(*notification, "id", std::to_string(subscriptionId))
+    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))
         || !setAnydata(ctx, *notification, "ietf-yang-push", "datastore-contents", contents)) {
         return std::nullopt;
     }
     if (incomplete) {
         try {
-            notification->newPath("incomplete-update", std::nullopt,
-                libyang::CreationOptions::Update);
+            notification->newPath(
+                "incomplete-update", std::nullopt, libyang::CreationOptions::Update);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -207,13 +206,15 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
         std::size_t index = 0;
         for (const auto& change : changes) {
             const auto editId = std::format("edit-{}", ++index);
-            patchNode->newPath(std::format("edit[edit-id='{}']/operation", editId), change.operation);
+            patchNode->newPath(
+                std::format("edit[edit-id='{}']/operation", editId), change.operation);
             auto edit = patchNode->findPath(std::format("edit[edit-id='{}']", editId));
             // "value" comes from the ietf-yang-patch grouping used by
             // ietf-yang-push, so its schema node is in the ietf-yang-push
             // module namespace.
             if (!edit || !setLeaf(*edit, "target", change.target)
-                || (change.value && !setAnydata(ctx, *edit, "ietf-yang-push", "value", change.value))) {
+                || (change.value
+                    && !setAnydata(ctx, *edit, "ietf-yang-push", "value", change.value))) {
                 return std::nullopt;
             }
         }
@@ -222,8 +223,8 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
     }
     if (incomplete) {
         try {
-            notification->newPath("incomplete-update", std::nullopt,
-                libyang::CreationOptions::Update);
+            notification->newPath(
+                "incomplete-update", std::nullopt, libyang::CreationOptions::Update);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -231,20 +232,21 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
     return notification;
 }
 
-std::optional<libyang::DataNode> subscriptionTerminated(libyang::Context& ctx,
-    std::uint32_t subscriptionId,
-    const std::string& reason)
+std::optional<libyang::DataNode> subscriptionTerminated(
+    libyang::Context& ctx, std::uint32_t subscriptionId, const std::string& reason)
 {
-    auto notification = makeNotification(ctx, "/ietf-subscribed-notifications:subscription-terminated");
-    if (!notification
-        || !setLeaf(*notification, "id", std::to_string(subscriptionId))
-        || !setLeaf(*notification, "reason", std::format("ietf-subscribed-notifications:{}", reason))) {
+    auto notification =
+        makeNotification(ctx, "/ietf-subscribed-notifications:subscription-terminated");
+    if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))
+        || !setLeaf(
+            *notification, "reason", std::format("ietf-subscribed-notifications:{}", reason))) {
         return std::nullopt;
     }
     return notification;
 }
 
-std::optional<libyang::DataNode> replayCompleted(libyang::Context& ctx, std::uint32_t subscriptionId)
+std::optional<libyang::DataNode> replayCompleted(
+    libyang::Context& ctx, std::uint32_t subscriptionId)
 {
     auto notification = makeNotification(ctx, "/ietf-subscribed-notifications:replay-completed");
     if (!notification || !setLeaf(*notification, "id", std::to_string(subscriptionId))) {
@@ -259,8 +261,7 @@ std::optional<libyang::DataNode> sessionStart(libyang::Context& ctx,
     const std::string& sourceHost)
 {
     auto notification = makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-start");
-    if (!notification
-        || !setLeaf(*notification, "username", username)
+    if (!notification || !setLeaf(*notification, "username", username)
         || !setLeaf(*notification, "session-id", std::to_string(sessionId))) {
         return std::nullopt;
     }
@@ -281,8 +282,7 @@ std::optional<libyang::DataNode> sessionEnd(libyang::Context& ctx,
     const std::string& reason)
 {
     auto notification = makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-end");
-    if (!notification
-        || !setLeaf(*notification, "username", username)
+    if (!notification || !setLeaf(*notification, "username", username)
         || !setLeaf(*notification, "session-id", std::to_string(sessionId))
         || !setLeaf(*notification, "termination-reason", reason)) {
         return std::nullopt;

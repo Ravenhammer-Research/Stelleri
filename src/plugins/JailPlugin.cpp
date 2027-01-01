@@ -23,18 +23,17 @@ Result<> validate(const Entries& jails)
     std::map<std::string, std::vector<std::string>> dependsOf;
     for (const auto& [name, entry] : jails) {
         if (!kernel::validJailName(name)) {
-            return fail(std::format("jail '{}': invalid jail name (no dot, slash or whitespace)", name));
+            return fail(
+                std::format("jail '{}': invalid jail name (no dot, slash or whitespace)", name));
         }
-        const bool enabled
-            = yang::boolean(entry, "enabled", kModule).value_or(true);
+        const bool enabled = yang::boolean(entry, "enabled", kModule).value_or(true);
         const auto path = yang::value(entry, "path", kModule);
         const auto dataset = yang::value(entry, "dataset", kModule);
         if (enabled && !path && !dataset) {
             return fail(std::format(
                 "jail '{}': enabled jail needs a path or a ZFS dataset for its root", name));
         }
-        const std::string vnet
-            = yang::value(entry, "vnet", kModule).value_or("inherit");
+        const std::string vnet = yang::value(entry, "vnet", kModule).value_or("inherit");
         if (vnet == "new"
             && (!yang::values(entry, "ip4-address", kModule).empty()
                 || !yang::values(entry, "ip6-address", kModule).empty())) {
@@ -73,10 +72,8 @@ std::vector<std::string> JailPlugin::roots() const
 Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running)
 {
-    const Entries desired = sparverius_plugin::entriesByKey(candidate,
-        kRootPath, "jail", kModule);
-    const Entries previous = sparverius_plugin::entriesByKey(running,
-        kRootPath, "jail", kModule);
+    const Entries desired = sparverius_plugin::entriesByKey(candidate, kRootPath, "jail", kModule);
+    const Entries previous = sparverius_plugin::entriesByKey(running, kRootPath, "jail", kModule);
     if (auto res = validate(desired); !res) {
         return res;
     }
@@ -96,26 +93,26 @@ Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     for (const auto& [name, entry] : previous) {
         [[maybe_unused]] const auto& previousEntry = entry;
         if (!desired.contains(name)) {
-            operations.push_back(Operation{"JAIL_REMOVE", name,
-                {{"name", name}}});
+            operations.push_back(Operation{"JAIL_REMOVE", name, {{"name", name}}});
         }
     }
     for (const auto& [name, entry] : desired) {
         auto spec = sparverius_plugin::flattenSpec(entry);
         const auto before = previous.find(name);
-        if (before != previous.end()
-            && sparverius_plugin::flattenSpec(before->second) == spec) {
+        if (before != previous.end() && sparverius_plugin::flattenSpec(before->second) == spec) {
             continue; // unchanged: sparverius already has this spec
         }
-        operations.push_back(
-            Operation{"JAIL_ENSURE", name, std::move(spec)});
+        operations.push_back(Operation{"JAIL_ENSURE", name, std::move(spec)});
     }
     if (operations.empty()) {
         return {};
     }
-    if (!m_backend.sparverius.socketPresent
-        || !m_backend.sparverius.socketPresent()) {
-        return fail("jail lifecycle needs sparverius: its control " "socket is absent, so stelleri cannot create, " "update or remove jails (sparverius supervises " "jails; stelleri owns the configuration). " "Nothing was applied.");
+    if (!m_backend.sparverius.socketPresent || !m_backend.sparverius.socketPresent()) {
+        return fail("jail lifecycle needs sparverius: its control "
+                    "socket is absent, so stelleri cannot create, "
+                    "update or remove jails (sparverius supervises "
+                    "jails; stelleri owns the configuration). "
+                    "Nothing was applied.");
     }
     for (const auto& operation : operations) {
         kernel::SparveriusRequest request;
@@ -123,8 +120,8 @@ Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         request.fields = operation.fields;
         auto reply = m_backend.sparverius.request(request);
         if (!reply) {
-            return fail(std::format("jail '{}': {} failed: {}",
-                operation.name, operation.verb, reply.error().message));
+            return fail(std::format(
+                "jail '{}': {} failed: {}", operation.name, operation.verb, reply.error().message));
         }
     }
     return {};
@@ -133,8 +130,7 @@ Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
 Result<> JailPlugin::provideOperational(
     std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
-    const Entries desired = sparverius_plugin::entriesByKey(root, kRootPath,
-        "jail", kModule);
+    const Entries desired = sparverius_plugin::entriesByKey(root, kRootPath, "jail", kModule);
     if (desired.empty()) {
         return {};
     }
@@ -153,8 +149,7 @@ Result<> JailPlugin::provideOperational(
             }
         }
         for (auto entry : yang::children(*jails, "jail", kModule)) {
-            const std::string name
-                = yang::value(entry, "name", kModule).value_or("");
+            const std::string name = yang::value(entry, "name", kModule).value_or("");
             sparverius_plugin::unlinkState(entry, "state", kModule);
             if (!desired.contains(name)) {
                 continue;
@@ -165,33 +160,30 @@ Result<> JailPlugin::provideOperational(
             if (auto found = m_backend.findJail(name); found) {
                 info = *found;
             }
-            entry.newPath("state/present", info ? "true" : "false",
-                libyang::CreationOptions::Update);
+            entry.newPath(
+                "state/present", info ? "true" : "false", libyang::CreationOptions::Update);
             if (info) {
-                entry.newPath("state/jid", std::to_string(info->jid),
-                    libyang::CreationOptions::Update);
+                entry.newPath(
+                    "state/jid", std::to_string(info->jid), libyang::CreationOptions::Update);
             }
             kernel::SparveriusRequest request;
             request.verb = "JAIL_STATUS";
             request.fields = {{"name", name}};
             auto reply = m_backend.sparverius.request
                 ? m_backend.sparverius.request(request)
-                : Result<kernel::SparveriusReply>(
-                      fail("no sparverius backend"));
+                : Result<kernel::SparveriusReply>(fail("no sparverius backend"));
             if (!reply) {
-                entry.newPath("state/supervisor", "unavailable",
-                    libyang::CreationOptions::Update);
-                entry.newPath("state/error", reply.error().message,
-                    libyang::CreationOptions::Update);
+                entry.newPath("state/supervisor", "unavailable", libyang::CreationOptions::Update);
+                entry.newPath(
+                    "state/error", reply.error().message, libyang::CreationOptions::Update);
                 continue;
             }
             if (!reply->field("supervisor")) {
-                entry.newPath("state/supervisor",
-                    info ? "running" : "absent",
+                entry.newPath("state/supervisor", info ? "running" : "absent",
                     libyang::CreationOptions::Update);
             }
-            sparverius_plugin::fillState(entry, "state", *reply,
-                {"supervisor", "process-count", "error"});
+            sparverius_plugin::fillState(
+                entry, "state", *reply, {"supervisor", "process-count", "error"});
         }
         return {};
     } catch (const std::exception& e) {

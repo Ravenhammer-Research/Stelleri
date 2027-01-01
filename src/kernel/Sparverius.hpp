@@ -77,16 +77,15 @@ Result<SparveriusReply> parseSparveriusReply(std::string_view text);
 /// lifecycle ensures get a long timeout from the plugins
 /// because sparverius may create a prison, import a pool or
 /// start a guest before replying. Never retries.
-Result<SparveriusReply> sparveriusRequest(
-    const std::optional<std::filesystem::path>& socketPath,
-    const SparveriusRequest& request, int timeoutSeconds = 120);
+Result<SparveriusReply> sparveriusRequest(const std::optional<std::filesystem::path>& socketPath,
+    const SparveriusRequest& request,
+    int timeoutSeconds = 120);
 
 /// True when the socket path is configured and exists. Plugins
 /// use this to fail a commit plainly before changing anything
 /// when lifecycle work is needed but sparverius is absent;
 /// existence is not proof sparverius speaks version 2 (that is
 /// the ERR unsupported reply, surfaced as-is).
-bool sparveriusSocketPresent(
-    const std::optional<std::filesystem::path>& socketPath);
+bool sparveriusSocketPresent(const std::optional<std::filesystem::path>& socketPath);
 
 } // namespace stelleri::kernel

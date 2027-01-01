@@ -20,16 +20,13 @@ constexpr const char* kRootPath = "/ietf-hardware:hardware";
 std::string classIdentity(kernel::HardwareClass hardwareClass)
 {
     switch (hardwareClass) {
-    case kernel::HardwareClass::Chassis:
-        return "iana-hardware:chassis";
-    case kernel::HardwareClass::Cpu:
-        return "iana-hardware:cpu";
+    case kernel::HardwareClass::Chassis: return "iana-hardware:chassis";
+    case kernel::HardwareClass::Cpu: return "iana-hardware:cpu";
     case kernel::HardwareClass::Memory:
         // iana-hardware has no memory identity; a memory subsystem
         // is a module.
         return "iana-hardware:module";
-    case kernel::HardwareClass::NetworkPort:
-        return "iana-hardware:port";
+    case kernel::HardwareClass::NetworkPort: return "iana-hardware:port";
     }
     return "iana-hardware:unknown";
 }
@@ -42,8 +39,7 @@ struct ConfiguredComponent {
     std::optional<std::int32_t> parentRelPos;
 };
 
-std::vector<ConfiguredComponent> configuredComponents(
-    const std::optional<libyang::DataNode>& root)
+std::vector<ConfiguredComponent> configuredComponents(const std::optional<libyang::DataNode>& root)
 {
     std::vector<ConfiguredComponent> result;
     auto hardware = yang::subtree(root, kRootPath);
@@ -70,21 +66,20 @@ std::vector<ConfiguredComponent> configuredComponents(
 /// Why `configured` does not match the detected component, or
 /// std::nullopt when it matches (RFC 8348: class, parent and
 /// parent-rel-pos must equal the detected values).
-std::optional<std::string> mismatch(const ConfiguredComponent& configured,
-    const kernel::HardwareComponent& detected)
+std::optional<std::string> mismatch(
+    const ConfiguredComponent& configured, const kernel::HardwareComponent& detected)
 {
     if (configured.classIdentity
         && yang::identitySuffix(*configured.classIdentity)
             != yang::identitySuffix(classIdentity(detected.hardwareClass))) {
-        return std::format("class {} does not match detected {}",
-            *configured.classIdentity, classIdentity(detected.hardwareClass));
+        return std::format("class {} does not match detected {}", *configured.classIdentity,
+            classIdentity(detected.hardwareClass));
     }
     if (configured.parent && configured.parent != detected.parent) {
-        return std::format("parent {} does not match detected parent {}",
-            *configured.parent, detected.parent.value_or("(none)"));
+        return std::format("parent {} does not match detected parent {}", *configured.parent,
+            detected.parent.value_or("(none)"));
     }
-    if (configured.parentRelPos
-        && configured.parentRelPos != detected.parentRelPos) {
+    if (configured.parentRelPos && configured.parentRelPos != detected.parentRelPos) {
         return std::format("parent-rel-pos {} does not match detected parent-rel-pos {}",
             *configured.parentRelPos,
             detected.parentRelPos ? std::to_string(*detected.parentRelPos) : std::string("(none)"));
@@ -104,9 +99,7 @@ std::string fingerprint(const std::vector<kernel::HardwareComponent>& inventory)
         result += '\x1f';
         result += component.parent.value_or("");
         result += '\x1f';
-        result += component.parentRelPos
-            ? std::to_string(*component.parentRelPos)
-            : "";
+        result += component.parentRelPos ? std::to_string(*component.parentRelPos) : "";
         result += '\x1e';
     }
     return result;
@@ -166,8 +159,8 @@ Result<> HardwarePlugin::apply(const std::optional<libyang::DataNode>& candidate
     return {};
 }
 
-Result<> HardwarePlugin::provideOperational(std::optional<libyang::DataNode>& root,
-    libyang::Context& ctx)
+Result<> HardwarePlugin::provideOperational(
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
     try {
         auto inventory = m_backend.inventory();
@@ -239,12 +232,12 @@ Result<> HardwarePlugin::provideOperational(std::optional<libyang::DataNode>& ro
                 // Detected names come from the kernel (chassis, cpuN,
                 // memory, interface names) and contain no quote.
                 hardware->newPath(std::format("component[name='{}']/class", component.name),
-                    classIdentity(component.hardwareClass),
-                    libyang::CreationOptions::Update);
-                auto created = yang::subtree(root,
-                    std::format("{}/component[name='{}']", kRootPath, component.name));
+                    classIdentity(component.hardwareClass), libyang::CreationOptions::Update);
+                auto created = yang::subtree(
+                    root, std::format("{}/component[name='{}']", kRootPath, component.name));
                 if (!created) {
-                    return fail(std::format("cannot create ietf-hardware component '{}'", component.name));
+                    return fail(
+                        std::format("cannot create ietf-hardware component '{}'", component.name));
                 }
                 found = entries.emplace(component.name, *created).first;
             }
@@ -256,8 +249,7 @@ Result<> HardwarePlugin::provideOperational(std::optional<libyang::DataNode>& ro
                 unlinkChildren(entry, "parent");
             }
             if (component.parentRelPos) {
-                update(entry, "parent-rel-pos",
-                    std::to_string(*component.parentRelPos));
+                update(entry, "parent-rel-pos", std::to_string(*component.parentRelPos));
             } else {
                 unlinkChildren(entry, "parent-rel-pos");
             }

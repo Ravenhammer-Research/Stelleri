@@ -36,7 +36,8 @@ public:
     }
 
     void record(std::time_t timestamp, const libyang::DataNode& notification);
-    std::vector<LoggedNotification> replay(std::time_t start, std::optional<std::time_t> stop) const;
+    std::vector<LoggedNotification> replay(
+        std::time_t start, std::optional<std::time_t> stop) const;
     std::size_t size() const;
     void clear();
 

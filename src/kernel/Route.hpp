@@ -73,7 +73,6 @@ public:
     /// Dump one FIB through sysctl(NET_RT_DUMP). Needs no privileges.
     static Result<std::vector<RouteEntry>> list(int fib = 0);
 
-
 private:
     RouteSocket(UniqueFd fd, int fib)
         : m_fd(std::move(fd))

@@ -74,8 +74,7 @@ bool validEpairPairName(const std::string& name);
 
 /// The two ends of an epair pair ("epair0" -> {"epair0a",
 /// "epair0b"}), or nullopt when `name` is not a pair name.
-std::optional<std::pair<std::string, std::string>> epairEnds(
-    const std::string& name);
+std::optional<std::pair<std::string, std::string>> epairEnds(const std::string& name);
 
 /// Desired configuration for one interface inside a vnet jail,
 /// from the mounted vnet-root ietf-interfaces tree.
@@ -98,8 +97,8 @@ struct JailNetworkOps {
 
     bool empty() const
     {
-        return interfaces.empty() && removeAddresses.empty()
-            && removeRoutes.empty() && addRoutes.empty();
+        return interfaces.empty() && removeAddresses.empty() && removeRoutes.empty()
+            && addRoutes.empty();
     }
 };
 

@@ -21,7 +21,8 @@ namespace stelleri {
 
 namespace {
 
-std::optional<libyang::DataNode> findSubtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath)
+std::optional<libyang::DataNode> findSubtree(
+    const std::optional<libyang::DataNode>& forest, const std::string& xpath)
 {
     if (!forest) {
         return std::nullopt;
@@ -46,8 +47,7 @@ std::optional<libyang::DataNode> findSubtree(const std::optional<libyang::DataNo
                 // their canonical path; a predicate-less query
                 // selects the first entry.
                 if (path == xpath
-                    || (path.starts_with(xpath)
-                        && path.size() > xpath.size()
+                    || (path.starts_with(xpath) && path.size() > xpath.size()
                         && path[xpath.size()] == '[')) {
                     return node;
                 }
@@ -59,9 +59,8 @@ std::optional<libyang::DataNode> findSubtree(const std::optional<libyang::DataNo
 
 std::optional<libyang::DataNode> duplicateTree(const std::optional<libyang::DataNode>& tree)
 {
-    return tree
-        ? std::optional(tree->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
-        : std::nullopt;
+    return tree ? std::optional(tree->duplicateWithSiblings(libyang::DuplicationOptions::Recursive))
+                : std::nullopt;
 }
 
 /// Build a detached tree containing only `node`, its keys and its ancestors.
@@ -70,18 +69,18 @@ std::optional<libyang::DataNode> duplicateTree(const std::optional<libyang::Data
 /// pruning everything off the ancestor chain: recreating the chain with
 /// newPath mixes parent and mounted contexts (identityref predicates,
 /// grafted children) and aborts or fails in libyang.
-std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
-    const libyang::DataNode& node)
+std::optional<libyang::DataNode> selectWithAncestors(
+    libyang::Context&, const libyang::DataNode& node)
 {
     try {
         std::vector<libyang::DataNode> chain;
         for (std::optional<libyang::DataNode> current = node; current;
-             current = current->parent()) {
+            current = current->parent()) {
             chain.push_back(*current);
         }
         std::reverse(chain.begin(), chain.end());
-        libyang::DataNode duplicate = chain.front().duplicate(
-            libyang::DuplicationOptions::Recursive);
+        libyang::DataNode duplicate =
+            chain.front().duplicate(libyang::DuplicationOptions::Recursive);
         libyang::DataNode level = duplicate;
         for (std::size_t i = 1; i < chain.size(); ++i) {
             std::size_t index = 0;
@@ -180,8 +179,9 @@ std::string printTree(const std::optional<libyang::DataNode>& tree)
     // the root-type case; without the flag the JSON printer
     // drops the default-flagged NP container and the persisted
     // tree no longer parses back (mandatory choice missing).
-    return tree->printStr(libyang::DataFormat::JSON,
-        libyang::PrintFlags::Siblings | libyang::PrintFlags::EmptyContainers)
+    return tree
+        ->printStr(libyang::DataFormat::JSON,
+            libyang::PrintFlags::Siblings | libyang::PrintFlags::EmptyContainers)
         .value_or(std::string{});
 }
 
@@ -243,14 +243,10 @@ std::string readFile(const std::filesystem::path& path)
 const char* toString(DatastoreType type)
 {
     switch (type) {
-    case DatastoreType::Running:
-        return "running";
-    case DatastoreType::Candidate:
-        return "candidate";
-    case DatastoreType::Startup:
-        return "startup";
-    case DatastoreType::Operational:
-        return "operational";
+    case DatastoreType::Running: return "running";
+    case DatastoreType::Candidate: return "candidate";
+    case DatastoreType::Startup: return "startup";
+    case DatastoreType::Operational: return "operational";
     }
     return "unknown";
 }
@@ -263,9 +259,8 @@ Datastore::Datastore(SchemaContext& schema,
     : m_schema(schema)
     , m_plugins(plugins.begin(), plugins.end())
     , m_startupPath(std::move(startupPath))
-    , m_operationalPath(operationalPath.empty()
-              ? m_startupPath.parent_path() / "operational.json"
-              : std::move(operationalPath))
+    , m_operationalPath(operationalPath.empty() ? m_startupPath.parent_path() / "operational.json"
+                                                : std::move(operationalPath))
     , m_persistOnCommit(persistOnCommit)
 {
     // libnetconf2 parses payloads on worker threads with no
@@ -287,14 +282,10 @@ std::size_t Datastore::index(DatastoreType type) const
 std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type)
 {
     switch (type) {
-    case DatastoreType::Running:
-        return m_running;
-    case DatastoreType::Candidate:
-        return m_candidate;
-    case DatastoreType::Startup:
-        return m_startup;
-    case DatastoreType::Operational:
-        return m_operational;
+    case DatastoreType::Running: return m_running;
+    case DatastoreType::Candidate: return m_candidate;
+    case DatastoreType::Startup: return m_startup;
+    case DatastoreType::Operational: return m_operational;
     }
     return m_running;
 }
@@ -302,14 +293,10 @@ std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type)
 const std::optional<libyang::DataNode>& Datastore::tree(DatastoreType type) const
 {
     switch (type) {
-    case DatastoreType::Running:
-        return m_running;
-    case DatastoreType::Candidate:
-        return m_candidate;
-    case DatastoreType::Startup:
-        return m_startup;
-    case DatastoreType::Operational:
-        return m_operational;
+    case DatastoreType::Running: return m_running;
+    case DatastoreType::Candidate: return m_candidate;
+    case DatastoreType::Startup: return m_startup;
+    case DatastoreType::Operational: return m_operational;
     }
     return m_running;
 }
@@ -326,7 +313,8 @@ Result<> Datastore::checkLockedBy(SessionId session, DatastoreType type) const
 Result<> Datastore::checkMigrationLocked() const
 {
     if (m_migrationFailed) {
-        return fail("schema-mount context migration is pending after a failure; " "retry Datastore::tick() before modifying the datastore");
+        return fail("schema-mount context migration is pending after a failure; "
+                    "retry Datastore::tick() before modifying the datastore");
     }
     return {};
 }
@@ -382,8 +370,7 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                 if (!existing) {
                     recordProvisionedMountInstances(instances);
                     return fail(std::format(
-                        "cannot generate yang-library for mount instance {}",
-                        instancePath));
+                        "cannot generate yang-library for mount instance {}", instancePath));
                 }
             }
             if (!parent) {
@@ -397,9 +384,9 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                 parent = findSubtree(operationalTree, instancePath);
                 if (!parent) {
                     recordProvisionedMountInstances(instances);
-                    return fail(std::format(
-                        "cannot create mount instance {} in the operational datastore",
-                        instancePath));
+                    return fail(
+                        std::format("cannot create mount instance {} in the operational datastore",
+                            instancePath));
                 }
             }
             // lyd_dup_single, not insertChild(duplicate): the
@@ -412,8 +399,7 @@ Result<std::vector<std::string>> Datastore::applyProvisionedLocked(
                 != LY_SUCCESS) {
                 recordProvisionedMountInstances(instances);
                 return fail(std::format(
-                    "cannot insert yang-library below mount instance {}",
-                    instancePath));
+                    "cannot insert yang-library below mount instance {}", instancePath));
             }
             applied.push_back(instancePath);
         }
@@ -456,8 +442,7 @@ Result<> Datastore::provisionMountOperationalLocked()
         return std::unexpected(provisioned.error());
     }
     if (!m_mountProvisioned) {
-        if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
-            !created) {
+        if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
             m_operational = std::move(before);
             splitOperationalModules();
             return created;
@@ -501,13 +486,10 @@ Result<> Datastore::loadStartup()
                 // parser-internal validation auto-deletes an
                 // empty mount root before we can mark it
                 // explicit (see markMountRootsExplicit).
-                startup = m_schema.context().parseData(data,
-                    libyang::DataFormat::JSON,
-                    libyang::ParseOptions::ParseOnly,
-                    libyang::ValidationOptions::NoState);
+                startup = m_schema.context().parseData(data, libyang::DataFormat::JSON,
+                    libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
                 markMountRootsExplicit(startup);
-                libyang::validateAll(startup,
-                    libyang::ValidationOptions::NoState);
+                libyang::validateAll(startup, libyang::ValidationOptions::NoState);
             }
         }
         // Parsing mounted startup data may have auto-provisioned yang-library
@@ -524,7 +506,8 @@ Result<> Datastore::loadStartup()
         // Nothing is installed when reconcile fails.
         if (running || m_running) {
             if (auto applied = reconcileLocked(running, m_running); !applied) {
-                return fail(std::format("cannot apply the startup configuration: {}", applied.error().message));
+                return fail(std::format(
+                    "cannot apply the startup configuration: {}", applied.error().message));
             }
         }
         m_startup = std::move(startup);
@@ -610,8 +593,8 @@ Result<> Datastore::loadOperational()
     const auto previousOperational = m_operational;
     const auto previousModules = m_operationalModules;
     const bool previousProvisioned = m_mountProvisioned;
-    auto restorePrevious = [this, &previousOperational, &previousModules,
-                               previousProvisioned](const Error& cause) -> Result<> {
+    auto restorePrevious = [this, &previousOperational, &previousModules, previousProvisioned](
+                               const Error& cause) -> Result<> {
         // Restore the previous operational data. Shared mount
         // contexts are never destroyed while mounted data exists
         // (that is a use-after-free in the data trees); libyang
@@ -658,13 +641,10 @@ Result<> Datastore::loadOperational()
             }
             try {
                 // Operational data contains state nodes, so validation is skipped.
-                return m_schema.context().parseData(data,
-                    libyang::DataFormat::JSON,
-                    libyang::ParseOptions::ParseOnly,
-                    libyang::ValidationOptions::NoState);
+                return m_schema.context().parseData(data, libyang::DataFormat::JSON,
+                    libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
             } catch (const std::exception& e) {
-                throw std::runtime_error(
-                    std::format("cannot parse {}: {}", what, e.what()));
+                throw std::runtime_error(std::format("cannot parse {}: {}", what, e.what()));
             }
         };
         auto parseFile = [&parseText](const std::filesystem::path& path) {
@@ -701,8 +681,7 @@ Result<> Datastore::loadOperational()
             return std::unexpected(provisioned.error());
         }
         absorb(mountData);
-        if (auto created = createSharedMountContexts(m_schema.context(), mountData);
-            !created) {
+        if (auto created = createSharedMountContexts(m_schema.context(), mountData); !created) {
             return restorePrevious(created.error());
         }
         {
@@ -711,8 +690,7 @@ Result<> Datastore::loadOperational()
                 absorb(parseFile(path));
             }
             if (singleFile) {
-                absorb(parseText(*singleFile,
-                    "operational file " + m_operationalPath.string()));
+                absorb(parseText(*singleFile, "operational file " + m_operationalPath.string()));
             }
         }
 
@@ -733,8 +711,7 @@ Result<> Datastore::loadOperational()
         // load here, not at the first mounted edit. Existing
         // contexts are kept: mounted data parsed with them is
         // still alive, and libyang keys contexts by content-id.
-        if (auto created = createSharedMountContexts(m_schema.context(), m_operational);
-            !created) {
+        if (auto created = createSharedMountContexts(m_schema.context(), m_operational); !created) {
             return restorePrevious(created.error());
         }
         m_mountProvisioned = true;
@@ -766,7 +743,8 @@ Result<> Datastore::saveOperationalLocked()
         const auto filename = std::format("{}.json", module);
         expected.insert(filename);
         auto duplicate = tree.duplicateWithSiblings(libyang::DuplicationOptions::Recursive);
-        if (auto res = writeTree(std::optional(std::move(duplicate)), m_operationalPath / filename); !res) {
+        if (auto res = writeTree(std::optional(std::move(duplicate)), m_operationalPath / filename);
+            !res) {
             return res;
         }
     }
@@ -841,7 +819,8 @@ Result<std::uint32_t> Datastore::subscribeModuleChange(const std::string& module
             return std::unexpected(res.error());
         }
         if (!info.contains(module)) {
-            return fail(std::format("XPath '{}' does not select any data of module '{}'", *xpath, module));
+            return fail(
+                std::format("XPath '{}' does not select any data of module '{}'", *xpath, module));
         }
     }
 
@@ -862,7 +841,8 @@ Result<> Datastore::unsubscribeModuleChange(std::uint32_t subscriptionId)
 {
     std::lock_guard lock(m_mutex);
     const auto it = std::find_if(m_changeSubscriptions.begin(), m_changeSubscriptions.end(),
-        [subscriptionId](const ChangeSubscriptionEntry& entry) { return entry.id == subscriptionId; });
+        [subscriptionId](
+            const ChangeSubscriptionEntry& entry) { return entry.id == subscriptionId; });
     if (it == m_changeSubscriptions.end()) {
         return fail(std::format("change subscription {} does not exist", subscriptionId));
     }
@@ -900,7 +880,8 @@ Result<std::vector<Datastore::ChangeSubscriptionEntry>> Datastore::matchingSubsc
                     continue;
                 }
             } catch (const std::exception& e) {
-                return fail(std::format("cannot evaluate subscription XPath '{}' against the change diff: {}",
+                return fail(std::format(
+                    "cannot evaluate subscription XPath '{}' against the change diff: {}",
                     *entry.xpath, e.what()));
             }
         }
@@ -933,8 +914,7 @@ Result<> Datastore::deliverEvent(ChangeEvent event,
                 continue;
             }
             break;
-        case ChangeEvent::Done:
-            break;
+        case ChangeEvent::Done: break;
         }
         if (event == ChangeEvent::Abort && delivered
             && std::find(delivered->begin(), delivered->end(), entry.id) == delivered->end()) {
@@ -1012,8 +992,8 @@ Result<> Datastore::runTransaction(Transaction&& transaction,
         std::string errors;
         for (std::size_t i = 0; i < transaction.changes.size(); ++i) {
             auto& change = transaction.changes[i];
-            if (auto res = deliverEvent(ChangeEvent::Abort, change.info,
-                    change.subscriptions, &transaction.deliveredChange[i]);
+            if (auto res = deliverEvent(ChangeEvent::Abort, change.info, change.subscriptions,
+                    &transaction.deliveredChange[i]);
                 !res) {
                 if (!errors.empty()) {
                     errors += "; ";
@@ -1025,7 +1005,8 @@ Result<> Datastore::runTransaction(Transaction&& transaction,
     };
 
     for (auto& change : transaction.changes) {
-        if (auto res = deliverEvent(ChangeEvent::Update, change.info, change.subscriptions, nullptr);
+        if (auto res =
+                deliverEvent(ChangeEvent::Update, change.info, change.subscriptions, nullptr);
             !res) {
             return res;
         }
@@ -1036,9 +1017,9 @@ Result<> Datastore::runTransaction(Transaction&& transaction,
                 &transaction.deliveredChange[i]);
             !res) {
             const auto abortErrors = abortAll();
-            return fail(abortErrors.empty()
-                ? res.error().message
-                : std::format("{}; Abort delivery also failed: {}", res.error().message, abortErrors));
+            return fail(abortErrors.empty() ? res.error().message
+                                            : std::format("{}; Abort delivery also failed: {}",
+                                                  res.error().message, abortErrors));
         }
     }
 
@@ -1070,9 +1051,9 @@ Result<> Datastore::runTransaction(Transaction&& transaction,
 
     if (!outcome) {
         const auto abortErrors = abortAll();
-        return fail(abortErrors.empty()
-            ? outcome.error().message
-            : std::format("{}; Abort delivery also failed: {}", outcome.error().message, abortErrors));
+        return fail(abortErrors.empty() ? outcome.error().message
+                                        : std::format("{}; Abort delivery also failed: {}",
+                                              outcome.error().message, abortErrors));
     }
 
     // The config-change notification is generated before the Done event, so
@@ -1092,13 +1073,14 @@ Result<> Datastore::runTransaction(Transaction&& transaction,
     for (const auto& change : transaction.changes) {
         // Done cannot veto: the change is already applied, so a failing Done
         // callback is not reported as an operation failure.
-        [[maybe_unused]] auto delivered = deliverEvent(ChangeEvent::Done, change.info,
-            change.subscriptions, nullptr);
+        [[maybe_unused]] auto delivered =
+            deliverEvent(ChangeEvent::Done, change.info, change.subscriptions, nullptr);
     }
     return {};
 }
 
-std::optional<libyang::DataNode> Datastore::getConfig(DatastoreType type, const std::string& xpath) const
+std::optional<libyang::DataNode> Datastore::getConfig(
+    DatastoreType type, const std::string& xpath) const
 {
     std::lock_guard lock(m_mutex);
     auto selected = findSubtree(tree(type), xpath);
@@ -1108,7 +1090,8 @@ std::optional<libyang::DataNode> Datastore::getConfig(DatastoreType type, const 
     return selectWithAncestors(m_schema.context(), *selected);
 }
 
-std::optional<libyang::DataNode> Datastore::subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const
+std::optional<libyang::DataNode> Datastore::subtree(
+    const std::optional<libyang::DataNode>& forest, const std::string& xpath) const
 {
     return findSubtree(forest, xpath);
 }
@@ -1132,7 +1115,8 @@ Result<std::optional<libyang::DataNode>> Datastore::getData(const std::string& x
         for (auto* plugin : m_plugins) {
             auto res = plugin->provideOperational(root, m_schema.context());
             if (!res) {
-                return fail(std::format("operational data from {}: {}", plugin->name(), res.error().message));
+                return fail(std::format(
+                    "operational data from {}: {}", plugin->name(), res.error().message));
             }
         }
         // Plugins may insert new top-level trees before the current root.
@@ -1163,7 +1147,8 @@ Result<std::optional<libyang::DataNode>> Datastore::getOperational(const std::st
         for (auto* plugin : m_plugins) {
             auto res = plugin->provideOperational(root, m_schema.context());
             if (!res) {
-                return fail(std::format("operational data from {}: {}", plugin->name(), res.error().message));
+                return fail(std::format(
+                    "operational data from {}: {}", plugin->name(), res.error().message));
             }
         }
         // Plugins may insert new top-level trees before the current root.
@@ -1189,9 +1174,8 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
     bool validate,
     bool configOnly)
 {
-    const auto validationOptions = configOnly
-        ? libyang::ValidationOptions::NoState
-        : static_cast<libyang::ValidationOptions>(0);
+    const auto validationOptions = configOnly ? libyang::ValidationOptions::NoState
+                                              : static_cast<libyang::ValidationOptions>(0);
     // Mounted data below the edit validates against the operational
     // datastore's schema-mount ext-data.
     OperationalScope scope(m_operational);
@@ -1216,8 +1200,7 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
             // first: ietf-yang-library is a present module whenever
             // a mounted yang-library exists, and its mandatory
             // content-id/module-set-id must not fail the edit.
-            if (auto provisioned = provisionSchemaMountOperational(
-                    m_schema.context(), target);
+            if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), target);
                 !provisioned) {
                 return std::unexpected(provisioned.error());
             }
@@ -1227,7 +1210,8 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
     return {};
 }
 
-Result<> Datastore::applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest)
+Result<> Datastore::applyEditNode(
+    const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest)
 {
     try {
         const auto op = operationOf(edit);
@@ -1243,7 +1227,8 @@ Result<> Datastore::applyEditNode(const libyang::DataNode& edit, std::optional<l
             }
             // Deleting a list key leaf would leave a keyless list entry; delete
             // the list instance instead.
-            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf
+                && target->schema().asLeaf().isKey()) {
                 auto owner = target->parent();
                 if (!owner) {
                     break;
@@ -1277,8 +1262,8 @@ Result<> Datastore::applyEditNode(const libyang::DataNode& edit, std::optional<l
             return {};
         }
 
-        auto duplicate = edit.duplicate(libyang::DuplicationOptions::Recursive
-            | libyang::DuplicationOptions::NoMeta);
+        auto duplicate = edit.duplicate(
+            libyang::DuplicationOptions::Recursive | libyang::DuplicationOptions::NoMeta);
         if (!forest) {
             forest = std::move(duplicate);
             return {};
@@ -1338,7 +1323,8 @@ Result<> Datastore::editConfig(SessionId session, const libyang::DataNode& edit)
         changes.push_back(std::move(*change));
         transaction = makeTransactionLocked(std::move(changes));
     }
-    return runTransaction(std::move(transaction), session, {DatastoreType::Candidate},
+    return runTransaction(
+        std::move(transaction), session, {DatastoreType::Candidate},
         [this, &next]() -> Result<> {
             m_candidate = next;
             return {};
@@ -1405,15 +1391,16 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
         changes.push_back(std::move(*change));
         transaction = makeTransactionLocked(std::move(changes));
     }
-    return runTransaction(std::move(transaction), session, {DatastoreType::Operational},
+    return runTransaction(
+        std::move(transaction), session, {DatastoreType::Operational},
         [this, &before, &next, mountDataChanged]() -> Result<> {
             auto restoreBefore = [this, &before]() {
                 m_operational = before;
                 splitOperationalModules();
             };
             if (mountDataChanged
-                && (m_pendingMigration || hasMountedData(m_running)
-                    || hasMountedData(m_candidate) || hasMountedData(m_startup))) {
+                && (m_pendingMigration || hasMountedData(m_running) || hasMountedData(m_candidate)
+                    || hasMountedData(m_startup))) {
                 m_operational = next;
                 splitOperationalModules();
                 if (auto saved = saveOperationalLocked(); !saved) {
@@ -1426,7 +1413,8 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
             if (mountDataChanged) {
                 if (auto rebuilt = createSharedMountContexts(m_schema.context(), next); !rebuilt) {
                     restoreBefore();
-                    if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+                    if (auto recreated =
+                            createSharedMountContexts(m_schema.context(), m_operational);
                         !recreated) {
                         m_pendingMigration = captureMigrationLocked();
                         m_migrationFailed = true;
@@ -1440,7 +1428,8 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
                 splitOperationalModules();
                 if (auto saved = saveOperationalLocked(); !saved) {
                     restoreBefore();
-                    if (auto recreated = createSharedMountContexts(m_schema.context(), m_operational);
+                    if (auto recreated =
+                            createSharedMountContexts(m_schema.context(), m_operational);
                         !recreated) {
                         m_pendingMigration = captureMigrationLocked();
                         m_migrationFailed = true;
@@ -1463,7 +1452,8 @@ Result<> Datastore::editData(SessionId session, const libyang::DataNode& edit)
         false);
 }
 
-Result<> Datastore::writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path)
+Result<> Datastore::writeTree(
+    const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path)
 {
     try {
         std::filesystem::create_directories(path.parent_path());
@@ -1523,13 +1513,16 @@ Result<> Datastore::applyPluginsLocked(const std::optional<libyang::DataNode>& d
         auto res = plugin->apply(desired, previous);
         if (!res) {
             // The failing plugin may have applied part of the change.
-            std::string message = std::format("plugin {} failed: {}", plugin->name(), res.error().message);
+            std::string message =
+                std::format("plugin {} failed: {}", plugin->name(), res.error().message);
             if (auto undo = plugin->apply(previous, desired); !undo) {
-                message = std::format("{}; rollback of failed plugin also failed: {}", message, undo.error().message);
+                message = std::format(
+                    "{}; rollback of failed plugin also failed: {}", message, undo.error().message);
             }
             for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
                 if (auto rolled = (*it)->apply(previous, desired); !rolled) {
-                    message = std::format("{}; rollback of {} failed: {}", message, (*it)->name(), rolled.error().message);
+                    message = std::format("{}; rollback of {} failed: {}", message, (*it)->name(),
+                        rolled.error().message);
                 }
             }
             return fail(message);
@@ -1592,7 +1585,8 @@ Result<> Datastore::rollbackPending(SessionId notifySession,
         }
         transaction = makeTransactionLocked(std::move(changes));
     }
-    return runTransaction(std::move(transaction), notifySession, lockChecks,
+    return runTransaction(
+        std::move(transaction), notifySession, lockChecks,
         [this, &nextRunning, deadline, &persistToken, &owner, &validateLocked]() -> Result<> {
             if (!m_pendingCommit) {
                 return fail("no confirmed commit is pending");
@@ -1631,7 +1625,8 @@ Result<> Datastore::rollbackPending(SessionId notifySession,
 
 Result<> Datastore::commit(SessionId session, const CommitOptions& options)
 {
-    auto checkPending = [&options, session](const std::optional<PendingCommit>& pending) -> Result<> {
+    auto checkPending = [&options, session](
+                            const std::optional<PendingCommit>& pending) -> Result<> {
         if (pending) {
             if (pending->persistToken) {
                 if (!options.persistId || *options.persistId != *pending->persistToken) {
@@ -1695,7 +1690,8 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
         // An unconfirmed configuration must not survive a daemon restart, so
         // only a plain (confirming) commit persists into startup.
         if (m_persistOnCommit && !options.confirmed) {
-            auto startup = prepareChangeLocked(DatastoreType::Startup, m_startup, candidateSnapshot);
+            auto startup =
+                prepareChangeLocked(DatastoreType::Startup, m_startup, candidateSnapshot);
             if (!startup) {
                 return std::unexpected(startup.error());
             }
@@ -1704,8 +1700,10 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
         transaction = makeTransactionLocked(std::move(changes));
     }
 
-    return runTransaction(std::move(transaction), session, lockChecks,
-        [this, session, &options, &checkPending, &candidateSnapshot, &previousRunning]() -> Result<> {
+    return runTransaction(
+        std::move(transaction), session, lockChecks,
+        [this, session, &options, &checkPending, &candidateSnapshot,
+            &previousRunning]() -> Result<> {
             if (auto res = checkPending(m_pendingCommit); !res) {
                 return res;
             }
@@ -1719,7 +1717,8 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
                     // the candidate and any pending confirmed commit are
                     // retained so the commit can be retried.
                     if (auto rolled = reconcileLocked(m_running, candidateSnapshot); !rolled) {
-                        return fail(std::format("commit could not be persisted and rollback also failed: {}; {}",
+                        return fail(std::format(
+                            "commit could not be persisted and rollback also failed: {}; {}",
                             written.error().message, rolled.error().message));
                     }
                     return written;
@@ -1727,7 +1726,8 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
             }
             m_running = duplicateTree(candidateSnapshot);
             if (options.confirmed) {
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(options.confirmTimeout);
+                const auto deadline =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(options.confirmTimeout);
                 if (!m_pendingCommit) {
                     m_pendingCommit = PendingCommit{
                         .previousRunning = std::move(previousRunning),
@@ -1740,7 +1740,8 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
                     // configuration from before the first confirmed commit.
                     m_pendingCommit->deadline = deadline;
                     m_pendingCommit->persistToken = options.persist;
-                    m_pendingCommit->owner = options.persist ? std::nullopt : std::optional(session);
+                    m_pendingCommit->owner =
+                        options.persist ? std::nullopt : std::optional(session);
                 }
             } else {
                 // A plain commit confirms any pending one.
@@ -1794,8 +1795,7 @@ Result<bool> Datastore::tick()
     }
     if (expired) {
         auto validate = [this]() -> Result<> {
-            if (!m_pendingCommit
-                || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
+            if (!m_pendingCommit || std::chrono::steady_clock::now() < m_pendingCommit->deadline) {
                 return fail("no confirmed commit has expired");
             }
             return {};
@@ -1862,7 +1862,9 @@ Result<> Datastore::migratePendingLocked()
     auto failMigration = [this](const std::string& message) {
         m_migrationFailed = true;
         ++m_generation;
-        return fail(std::format("schema-mount context migration failed: {}; pending migration retained for retry", message));
+        return fail(std::format(
+            "schema-mount context migration failed: {}; pending migration retained for retry",
+            message));
     };
 
     m_operationalModules.clear();
@@ -1871,7 +1873,6 @@ Result<> Datastore::migratePendingLocked()
     m_candidate.reset();
     m_startup.reset();
     m_pendingCommit.reset();
-
 
     try {
         // Rebuild operational data first, exactly like a restart:
@@ -1889,10 +1890,9 @@ Result<> Datastore::migratePendingLocked()
         }
         if (!pending.operational.empty()) {
             OperationalScope scope(mountData);
-            m_operational = m_schema.context().parseData(pending.operational,
-                libyang::DataFormat::JSON,
-                libyang::ParseOptions::ParseOnly,
-                libyang::ValidationOptions::NoState);
+            m_operational =
+                m_schema.context().parseData(pending.operational, libyang::DataFormat::JSON,
+                    libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
         }
         if (auto provisioned = provisionSchemaMountOperational(m_schema.context(), m_operational);
             !provisioned) {
@@ -1912,13 +1912,10 @@ Result<> Datastore::migratePendingLocked()
                 return std::nullopt;
             }
             // ParseOnly + normalize + validate, as loadStartup.
-            auto parsed = m_schema.context().parseData(json,
-                libyang::DataFormat::JSON,
-                libyang::ParseOptions::ParseOnly,
-                libyang::ValidationOptions::NoState);
+            auto parsed = m_schema.context().parseData(json, libyang::DataFormat::JSON,
+                libyang::ParseOptions::ParseOnly, libyang::ValidationOptions::NoState);
             markMountRootsExplicit(parsed);
-            libyang::validateAll(parsed,
-                libyang::ValidationOptions::NoState);
+            libyang::validateAll(parsed, libyang::ValidationOptions::NoState);
             return parsed;
         };
 
@@ -1951,7 +1948,8 @@ Result<> Datastore::migratePendingLocked()
         // The mounted schema changed under the running configuration, so
         // reconcile the kernel with the migrated tree in full.
         if (auto reconciled = applyPluginsLocked(m_running, std::nullopt, true); !reconciled) {
-            return failMigration(std::format("reconcile after migration failed: {}", reconciled.error().message));
+            return failMigration(
+                std::format("reconcile after migration failed: {}", reconciled.error().message));
         }
     } catch (const std::exception& e) {
         return failMigration(e.what());
@@ -2017,7 +2015,8 @@ Result<> Datastore::discard(SessionId session)
         changes.push_back(std::move(*change));
         transaction = makeTransactionLocked(std::move(changes));
     }
-    return runTransaction(std::move(transaction), session, {DatastoreType::Candidate},
+    return runTransaction(
+        std::move(transaction), session, {DatastoreType::Candidate},
         [this, &next]() -> Result<> {
             m_candidate = next;
             return {};
@@ -2033,9 +2032,9 @@ Result<> Datastore::validate(DatastoreType type)
         if (t) {
             OperationalScope scope(m_operational);
             markMountRootsExplicit(t);
-            libyang::validateAll(t, type == DatastoreType::Operational
-                    ? static_cast<libyang::ValidationOptions>(0)
-                    : libyang::ValidationOptions::NoState);
+            libyang::validateAll(t,
+                type == DatastoreType::Operational ? static_cast<libyang::ValidationOptions>(0)
+                                                   : libyang::ValidationOptions::NoState);
         }
         return {};
     } catch (const std::exception& e) {
@@ -2074,9 +2073,9 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
             if (next) {
                 OperationalScope scope(to == DatastoreType::Operational ? next : m_operational);
                 markMountRootsExplicit(next);
-                libyang::validateAll(next, to == DatastoreType::Operational
-                        ? static_cast<libyang::ValidationOptions>(0)
-                        : libyang::ValidationOptions::NoState);
+                libyang::validateAll(next,
+                    to == DatastoreType::Operational ? static_cast<libyang::ValidationOptions>(0)
+                                                     : libyang::ValidationOptions::NoState);
             }
         } catch (const std::exception& e) {
             return fail(std::string("copy-config failed: ") + e.what());
@@ -2099,11 +2098,13 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
     // Candidate/startup/operational targets do not change the kernel (a
     // candidate copy reconciles when it is committed); a running target
     // reconciles through the plugins like a commit.
-    return runTransaction(std::move(transaction), session, lockChecks,
+    return runTransaction(
+        std::move(transaction), session, lockChecks,
         [this, to, &before, &next]() -> Result<> {
             if (to == DatastoreType::Running) {
                 if (m_pendingCommit) {
-                    return fail("copy-config to running is refused while a confirmed commit is pending");
+                    return fail(
+                        "copy-config to running is refused while a confirmed commit is pending");
                 }
                 if (auto res = reconcileLocked(next, m_running); !res) {
                     return res;
@@ -2111,7 +2112,8 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
                 if (m_persistOnCommit) {
                     if (auto written = writeTree(next, m_startupPath); !written) {
                         if (auto rolled = reconcileLocked(m_running, next); !rolled) {
-                            return fail(std::format("copy-config could not be persisted and rollback also failed: {}; {}",
+                            return fail(std::format(
+                                "copy-config could not be persisted and rollback also failed: {}; {}",
                                 written.error().message, rolled.error().message));
                         }
                         return written;
@@ -2129,8 +2131,8 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
                 // the copy; a change to it rebuilds the shared
                 // contexts now, or defers to tick() migration when
                 // mounted configuration exists.
-                if (auto provisioned = provisionSchemaMountOperational(
-                        m_schema.context(), m_operational);
+                if (auto provisioned =
+                        provisionSchemaMountOperational(m_schema.context(), m_operational);
                     !provisioned) {
                     tree(to) = before;
                     splitOperationalModules();
@@ -2147,8 +2149,8 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
                         || hasMountedData(m_candidate) || hasMountedData(m_startup)) {
                         m_pendingMigration = captureMigrationLocked();
                     } else {
-                        if (auto created = createSharedMountContexts(
-                                m_schema.context(), m_operational);
+                        if (auto created =
+                                createSharedMountContexts(m_schema.context(), m_operational);
                             !created) {
                             m_pendingMigration = captureMigrationLocked();
                             m_migrationFailed = true;
@@ -2206,7 +2208,8 @@ Result<> Datastore::deleteConfig(SessionId session, DatastoreType type)
     // configuration. A startup deletion is observed at the next
     // loadStartup/copy-config from startup; a candidate deletion is
     // observed at the next commit.
-    return runTransaction(std::move(transaction), session, {type},
+    return runTransaction(
+        std::move(transaction), session, {type},
         [this, type, &before]() -> Result<> {
             tree(type).reset();
             if (type == DatastoreType::Startup) {
@@ -2214,7 +2217,8 @@ Result<> Datastore::deleteConfig(SessionId session, DatastoreType type)
                 std::filesystem::remove(m_startupPath, error);
                 if (error) {
                     tree(type) = before;
-                    return fail(std::format("delete-config: cannot remove the startup datastore file {}: {}",
+                    return fail(std::format(
+                        "delete-config: cannot remove the startup datastore file {}: {}",
                         m_startupPath.string(), error.message()));
                 }
             }

@@ -24,9 +24,7 @@ namespace stelleri::sparverius_plugin {
 /// --sparverius-socket path; unset refuses plainly (see
 /// kernel/Sparverius.hpp for the ownership split).
 struct Backend {
-    std::function<Result<kernel::SparveriusReply>(
-        const kernel::SparveriusRequest&)>
-        request;
+    std::function<Result<kernel::SparveriusReply>(const kernel::SparveriusRequest&)> request;
     std::function<bool()> socketPresent;
 
     Backend() = default;
@@ -35,9 +33,7 @@ struct Backend {
         request = [socketPath](const kernel::SparveriusRequest& req) {
             return kernel::sparveriusRequest(socketPath, req);
         };
-        socketPresent = [socketPath] {
-            return kernel::sparveriusSocketPresent(socketPath);
-        };
+        socketPresent = [socketPath] { return kernel::sparveriusSocketPresent(socketPath); };
     }
 };
 
@@ -70,12 +66,10 @@ inline void flattenInto(const libyang::DataNode& node,
             // Leaf-list entries share the leaf name; index the
             // repeats so order survives (exec argv, devices).
             const auto& schema = child.schema();
-            const bool leafList = schema.nodeType()
-                == libyang::NodeType::Leaflist;
+            const bool leafList = schema.nodeType() == libyang::NodeType::Leaflist;
             if (leafList) {
                 const std::size_t index = counters[path]++;
-                fields.emplace_back(std::format("{}.{}", path, index),
-                    child.asTerm().valueStr());
+                fields.emplace_back(std::format("{}.{}", path, index), child.asTerm().valueStr());
             } else {
                 fields.emplace_back(path, child.asTerm().valueStr());
             }
@@ -83,16 +77,14 @@ inline void flattenInto(const libyang::DataNode& node,
         }
         if (child.schema().nodeType() == libyang::NodeType::List) {
             const std::size_t index = counters[path]++;
-            flattenInto(child, std::format("{}.{}", path, index), fields,
-                counters);
+            flattenInto(child, std::format("{}.{}", path, index), fields, counters);
             continue;
         }
         flattenInto(child, path, fields, counters);
     }
 }
 
-inline std::vector<std::pair<std::string, std::string>> flattenSpec(
-    const libyang::DataNode& entry)
+inline std::vector<std::pair<std::string, std::string>> flattenSpec(const libyang::DataNode& entry)
 {
     std::vector<std::pair<std::string, std::string>> fields;
     std::map<std::string, std::size_t> counters;
@@ -102,8 +94,11 @@ inline std::vector<std::pair<std::string, std::string>> flattenSpec(
 
 /// Entries of one config list keyed by their key leaf value.
 inline std::map<std::string, libyang::DataNode> entriesByKey(
-    const std::optional<libyang::DataNode>& tree, const std::string& rootPath,
-    const char* listName, const char* module, const char* keyLeaf = "name")
+    const std::optional<libyang::DataNode>& tree,
+    const std::string& rootPath,
+    const char* listName,
+    const char* module,
+    const char* keyLeaf = "name")
 {
     std::map<std::string, libyang::DataNode> result;
     auto root = yang::subtree(tree, rootPath);
@@ -123,22 +118,22 @@ inline std::map<std::string, libyang::DataNode> entriesByKey(
 /// reply carries them; a leaf the schema rejects (bad enum from
 /// a newer sparverius) is skipped with the error recorded in
 /// state/error by the caller, never fabricated.
-inline void fillState(libyang::DataNode& entry, const char* stateName,
+inline void fillState(libyang::DataNode& entry,
+    const char* stateName,
     const kernel::SparveriusReply& reply,
     const std::vector<std::string>& leaves)
 {
     for (const auto& leaf : leaves) {
         if (auto value = reply.field(leaf)) {
-            entry.newPath(std::format("{}/{}", stateName, leaf), *value,
-                libyang::CreationOptions::Update);
+            entry.newPath(
+                std::format("{}/{}", stateName, leaf), *value, libyang::CreationOptions::Update);
         }
     }
 }
 
 /// Unlink an existing state container so stale state from the
 /// running tree copy cannot survive into operational data.
-inline void unlinkState(const libyang::DataNode& entry, const char* stateName,
-    const char* module)
+inline void unlinkState(const libyang::DataNode& entry, const char* stateName, const char* module)
 {
     for (auto child : yang::children(entry, stateName, module)) {
         child.unlink();
@@ -151,12 +146,10 @@ inline void unlinkState(const libyang::DataNode& entry, const char* stateName,
 /// pre-provisioning, but a same-candidate cycle is never
 /// meaningful).
 inline Result<> checkDependsAcyclic(
-    const std::map<std::string, std::vector<std::string>>& dependsOf,
-    const std::string& what)
+    const std::map<std::string, std::vector<std::string>>& dependsOf, const std::string& what)
 {
     std::map<std::string, int> mark; // 1 = in stack, 2 = done
-    std::function<Result<>(const std::string&)> visit
-        = [&](const std::string& name) -> Result<> {
+    std::function<Result<>(const std::string&)> visit = [&](const std::string& name) -> Result<> {
         if (mark[name] == 2) {
             return {};
         }

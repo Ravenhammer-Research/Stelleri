@@ -36,14 +36,12 @@ namespace {
 // matched by name within a known parent: the names are unique in
 // each context, and this avoids depending on which module libyang
 // attributes an expanded grouping node to.
-std::optional<libyang::DataNode> child(const libyang::DataNode& parent,
-    const char* name)
+std::optional<libyang::DataNode> child(const libyang::DataNode& parent, const char* name)
 {
     return yang::child(parent, name);
 }
 
-std::optional<std::string> leaf(const libyang::DataNode& parent,
-    const char* name)
+std::optional<std::string> leaf(const libyang::DataNode& parent, const char* name)
 {
     return yang::value(parent, name);
 }
@@ -79,8 +77,8 @@ std::optional<std::string> base64Decode(const std::string& text)
     if (compact.empty() || compact.size() % 4 != 0) {
         return std::nullopt;
     }
-    Unique<BIO, BIO_free_all> bio(BIO_new_mem_buf(compact.data(),
-        static_cast<int>(compact.size())));
+    Unique<BIO, BIO_free_all> bio(
+        BIO_new_mem_buf(compact.data(), static_cast<int>(compact.size())));
     Unique<BIO, BIO_free> b64(BIO_new(BIO_f_base64()));
     if (!bio || !b64) {
         return std::nullopt;
@@ -88,8 +86,7 @@ std::optional<std::string> base64Decode(const std::string& text)
     BIO_set_flags(b64.get(), BIO_FLAGS_BASE64_NO_NL);
     BIO_push(b64.get(), bio.release());
     std::string out(compact.size() / 4 * 3, '\0');
-    const int decoded = BIO_read(b64.get(), out.data(),
-        static_cast<int>(out.size()));
+    const int decoded = BIO_read(b64.get(), out.data(), static_cast<int>(out.size()));
     if (decoded <= 0) {
         ERR_clear_error();
         return std::nullopt;
@@ -112,8 +109,7 @@ std::optional<std::string> base64Decode(const std::string& text)
     }
     char* encoded = nullptr;
     const long encodedSize = BIO_get_mem_data(enc.get(), &encoded);
-    if (encodedSize < 0
-        || compact != std::string(encoded, static_cast<std::size_t>(encodedSize))) {
+    if (encodedSize < 0 || compact != std::string(encoded, static_cast<std::size_t>(encodedSize))) {
         ERR_clear_error();
         return std::nullopt;
     }
@@ -134,16 +130,14 @@ Result<std::string> pemOfX509(X509* cert)
     return std::string(data, static_cast<std::size_t>(size));
 }
 
-std::string digestOf(const std::string& a, const std::string& b,
-    const std::string& c)
+std::string digestOf(const std::string& a, const std::string& b, const std::string& c)
 {
     // SHA-256 over the resolved material; change detection for
     // endpoint rotation, not a stored credential.
     Unique<EVP_MD_CTX, EVP_MD_CTX_free> ctx(EVP_MD_CTX_new());
     unsigned char digest[EVP_MAX_MD_SIZE] = {};
     unsigned int digestSize = 0;
-    if (!ctx
-        || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
+    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
         ERR_clear_error();
         return {};
     }
@@ -171,8 +165,7 @@ std::string fileStem(const std::string& endpointName)
     std::string stem;
     for (const char ch : endpointName) {
         const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-            || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-'
-            || ch == '_';
+            || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_';
         stem.push_back(ok ? ch : '_');
     }
     if (stem.empty() || stem == "." || stem == "..") {
@@ -183,8 +176,8 @@ std::string fileStem(const std::string& endpointName)
     return std::format("{}-{}", stem, digestOf(endpointName, "", "").substr(0, 8));
 }
 
-Result<> writeFileIfChanged(const std::filesystem::path& path,
-    const std::string& content, mode_t mode)
+Result<> writeFileIfChanged(
+    const std::filesystem::path& path, const std::string& content, mode_t mode)
 {
     {
         std::ifstream existing(path, std::ios::binary);
@@ -199,41 +192,40 @@ Result<> writeFileIfChanged(const std::filesystem::path& path,
     const std::filesystem::path tmp = std::format("{}.tmp", path.string());
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
     if (fd < 0) {
-        return fail(std::format("cannot write DTLS material file {}: {}",
-            tmp.string(), std::strerror(errno)));
+        return fail(std::format(
+            "cannot write DTLS material file {}: {}", tmp.string(), std::strerror(errno)));
     }
     std::size_t written = 0;
     while (written < content.size()) {
-        const ssize_t n = ::write(fd, content.data() + written,
-            content.size() - written);
+        const ssize_t n = ::write(fd, content.data() + written, content.size() - written);
         if (n <= 0) {
             const int error = errno;
             ::close(fd);
             ::unlink(tmp.c_str());
-            return fail(std::format("cannot write DTLS material file {}: {}",
-                tmp.string(), std::strerror(error)));
+            return fail(std::format(
+                "cannot write DTLS material file {}: {}", tmp.string(), std::strerror(error)));
         }
         written += static_cast<std::size_t>(n);
     }
     if (::fchmod(fd, mode) != 0 || ::close(fd) != 0) {
         const int error = errno;
         ::unlink(tmp.c_str());
-        return fail(std::format("cannot finish DTLS material file {}: {}",
-            tmp.string(), std::strerror(error)));
+        return fail(std::format(
+            "cannot finish DTLS material file {}: {}", tmp.string(), std::strerror(error)));
     }
     std::error_code error;
     std::filesystem::rename(tmp, path, error);
     if (error) {
         ::unlink(tmp.c_str());
-        return fail(std::format("cannot install DTLS material file {}: {}",
-            path.string(), error.message()));
+        return fail(std::format(
+            "cannot install DTLS material file {}: {}", path.string(), error.message()));
     }
     return {};
 }
 
 /// Binary leaf (base64 in the tree) as raw bytes.
-Result<std::string> binaryLeaf(const libyang::DataNode& parent,
-    const char* name, const std::string& what)
+Result<std::string> binaryLeaf(
+    const libyang::DataNode& parent, const char* name, const std::string& what)
 {
     auto text = leaf(parent, name);
     if (!text) {
@@ -246,8 +238,7 @@ Result<std::string> binaryLeaf(const libyang::DataNode& parent,
     return *decoded;
 }
 
-Result<std::string> certDataPem(const libyang::DataNode& parent,
-    const std::string& what)
+Result<std::string> certDataPem(const libyang::DataNode& parent, const std::string& what)
 {
     auto der = binaryLeaf(parent, "cert-data", what);
     if (!der) {
@@ -262,13 +253,12 @@ Result<std::string> certDataPem(const libyang::DataNode& parent,
 
 /// Cleartext private key PEM from a node carrying the
 /// ietf-crypto-types private-key grouping leaves.
-Result<std::string> privateKeyPemFrom(const libyang::DataNode& node,
-    const std::string& what)
+Result<std::string> privateKeyPemFrom(const libyang::DataNode& node, const std::string& what)
 {
-    if (child(node, "hidden-private-key")
-        || child(node, "encrypted-private-key")) {
+    if (child(node, "hidden-private-key") || child(node, "encrypted-private-key")) {
         return fail(std::format(
-            "{}: hidden/encrypted private keys are not resolved; configure a cleartext-private-key", what));
+            "{}: hidden/encrypted private keys are not resolved; configure a cleartext-private-key",
+            what));
     }
     auto formatName = leaf(node, "private-key-format");
     if (!formatName) {
@@ -304,13 +294,12 @@ std::optional<libyang::DataNode> keystoreAsymmetricKey(
     return std::nullopt;
 }
 
-Result<std::string> truststoreBagPem(
-    const std::optional<libyang::DataNode>& config,
-    const std::string& bagName, const std::string& what)
+Result<std::string> truststoreBagPem(const std::optional<libyang::DataNode>& config,
+    const std::string& bagName,
+    const std::string& what)
 {
     auto truststore = yang::subtree(config, "/ietf-truststore:truststore");
-    auto bags = truststore ? child(*truststore, "certificate-bags")
-                           : std::nullopt;
+    auto bags = truststore ? child(*truststore, "certificate-bags") : std::nullopt;
     if (!bags) {
         return fail(std::format("{}: no ietf-truststore certificate bags configured", what));
     }
@@ -321,16 +310,16 @@ Result<std::string> truststoreBagPem(
         std::string pem;
         for (auto cert : yang::children(bag, "certificate")) {
             auto one = certDataPem(cert,
-                std::format("{} truststore certificate '{}'",
-                    what, leaf(cert, "name").value_or("?")));
+                std::format(
+                    "{} truststore certificate '{}'", what, leaf(cert, "name").value_or("?")));
             if (!one) {
                 return std::unexpected(one.error());
             }
             pem.append(*one);
         }
         if (pem.empty()) {
-            return fail(std::format("{}: truststore certificate bag '{}' holds no certificates",
-                what, bagName));
+            return fail(std::format(
+                "{}: truststore certificate bag '{}' holds no certificates", what, bagName));
         }
         return pem;
     }
@@ -338,9 +327,9 @@ Result<std::string> truststoreBagPem(
 }
 
 /// One ca-certs / ee-certs container (inline-or-truststore certs).
-Result<std::string> clientCertsPem(
-    const std::optional<libyang::DataNode>& config,
-    const libyang::DataNode& container, const std::string& what)
+Result<std::string> clientCertsPem(const std::optional<libyang::DataNode>& config,
+    const libyang::DataNode& container,
+    const std::string& what)
 {
     if (auto ref = leaf(container, "central-truststore-reference")) {
         return truststoreBagPem(config, *ref, what);
@@ -349,8 +338,7 @@ Result<std::string> clientCertsPem(
         std::string pem;
         for (auto cert : yang::children(*inlineDef, "certificate")) {
             auto one = certDataPem(cert,
-                std::format("{} inline certificate '{}'",
-                    what, leaf(cert, "name").value_or("?")));
+                std::format("{} inline certificate '{}'", what, leaf(cert, "name").value_or("?")));
             if (!one) {
                 return std::unexpected(one.error());
             }
@@ -385,18 +373,16 @@ Result<std::string> certificatePemFromCertData(const std::string& der)
     // CMS degenerate SignedData (RFC 5652 Section 5.2): the
     // ietf-crypto-types cert-data encoding for certificate chains.
     const unsigned char* cursor = bytes;
-    Unique<CMS_ContentInfo, CMS_ContentInfo_free> cms(
-        d2i_CMS_ContentInfo(nullptr, &cursor, size));
+    Unique<CMS_ContentInfo, CMS_ContentInfo_free> cms(d2i_CMS_ContentInfo(nullptr, &cursor, size));
     if (!cms || cursor != bytes + der.size()) {
-        return fail(openSslError(
-            "cert-data is neither an X.509 certificate nor CMS SignedData"));
+        return fail(openSslError("cert-data is neither an X.509 certificate nor CMS SignedData"));
     }
     if (OBJ_obj2nid(CMS_get0_type(cms.get())) != NID_pkcs7_signed) {
         return fail("cert-data CMS content type is not signedData");
     }
-    const std::unique_ptr<STACK_OF(X509), decltype([](STACK_OF(X509)* stack) {
-        sk_X509_pop_free(stack, X509_free);
-    })> certs(CMS_get1_certs(cms.get()));
+    const std::unique_ptr<STACK_OF(X509),
+        decltype([](STACK_OF(X509)* stack) { sk_X509_pop_free(stack, X509_free); })>
+        certs(CMS_get1_certs(cms.get()));
     if (!certs || sk_X509_num(certs.get()) == 0) {
         return fail("cert-data CMS SignedData holds no certificates");
     }
@@ -411,8 +397,7 @@ Result<std::string> certificatePemFromCertData(const std::string& der)
     return pem;
 }
 
-Result<std::string> privateKeyPem(const std::string& der,
-    const std::string& formatIdentity)
+Result<std::string> privateKeyPem(const std::string& der, const std::string& formatIdentity)
 {
     const std::string format = yang::identitySuffix(formatIdentity);
     const auto* bytes = reinterpret_cast<const unsigned char*>(der.data());
@@ -428,30 +413,26 @@ Result<std::string> privateKeyPem(const std::string& der,
         // PKCS#1 RSAPrivateKey.
         Unique<RSA, RSA_free> rsa(d2i_RSAPrivateKey(nullptr, &cursor, size));
         if (!rsa || cursor != bytes + der.size()) {
-            return fail(openSslError(
-                "cleartext-private-key is not a PKCS#1 RSA private key"));
+            return fail(openSslError("cleartext-private-key is not a PKCS#1 RSA private key"));
         }
-        written = PEM_write_bio_RSAPrivateKey(bio.get(), rsa.get(),
-            nullptr, nullptr, 0, nullptr, nullptr);
+        written = PEM_write_bio_RSAPrivateKey(
+            bio.get(), rsa.get(), nullptr, nullptr, 0, nullptr, nullptr);
     } else if (format == "ec-private-key-format") {
         // SEC 1 ECPrivateKey.
         Unique<EC_KEY, EC_KEY_free> ec(d2i_ECPrivateKey(nullptr, &cursor, size));
         if (!ec || cursor != bytes + der.size()) {
-            return fail(openSslError(
-                "cleartext-private-key is not a SEC 1 EC private key"));
+            return fail(openSslError("cleartext-private-key is not a SEC 1 EC private key"));
         }
-        written = PEM_write_bio_ECPrivateKey(bio.get(), ec.get(),
-            nullptr, nullptr, 0, nullptr, nullptr);
+        written =
+            PEM_write_bio_ECPrivateKey(bio.get(), ec.get(), nullptr, nullptr, 0, nullptr, nullptr);
     } else if (format == "one-asymmetric-key-format") {
         // PKCS#8 OneAsymmetricKey.
-        Unique<EVP_PKEY, EVP_PKEY_free> key(
-            d2i_PrivateKey(EVP_PKEY_NONE, nullptr, &cursor, size));
+        Unique<EVP_PKEY, EVP_PKEY_free> key(d2i_PrivateKey(EVP_PKEY_NONE, nullptr, &cursor, size));
         if (!key || cursor != bytes + der.size()) {
-            return fail(openSslError(
-                "cleartext-private-key is not a PKCS#8 private key"));
+            return fail(openSslError("cleartext-private-key is not a PKCS#8 private key"));
         }
-        written = PEM_write_bio_PrivateKey(bio.get(), key.get(),
-            nullptr, nullptr, 0, nullptr, nullptr);
+        written =
+            PEM_write_bio_PrivateKey(bio.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr);
     } else {
         return fail(std::format("unsupported private-key-format '{}'", formatIdentity));
     }
@@ -478,8 +459,7 @@ struct ResolvedDtlsMaterial {
     std::string digest;
 };
 
-Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
-    const std::optional<libyang::DataNode>& config,
+Result<ResolvedDtlsMaterial> resolveDtlsMaterial(const std::optional<libyang::DataNode>& config,
     const libyang::DataNode& tlsServerParameters,
     const std::string& endpointName)
 {
@@ -492,7 +472,8 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
     auto certificate = child(*identity, "certificate");
     if (!certificate) {
         return fail(std::format(
-            "{}: only the certificate server-identity case is resolved (no raw-private-key or PSK identity)", what));
+            "{}: only the certificate server-identity case is resolved (no raw-private-key or PSK identity)",
+            what));
     }
 
     std::string certPem;
@@ -503,8 +484,7 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
             return std::unexpected(cert.error());
         }
         certPem = *cert;
-        auto key = privateKeyPemFrom(*inlineDef,
-            std::format("{} inline server identity", what));
+        auto key = privateKeyPemFrom(*inlineDef, std::format("{} inline server identity", what));
         if (!key) {
             return std::unexpected(key.error());
         }
@@ -518,10 +498,11 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
         }
         auto key = keystoreAsymmetricKey(config, *keyName);
         if (!key) {
-            return fail(std::format("{}: ietf-keystore asymmetric key '{}' not found", what, *keyName));
+            return fail(
+                std::format("{}: ietf-keystore asymmetric key '{}' not found", what, *keyName));
         }
-        auto keyResult = privateKeyPemFrom(*key,
-            std::format("{} keystore key '{}'", what, *keyName));
+        auto keyResult =
+            privateKeyPemFrom(*key, std::format("{} keystore key '{}'", what, *keyName));
         if (!keyResult) {
             return std::unexpected(keyResult.error());
         }
@@ -533,8 +514,8 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
                 if (leaf(cert, "name").value_or("") != *certName) {
                     continue;
                 }
-                auto certResult = certDataPem(cert,
-                    std::format("{} keystore certificate '{}'", what, *certName));
+                auto certResult =
+                    certDataPem(cert, std::format("{} keystore certificate '{}'", what, *certName));
                 if (!certResult) {
                     return std::unexpected(certResult.error());
                 }
@@ -544,25 +525,26 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
             }
         }
         if (!found) {
-            return fail(std::format(
-                "{}: certificate '{}' not found on ietf-keystore asymmetric key '{}'",
-                what, *certName, *keyName));
+            return fail(
+                std::format("{}: certificate '{}' not found on ietf-keystore asymmetric key '{}'",
+                    what, *certName, *keyName));
         }
     } else {
         return fail(std::format(
-            "{}: server identity has neither inline-definition nor central-keystore-reference", what));
+            "{}: server identity has neither inline-definition nor central-keystore-reference",
+            what));
     }
 
     auto clientAuth = child(tlsServerParameters, "client-authentication");
     if (!clientAuth) {
         return fail(std::format(
-            "{}: no client-authentication configured; DTLS client certificates are mandatory", what));
+            "{}: no client-authentication configured; DTLS client certificates are mandatory",
+            what));
     }
     std::string caPem;
     for (const char* name : {"ca-certs", "ee-certs"}) {
         if (auto container = child(*clientAuth, name)) {
-            auto pem = clientCertsPem(config, *container,
-                std::format("{} {}", what, name));
+            auto pem = clientCertsPem(config, *container, std::format("{} {}", what, name));
             if (!pem) {
                 return std::unexpected(pem.error());
             }
@@ -570,18 +552,16 @@ Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
         }
     }
     if (caPem.empty()) {
-        return fail(std::format(
-            "{}: client-authentication has neither ca-certs nor ee-certs", what));
+        return fail(
+            std::format("{}: client-authentication has neither ca-certs nor ee-certs", what));
     }
 
-    return ResolvedDtlsMaterial{certPem, keyPem, caPem,
-        digestOf(certPem, keyPem, caPem)};
+    return ResolvedDtlsMaterial{certPem, keyPem, caPem, digestOf(certPem, keyPem, caPem)};
 }
 
 } // namespace
 
-Result<DtlsMaterialPaths> materializeDtlsMaterial(
-    const std::optional<libyang::DataNode>& config,
+Result<DtlsMaterialPaths> materializeDtlsMaterial(const std::optional<libyang::DataNode>& config,
     const libyang::DataNode& tlsServerParameters,
     const std::filesystem::path& dir,
     const std::string& endpointName)
@@ -598,15 +578,14 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
-        return fail(std::format("{}: cannot create DTLS material directory {}: {}",
-            what, dir.string(), error.message()));
+        return fail(std::format("{}: cannot create DTLS material directory {}: {}", what,
+            dir.string(), error.message()));
     }
-    std::filesystem::permissions(dir,
-        std::filesystem::perms::owner_all,
-        std::filesystem::perm_options::replace, error);
+    std::filesystem::permissions(
+        dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, error);
     if (error) {
-        return fail(std::format("{}: cannot restrict DTLS material directory {}: {}",
-            what, dir.string(), error.message()));
+        return fail(std::format("{}: cannot restrict DTLS material directory {}: {}", what,
+            dir.string(), error.message()));
     }
 
     const std::string stem = fileStem(endpointName);
@@ -627,20 +606,17 @@ Result<DtlsMaterialPaths> materializeDtlsMaterial(
     return paths;
 }
 
-Result<> validateDtlsEndpoints(
-    const std::optional<libyang::DataNode>& config,
+Result<> validateDtlsEndpoints(const std::optional<libyang::DataNode>& config,
     bool hasMaterialDir,
     const std::vector<DtlsBootstrapEndpoint>& bootstrap)
 {
-    auto netconfServer = yang::subtree(config,
-        "/ietf-netconf-server:netconf-server");
+    auto netconfServer = yang::subtree(config, "/ietf-netconf-server:netconf-server");
     if (!netconfServer) {
         return {};
     }
     auto listen = yang::child(*netconfServer, "listen", "ietf-netconf-server");
-    auto endpointsNode = listen
-        ? yang::child(*listen, "endpoints", "ietf-netconf-server")
-        : std::nullopt;
+    auto endpointsNode =
+        listen ? yang::child(*listen, "endpoints", "ietf-netconf-server") : std::nullopt;
     if (!endpointsNode) {
         return {};
     }
@@ -649,34 +625,28 @@ Result<> validateDtlsEndpoints(
     // (nc_server_add_sctp_listener_ex); endpoints may differ.
     std::vector<std::pair<std::string, std::string>> bound; // key, endpoint
 
-    for (auto endpointNode :
-        yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
+    for (auto endpointNode : yang::children(*endpointsNode, "endpoint", "ietf-netconf-server")) {
         auto sctp = yang::child(endpointNode, "sctp", "stelleri-sctp-server");
         if (!sctp) {
             continue; // ssh/tls/unix cases are never served
         }
-        const std::string name = yang::value(endpointNode, "name",
-                                     "ietf-netconf-server")
-                                     .value_or("stelleri-sctp");
+        const std::string name =
+            yang::value(endpointNode, "name", "ietf-netconf-server").value_or("stelleri-sctp");
         const std::string what = std::format("DTLS endpoint '{}'", name);
 
-        auto params = yang::child(*sctp, "sctp-server-parameters",
-            "stelleri-sctp-server");
+        auto params = yang::child(*sctp, "sctp-server-parameters", "stelleri-sctp-server");
         std::vector<std::string> binds;
         if (params) {
-            for (auto bind :
-                yang::children(*params, "local-bind", "stelleri-sctp-server")) {
-                const auto address = yang::value(bind, "local-address",
-                    "stelleri-sctp-server");
+            for (auto bind : yang::children(*params, "local-bind", "stelleri-sctp-server")) {
+                const auto address = yang::value(bind, "local-address", "stelleri-sctp-server");
                 if (!address) {
                     continue;
                 }
-                const auto port = yang::u16(bind, "local-port",
-                                      "stelleri-sctp-server")
-                                      .value_or(6513);
+                const auto port =
+                    yang::u16(bind, "local-port", "stelleri-sctp-server").value_or(6513);
                 binds.push_back(std::format("{}:{}", *address, port));
-                for (const auto& extra : yang::values(bind,
-                         "additional-local-address", "stelleri-sctp-server")) {
+                for (const auto& extra :
+                    yang::values(bind, "additional-local-address", "stelleri-sctp-server")) {
                     binds.push_back(std::format("{}:{}", extra, port));
                 }
             }
@@ -689,16 +659,15 @@ Result<> validateDtlsEndpoints(
         for (const auto& key : binds) {
             for (const auto& [boundKey, boundEndpoint] : bound) {
                 if (boundKey == key) {
-                    return fail(std::format(
-                        "{}: local-bind {} is already bound by DTLS endpoint '{}'",
-                        what, key, boundEndpoint));
+                    return fail(
+                        std::format("{}: local-bind {} is already bound by DTLS endpoint '{}'",
+                            what, key, boundEndpoint));
                 }
             }
             bound.emplace_back(key, name);
         }
 
-        if (auto tlsParams = yang::child(*sctp, "tls-server-parameters",
-                "stelleri-sctp-server")) {
+        if (auto tlsParams = yang::child(*sctp, "tls-server-parameters", "stelleri-sctp-server")) {
             if (!hasMaterialDir) {
                 return fail(std::format(
                     "{}: tls-server-parameters are configured but no DTLS material directory is configured (--dtls-material-dir); the endpoint cannot serve",
@@ -730,25 +699,19 @@ Result<> validateDtlsEndpoints(
         // cert-to-name entries must be usable: known map-type,
         // name exactly for specified, fingerprint in
         // tls-fingerprint hex form when present.
-        if (auto params = yang::child(*sctp, "netconf-server-parameters",
-                "stelleri-sctp-server")) {
-            if (auto mappings = yang::child(*params,
-                    "client-identity-mappings", "ietf-netconf-server")) {
-                for (auto entry : yang::children(*mappings,
-                         "cert-to-name", "ietf-netconf-server")) {
+        if (auto params = yang::child(*sctp, "netconf-server-parameters", "stelleri-sctp-server")) {
+            if (auto mappings =
+                    yang::child(*params, "client-identity-mappings", "ietf-netconf-server")) {
+                for (auto entry :
+                    yang::children(*mappings, "cert-to-name", "ietf-netconf-server")) {
                     const auto mapType = yang::identitySuffix(
-                        yang::value(entry, "map-type",
-                            "ietf-netconf-server").value_or(""));
-                    const auto nameLeaf = yang::value(entry, "name",
-                        "ietf-netconf-server");
-                    const auto fingerprint = yang::value(entry,
-                        "fingerprint", "ietf-netconf-server");
-                    const bool known = mapType == "specified"
-                        || mapType == "san-rfc822-name"
-                        || mapType == "san-dns-name"
-                        || mapType == "san-ip-address"
-                        || mapType == "san-any"
-                        || mapType == "common-name";
+                        yang::value(entry, "map-type", "ietf-netconf-server").value_or(""));
+                    const auto nameLeaf = yang::value(entry, "name", "ietf-netconf-server");
+                    const auto fingerprint =
+                        yang::value(entry, "fingerprint", "ietf-netconf-server");
+                    const bool known = mapType == "specified" || mapType == "san-rfc822-name"
+                        || mapType == "san-dns-name" || mapType == "san-ip-address"
+                        || mapType == "san-any" || mapType == "common-name";
                     if (!known) {
                         return fail(std::format(
                             "{}: cert-to-name map-type '{}' is not an ietf-x509-cert-to-name identity",
@@ -756,19 +719,21 @@ Result<> validateDtlsEndpoints(
                     }
                     if ((mapType == "specified") != nameLeaf.has_value()) {
                         return fail(std::format(
-                            "{}: cert-to-name name is required exactly for map-type specified", what));
+                            "{}: cert-to-name name is required exactly for map-type specified",
+                            what));
                     }
                     if (fingerprint) {
                         const auto& fp = *fingerprint;
                         bool ok = fp.size() >= 5 && (fp.size() % 3) == 2;
                         for (std::size_t i = 0; ok && i < fp.size(); ++i) {
-                            ok = (i % 3 == 2) ? fp[i] == ':'
-                                : std::isxdigit(
-                                      static_cast<unsigned char>(fp[i])) != 0;
+                            ok = (i % 3 == 2)
+                                ? fp[i] == ':'
+                                : std::isxdigit(static_cast<unsigned char>(fp[i])) != 0;
                         }
                         if (!ok) {
                             return fail(std::format(
-                                "{}: cert-to-name fingerprint is not in tls-fingerprint hex form", what));
+                                "{}: cert-to-name fingerprint is not in tls-fingerprint hex form",
+                                what));
                         }
                     }
                 }

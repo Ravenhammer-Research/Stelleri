@@ -58,7 +58,8 @@ inline std::optional<std::uint32_t> parseUnsigned(const std::string& text, std::
 }
 
 /// Parse ADDR:PORT or [IPv6]:PORT. Returns address and port.
-inline std::optional<std::pair<std::string, std::uint16_t>> parseSctpTarget(const std::string& value)
+inline std::optional<std::pair<std::string, std::uint16_t>> parseSctpTarget(
+    const std::string& value)
 {
     std::string address;
     std::string portText;
@@ -86,9 +87,8 @@ inline std::optional<std::pair<std::string, std::uint16_t>> parseSctpTarget(cons
 
 /// Parse argv (without the program name). On error returns no value
 /// and sets `error`.
-inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
-    std::filesystem::path yangDir,
-    std::string& error)
+inline std::optional<Options> parseOptions(
+    const std::vector<std::string>& args, std::filesystem::path yangDir, std::string& error)
 {
     Options options;
     options.yangDir = std::move(yangDir);
@@ -98,8 +98,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
     // ietf-system restart/shutdown are requested from sparverius
     // (PID 1) over its control socket; absent socket = plain
     // refusal, never reboot(2). See docs/sparverius-ipc.md.
-    options.netconfOptions.sparveriusSocketPath
-        = std::string(kernel::kDefaultSparveriusSocket);
+    options.netconfOptions.sparveriusSocketPath = std::string(kernel::kDefaultSparveriusSocket);
 
     std::optional<std::string> dtlsCert;
     std::optional<std::string> dtlsKey;
@@ -154,7 +153,8 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
             if (!value) return std::nullopt;
             auto target = parseSctpTarget(*value);
             if (!target) {
-                error = std::format("bad --sctp address {} (expected ADDR:PORT or [IPv6]:PORT)", *value);
+                error = std::format(
+                    "bad --sctp address {} (expected ADDR:PORT or [IPv6]:PORT)", *value);
                 return std::nullopt;
             }
             SctpEndpointConfig endpoint;
@@ -229,8 +229,7 @@ inline std::optional<Options> parseOptions(const std::vector<std::string>& args,
     if (!options.netconfOptions.dtlsMaterialDir) {
         // Materialized private keys live with the rest of the
         // daemon's state, never in a world-readable temp dir.
-        options.netconfOptions.dtlsMaterialDir
-            = (options.dataDir / "dtls").string();
+        options.netconfOptions.dtlsMaterialDir = (options.dataDir / "dtls").string();
     }
     options.startupPath = options.startupOverride.value_or(options.dataDir / "startup.json");
     options.operationalPath = options.dataDir / "operational";

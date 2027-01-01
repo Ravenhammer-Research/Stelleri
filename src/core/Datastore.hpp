@@ -30,8 +30,8 @@ namespace stelleri {
 enum class ChangeEvent {
     Update, ///< before any other event; only for subscriptions that asked for it
     Change, ///< before the changes are applied, the subscriber may veto them
-    Done,   ///< after the changes were applied
-    Abort,  ///< the transaction failed after the subscriber saw Change
+    Done, ///< after the changes were applied
+    Abort, ///< the transaction failed after the subscriber saw Change
 };
 
 /// Options of a module change subscription (sysrepo's sr_subscr_flag_t).
@@ -132,7 +132,8 @@ public:
 
     /// Configuration-only view of a datastore, optionally narrowed to a data
     /// path. Returns no value when the path matches nothing.
-    std::optional<libyang::DataNode> getConfig(DatastoreType type, const std::string& xpath = "/") const;
+    std::optional<libyang::DataNode> getConfig(
+        DatastoreType type, const std::string& xpath = "/") const;
 
     /// Running configuration merged with operational data (legacy <get>).
     Result<std::optional<libyang::DataNode>> getData(const std::string& xpath = "/");
@@ -161,7 +162,8 @@ public:
 
     /// Cancel a pending confirmed commit and restore the previous
     /// configuration. A persistent commit requires the matching persist-id.
-    Result<> cancelCommit(SessionId session, const std::optional<std::string>& persistId = std::nullopt);
+    Result<> cancelCommit(
+        SessionId session, const std::optional<std::string>& persistId = std::nullopt);
 
     /// Perform deferred work: confirmed-commit expiry first (so a failing
     /// migration cannot starve it), then schema-mount context migration,
@@ -266,7 +268,8 @@ private:
 
     /// Deliver one event to the subscriptions that listen to it. `delivered`
     /// collects the ids that saw Change so Abort can be sent to them.
-    Result<> deliverEvent(ChangeEvent event, const ModInfo& info,
+    Result<> deliverEvent(ChangeEvent event,
+        const ModInfo& info,
         const std::vector<ChangeSubscriptionEntry>& subscriptions,
         std::vector<std::uint32_t>* delivered) const;
 
@@ -331,12 +334,14 @@ private:
         bool validate,
         bool configOnly);
     Result<> applyEditNode(const libyang::DataNode& edit, std::optional<libyang::DataNode>& forest);
-    Result<> writeTree(const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
+    Result<> writeTree(
+        const std::optional<libyang::DataNode>& tree, const std::filesystem::path& path);
     void splitOperationalModules();
     std::optional<libyang::DataNode> consolidateOperational(
         const std::map<std::string, libyang::DataNode>& modules) const;
     Result<> saveOperationalLocked();
-    std::optional<libyang::DataNode> subtree(const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
+    std::optional<libyang::DataNode> subtree(
+        const std::optional<libyang::DataNode>& forest, const std::string& xpath) const;
 
     SchemaContext& m_schema;
     std::vector<Plugin*> m_plugins;

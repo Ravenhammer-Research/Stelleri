@@ -117,7 +117,8 @@ void pruneChildren(libyang::DataNode& data, const libyang::DataNode& filter)
 
 /// anyxml values are stored as serialized XML, not as child nodes. Parse the
 /// value into opaque nodes so the matcher can walk it.
-std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filter, libyang::Context& ctx)
+std::optional<libyang::DataNode> opaqueFilterTree(
+    const libyang::DataNode& filter, libyang::Context& ctx)
 {
     // As in Server::anydataForest: lyd_any_value_str drops
     // default-flagged empty non-presence containers, which in a
@@ -126,8 +127,7 @@ std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filte
     char* value = nullptr;
     const auto* any = reinterpret_cast<const lyd_node_any*>(getRawNode(filter));
     const LY_ERR printed = any->child
-        ? lyd_print_mem(&value, any->child, LYD_XML,
-              LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
+        ? lyd_print_mem(&value, any->child, LYD_XML, LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
         : lyd_any_value_str(getRawNode(filter), LYD_XML, &value);
     if (printed != LY_SUCCESS || !value) {
         return std::nullopt;
@@ -145,9 +145,8 @@ std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filte
         // A notification filter starts with a notification node, which
         // cannot be parsed as ordinary data.
         try {
-            auto parsed = ctx.parseOp(xml,
-                libyang::DataFormat::XML,
-                libyang::OperationType::NotificationYang);
+            auto parsed = ctx.parseOp(
+                xml, libyang::DataFormat::XML, libyang::OperationType::NotificationYang);
             return parsed.tree;
         } catch (const std::exception&) {
             return std::nullopt;
@@ -166,7 +165,8 @@ FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
             return {*xpath, std::nullopt};
         }
     }
-    for (const auto* leaf : {"subtree-filter", "stream-subtree-filter", "datastore-subtree-filter"}) {
+    for (const auto* leaf :
+        {"subtree-filter", "stream-subtree-filter", "datastore-subtree-filter"}) {
         if (auto subtree = yang::child(rpc, leaf)) {
             return {"", *subtree};
         }
@@ -184,9 +184,7 @@ FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
 }
 
 Result<std::optional<libyang::DataNode>> applyXPathFilter(
-    const std::optional<libyang::DataNode>& data,
-    const std::string& xpath,
-    libyang::Context& ctx)
+    const std::optional<libyang::DataNode>& data, const std::string& xpath, libyang::Context& ctx)
 {
     if (!data || xpath.empty()) {
         return data;
@@ -195,14 +193,14 @@ Result<std::optional<libyang::DataNode>> applyXPathFilter(
     try {
         std::optional<libyang::DataNode> result;
         for (auto node : data->findXPath(xpath)) {
-            auto chain = node.isTerm()
-                ? ctx.newPath(node.path(), node.asTerm().valueStr())
-                : ctx.newPath(node.path());
+            auto chain = node.isTerm() ? ctx.newPath(node.path(), node.asTerm().valueStr())
+                                       : ctx.newPath(node.path());
             if (!node.isTerm()) {
                 auto target = chain.findPath(node.path());
                 if (target) {
                     for (auto child : node.immediateChildren()) {
-                        target->insertChild(child.duplicate(libyang::DuplicationOptions::Recursive));
+                        target->insertChild(
+                            child.duplicate(libyang::DuplicationOptions::Recursive));
                     }
                 }
             }
@@ -220,9 +218,7 @@ Result<std::optional<libyang::DataNode>> applyXPathFilter(
 }
 
 Result<std::optional<libyang::DataNode>> applyFilter(
-    const std::optional<libyang::DataNode>& data,
-    const FilterSpec& filter,
-    libyang::Context& ctx)
+    const std::optional<libyang::DataNode>& data, const FilterSpec& filter, libyang::Context& ctx)
 {
     if (filter.subtree) {
         return applySubtreeFilter(data, *filter.subtree, ctx);
@@ -236,8 +232,8 @@ Result<std::optional<libyang::DataNode>> applyFilter(
 Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpath)
 {
     ly_set* set = nullptr;
-    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr, xpath.c_str(),
-        LYS_FIND_NO_MATCH_ERROR, &set);
+    const LY_ERR rc = lys_find_xpath_atoms(
+        retrieveContext(ctx), nullptr, xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     bool found = false;
     if (set) {
         for (uint32_t i = 0; i < set->count; ++i) {
@@ -261,8 +257,8 @@ Result<> validateNotificationXPath(libyang::Context& ctx, const std::string& xpa
 Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath)
 {
     ly_set* set = nullptr;
-    const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr, xpath.c_str(),
-        LYS_FIND_NO_MATCH_ERROR, &set);
+    const LY_ERR rc = lys_find_xpath_atoms(
+        retrieveContext(ctx), nullptr, xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     bool found = false;
     if (set) {
         for (uint32_t i = 0; i < set->count; ++i) {
@@ -283,7 +279,8 @@ Result<> validateDatastoreXPath(libyang::Context& ctx, const std::string& xpath)
     return {};
 }
 
-Result<bool> matchesFilter(const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
+Result<bool> matchesFilter(
+    const libyang::DataNode& notification, const FilterSpec& filter, libyang::Context& ctx)
 {
     if (filter.subtree) {
         auto res = applySubtreeFilter(notification, *filter.subtree, ctx);

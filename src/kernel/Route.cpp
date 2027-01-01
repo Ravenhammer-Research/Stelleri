@@ -79,10 +79,7 @@ in6_addr mask6(std::uint8_t prefix)
 
 class Message {
 public:
-    Message()
-    {
-        std::memset(m_buffer.data(), 0, m_buffer.size());
-    }
+    Message() { std::memset(m_buffer.data(), 0, m_buffer.size()); }
 
     rt_msghdr* header() { return reinterpret_cast<rt_msghdr*>(m_buffer.data()); }
 
@@ -96,10 +93,7 @@ public:
         m_offset += len;
     }
 
-    void finalize()
-    {
-        header()->rtm_msglen = static_cast<u_short>(m_offset);
-    }
+    void finalize() { header()->rtm_msglen = static_cast<u_short>(m_offset); }
 
     const char* data() const { return m_buffer.data(); }
     std::size_t size() const { return m_offset; }
@@ -109,8 +103,8 @@ private:
     std::size_t m_offset = sizeof(rt_msghdr);
 };
 
-void appendSockaddr(Message& message, const Address& address, bool prefixAsMask,
-    const std::string& interface = {})
+void appendSockaddr(
+    Message& message, const Address& address, bool prefixAsMask, const std::string& interface = {})
 {
     if (address.family == AF_INET) {
         sockaddr_in sin{};
@@ -136,7 +130,6 @@ void appendSockaddr(Message& message, const Address& address, bool prefixAsMask,
         throw std::runtime_error("unsupported address family");
     }
 }
-
 
 struct ParsedMessage {
     int family = AF_UNSPEC;
@@ -168,13 +161,15 @@ ParsedMessage parseMessage(const rt_msghdr& header)
             if (sa->sa_family == AF_INET && !parsed.destination) {
                 Address address;
                 address.family = AF_INET;
-                std::memcpy(address.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+                std::memcpy(
+                    address.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
                 parsed.family = AF_INET;
                 parsed.destination = address;
             } else if (sa->sa_family == AF_INET6 && !parsed.destination) {
                 Address address;
                 address.family = AF_INET6;
-                std::memcpy(address.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+                std::memcpy(address.bytes.data(),
+                    &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
                 parsed.family = AF_INET6;
                 parsed.destination = address;
             }
@@ -183,13 +178,15 @@ ParsedMessage parseMessage(const rt_msghdr& header)
                 Address gateway;
                 gateway.family = AF_INET;
                 gateway.prefixLength = 32;
-                std::memcpy(gateway.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
+                std::memcpy(
+                    gateway.bytes.data(), &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4);
                 parsed.gateway = gateway;
             } else if (sa->sa_family == AF_INET6) {
                 Address gateway;
                 gateway.family = AF_INET6;
                 gateway.prefixLength = 128;
-                std::memcpy(gateway.bytes.data(), &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
+                std::memcpy(gateway.bytes.data(),
+                    &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16);
                 parsed.gateway = gateway;
             } else if (sa->sa_family == AF_LINK) {
                 const auto* sdl = reinterpret_cast<const sockaddr_dl*>(sa);
@@ -210,7 +207,8 @@ ParsedMessage parseMessage(const rt_msghdr& header)
             } else if (sa->sa_family == AF_INET6) {
                 const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
                 for (int i = 0; i < 16; ++i) {
-                    parsed.prefixLength += static_cast<std::uint8_t>(std::popcount(sin6->sin6_addr.s6_addr[i]));
+                    parsed.prefixLength +=
+                        static_cast<std::uint8_t>(std::popcount(sin6->sin6_addr.s6_addr[i]));
                 }
             }
         } else if (bit == RTA_IFP && parsed.interface.empty()) {
@@ -429,7 +427,8 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
                 break;
             }
             const auto* header = reinterpret_cast<const rt_msghdr*>(next);
-            if (header->rtm_msglen < sizeof(rt_msghdr) || next + header->rtm_msglen > buffer.data() + length) {
+            if (header->rtm_msglen < sizeof(rt_msghdr)
+                || next + header->rtm_msglen > buffer.data() + length) {
                 break;
             }
             next += header->rtm_msglen;
@@ -437,26 +436,13 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
             RouteEvent event;
             event.fib = m_fib;
             switch (header->rtm_type) {
-            case RTM_ADD:
-                event.type = RouteEventType::Added;
-                break;
-            case RTM_DELETE:
-                event.type = RouteEventType::Deleted;
-                break;
-            case RTM_CHANGE:
-                event.type = RouteEventType::Changed;
-                break;
-            case RTM_NEWADDR:
-                event.type = RouteEventType::AddressAdded;
-                break;
-            case RTM_DELADDR:
-                event.type = RouteEventType::AddressRemoved;
-                break;
-            case RTM_IFINFO:
-                event.type = RouteEventType::InterfaceInfo;
-                break;
-            default:
-                continue;
+            case RTM_ADD: event.type = RouteEventType::Added; break;
+            case RTM_DELETE: event.type = RouteEventType::Deleted; break;
+            case RTM_CHANGE: event.type = RouteEventType::Changed; break;
+            case RTM_NEWADDR: event.type = RouteEventType::AddressAdded; break;
+            case RTM_DELADDR: event.type = RouteEventType::AddressRemoved; break;
+            case RTM_IFINFO: event.type = RouteEventType::InterfaceInfo; break;
+            default: continue;
             }
 
             auto parsed = parseMessage(*header);
@@ -471,18 +457,15 @@ Result<std::vector<RouteEvent>> RouteMonitor::drain()
     return events;
 }
 
-
 namespace {
 
 const char* algoSysctl(int family, bool list)
 {
     if (family == AF_INET) {
-        return list ? "net.route.algo.inet.algo_list"
-                    : "net.route.algo.inet.algo";
+        return list ? "net.route.algo.inet.algo_list" : "net.route.algo.inet.algo";
     }
     if (family == AF_INET6) {
-        return list ? "net.route.algo.inet6.algo_list"
-                    : "net.route.algo.inet6.algo";
+        return list ? "net.route.algo.inet6.algo_list" : "net.route.algo.inet6.algo";
     }
     return nullptr;
 }
@@ -575,19 +558,17 @@ Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name)
     }
     try {
         FibScope scope(fib);
-        if (::sysctlbyname(sysctlName, nullptr, nullptr, name.c_str(),
-                name.size() + 1)
-            < 0) {
-            return fail(std::format("sysctl {}={}: {}", sysctlName, name, std::strerror(errno)),
-                errno);
+        if (::sysctlbyname(sysctlName, nullptr, nullptr, name.c_str(), name.size() + 1) < 0) {
+            return fail(
+                std::format("sysctl {}={}: {}", sysctlName, name, std::strerror(errno)), errno);
         }
         auto actual = readSysctlString(sysctlName);
         if (!actual) {
             return std::unexpected(actual.error());
         }
         if (*actual != name) {
-            return fail(std::format("sysctl {} is '{}' after setting it to '{}'",
-                sysctlName, *actual, name));
+            return fail(std::format(
+                "sysctl {} is '{}' after setting it to '{}'", sysctlName, *actual, name));
         }
         return {};
     } catch (const std::exception& e) {
@@ -599,10 +580,8 @@ Result<bool> routeMultipath()
 {
     unsigned int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0)
-        < 0) {
-        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno),
-            errno);
+    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0) < 0) {
+        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno), errno);
     }
     if (length != sizeof(value)) {
         return fail("sysctl net.route.multipath returned an unexpected size");
@@ -613,11 +592,8 @@ Result<bool> routeMultipath()
 Result<> setRouteMultipath(bool enabled)
 {
     unsigned int value = enabled ? 1 : 0;
-    if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value,
-            sizeof(value))
-        < 0) {
-        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno),
-            errno);
+    if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value, sizeof(value)) < 0) {
+        return fail(std::string("sysctl net.route.multipath: ") + std::strerror(errno), errno);
     }
     auto actual = routeMultipath();
     if (!actual) {

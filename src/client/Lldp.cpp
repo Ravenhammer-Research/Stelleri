@@ -65,10 +65,10 @@ Result<std::vector<Instance>> discoverInstances()
                 }
                 Instance instance;
                 instance.name = chassis->GetValue<std::string>(lldpctl_k_chassis_name).value_or("");
-                instance.description
-                    = chassis->GetValue<std::string>(lldpctl_k_chassis_descr).value_or("");
-                instance.chassisId = hexBytes(
-                    chassis->GetValue<lldpcli::LldpAtom::vector>(lldpctl_k_chassis_id));
+                instance.description =
+                    chassis->GetValue<std::string>(lldpctl_k_chassis_descr).value_or("");
+                instance.chassisId =
+                    hexBytes(chassis->GetValue<lldpcli::LldpAtom::vector>(lldpctl_k_chassis_id));
                 if (!looksLikeStelleri(instance.name, instance.description)) {
                     continue;
                 }

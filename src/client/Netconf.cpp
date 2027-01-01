@@ -29,8 +29,12 @@
 // docs/libnetconf2-sctp-delta.md); declared here because the
 // subtree header may not carry it in this build.
 extern "C" struct nc_session* nc_connect_sctp_dtls(const char* host,
-    std::uint16_t port, const char* cert_path, const char* key_path,
-    const char* ca_path, const char* username, const char* password,
+    std::uint16_t port,
+    const char* cert_path,
+    const char* key_path,
+    const char* ca_path,
+    const char* username,
+    const char* password,
     struct ly_ctx* ctx);
 
 namespace stelleri::client {
@@ -41,21 +45,20 @@ Error wrap(std::string_view action, const std::exception& exception)
     return Error{std::format("{}: {}", action, exception.what())};
 }
 
-std::string leaf(const libyang::DataNode& parent, std::string_view name,
-    std::string_view module)
+std::string leaf(const libyang::DataNode& parent, std::string_view name, std::string_view module)
 {
     return yang::value(parent, name, module).value_or("");
 }
 
-std::uint32_t number(const libyang::DataNode& parent, std::string_view name,
-    std::string_view module)
+std::uint32_t number(
+    const libyang::DataNode& parent, std::string_view name, std::string_view module)
 {
     const auto text = leaf(parent, name, module);
     return text.empty() ? 0 : static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
 }
 
-std::uint64_t number64(const libyang::DataNode& parent, std::string_view name,
-    std::string_view module)
+std::uint64_t number64(
+    const libyang::DataNode& parent, std::string_view name, std::string_view module)
 {
     const auto text = leaf(parent, name, module);
     return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
@@ -63,8 +66,8 @@ std::uint64_t number64(const libyang::DataNode& parent, std::string_view name,
 
 // libyang-cpp does not bind metadata creation, so marking a node for
 // deletion uses the C API here (see AGENTS.md).
-Result<> markOperation(libyang::Context& ctx, const libyang::DataNode& node,
-    const std::string& operation)
+Result<> markOperation(
+    libyang::Context& ctx, const libyang::DataNode& node, const std::string& operation)
 {
     ly_ctx* rawCtx = retrieveContext(ctx);
     const lys_module* module = ly_ctx_get_module(rawCtx, "ietf-netconf", nullptr);
@@ -74,8 +77,7 @@ Result<> markOperation(libyang::Context& ctx, const libyang::DataNode& node,
     if (!module) {
         return fail("the ietf-netconf module is not loaded in the client context");
     }
-    if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation", operation.c_str(), 0,
-            nullptr)
+    if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation", operation.c_str(), 0, nullptr)
         != LY_SUCCESS) {
         return fail(std::format("cannot mark the edit node with operation {}", operation));
     }
@@ -104,8 +106,11 @@ libyang::DataNode treeRoot(libyang::DataNode node)
 
 // Builds one leaf of an edit forest. The forest keeps one data tree per
 // top-level node; libyang serializes each tree at the NETCONF boundary.
-Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
-    const std::string& path, const std::string& value, bool remove = false)
+Result<> setLeaf(libyang::Context& ctx,
+    std::vector<libyang::DataNode>& trees,
+    const std::string& path,
+    const std::string& value,
+    bool remove = false)
 {
     try {
         const std::string top = topLevelOf(path);
@@ -115,8 +120,8 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             if (topLevelOf(tree.path()) == top) {
                 existingTree = &tree;
                 std::optional<libyang::DataNode> optionalTree = tree;
-                node = createPathAcrossMount(ctx, optionalTree, path, value,
-                    libyang::CreationOptions::Update);
+                node = createPathAcrossMount(
+                    ctx, optionalTree, path, value, libyang::CreationOptions::Update);
                 tree = *optionalTree;
                 break;
             }
@@ -134,13 +139,13 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             // (the tree root) for a fresh tree, so resolve the actual
             // target by path. Deleting a list key leaf must delete the
             // whole list entry, so climb to the entry node when marked.
-            auto root = existingTree ? treeRoot(*existingTree)
-                                     : treeRoot(*node);
+            auto root = existingTree ? treeRoot(*existingTree) : treeRoot(*node);
             auto target = root.findPath(path);
             if (!target) {
                 return fail(std::format("cannot build the edit for {}", path));
             }
-            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf
+                && target->schema().asLeaf().isKey()) {
                 if (auto parent = target->parent()) {
                     target = *parent;
                 } else {
@@ -159,8 +164,10 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
 // itself: presence container, empty leaf, list entry) and the
 // operation metadata may be any ietf-netconf operation. A delete or
 // remove of a list key leaf deletes the whole entry.
-Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
-    const std::string& path, const std::optional<std::string>& value,
+Result<> setNode(libyang::Context& ctx,
+    std::vector<libyang::DataNode>& trees,
+    const std::string& path,
+    const std::optional<std::string>& value,
     const std::string& operation = "merge")
 {
     try {
@@ -176,8 +183,7 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
                 // an opaque node when the last node's value is invalid.
                 std::optional<libyang::DataNode> optionalTree = tree;
                 node = createPathAcrossMount(ctx, optionalTree, path, value,
-                    value ? libyang::CreationOptions::Update
-                          : libyang::CreationOptions::Opaque);
+                    value ? libyang::CreationOptions::Update : libyang::CreationOptions::Opaque);
                 tree = *optionalTree;
                 break;
             }
@@ -185,8 +191,7 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
         if (!existingTree) {
             std::optional<libyang::DataNode> optionalTree;
             node = createPathAcrossMount(ctx, optionalTree, path, value,
-                value ? std::nullopt
-                      : std::make_optional(libyang::CreationOptions::Opaque));
+                value ? std::nullopt : std::make_optional(libyang::CreationOptions::Opaque));
             trees.push_back(treeRoot(*optionalTree));
         }
         if (operation == "merge") {
@@ -198,7 +203,8 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             return fail(std::format("cannot build the edit for {}", path));
         }
         if (operation == "delete" || operation == "remove") {
-            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf
+                && target->schema().asLeaf().isKey()) {
                 if (auto parent = target->parent()) {
                     target = *parent;
                 } else {
@@ -212,8 +218,8 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
     }
 }
 
-std::vector<std::string> leafList(const libyang::DataNode& parent, std::string_view name,
-    std::string_view module)
+std::vector<std::string> leafList(
+    const libyang::DataNode& parent, std::string_view name, std::string_view module)
 {
     std::vector<std::string> result;
     for (auto node : yang::children(parent, name, module)) {
@@ -225,11 +231,12 @@ std::vector<std::string> leafList(const libyang::DataNode& parent, std::string_v
 }
 
 // Top-level data trees are siblings; find one by schema name.
-std::optional<libyang::DataNode> findTopLevel(const libyang::DataNode& start,
-    std::string_view name, std::string_view module)
+std::optional<libyang::DataNode> findTopLevel(
+    const libyang::DataNode& start, std::string_view name, std::string_view module)
 {
     for (auto sibling : start.siblings()) {
-        if (!sibling.isOpaque() && sibling.schema().name() == name && sibling.schema().module().name() == module) {
+        if (!sibling.isOpaque() && sibling.schema().name() == name
+            && sibling.schema().module().name() == module) {
             return sibling;
         }
     }
@@ -275,10 +282,8 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             }
             searchPath += candidate.string();
         }
-        context.emplace(
-            searchPath.empty()
-                ? std::nullopt
-                : std::make_optional(std::filesystem::path(searchPath)),
+        context.emplace(searchPath.empty() ? std::nullopt
+                                           : std::make_optional(std::filesystem::path(searchPath)),
             libyang::ContextOptions::DisableSearchCwd);
         // Preload the modules the client builds RPC/edit trees for, with
         // the features it uses, before any data tree exists (implementing
@@ -292,7 +297,9 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             // Exactly the features SchemaContext advertises, plus the
             // server-configuration modules libnetconf2 loads, so edit
             // trees for every configurable leaf can be built here.
-            {"ietf-netconf", {"candidate", "startup", "validate", "xpath", "confirmed-commit", "writable-running"}},
+            {"ietf-netconf",
+                {"candidate", "startup", "validate", "xpath", "confirmed-commit",
+                    "writable-running"}},
             {"ietf-netconf-nmda", {"origin", "with-defaults"}},
             {"ietf-netconf-with-defaults", {}},
             {"ietf-netconf-acm", {}},
@@ -308,11 +315,9 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             {"ietf-ipv6-unicast-routing", {}},
             {"ietf-network-instance", {}},
             {"ietf-access-control-list",
-                {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6", "match-on-tcp",
-                    "match-on-udp", "match-on-icmp", "match-on-eth", "eth",
-                    "mixed-eth-ipv4", "mixed-eth-ipv6",
-                    "mixed-eth-ipv4-ipv6", "acl-aggregate-stats",
-                    "interface-attachment"}},
+                {"ipv4", "ipv6", "match-on-ipv4", "match-on-ipv6", "match-on-tcp", "match-on-udp",
+                    "match-on-icmp", "match-on-eth", "eth", "mixed-eth-ipv4", "mixed-eth-ipv6",
+                    "mixed-eth-ipv4-ipv6", "acl-aggregate-stats", "interface-attachment"}},
             {"ietf-system", {"timezone-name", "ntp"}},
             {"ietf-hardware", {}},
             {"iana-hardware", {}},
@@ -349,12 +354,10 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
                 {"cleartext-symmetric-keys", "cleartext-private-keys",
                     "one-asymmetric-key-format"}},
             {"ietf-keystore",
-                {"central-keystore-supported",
-                    "inline-definitions-supported", "asymmetric-keys",
+                {"central-keystore-supported", "inline-definitions-supported", "asymmetric-keys",
                     "symmetric-keys"}},
             {"ietf-truststore",
-                {"central-truststore-supported",
-                    "inline-definitions-supported", "certificates"}},
+                {"central-truststore-supported", "inline-definitions-supported", "certificates"}},
             // DTLS-over-SCTP endpoint tree: stelleri-sctp-server
             // augments ietf-netconf-server and instantiates the
             // ietf-tls-server grouping, whose server-identity
@@ -368,10 +371,8 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
             // then cannot be built or parsed here at all.
             {"ietf-tls-common", {"tls12"}},
             {"ietf-tls-server",
-                {"server-ident-x509-cert", "client-auth-supported",
-                    "client-auth-x509-cert"}},
-            {"ietf-netconf-server",
-                {"central-netconf-server-supported"}},
+                {"server-ident-x509-cert", "client-auth-supported", "client-auth-x509-cert"}},
+            {"ietf-netconf-server", {"central-netconf-server-supported"}},
             {"stelleri-sctp-server", {"sctp-listen"}},
             {"libnetconf2-netconf-server", {"unix-socket-path"}},
         };
@@ -394,8 +395,8 @@ Result<ClientContext> makeClientContext(const std::string& yangDir)
         try {
             installSchemaMountCallback(*context);
             if (provisionSchemaMountOperational(*context, result.mountOperational)) {
-                [[maybe_unused]] auto created
-                    = createSharedMountContexts(*context, result.mountOperational);
+                [[maybe_unused]] auto created =
+                    createSharedMountContexts(*context, result.mountOperational);
             }
         } catch (const std::exception&) {
         }
@@ -409,15 +410,13 @@ std::string currentUsername()
     return pw != nullptr ? pw->pw_name : "";
 }
 
-
 std::string anyLeaf(const libyang::DataNode& parent, std::string_view name)
 {
     // Envelope leaves (eventTime) live on opaque nodes; match by name
     // without requiring schema (yang::value throws on opaque children).
     for (auto child : parent.immediateChildren()) {
-        const std::string childName = child.isOpaque()
-            ? child.asOpaque().name().name
-            : child.schema().name();
+        const std::string childName =
+            child.isOpaque() ? child.asOpaque().name().name : child.schema().name();
         if (childName != name) {
             continue;
         }
@@ -502,10 +501,11 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
                         std::strtoul(route.destinationPrefix.c_str() + slash + 1, nullptr, 10));
                 } else {
                     route.destination = route.destinationPrefix;
-                    route.prefixLength
-                        = route.destination.find(':') != std::string::npos ? 128 : 32;
+                    route.prefixLength =
+                        route.destination.find(':') != std::string::npos ? 128 : 32;
                     if (!route.destination.empty()) {
-                        route.destinationPrefix = std::format("{}/{}", route.destination, std::to_string(route.prefixLength));
+                        route.destinationPrefix = std::format(
+                            "{}/{}", route.destination, std::to_string(route.prefixLength));
                     }
                 }
                 if (addressFamily.find("ipv6") != std::string::npos
@@ -516,15 +516,15 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
                 }
                 route.sourceProtocol = leaf(entry, "source-protocol", "ietf-routing");
                 if (auto preference = yang::value(entry, "route-preference", "ietf-routing")) {
-                    route.routePreference = static_cast<std::uint32_t>(
-                        std::strtoul(preference->c_str(), nullptr, 10));
+                    route.routePreference =
+                        static_cast<std::uint32_t>(std::strtoul(preference->c_str(), nullptr, 10));
                 }
                 route.flags = number(entry, "flags", "stelleri-routing");
                 if (auto nextHop = yang::child(entry, "next-hop", "ietf-routing")) {
                     route.specialNextHop = leaf(*nextHop, "special-next-hop", "ietf-routing");
                     const std::string address = anyLeaf(*nextHop, "next-hop-address");
-                    const std::string outgoing
-                        = leaf(*nextHop, "outgoing-interface", "ietf-routing");
+                    const std::string outgoing =
+                        leaf(*nextHop, "outgoing-interface", "ietf-routing");
                     if (!address.empty()) {
                         route.gateway = address;
                         route.nextHops.push_back(address);
@@ -539,8 +539,8 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
                             if (hopAddress.empty()) {
                                 hopAddress = anyLeaf(hop, "next-hop-address");
                             }
-                            const std::string hopInterface
-                                = leaf(hop, "outgoing-interface", "ietf-routing");
+                            const std::string hopInterface =
+                                leaf(hop, "outgoing-interface", "ietf-routing");
                             if (!hopAddress.empty()) {
                                 if (route.gateway.empty()) {
                                     route.gateway = hopAddress;
@@ -561,12 +561,10 @@ std::vector<Route> parseRoutes(const libyang::DataNode& data)
                 }
                 bool duplicate = false;
                 for (const auto& seen : result) {
-                    if (seen.networkInstance == route.networkInstance
-                        && seen.rib == route.rib
+                    if (seen.networkInstance == route.networkInstance && seen.rib == route.rib
                         && seen.destinationPrefix == route.destinationPrefix
                         && seen.gateway == route.gateway
-                        && seen.interface == route.interface
-                        && seen.specialNextHop == route.specialNextHop) {
+                        && seen.interface == route.interface && seen.specialNextHop == route.specialNextHop) {
                         duplicate = true;
                         break;
                     }
@@ -596,8 +594,8 @@ std::vector<NetworkInstance> parseNetworkInstances(const libyang::DataNode& data
             instance.enabled = *enabled;
         }
         if (auto set = yang::value(node, "firewall-set", "stelleri-ipfw")) {
-            instance.firewallSet
-                = static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
+            instance.firewallSet =
+                static_cast<std::uint16_t>(std::strtoul(set->c_str(), nullptr, 10));
         }
         for (const auto* root : {"vrf-root", "vsi-root", "vv-root"}) {
             for (auto child : node.immediateChildren()) {
@@ -629,8 +627,8 @@ SystemConfig parseSystemConfig(const libyang::DataNode& data)
     if (auto clock = yang::child(*system, "clock", "ietf-system")) {
         config.timezoneName = leaf(*clock, "timezone-name", "ietf-system");
         if (auto offset = yang::value(*clock, "timezone-utc-offset", "ietf-system")) {
-            config.timezoneUtcOffset
-                = static_cast<std::int32_t>(std::strtol(offset->c_str(), nullptr, 10));
+            config.timezoneUtcOffset =
+                static_cast<std::int32_t>(std::strtol(offset->c_str(), nullptr, 10));
         }
     }
     if (auto ntp = yang::child(*system, "ntp", "ietf-system")) {
@@ -716,7 +714,8 @@ SystemState parseSystemState(const libyang::DataNode& data)
 }
 
 NetconfSession::NetconfSession(std::unique_ptr<libnetconf::client::Session> session,
-    std::optional<libyang::Context> context, nc_session* rawSession,
+    std::optional<libyang::Context> context,
+    nc_session* rawSession,
     std::optional<libyang::DataNode> mountOperational)
     : context_(std::move(context))
     , mountOperational_(std::move(mountOperational))
@@ -755,8 +754,8 @@ NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept
     return *this;
 }
 
-Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
-    const std::string& yangDir)
+Result<NetconfSession> NetconfSession::connectUnix(
+    const std::string& path, const std::string& yangDir)
 {
     try {
         // The unix client sends its user name to the server before the NETCONF
@@ -787,22 +786,23 @@ Result<NetconfSession> NetconfSession::connectUnix(const std::string& path,
         // the loop never ends. Suppress logging while connecting and
         // restore the caller's options afterwards.
         const uint32_t previousLogOptions = ly_log_options(0);
-        nc_session* raw = nc_connect_unix(path.c_str(),
-            context ? retrieveContext(*context) : nullptr);
+        nc_session* raw =
+            nc_connect_unix(path.c_str(), context ? retrieveContext(*context) : nullptr);
         ly_log_options(previousLogOptions);
         if (!raw) {
             return fail(std::format("cannot connect to NETCONF socket '{}'", path));
         }
         auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context), raw,
-            std::move(mountOperational));
+        return NetconfSession(
+            std::move(session), std::move(context), raw, std::move(mountOperational));
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap(std::format("cannot connect to NETCONF socket '{}'", path), exception));
     }
 }
 
-Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(const std::string& target)
+Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(
+    const std::string& target)
 {
     if (target.empty()) {
         return fail("missing host:port");
@@ -862,13 +862,14 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
         }
     }
     if (options.host.find_first_of(" \t\r\n") != std::string::npos) {
-        return fail("DTLS/SCTP host must be a hostname or IP address naming " "the server certificate");
+        return fail("DTLS/SCTP host must be a hostname or IP address naming "
+                    "the server certificate");
     }
     try {
         const std::string user = options.username.empty() ? currentUsername() : options.username;
-        if (user.empty() || user.size() > 64
-            || user.find_first_of("\r\n") != std::string::npos) {
-            return fail("DTLS/SCTP username must be 1..64 characters on one line " "(the client certificate must name it)");
+        if (user.empty() || user.size() > 64 || user.find_first_of("\r\n") != std::string::npos) {
+            return fail("DTLS/SCTP username must be 1..64 characters on one line "
+                        "(the client certificate must name it)");
         }
         if (options.password.find_first_of("\r\n") != std::string::npos) {
             return fail("DTLS/SCTP password must be a single line");
@@ -883,25 +884,30 @@ Result<NetconfSession> NetconfSession::connectSctpDtls(const DtlsSctpOptions& op
 
         const uint32_t previousLogOptions = ly_log_options(0);
         nc_session* raw = nc_connect_sctp_dtls(options.host.c_str(), options.port,
-            options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(),
-            user.c_str(), options.password.empty() ? nullptr : options.password.c_str(),
+            options.certPath.c_str(), options.keyPath.c_str(), options.caPath.c_str(), user.c_str(),
+            options.password.empty() ? nullptr : options.password.c_str(),
             context ? retrieveContext(*context) : nullptr);
         ly_log_options(previousLogOptions);
         if (!raw) {
             return fail(std::format("cannot connect over DTLS/SCTP to '{}'", options.host));
         }
         auto session = std::make_unique<libnetconf::client::Session>(raw);
-        return NetconfSession(std::move(session), std::move(context), raw,
-            std::move(mountOperational));
+        return NetconfSession(
+            std::move(session), std::move(context), raw, std::move(mountOperational));
     } catch (const std::exception& exception) {
         return std::unexpected(
             wrap(std::format("cannot connect over DTLS/SCTP to '{}'", options.host), exception));
     }
 }
 
-Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host, std::uint16_t port,
-    const std::string& certPath, const std::string& keyPath, const std::string& caPath,
-    const std::string& yangDir, const std::string& username, const std::string& password)
+Result<NetconfSession> NetconfSession::connectSctpDtls(const std::string& host,
+    std::uint16_t port,
+    const std::string& certPath,
+    const std::string& keyPath,
+    const std::string& caPath,
+    const std::string& yangDir,
+    const std::string& username,
+    const std::string& password)
 {
     DtlsSctpOptions options;
     options.host = host;
@@ -935,32 +941,34 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.operStatus = leaf(node, "oper-status", "ietf-interfaces");
             interface.physAddress = leaf(node, "phys-address", "ietf-interfaces");
             interface.ifIndex = number(node, "if-index", "ietf-interfaces");
-            interface.speed = std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
+            interface.speed =
+                std::strtoull(leaf(node, "speed", "ietf-interfaces").c_str(), nullptr, 10);
             interface.media = leaf(node, "media-state", "stelleri-interfaces");
             interface.networkInstance = leaf(node, "bind-ni-name", "ietf-network-instance");
             if (auto mediaState = yang::child(node, "media-state", "stelleri-interfaces")) {
-                interface.media = yang::value(*mediaState, "current", "stelleri-interfaces").value_or("");
-                interface.mediaActive
-                    = yang::value(*mediaState, "active", "stelleri-interfaces").value_or("");
-                interface.mediaSupported = leafList(*mediaState, "supported", "stelleri-interfaces");
+                interface.media =
+                    yang::value(*mediaState, "current", "stelleri-interfaces").value_or("");
+                interface.mediaActive =
+                    yang::value(*mediaState, "active", "stelleri-interfaces").value_or("");
+                interface.mediaSupported =
+                    leafList(*mediaState, "supported", "stelleri-interfaces");
             }
-            if (auto capabilityState = yang::child(node, "capability-state", "stelleri-interfaces")) {
-                interface.capabilitiesEnabled
-                    = leafList(*capabilityState, "enabled", "stelleri-interfaces");
-                interface.capabilitiesSupported
-                    = leafList(*capabilityState, "supported", "stelleri-interfaces");
+            if (auto capabilityState =
+                    yang::child(node, "capability-state", "stelleri-interfaces")) {
+                interface.capabilitiesEnabled =
+                    leafList(*capabilityState, "enabled", "stelleri-interfaces");
+                interface.capabilitiesSupported =
+                    leafList(*capabilityState, "supported", "stelleri-interfaces");
             }
             if (auto statistics = yang::child(node, "statistics", "ietf-interfaces")) {
                 interface.inOctets = number64(*statistics, "in-octets", "ietf-interfaces");
                 interface.outOctets = number64(*statistics, "out-octets", "ietf-interfaces");
-                interface.inPackets
-                    = number64(*statistics, "in-unicast-pkts", "ietf-interfaces");
-                interface.outPackets
-                    = number64(*statistics, "out-unicast-pkts", "ietf-interfaces");
-                interface.inMulticast
-                    = number64(*statistics, "in-multicast-pkts", "ietf-interfaces");
-                interface.outMulticast
-                    = number64(*statistics, "out-multicast-pkts", "ietf-interfaces");
+                interface.inPackets = number64(*statistics, "in-unicast-pkts", "ietf-interfaces");
+                interface.outPackets = number64(*statistics, "out-unicast-pkts", "ietf-interfaces");
+                interface.inMulticast =
+                    number64(*statistics, "in-multicast-pkts", "ietf-interfaces");
+                interface.outMulticast =
+                    number64(*statistics, "out-multicast-pkts", "ietf-interfaces");
                 interface.inErrors = number64(*statistics, "in-errors", "ietf-interfaces");
                 interface.outErrors = number64(*statistics, "out-errors", "ietf-interfaces");
                 interface.inDrops = number64(*statistics, "in-discards", "ietf-interfaces");
@@ -986,27 +994,23 @@ Result<std::vector<Interface>> NetconfSession::interfaces()
             interface.description = leaf(node, "description", "ietf-interfaces");
             interface.adminStatus = leaf(node, "admin-status", "ietf-interfaces");
             interface.enabled = yang::boolean(node, "enabled", "ietf-interfaces")
-                .value_or(interface.adminStatus != "down");
+                                    .value_or(interface.adminStatus != "down");
             interface.cloneType = leaf(node, "clone-type", "stelleri-interfaces");
             interface.parentInterface = leaf(node, "parent-interface", "stelleri-interfaces");
             if (auto vlan = yang::value(node, "vlan-id", "stelleri-interfaces")) {
-                interface.vlanId = static_cast<std::uint32_t>(
-                    std::strtoul(vlan->c_str(), nullptr, 10));
+                interface.vlanId =
+                    static_cast<std::uint32_t>(std::strtoul(vlan->c_str(), nullptr, 10));
             }
-            interface.memberInterfaces = leafList(node, "member-interfaces",
-                "stelleri-interfaces");
+            interface.memberInterfaces = leafList(node, "member-interfaces", "stelleri-interfaces");
             interface.laggProtocol = leaf(node, "lagg-protocol", "stelleri-interfaces");
             interface.tunnelSource = leaf(node, "tunnel-source", "stelleri-interfaces");
-            interface.tunnelDestination = leaf(node, "tunnel-destination",
-                "stelleri-interfaces");
-            interface.tunnelNetworkInstance = leaf(node,
-                "bind-tunnel-ni-name", "stelleri-interfaces");
-            if (auto kernelState = yang::child(node, "kernel-state",
-                    "stelleri-interfaces")) {
-                if (auto fib = yang::value(*kernelState, "tunnel-fib",
-                        "stelleri-interfaces")) {
-                    interface.tunnelFib = static_cast<std::uint32_t>(
-                        std::strtoul(fib->c_str(), nullptr, 10));
+            interface.tunnelDestination = leaf(node, "tunnel-destination", "stelleri-interfaces");
+            interface.tunnelNetworkInstance =
+                leaf(node, "bind-tunnel-ni-name", "stelleri-interfaces");
+            if (auto kernelState = yang::child(node, "kernel-state", "stelleri-interfaces")) {
+                if (auto fib = yang::value(*kernelState, "tunnel-fib", "stelleri-interfaces")) {
+                    interface.tunnelFib =
+                        static_cast<std::uint32_t>(std::strtoul(fib->c_str(), nullptr, 10));
                 }
             }
             interface.mediaOptions = leafList(node, "media-options", "stelleri-interfaces");
@@ -1116,40 +1120,33 @@ std::vector<Acl> parseAcls(const libyang::DataNode& data)
                     continue;
                 }
                 acl.aces.push_back(ace.name);
-                if (auto matches = yang::child(aceNode, "matches",
-                        "ietf-access-control-list")) {
+                if (auto matches = yang::child(aceNode, "matches", "ietf-access-control-list")) {
                     for (const auto* fam : {"ipv4", "ipv6"}) {
-                        if (auto match = yang::child(*matches, fam,
-                                "ietf-access-control-list")) {
+                        if (auto match = yang::child(*matches, fam, "ietf-access-control-list")) {
                             ace.family = fam;
                             ace.protocol = any(*match, "protocol");
-                            ace.sourceNetwork = any(*match,
-                                std::format("source-{}-network", fam).c_str());
-                            ace.destinationNetwork = any(*match,
-                                std::format("destination-{}-network", fam).c_str());
+                            ace.sourceNetwork =
+                                any(*match, std::format("source-{}-network", fam).c_str());
+                            ace.destinationNetwork =
+                                any(*match, std::format("destination-{}-network", fam).c_str());
                         }
                     }
-                    if (auto eth = yang::child(*matches, "eth",
-                            "ietf-access-control-list")) {
+                    if (auto eth = yang::child(*matches, "eth", "ietf-access-control-list")) {
                         ace.ethSourceMac = any(*eth, "source-mac-address");
                         ace.ethSourceMacMask = any(*eth, "source-mac-address-mask");
                         ace.ethDestinationMac = any(*eth, "destination-mac-address");
-                        ace.ethDestinationMacMask
-                            = any(*eth, "destination-mac-address-mask");
+                        ace.ethDestinationMacMask = any(*eth, "destination-mac-address-mask");
                         ace.ethertype = any(*eth, "ethertype");
                         if (ace.family.empty()) {
                             ace.family = "eth";
                         }
                     }
                 }
-                if (auto actions = yang::child(aceNode, "actions",
-                        "ietf-access-control-list")) {
-                    ace.forwarding = leaf(*actions, "forwarding",
-                        "ietf-access-control-list");
+                if (auto actions = yang::child(aceNode, "actions", "ietf-access-control-list")) {
+                    ace.forwarding = leaf(*actions, "forwarding", "ietf-access-control-list");
                     if (ace.forwarding.empty()) {
                         for (const auto* action : {"nat-instance", "pipe", "queue"}) {
-                            if (auto value = yang::value(*actions, action,
-                                    "stelleri-ipfw")) {
+                            if (auto value = yang::value(*actions, action, "stelleri-ipfw")) {
                                 ace.forwarding = std::format("{}={}", std::string(action), *value);
                             }
                         }
@@ -1158,17 +1155,21 @@ std::vector<Acl> parseAcls(const libyang::DataNode& data)
                 const auto dash = [](const std::string& value) {
                     return value.empty() ? std::string("-") : value;
                 };
-                const auto withMask = [](const std::string& mac,
-                                          const std::string& mask) {
+                const auto withMask = [](const std::string& mac, const std::string& mask) {
                     if (mac.empty()) {
                         return std::string("-");
                     }
                     return std::format("{}/{}", mask.empty() ? mac : mac, mask);
                 };
-                std::string summary = std::format("{} {} {} {} {} {}", ace.name, dash(ace.family), dash(ace.protocol), dash(ace.sourceNetwork), dash(ace.destinationNetwork), dash(ace.forwarding));
+                std::string summary = std::format("{} {} {} {} {} {}", ace.name, dash(ace.family),
+                    dash(ace.protocol), dash(ace.sourceNetwork), dash(ace.destinationNetwork),
+                    dash(ace.forwarding));
                 if (!ace.ethSourceMac.empty() || !ace.ethDestinationMac.empty()
                     || !ace.ethertype.empty()) {
-                    summary += std::format(" eth {} {} {}", withMask(ace.ethSourceMac, ace.ethSourceMacMask), withMask(ace.ethDestinationMac, ace.ethDestinationMacMask), dash(ace.ethertype));
+                    summary += std::format(" eth {} {} {}",
+                        withMask(ace.ethSourceMac, ace.ethSourceMacMask),
+                        withMask(ace.ethDestinationMac, ace.ethDestinationMacMask),
+                        dash(ace.ethertype));
                 }
                 acl.aceSummaries.push_back(std::move(summary));
                 acl.aceDetails.push_back(std::move(ace));
@@ -1209,7 +1210,9 @@ std::string anyLeafValue(const libyang::DataNode& parent, const char* name)
 }
 
 void parseEncryptedBy(const libyang::DataNode& encryptedContainer,
-    std::string& valueFormat, std::string& symmetricRef, std::string& asymmetricRef)
+    std::string& valueFormat,
+    std::string& symmetricRef,
+    std::string& asymmetricRef)
 {
     valueFormat = anyLeafValue(encryptedContainer, "encrypted-value-format");
     if (auto by = yang::child(encryptedContainer, "encrypted-by")) {
@@ -1478,28 +1481,23 @@ Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors()
                     n.systemDescription = leaf(*state, "system-description", "openconfig-lldp");
                     n.ttl = number(*state, "ttl", "openconfig-lldp");
                     n.age = number(*state, "age", "openconfig-lldp");
-                    if (auto address = leaf(*state, "management-address",
-                            "openconfig-lldp");
+                    if (auto address = leaf(*state, "management-address", "openconfig-lldp");
                         !address.empty()) {
                         n.managementAddresses.push_back(address);
                     }
                 }
-                if (auto addresses = yang::child(node, "mgmt-addresses",
-                        "openconfig-lldp")) {
-                    for (auto entry : yang::children(*addresses,
-                             "mgmt-address", "openconfig-lldp")) {
-                        std::string address = leaf(entry, "address",
-                            "openconfig-lldp");
+                if (auto addresses = yang::child(node, "mgmt-addresses", "openconfig-lldp")) {
+                    for (auto entry :
+                        yang::children(*addresses, "mgmt-address", "openconfig-lldp")) {
+                        std::string address = leaf(entry, "address", "openconfig-lldp");
                         if (address.empty()) {
-                            if (auto state = yang::child(entry, "state",
-                                    "openconfig-lldp")) {
-                                address = leaf(*state, "address",
-                                    "openconfig-lldp");
+                            if (auto state = yang::child(entry, "state", "openconfig-lldp")) {
+                                address = leaf(*state, "address", "openconfig-lldp");
                             }
                         }
                         if (!address.empty()
-                            && std::find(n.managementAddresses.begin(),
-                                   n.managementAddresses.end(), address)
+                            && std::find(n.managementAddresses.begin(), n.managementAddresses.end(),
+                                   address)
                                 == n.managementAddresses.end()) {
                             n.managementAddresses.push_back(address);
                         }
@@ -1516,14 +1514,16 @@ Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors()
     }
 }
 
-Result<> NetconfSession::advertiseInstance(const std::string& name,
-    const std::string& description, const std::string& managementInterface)
+Result<> NetconfSession::advertiseInstance(
+    const std::string& name, const std::string& description, const std::string& managementInterface)
 {
     // Advertising is not part of the LLDP-discovery exception: it is
     // LLDP configuration the server applies to lldpd, written over
     // NETCONF.
     if (managementInterface.find_first_of("*?!,") != std::string::npos) {
-        return fail(std::format("management pattern '{}' is not supported over NETCONF; name a single management interface instead", managementInterface));
+        return fail(std::format(
+            "management pattern '{}' is not supported over NETCONF; name a single management interface instead",
+            managementInterface));
     }
     LldpEdit edit;
     edit.systemName = name;
@@ -1605,9 +1605,8 @@ Result<> NetconfSession::applyEditForest(const std::vector<libyang::DataNode>& t
             }
             serialized += *one;
         }
-        session_->editConfig(libnetconf::Datastore::Candidate,
-            libnetconf::EditDefaultOp::Merge, libnetconf::EditTestOpt::TestSet,
-            libnetconf::EditErrorOpt::Stop, serialized);
+        session_->editConfig(libnetconf::Datastore::Candidate, libnetconf::EditDefaultOp::Merge,
+            libnetconf::EditTestOpt::TestSet, libnetconf::EditErrorOpt::Stop, serialized);
         if (commit) {
             session_->commit();
         }
@@ -1678,7 +1677,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<InterfaceEdit>& edits,
+Result<> buildInterfaceForest(libyang::Context& ctx,
+    const std::vector<InterfaceEdit>& edits,
     const std::vector<Interface>& known,
     std::vector<libyang::DataNode>& forest)
 {
@@ -1692,9 +1692,11 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
     };
 
     for (const auto& edit : edits) {
-        const std::string base = std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.name);
+        const std::string base =
+            std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.name);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+                !res) {
                 return res;
             }
             continue;
@@ -1712,7 +1714,9 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
             // silently inheriting ethernet.
             auto identity = cloneTypeIdentity(*edit.cloneType);
             if (!identity) {
-                return fail(std::format("unknown clone-type '{}' (known: vlan bridge lagg lo epair tap tun gif gre vxlan geneve wg stf ovpn me carp disc enc pflog pfsync faith ppp sppp wlan; set an explicit type for another FreeBSD cloner)", *edit.cloneType));
+                return fail(std::format(
+                    "unknown clone-type '{}' (known: vlan bridge lagg lo epair tap tun gif gre vxlan geneve wg stf ovpn me carp disc enc pflog pfsync faith ppp sppp wlan; set an explicit type for another FreeBSD cloner)",
+                    *edit.cloneType));
             }
             desiredType = *identity;
         } else {
@@ -1722,13 +1726,15 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
             return res;
         }
         if (edit.description) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/description", base), *edit.description); !res) {
+            if (auto res =
+                    setLeaf(ctx, forest, std::format("{}/description", base), *edit.description);
+                !res) {
                 return res;
             }
         }
         if (edit.enabled) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", base),
-                    *edit.enabled ? "true" : "false");
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/enabled", base), *edit.enabled ? "true" : "false");
                 !res) {
                 return res;
             }
@@ -1739,40 +1745,51 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 return fail("mtu out of range for ietf-ip ipv4 (0..65535)");
             }
             if (auto res = setLeaf(ctx, forest, std::format("{}/ietf-ip:ipv4/mtu", base),
-                    std::to_string(*edit.mtu)); !res) {
+                    std::to_string(*edit.mtu));
+                !res) {
                 return res;
             }
         }
         if (edit.media) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:media", base), *edit.media); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/stelleri-interfaces:media", base), *edit.media);
+                !res) {
                 return res;
             }
         }
         for (const auto& option : edit.mediaOptions) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:media-options", base), option); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/stelleri-interfaces:media-options", base), option);
+                !res) {
                 return res;
             }
         }
         for (const auto& capability : edit.capabilities) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:capabilities", base), capability); !res) {
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/stelleri-interfaces:capabilities", base), capability);
+                !res) {
                 return res;
             }
         }
         if (edit.networkInstance) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/ietf-network-instance:bind-ni-name", base),
-                    *edit.networkInstance); !res) {
+            if (auto res =
+                    setLeaf(ctx, forest, std::format("{}/ietf-network-instance:bind-ni-name", base),
+                        *edit.networkInstance);
+                !res) {
                 return res;
             }
         }
         if (edit.managed) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:managed", base),
-                    *edit.managed ? "true" : "false"); !res) {
+                    *edit.managed ? "true" : "false");
+                !res) {
                 return res;
             }
         }
         if (edit.cloneType) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:clone-type", base),
-                    *edit.cloneType); !res) {
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/stelleri-interfaces:clone-type", base), *edit.cloneType);
+                !res) {
                 return res;
             }
             if (*edit.cloneType == "vlan") {
@@ -1782,12 +1799,16 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 if (*edit.vlanId < 1 || *edit.vlanId > 4094) {
                     return fail("vlan-id out of range (1..4094)");
                 }
-                if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:parent-interface", base),
-                        *edit.parentInterface); !res) {
+                if (auto res = setLeaf(ctx, forest,
+                        std::format("{}/stelleri-interfaces:parent-interface", base),
+                        *edit.parentInterface);
+                    !res) {
                     return res;
                 }
-                if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:vlan-id", base),
-                        std::to_string(*edit.vlanId)); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:vlan-id", base),
+                            std::to_string(*edit.vlanId));
+                    !res) {
                     return res;
                 }
             }
@@ -1796,69 +1817,85 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
         }
         {
             const auto booleanLeaf = [&](const std::string& path,
-                                           const std::optional<bool>& value) -> Result<> {
-                return value ? setLeaf(ctx, forest, path, *value ? "true" : "false")
-                             : Result<>{};
+                                         const std::optional<bool>& value) -> Result<> {
+                return value ? setLeaf(ctx, forest, path, *value ? "true" : "false") : Result<>{};
             };
             const auto textLeaf = [&](const std::string& path,
-                                        const std::optional<std::string>& value) -> Result<> {
+                                      const std::optional<std::string>& value) -> Result<> {
                 return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
             };
             const auto numberLeaf = [&](const std::string& path,
-                                          const std::optional<std::uint32_t>& value) -> Result<> {
+                                        const std::optional<std::uint32_t>& value) -> Result<> {
                 return value ? setLeaf(ctx, forest, path, std::to_string(*value)) : Result<>{};
             };
             for (const auto& member : edit.memberInterfaces) {
                 if (auto res = setLeaf(ctx, forest,
-                        std::format("{}/stelleri-interfaces:member-interfaces", base), member); !res) {
+                        std::format("{}/stelleri-interfaces:member-interfaces", base), member);
+                    !res) {
                     return res;
                 }
             }
             for (const auto& member : edit.removeMemberInterfaces) {
                 if (auto res = setLeaf(ctx, forest,
-                        std::format("{}/stelleri-interfaces:member-interfaces", base), member, true); !res) {
+                        std::format("{}/stelleri-interfaces:member-interfaces", base), member,
+                        true);
+                    !res) {
                     return res;
                 }
             }
             const std::pair<std::string, Result<>> extra[] = {
                 {"link-up-down-trap-enable",
-                    booleanLeaf(std::format("{}/link-up-down-trap-enable", base), edit.linkUpDownTrapEnable)},
+                    booleanLeaf(std::format("{}/link-up-down-trap-enable", base),
+                        edit.linkUpDownTrapEnable)},
                 {"lagg-protocol",
-                    textLeaf(std::format("{}/stelleri-interfaces:lagg-protocol", base), edit.laggProtocol)},
+                    textLeaf(std::format("{}/stelleri-interfaces:lagg-protocol", base),
+                        edit.laggProtocol)},
                 {"tunnel-source",
-                    textLeaf(std::format("{}/stelleri-interfaces:tunnel-source", base), edit.tunnelSource)},
-                {"tunnel-destination", textLeaf(std::format("{}/stelleri-interfaces:tunnel-destination", base),
-                                           edit.tunnelDestination)},
+                    textLeaf(std::format("{}/stelleri-interfaces:tunnel-source", base),
+                        edit.tunnelSource)},
+                {"tunnel-destination",
+                    textLeaf(std::format("{}/stelleri-interfaces:tunnel-destination", base),
+                        edit.tunnelDestination)},
                 {"tunnel-network-instance",
                     textLeaf(std::format("{}/stelleri-interfaces:bind-tunnel-ni-name", base),
                         edit.tunnelNetworkInstance)},
-                {"ipv4-enabled", booleanLeaf(std::format("{}/ietf-ip:ipv4/enabled", base), edit.ipv4Enabled)},
+                {"ipv4-enabled",
+                    booleanLeaf(std::format("{}/ietf-ip:ipv4/enabled", base), edit.ipv4Enabled)},
                 {"ipv4-forwarding",
-                    booleanLeaf(std::format("{}/ietf-ip:ipv4/forwarding", base), edit.ipv4Forwarding)},
-                {"ipv6-enabled", booleanLeaf(std::format("{}/ietf-ip:ipv6/enabled", base), edit.ipv6Enabled)},
+                    booleanLeaf(
+                        std::format("{}/ietf-ip:ipv4/forwarding", base), edit.ipv4Forwarding)},
+                {"ipv6-enabled",
+                    booleanLeaf(std::format("{}/ietf-ip:ipv6/enabled", base), edit.ipv6Enabled)},
                 {"ipv6-forwarding",
-                    booleanLeaf(std::format("{}/ietf-ip:ipv6/forwarding", base), edit.ipv6Forwarding)},
+                    booleanLeaf(
+                        std::format("{}/ietf-ip:ipv6/forwarding", base), edit.ipv6Forwarding)},
                 {"ipv6-mtu", numberLeaf(std::format("{}/ietf-ip:ipv6/mtu", base), edit.ipv6Mtu)},
                 {"ipv4-network-instance",
-                    textLeaf(std::format("{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name", base),
+                    textLeaf(
+                        std::format("{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name", base),
                         edit.ipv4NetworkInstance)},
                 {"ipv6-network-instance",
-                    textLeaf(std::format("{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name", base),
+                    textLeaf(
+                        std::format("{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name", base),
                         edit.ipv6NetworkInstance)},
                 {"dup-addr-detect-transmits",
                     numberLeaf(std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits", base),
                         edit.dupAddrDetectTransmits)},
                 {"autoconf-create-global-addresses",
-                    booleanLeaf(std::format("{}/ietf-ip:ipv6/autoconf/create-global-addresses", base),
+                    booleanLeaf(
+                        std::format("{}/ietf-ip:ipv6/autoconf/create-global-addresses", base),
                         edit.autoconfCreateGlobalAddresses)},
                 {"autoconf-create-temporary-addresses",
-                    booleanLeaf(std::format("{}/ietf-ip:ipv6/autoconf/create-temporary-addresses", base),
+                    booleanLeaf(
+                        std::format("{}/ietf-ip:ipv6/autoconf/create-temporary-addresses", base),
                         edit.autoconfCreateTemporaryAddresses)},
                 {"temporary-valid-lifetime",
-                    numberLeaf(std::format("{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime", base),
+                    numberLeaf(
+                        std::format("{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime", base),
                         edit.temporaryValidLifetime)},
                 {"temporary-preferred-lifetime",
-                    numberLeaf(std::format("{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime", base),
+                    numberLeaf(
+                        std::format("{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime", base),
                         edit.temporaryPreferredLifetime)},
             };
             for (const auto& [name, result] : extra) {
@@ -1871,15 +1908,17 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
             }
         }
         for (const auto& [path, value] : edit.localLeaves) {
-            if (auto res = setLeaf(ctx, forest,
-                    std::format("{}/stelleri-interfaces:{}", base, path), value); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path), value);
+                !res) {
                 return res;
             }
         }
         for (const auto& [path, values] : edit.localLeafLists) {
             for (const auto& value : values) {
-                if (auto res = setLeaf(ctx, forest,
-                        std::format("{}/stelleri-interfaces:{}", base, path), value); !res) {
+                if (auto res = setLeaf(
+                        ctx, forest, std::format("{}/stelleri-interfaces:{}", base, path), value);
+                    !res) {
                     return res;
                 }
             }
@@ -1901,15 +1940,15 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
             }
         }
         for (const auto& option : edit.removeMediaOptions) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:media-options", base),
-                    option, true);
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/stelleri-interfaces:media-options", base), option, true);
                 !res) {
                 return res;
             }
         }
         for (const auto& capability : edit.removeCapabilities) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-interfaces:capabilities", base),
-                    capability, true);
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/stelleri-interfaces:capabilities", base), capability, true);
                 !res) {
                 return res;
             }
@@ -1922,14 +1961,18 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 {"enabled", std::format("{}/enabled|false", base)},
                 {"mtu", std::format("{}/ietf-ip:ipv4/mtu|0", base)},
                 {"media", std::format("{}/stelleri-interfaces:media|autoselect", base)},
-                {"network-instance", std::format("{}/ietf-network-instance:bind-ni-name|default", base)},
+                {"network-instance",
+                    std::format("{}/ietf-network-instance:bind-ni-name|default", base)},
                 {"managed", std::format("{}/stelleri-interfaces:managed|true", base)},
                 {"clone-type", std::format("{}/stelleri-interfaces:clone-type|vlan", base)},
-                {"parent-interface", std::format("{}/stelleri-interfaces:parent-interface|lo0", base)},
+                {"parent-interface",
+                    std::format("{}/stelleri-interfaces:parent-interface|lo0", base)},
                 {"vlan-id", std::format("{}/stelleri-interfaces:vlan-id|1", base)},
                 {"link-up-down-trap-enable", std::format("{}/link-up-down-trap-enable|true", base)},
-                {"lagg-protocol", std::format("{}/stelleri-interfaces:lagg-protocol|failover", base)},
-                {"tunnel-source", std::format("{}/stelleri-interfaces:tunnel-source|192.0.2.1", base)},
+                {"lagg-protocol",
+                    std::format("{}/stelleri-interfaces:lagg-protocol|failover", base)},
+                {"tunnel-source",
+                    std::format("{}/stelleri-interfaces:tunnel-source|192.0.2.1", base)},
                 {"tunnel-destination",
                     std::format("{}/stelleri-interfaces:tunnel-destination|192.0.2.2", base)},
                 {"tunnel-network-instance",
@@ -1940,9 +1983,11 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 {"ipv6-forwarding", std::format("{}/ietf-ip:ipv6/forwarding|false", base)},
                 {"ipv6-mtu", std::format("{}/ietf-ip:ipv6/mtu|1280", base)},
                 {"ipv4-network-instance",
-                    std::format("{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name|default", base)},
+                    std::format(
+                        "{}/ietf-ip:ipv4/ietf-network-instance:bind-ni-name|default", base)},
                 {"ipv6-network-instance",
-                    std::format("{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name|default", base)},
+                    std::format(
+                        "{}/ietf-ip:ipv6/ietf-network-instance:bind-ni-name|default", base)},
                 {"dup-addr-detect-transmits",
                     std::format("{}/ietf-ip:ipv6/dup-addr-detect-transmits|1", base)},
                 {"autoconf-create-global-addresses",
@@ -1952,7 +1997,8 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 {"temporary-valid-lifetime",
                     std::format("{}/ietf-ip:ipv6/autoconf/temporary-valid-lifetime|604800", base)},
                 {"temporary-preferred-lifetime",
-                    std::format("{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime|86400", base)},
+                    std::format(
+                        "{}/ietf-ip:ipv6/autoconf/temporary-preferred-lifetime|86400", base)},
             };
             bool known = false;
             for (const auto& [name, spec] : targets) {
@@ -1961,8 +2007,8 @@ Result<> buildInterfaceForest(libyang::Context& ctx, const std::vector<Interface
                 }
                 known = true;
                 const auto bar = spec.rfind('|');
-                if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
-                        spec.substr(bar + 1), true);
+                if (auto res =
+                        setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
                     !res) {
                     return res;
                 }
@@ -2002,7 +2048,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildAddressForest(libyang::Context& ctx, const std::vector<AddressEdit>& edits,
+Result<> buildAddressForest(libyang::Context& ctx,
+    const std::vector<AddressEdit>& edits,
     const std::vector<Interface>& known,
     std::vector<libyang::DataNode>& forest)
 {
@@ -2020,10 +2067,13 @@ Result<> buildAddressForest(libyang::Context& ctx, const std::vector<AddressEdit
             || (edit.family != "ipv4" && edit.family != "ipv6")) {
             return fail("address edit requires interface, ip, and family ipv4/ipv6");
         }
-        const std::string base = std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.interface);
-        const std::string addrBase = std::format("{}/ietf-ip:{}/address[ip='{}']", base, edit.family, edit.ip);
+        const std::string base =
+            std::format("/ietf-interfaces:interfaces/interface[name='{}']", edit.interface);
+        const std::string addrBase =
+            std::format("{}/ietf-ip:{}/address[ip='{}']", base, edit.family, edit.ip);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip, true);
+                !res) {
                 return res;
             }
             continue;
@@ -2034,19 +2084,22 @@ Result<> buildAddressForest(libyang::Context& ctx, const std::vector<AddressEdit
         if (edit.family == "ipv6" && edit.prefixLength > 128) {
             return fail("ipv6 prefix-length out of range (0..128)");
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/type", base), typeOf(edit.interface)); !res) {
+        if (auto res = setLeaf(ctx, forest, std::format("{}/type", base), typeOf(edit.interface));
+            !res) {
             return res;
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/ip", addrBase), edit.ip); !res) {
             return res;
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/prefix-length", addrBase),
-                std::to_string(edit.prefixLength)); !res) {
+                std::to_string(edit.prefixLength));
+            !res) {
             return res;
         }
         for (const auto& [leaf, value] : edit.localLeaves) {
-            if (auto res = setLeaf(ctx, forest,
-                    std::format("{}/stelleri-interfaces:{}", addrBase, leaf), value); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/stelleri-interfaces:{}", addrBase, leaf), value);
+                !res) {
                 return res;
             }
         }
@@ -2081,53 +2134,65 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildStaticRouteForest(libyang::Context& ctx, const std::vector<StaticRouteEdit>& edits,
+Result<> buildStaticRouteForest(libyang::Context& ctx,
+    const std::vector<StaticRouteEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     for (const auto& edit : edits) {
         if (edit.protocolName.empty() || edit.destinationPrefix.empty()
             || (edit.family != "ipv4" && edit.family != "ipv6")) {
-            return fail("static route edit requires protocol name, destination-prefix, and family ipv4/ipv6");
+            return fail(
+                "static route edit requires protocol name, destination-prefix, and family ipv4/ipv6");
         }
-        const std::string familyModule = edit.family == "ipv4"
-            ? "ietf-ipv4-unicast-routing"
-            : "ietf-ipv6-unicast-routing";
-        const std::string protoBase =
-            std::format("/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='{}']", edit.protocolName);
-        const std::string routeBase = std::format("{}/static-routes/{}:{}/route[destination-prefix='{}']", protoBase, familyModule, edit.family, edit.destinationPrefix);
+        const std::string familyModule =
+            edit.family == "ipv4" ? "ietf-ipv4-unicast-routing" : "ietf-ipv6-unicast-routing";
+        const std::string protoBase = std::format(
+            "/ietf-routing:routing/control-plane-protocols/control-plane-protocol[type='ietf-routing:static'][name='{}']",
+            edit.protocolName);
+        const std::string routeBase =
+            std::format("{}/static-routes/{}:{}/route[destination-prefix='{}']", protoBase,
+                familyModule, edit.family, edit.destinationPrefix);
         if (edit.remove) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/destination-prefix", routeBase),
-                    edit.destinationPrefix, true); !res) {
+                    edit.destinationPrefix, true);
+                !res) {
                 return res;
             }
             continue;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/type", protoBase), "ietf-routing:static"); !res) {
+        if (auto res =
+                setLeaf(ctx, forest, std::format("{}/type", protoBase), "ietf-routing:static");
+            !res) {
             return res;
         }
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", protoBase), edit.protocolName); !res) {
+        if (auto res = setLeaf(ctx, forest, std::format("{}/name", protoBase), edit.protocolName);
+            !res) {
             return res;
         }
         if (edit.networkInstance) {
             if (auto res = setLeaf(ctx, forest,
-                    std::format("{}/stelleri-routing:network-instance", protoBase), *edit.networkInstance);
+                    std::format("{}/stelleri-routing:network-instance", protoBase),
+                    *edit.networkInstance);
                 !res) {
                 return res;
             }
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/destination-prefix", routeBase),
-                edit.destinationPrefix); !res) {
+                edit.destinationPrefix);
+            !res) {
             return res;
         }
         if (edit.protocolDescription) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/description", protoBase),
-                    *edit.protocolDescription); !res) {
+                    *edit.protocolDescription);
+                !res) {
                 return res;
             }
         }
         if (edit.description) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/description", routeBase),
-                    *edit.description); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/description", routeBase), *edit.description);
+                !res) {
                 return res;
             }
         }
@@ -2137,20 +2202,24 @@ Result<> buildStaticRouteForest(libyang::Context& ctx, const std::vector<StaticR
             }
             std::uint32_t index = 1;
             for (const auto& [gateway, outgoing] : edit.nextHops) {
-                const std::string hopBase = std::format("{}/next-hop/next-hop-list/next-hop[index='{}']", routeBase, index++);
-                if (auto res = setLeaf(ctx, forest, std::format("{}/index", hopBase),
-                        std::to_string(index - 1)); !res) {
+                const std::string hopBase = std::format(
+                    "{}/next-hop/next-hop-list/next-hop[index='{}']", routeBase, index++);
+                if (auto res = setLeaf(
+                        ctx, forest, std::format("{}/index", hopBase), std::to_string(index - 1));
+                    !res) {
                     return res;
                 }
                 if (gateway) {
-                    if (auto res = setLeaf(ctx, forest, std::format("{}/next-hop-address", hopBase),
-                            *gateway); !res) {
+                    if (auto res = setLeaf(
+                            ctx, forest, std::format("{}/next-hop-address", hopBase), *gateway);
+                        !res) {
                         return res;
                     }
                 }
                 if (outgoing) {
                     if (auto res = setLeaf(ctx, forest,
-                            std::format("{}/ietf-routing:outgoing-interface", hopBase), *outgoing); !res) {
+                            std::format("{}/ietf-routing:outgoing-interface", hopBase), *outgoing);
+                        !res) {
                         return res;
                     }
                 }
@@ -2165,8 +2234,9 @@ Result<> buildStaticRouteForest(libyang::Context& ctx, const std::vector<StaticR
                 && *edit.specialNextHop != "prohibit") {
                 return fail(std::format("unsupported special-next-hop '{}'", *edit.specialNextHop));
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/next-hop/special-next-hop", routeBase),
-                    *edit.specialNextHop); !res) {
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/next-hop/special-next-hop", routeBase), *edit.specialNextHop);
+                !res) {
                 return res;
             }
             continue;
@@ -2175,15 +2245,17 @@ Result<> buildStaticRouteForest(libyang::Context& ctx, const std::vector<StaticR
             return fail("static route edit requires a next-hop or special-next-hop");
         }
         if (edit.gateway) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/next-hop/next-hop-address", routeBase),
-                    *edit.gateway); !res) {
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/next-hop/next-hop-address", routeBase), *edit.gateway);
+                !res) {
                 return res;
             }
         }
         if (edit.outgoingInterface) {
             if (auto res = setLeaf(ctx, forest,
                     std::format("{}/next-hop/ietf-routing:outgoing-interface", routeBase),
-                    *edit.outgoingInterface); !res) {
+                    *edit.outgoingInterface);
+                !res) {
                 return res;
             }
         }
@@ -2193,7 +2265,8 @@ Result<> buildStaticRouteForest(libyang::Context& ctx, const std::vector<StaticR
 
 } // namespace
 
-Result<> NetconfSession::applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits, bool commit)
+Result<> NetconfSession::applyStaticRouteEdits(
+    const std::vector<StaticRouteEdit>& edits, bool commit)
 {
     if (edits.empty()) {
         return {};
@@ -2212,16 +2285,19 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<NetworkInstanceEdit>& edits,
+Result<> buildNetworkInstanceForest(libyang::Context& ctx,
+    const std::vector<NetworkInstanceEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     for (const auto& edit : edits) {
         if (edit.name.empty()) {
             return fail("network-instance edit requires a name");
         }
-        const std::string base = std::format("/ietf-network-instance:network-instances/network-instance[name='{}']", edit.name);
+        const std::string base = std::format(
+            "/ietf-network-instance:network-instances/network-instance[name='{}']", edit.name);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+                !res) {
                 return res;
             }
             continue;
@@ -2254,28 +2330,33 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
             }
         }
         if (!created) {
-            return fail(std::format("cannot create root-type container for network instance {}", edit.name));
+            return fail(std::format(
+                "cannot create root-type container for network instance {}", edit.name));
         }
         if (edit.fib) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-fib:fib", base),
-                    std::to_string(*edit.fib)); !res) {
+                    std::to_string(*edit.fib));
+                !res) {
                 return res;
             }
         }
         if (edit.firewallSet) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-ipfw:firewall-set", base),
-                    std::to_string(*edit.firewallSet)); !res) {
+                    std::to_string(*edit.firewallSet));
+                !res) {
                 return res;
             }
         }
         if (edit.enabled) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/enabled", base),
-                    *edit.enabled ? "true" : "false"); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/enabled", base), *edit.enabled ? "true" : "false");
+                !res) {
                 return res;
             }
         }
         if (edit.description) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/description", base), *edit.description);
+            if (auto res =
+                    setLeaf(ctx, forest, std::format("{}/description", base), *edit.description);
                 !res) {
                 return res;
             }
@@ -2294,8 +2375,8 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
                 }
                 known = true;
                 const auto bar = spec.rfind('|');
-                if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
-                        spec.substr(bar + 1), true);
+                if (auto res =
+                        setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
                     !res) {
                     return res;
                 }
@@ -2310,7 +2391,8 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
 
 } // namespace
 
-Result<> NetconfSession::applyNetworkInstanceEdits(const std::vector<NetworkInstanceEdit>& edits, bool commit)
+Result<> NetconfSession::applyNetworkInstanceEdits(
+    const std::vector<NetworkInstanceEdit>& edits, bool commit)
 {
     if (edits.empty()) {
         return {};
@@ -2329,7 +2411,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildLldpForest(libyang::Context& ctx, const std::vector<LldpEdit>& edits,
+Result<> buildLldpForest(libyang::Context& ctx,
+    const std::vector<LldpEdit>& edits,
     const std::vector<Interface>& known,
     std::vector<libyang::DataNode>& forest)
 {
@@ -2346,7 +2429,8 @@ Result<> buildLldpForest(libyang::Context& ctx, const std::vector<LldpEdit>& edi
     for (const auto& edit : edits) {
         if (edit.interfaceName) {
             const auto& name = *edit.interfaceName;
-            const std::string base = std::format("/openconfig-lldp:lldp/interfaces/interface[name='{}']/config", name);
+            const std::string base =
+                std::format("/openconfig-lldp:lldp/interfaces/interface[name='{}']/config", name);
             if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), name); !res) {
                 return res;
             }
@@ -2359,26 +2443,31 @@ Result<> buildLldpForest(libyang::Context& ctx, const std::vector<LldpEdit>& edi
             }
             if (edit.interfacePortDescription) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/port-description", base),
-                        *edit.interfacePortDescription, edit.remove); !res) {
-                    return res;
-                }
-            }
-            for (const auto& tlv : edit.interfaceCustomTlvNames) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv); !res) {
-                    return res;
-                }
-            }
-            for (const auto& tlv : edit.removeInterfaceCustomTlvNames) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv, true);
+                        *edit.interfacePortDescription, edit.remove);
                     !res) {
                     return res;
                 }
             }
-            const std::string ocBase = std::format("/openconfig-interfaces:interfaces/interface[name='{}']/config", name);
+            for (const auto& tlv : edit.interfaceCustomTlvNames) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv);
+                    !res) {
+                    return res;
+                }
+            }
+            for (const auto& tlv : edit.removeInterfaceCustomTlvNames) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/custom-tlv-names", base), tlv, true);
+                    !res) {
+                    return res;
+                }
+            }
+            const std::string ocBase =
+                std::format("/openconfig-interfaces:interfaces/interface[name='{}']/config", name);
             if (auto res = setLeaf(ctx, forest, std::format("{}/name", ocBase), name); !res) {
                 return res;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/type", ocBase), typeOf(name)); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/type", ocBase), typeOf(name));
+                !res) {
                 return res;
             }
             continue;
@@ -2425,28 +2514,32 @@ Result<> buildLldpForest(libyang::Context& ctx, const std::vector<LldpEdit>& edi
         };
         for (const auto& [value, leafName] : globalText) {
             if (value) {
-                if (auto res = setLeaf(ctx, forest, globalBase + leafName, *value,
-                        edit.remove); !res) {
+                if (auto res = setLeaf(ctx, forest, globalBase + leafName, *value, edit.remove);
+                    !res) {
                     return res;
                 }
             }
         }
         for (const auto& tlv : edit.suppressTlvAdvertisement) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/suppress-tlv-advertisement", globalBase),
-                    tlv); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/suppress-tlv-advertisement", globalBase), tlv);
+                !res) {
                 return res;
             }
         }
         for (const auto& tlv : edit.removeSuppressTlvAdvertisement) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/suppress-tlv-advertisement", globalBase),
-                    tlv, true); !res) {
+            if (auto res = setLeaf(ctx, forest,
+                    std::format("{}/suppress-tlv-advertisement", globalBase), tlv, true);
+                !res) {
                 return res;
             }
         }
         for (const auto& tlv : edit.customTlvs) {
-            const std::string tlvBase = std::format("/openconfig-lldp:lldp/custom-tlvs/tlv[name='{}']/config", tlv.name);
+            const std::string tlvBase =
+                std::format("/openconfig-lldp:lldp/custom-tlvs/tlv[name='{}']/config", tlv.name);
             if (tlv.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", tlvBase), tlv.name, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", tlvBase), tlv.name, true);
                     !res) {
                     return res;
                 }
@@ -2456,24 +2549,28 @@ Result<> buildLldpForest(libyang::Context& ctx, const std::vector<LldpEdit>& edi
                 return res;
             }
             if (tlv.type) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/type", tlvBase),
-                        std::to_string(*tlv.type)); !res) {
+                if (auto res = setLeaf(
+                        ctx, forest, std::format("{}/type", tlvBase), std::to_string(*tlv.type));
+                    !res) {
                     return res;
                 }
             }
             if (tlv.oui) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/oui", tlvBase), *tlv.oui); !res) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/oui", tlvBase), *tlv.oui);
+                    !res) {
                     return res;
                 }
             }
             if (tlv.ouiSubtype) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/oui-subtype", tlvBase),
-                        std::to_string(*tlv.ouiSubtype)); !res) {
+                        std::to_string(*tlv.ouiSubtype));
+                    !res) {
                     return res;
                 }
             }
             if (tlv.value) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/value", tlvBase), *tlv.value); !res) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/value", tlvBase), *tlv.value);
+                    !res) {
                     return res;
                 }
             }
@@ -2517,14 +2614,18 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildNeighborForest(libyang::Context& ctx, const std::vector<NeighborEdit>& edits,
+Result<> buildNeighborForest(libyang::Context& ctx,
+    const std::vector<NeighborEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     for (const auto& edit : edits) {
-        if (edit.interface.empty() || edit.ip.empty() || (edit.family != "ipv4" && edit.family != "ipv6")) {
+        if (edit.interface.empty() || edit.ip.empty()
+            || (edit.family != "ipv4" && edit.family != "ipv6")) {
             return fail("neighbor edit requires interface, ip, and family ipv4/ipv6");
         }
-        const std::string base = std::format("/ietf-interfaces:interfaces/interface[name='{}']/ietf-ip:{}/neighbor[ip='{}']", edit.interface, edit.family, edit.ip);
+        const std::string base = std::format(
+            "/ietf-interfaces:interfaces/interface[name='{}']/ietf-ip:{}/neighbor[ip='{}']",
+            edit.interface, edit.family, edit.ip);
         if (edit.remove) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/ip", base), edit.ip, true); !res) {
                 return res;
@@ -2535,7 +2636,9 @@ Result<> buildNeighborForest(libyang::Context& ctx, const std::vector<NeighborEd
             return res;
         }
         if (edit.linkLayerAddress) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/link-layer-address", base), *edit.linkLayerAddress); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/link-layer-address", base),
+                    *edit.linkLayerAddress);
+                !res) {
                 return res;
             }
         }
@@ -2564,7 +2667,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits,
+Result<> buildAclForest(libyang::Context& ctx,
+    const std::vector<AclEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     auto qualified = [](const std::string& value, const char* module) {
@@ -2576,9 +2680,11 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
         if (edit.name.empty()) {
             return fail("ACL edit requires a name");
         }
-        const std::string base = std::format("/ietf-access-control-list:acls/acl[name='{}']", edit.name);
+        const std::string base =
+            std::format("/ietf-access-control-list:acls/acl[name='{}']", edit.name);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+                !res) {
                 return res;
             }
             continue;
@@ -2588,46 +2694,53 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
         }
         if (edit.type) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/type", base),
-                    qualified(*edit.type, "ietf-access-control-list")); !res) {
+                    qualified(*edit.type, "ietf-access-control-list"));
+                !res) {
                 return res;
             }
         }
         if (edit.ipfwSet) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/stelleri-ipfw:ipfw-set", base),
-                    std::to_string(*edit.ipfwSet)); !res) {
+                    std::to_string(*edit.ipfwSet));
+                !res) {
                 return res;
             }
         }
         for (const auto& ace : edit.aces) {
             if (ace.name.empty()
-                || (ace.family != "ipv4" && ace.family != "ipv6"
-                    && ace.family != "eth")) {
+                || (ace.family != "ipv4" && ace.family != "ipv6" && ace.family != "eth")) {
                 return fail("ACE edit requires a name and family ipv4/ipv6/eth");
             }
-            const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask
-                || ace.ethDestinationMac || ace.ethDestinationMacMask
-                || ace.ethertype;
+            const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask || ace.ethDestinationMac
+                || ace.ethDestinationMacMask || ace.ethertype;
             if (ace.family == "eth"
-                && (ace.protocol || ace.sourceNetwork || ace.destinationNetwork
-                    || ace.dscp || ace.ecn || ace.length || ace.ttl
-                    || ace.flowLabel || ace.ihl || ace.ipv4Flags || ace.offset
-                    || ace.identification || ace.sourcePort
-                    || ace.destinationPort || ace.icmpType || ace.icmpCode)) {
-                return fail(std::format("eth ACE '{}' carries IP/L4 match fields; use family ipv4/ipv6 for a mixed eth+IP ACE", ace.name));
+                && (ace.protocol || ace.sourceNetwork || ace.destinationNetwork || ace.dscp
+                    || ace.ecn || ace.length || ace.ttl || ace.flowLabel || ace.ihl || ace.ipv4Flags
+                    || ace.offset || ace.identification || ace.sourcePort || ace.destinationPort
+                    || ace.icmpType || ace.icmpCode)) {
+                return fail(std::format(
+                    "eth ACE '{}' carries IP/L4 match fields; use family ipv4/ipv6 for a mixed eth+IP ACE",
+                    ace.name));
             }
             if (ace.ethSourceMacMask && !ace.ethSourceMac) {
-                return fail(std::format("ACE '{}' source-mac-address-mask without source-mac-address", ace.name));
+                return fail(std::format(
+                    "ACE '{}' source-mac-address-mask without source-mac-address", ace.name));
             }
             if (ace.ethDestinationMacMask && !ace.ethDestinationMac) {
-                return fail(std::format("ACE '{}' destination-mac-address-mask without " "destination-mac-address", ace.name));
+                return fail(std::format("ACE '{}' destination-mac-address-mask without "
+                                        "destination-mac-address",
+                    ace.name));
             }
-            if (hasEth && edit.type
-                && edit.type->find("eth") == std::string::npos) {
-                return fail(std::format("ACE '{}' has eth matches but ACL type '{}' is not an eth/mixed-eth type", ace.name, *edit.type));
+            if (hasEth && edit.type && edit.type->find("eth") == std::string::npos) {
+                return fail(std::format(
+                    "ACE '{}' has eth matches but ACL type '{}' is not an eth/mixed-eth type",
+                    ace.name, *edit.type));
             }
             const std::string aceBase = std::format("{}/aces/ace[name='{}']", base, ace.name);
             if (ace.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", aceBase), ace.name, true); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", aceBase), ace.name, true);
+                    !res) {
                     return res;
                 }
                 continue;
@@ -2638,21 +2751,24 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
             const std::string matchBase = std::format("{}/matches/{}", aceBase, ace.family);
             if (ace.protocol) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/protocol", matchBase),
-                        std::to_string(*ace.protocol)); !res) {
+                        std::to_string(*ace.protocol));
+                    !res) {
                     return res;
                 }
             }
             if (ace.sourceNetwork) {
                 if (auto res = setLeaf(ctx, forest,
                         std::format("{}/source-{}-network", matchBase, ace.family),
-                        *ace.sourceNetwork); !res) {
+                        *ace.sourceNetwork);
+                    !res) {
                     return res;
                 }
             }
             if (ace.destinationNetwork) {
                 if (auto res = setLeaf(ctx, forest,
                         std::format("{}/destination-{}-network", matchBase, ace.family),
-                        *ace.destinationNetwork); !res) {
+                        *ace.destinationNetwork);
+                    !res) {
                     return res;
                 }
             }
@@ -2667,8 +2783,9 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                 };
                 for (const auto& [leafName, value] : ethFields) {
                     if (value != nullptr && value->has_value()) {
-                        if (auto res = setLeaf(ctx, forest,
-                                std::format("{}/{}", ethBase, leafName), **value); !res) {
+                        if (auto res = setLeaf(
+                                ctx, forest, std::format("{}/{}", ethBase, leafName), **value);
+                            !res) {
                             return res;
                         }
                     }
@@ -2680,41 +2797,47 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                     return fail(std::format("unsupported forwarding action '{}'", *ace.forwarding));
                 }
                 if (auto res = setLeaf(ctx, forest, std::format("{}/actions/forwarding", aceBase),
-                        qualified(*ace.forwarding, "ietf-access-control-list")); !res) {
+                        qualified(*ace.forwarding, "ietf-access-control-list"));
+                    !res) {
                     return res;
                 }
             }
-            const int ipfwActions = (ace.natInstance ? 1 : 0) + (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
+            const int ipfwActions =
+                (ace.natInstance ? 1 : 0) + (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
             if (ipfwActions > 1) {
                 return fail("ACE edit sets more than one of nat-instance/pipe/queue");
             }
             if (ace.natInstance) {
                 if (auto res = setLeaf(ctx, forest,
                         std::format("{}/actions/stelleri-ipfw:nat-instance", aceBase),
-                        std::to_string(*ace.natInstance)); !res) {
+                        std::to_string(*ace.natInstance));
+                    !res) {
                     return res;
                 }
             }
             if (ace.pipe) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/actions/stelleri-ipfw:pipe", aceBase),
-                        std::to_string(*ace.pipe)); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/actions/stelleri-ipfw:pipe", aceBase),
+                            std::to_string(*ace.pipe));
+                    !res) {
                     return res;
                 }
             }
             if (ace.queue) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/actions/stelleri-ipfw:queue", aceBase),
-                        std::to_string(*ace.queue)); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/actions/stelleri-ipfw:queue", aceBase),
+                            std::to_string(*ace.queue));
+                    !res) {
                     return res;
                 }
             }
             {
                 const auto num = [&](const std::string& path,
-                                       const std::optional<std::uint32_t>& value) -> Result<> {
-                    return value ? setLeaf(ctx, forest, path, std::to_string(*value))
-                                 : Result<>{};
+                                     const std::optional<std::uint32_t>& value) -> Result<> {
+                    return value ? setLeaf(ctx, forest, path, std::to_string(*value)) : Result<>{};
                 };
                 const auto text = [&](const std::string& path,
-                                        const std::optional<std::string>& value) -> Result<> {
+                                      const std::optional<std::string>& value) -> Result<> {
                     return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
                 };
                 const std::string matches = std::format("{}/matches", aceBase);
@@ -2740,7 +2863,7 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                     }
                 }
                 const auto port = [&](const std::string& container,
-                                        const std::optional<std::string>& value) -> Result<> {
+                                      const std::optional<std::string>& value) -> Result<> {
                     if (!value) {
                         return {};
                     }
@@ -2748,17 +2871,20 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                     const auto colon = value->find(':');
                     if (colon != std::string::npos) {
                         if (auto res = setLeaf(ctx, forest, std::format("{}/operator", container),
-                                value->substr(0, colon)); !res) {
+                                value->substr(0, colon));
+                            !res) {
                             return res;
                         }
                         return setLeaf(ctx, forest, std::format("{}/port", container),
                             value->substr(colon + 1));
                     }
                     if (dash == std::string::npos) {
-                        return fail(std::format("port match must be lower-upper or operator:port, not '{}'", *value));
+                        return fail(std::format(
+                            "port match must be lower-upper or operator:port, not '{}'", *value));
                     }
                     if (auto res = setLeaf(ctx, forest, std::format("{}/lower-port", container),
-                            value->substr(0, dash)); !res) {
+                            value->substr(0, dash));
+                        !res) {
                         return res;
                     }
                     return setLeaf(ctx, forest, std::format("{}/upper-port", container),
@@ -2771,7 +2897,9 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                 if (auto res = port(std::format("{}/source-port", l4Base), ace.sourcePort); !res) {
                     return res;
                 }
-                if (auto res = port(std::format("{}/destination-port", l4Base), ace.destinationPort); !res) {
+                if (auto res =
+                        port(std::format("{}/destination-port", l4Base), ace.destinationPort);
+                    !res) {
                     return res;
                 }
                 const Result<> l4Fields[] = {
@@ -2779,7 +2907,8 @@ Result<> buildAclForest(libyang::Context& ctx, const std::vector<AclEdit>& edits
                     num(std::format("{}/code", l4Base), ace.icmpCode),
                     num(std::format("{}/rest-of-header", l4Base), ace.icmpRestOfHeader),
                     num(std::format("{}/sequence-number", l4Base), ace.tcpSequenceNumber),
-                    num(std::format("{}/acknowledgement-number", l4Base), ace.tcpAcknowledgementNumber),
+                    num(std::format("{}/acknowledgement-number", l4Base),
+                        ace.tcpAcknowledgementNumber),
                     num(std::format("{}/data-offset", l4Base), ace.tcpDataOffset),
                     num(std::format("{}/reserved", l4Base), ace.tcpReserved),
                     text(std::format("{}/flags", l4Base), ace.tcpFlags),
@@ -2821,20 +2950,19 @@ struct LeafSetter {
     libyang::Context& ctx;
     std::vector<libyang::DataNode>& forest;
 
-    Result<> text(const std::string& path, const std::optional<std::string>& value,
-        bool remove = false) const
+    Result<> text(
+        const std::string& path, const std::optional<std::string>& value, bool remove = false) const
     {
         return value ? setLeaf(ctx, forest, path, *value, remove) : Result<>{};
     }
-    Result<> boolean(const std::string& path, const std::optional<bool>& value,
-        bool remove = false) const
+    Result<> boolean(
+        const std::string& path, const std::optional<bool>& value, bool remove = false) const
     {
-        return value ? setLeaf(ctx, forest, path, *value ? "true" : "false", remove)
-                     : Result<>{};
+        return value ? setLeaf(ctx, forest, path, *value ? "true" : "false", remove) : Result<>{};
     }
     template <typename Number>
-    Result<> number(const std::string& path, const std::optional<Number>& value,
-        bool remove = false) const
+    Result<> number(
+        const std::string& path, const std::optional<Number>& value, bool remove = false) const
     {
         return value ? setLeaf(ctx, forest, path, std::to_string(*value), remove) : Result<>{};
     }
@@ -2850,8 +2978,8 @@ struct LeafSetter {
                 }
                 known = true;
                 const auto bar = spec.rfind('|');
-                if (auto res = setLeaf(ctx, forest, spec.substr(0, bar),
-                        spec.substr(bar + 1), true);
+                if (auto res =
+                        setLeaf(ctx, forest, spec.substr(0, bar), spec.substr(bar + 1), true);
                     !res) {
                     return res;
                 }
@@ -2866,8 +2994,7 @@ struct LeafSetter {
 
 bool isDatastoreName(const std::string& name)
 {
-    return name == "running" || name == "candidate" || name == "startup"
-        || name == "operational";
+    return name == "running" || name == "candidate" || name == "startup" || name == "operational";
 }
 
 std::string datastoreSuffix(const std::string& datastore)
@@ -2884,14 +3011,19 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>& edits,
+Result<> buildSystemForest(libyang::Context& ctx,
+    const std::vector<SystemEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     const LeafSetter set{ctx, forest};
     const std::string base = "/ietf-system:system";
     for (const auto& edit : edits) {
         if (!edit.dnsSearch.empty() || edit.dnsTimeout || edit.dnsAttempts) {
-            return fail("dns search/timeout/attempts are stub-resolver " "(resolv.conf) settings and are not supported: " "stelleri DNS servers are unbound root forwarders " "set over the unbound-control socket, which has no " "equivalent; configure dns server addresses only");
+            return fail("dns search/timeout/attempts are stub-resolver "
+                        "(resolv.conf) settings and are not supported: "
+                        "stelleri DNS servers are unbound root forwarders "
+                        "set over the unbound-control socket, which has no "
+                        "equivalent; configure dns server addresses only");
         }
         const Result<> fields[] = {
             set.text(std::format("{}/contact", base), edit.contact),
@@ -2910,9 +3042,11 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
             return fail("timezone-name and timezone-utc-offset are alternatives");
         }
         for (const auto& server : edit.ntpServers) {
-            const std::string serverBase = std::format("{}/ntp/server[name='{}']", base, server.name);
+            const std::string serverBase =
+                std::format("{}/ntp/server[name='{}']", base, server.name);
             if (server.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
                     !res) {
                     return res;
                 }
@@ -2932,35 +3066,39 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
             }
         }
         for (const auto& search : edit.removeDnsSearch) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/dns-resolver/search", base), search, true);
+            if (auto res =
+                    setLeaf(ctx, forest, std::format("{}/dns-resolver/search", base), search, true);
                 !res) {
                 return res;
             }
         }
         for (const auto& server : edit.dnsServers) {
-            const std::string serverBase
-                = std::format("{}/dns-resolver/server[name='{}']", base, server.name);
+            const std::string serverBase =
+                std::format("{}/dns-resolver/server[name='{}']", base, server.name);
             if (server.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name, true);
                     !res) {
                     return res;
                 }
                 continue;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", serverBase), server.name);
+                !res) {
                 return res;
             }
-            if (auto res = set.text(std::format("{}/udp-and-tcp/address", serverBase), server.address);
+            if (auto res =
+                    set.text(std::format("{}/udp-and-tcp/address", serverBase), server.address);
                 !res) {
                 return res;
             }
         }
         for (const auto& device : edit.gpsDevices) {
-            const std::string deviceBase
-                = std::format("{}/stelleri-system:gps/device[name='{}']", base, device.name);
+            const std::string deviceBase =
+                std::format("{}/stelleri-system:gps/device[name='{}']", base, device.name);
             if (device.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", deviceBase),
-                        device.name, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", deviceBase), device.name, true);
                     !res) {
                     return res;
                 }
@@ -2968,7 +3106,9 @@ Result<> buildSystemForest(libyang::Context& ctx, const std::vector<SystemEdit>&
             }
             if (!device.path || device.path->empty()
                 || device.path->find_first_of(" \t\r\n") != std::string::npos) {
-                return fail(std::format("gps device '{}' needs a path without whitespace (device path or gpsd URL)", device.name));
+                return fail(std::format(
+                    "gps device '{}' needs a path without whitespace (device path or gpsd URL)",
+                    device.name));
             }
             if (auto res = setLeaf(ctx, forest, std::format("{}/name", deviceBase), device.name);
                 !res) {
@@ -3016,7 +3156,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edits,
+Result<> buildNacmForest(libyang::Context& ctx,
+    const std::vector<NacmEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     const LeafSetter set{ctx, forest};
@@ -3036,28 +3177,34 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
         }
         for (const auto* value : {&edit.readDefault, &edit.writeDefault, &edit.execDefault}) {
             if (*value && **value != "permit" && **value != "deny") {
-                return fail(std::format("NACM default action must be permit or deny, not '{}'", **value));
+                return fail(
+                    std::format("NACM default action must be permit or deny, not '{}'", **value));
             }
         }
         for (const auto& group : edit.groups) {
-            const std::string groupBase = std::format("{}/groups/group[name='{}']", base, group.name);
+            const std::string groupBase =
+                std::format("{}/groups/group[name='{}']", base, group.name);
             if (group.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name, true);
                     !res) {
                     return res;
                 }
                 continue;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", groupBase), group.name);
+                !res) {
                 return res;
             }
             for (const auto& user : group.userNames) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user); !res) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user);
+                    !res) {
                     return res;
                 }
             }
             for (const auto& user : group.removeUserNames) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user, true);
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/user-name", groupBase), user, true);
                     !res) {
                     return res;
                 }
@@ -3066,39 +3213,49 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
         for (const auto& list : edit.ruleLists) {
             const std::string listBase = std::format("{}/rule-list[name='{}']", base, list.name);
             if (list.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", listBase), list.name, true); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", listBase), list.name, true);
+                    !res) {
                     return res;
                 }
                 continue;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", listBase), list.name); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", listBase), list.name);
+                !res) {
                 return res;
             }
             for (const auto& group : list.groups) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group); !res) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group);
+                    !res) {
                     return res;
                 }
             }
             for (const auto& group : list.removeGroups) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group, true); !res) {
+                if (auto res = setLeaf(ctx, forest, std::format("{}/group", listBase), group, true);
+                    !res) {
                     return res;
                 }
             }
             for (const auto& rule : list.rules) {
                 const std::string ruleBase = std::format("{}/rule[name='{}']", listBase, rule.name);
                 if (rule.remove) {
-                    if (auto res = setLeaf(ctx, forest, std::format("{}/name", ruleBase), rule.name, true);
+                    if (auto res =
+                            setLeaf(ctx, forest, std::format("{}/name", ruleBase), rule.name, true);
                         !res) {
                         return res;
                     }
                     continue;
                 }
-                const int kinds = (rule.rpcName ? 1 : 0) + (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
+                const int kinds =
+                    (rule.rpcName ? 1 : 0) + (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
                 if (kinds > 1) {
-                    return fail(std::format("NACM rule '{}' sets more than one of rpc-name/notification-name/path", rule.name));
+                    return fail(std::format(
+                        "NACM rule '{}' sets more than one of rpc-name/notification-name/path",
+                        rule.name));
                 }
                 if (rule.action && *rule.action != "permit" && *rule.action != "deny") {
-                    return fail(std::format("NACM rule action must be permit or deny, not '{}'", *rule.action));
+                    return fail(std::format(
+                        "NACM rule action must be permit or deny, not '{}'", *rule.action));
                 }
                 const Result<> ruleFields[] = {
                     setLeaf(ctx, forest, std::format("{}/name", ruleBase), rule.name),
@@ -3122,7 +3279,8 @@ Result<> buildNacmForest(libyang::Context& ctx, const std::vector<NacmEdit>& edi
                     {"read-default", std::format("{}/read-default|permit", base)},
                     {"write-default", std::format("{}/write-default|deny", base)},
                     {"exec-default", std::format("{}/exec-default|deny", base)},
-                    {"enable-external-groups", std::format("{}/enable-external-groups|true", base)}},
+                    {"enable-external-groups",
+                        std::format("{}/enable-external-groups|true", base)}},
                 "nacm");
             !res) {
             return res;
@@ -3152,14 +3310,16 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildIpfwForest(libyang::Context& ctx, const std::vector<IpfwEdit>& edits,
+Result<> buildIpfwForest(libyang::Context& ctx,
+    const std::vector<IpfwEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     const LeafSetter set{ctx, forest};
     const std::string base = "/stelleri-ipfw:ipfw";
     for (const auto& edit : edits) {
         for (const auto& instance : edit.nat44) {
-            const std::string instanceBase = std::format("{}/nat44/instance[instance='{}']", base, instance.instance);
+            const std::string instanceBase =
+                std::format("{}/nat44/instance[instance='{}']", base, instance.instance);
             if (instance.remove) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/instance", instanceBase),
                         std::to_string(instance.instance), true);
@@ -3184,8 +3344,8 @@ Result<> buildIpfwForest(libyang::Context& ctx, const std::vector<IpfwEdit>& edi
             }
         }
         for (const auto& pipe : edit.pipes) {
-            const std::string pipeBase
-                = std::format("{}/dummynet/pipe[pipe='{}']", base, pipe.pipe);
+            const std::string pipeBase =
+                std::format("{}/dummynet/pipe[pipe='{}']", base, pipe.pipe);
             if (pipe.remove) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/pipe", pipeBase),
                         std::to_string(pipe.pipe), true);
@@ -3226,8 +3386,8 @@ Result<> buildIpfwForest(libyang::Context& ctx, const std::vector<IpfwEdit>& edi
             }
         }
         for (const auto& queue : edit.queues) {
-            const std::string queueBase
-                = std::format("{}/dummynet/queue[queue='{}']", base, queue.queue);
+            const std::string queueBase =
+                std::format("{}/dummynet/queue[queue='{}']", base, queue.queue);
             if (queue.remove) {
                 if (auto res = setLeaf(ctx, forest, std::format("{}/queue", queueBase),
                         std::to_string(queue.queue), true);
@@ -3240,7 +3400,8 @@ Result<> buildIpfwForest(libyang::Context& ctx, const std::vector<IpfwEdit>& edi
                 return fail("dummynet queue queue-size is slots or bytes, not both");
             }
             const Result<> fields[] = {
-                setLeaf(ctx, forest, std::format("{}/queue", queueBase), std::to_string(queue.queue)),
+                setLeaf(
+                    ctx, forest, std::format("{}/queue", queueBase), std::to_string(queue.queue)),
                 set.number(std::format("{}/pipe", queueBase), queue.pipe),
                 set.number(std::format("{}/weight", queueBase), queue.weight),
                 set.number(std::format("{}/queue-slots", queueBase), queue.queueSlots),
@@ -3287,7 +3448,8 @@ namespace {
 // per top-level node, merged with trees other domains already put
 // there) instead of sending anything. applyEditBatch builds every
 // domain into one forest and sends a single edit-config.
-Result<> buildAclAttachmentForest(libyang::Context& ctx, const std::vector<AclAttachmentEdit>& edits,
+Result<> buildAclAttachmentForest(libyang::Context& ctx,
+    const std::vector<AclAttachmentEdit>& edits,
     std::vector<libyang::DataNode>& forest)
 {
     for (const auto& edit : edits) {
@@ -3295,8 +3457,12 @@ Result<> buildAclAttachmentForest(libyang::Context& ctx, const std::vector<AclAt
             || (edit.direction != "ingress" && edit.direction != "egress")) {
             return fail("ACL attachment needs interface, acl name and ingress/egress");
         }
-        const std::string base = std::format("/ietf-access-control-list:acls/attachment-points/interface[interface-id='{}']/{}/acl-sets/acl-set[name='{}']", edit.interface, edit.direction, edit.aclName);
-        if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.aclName, edit.remove); !res) {
+        const std::string base = std::format(
+            "/ietf-access-control-list:acls/attachment-points/interface[interface-id='{}']/{}/acl-sets/acl-set[name='{}']",
+            edit.interface, edit.direction, edit.aclName);
+        if (auto res =
+                setLeaf(ctx, forest, std::format("{}/name", base), edit.aclName, edit.remove);
+            !res) {
             return res;
         }
     }
@@ -3305,7 +3471,8 @@ Result<> buildAclAttachmentForest(libyang::Context& ctx, const std::vector<AclAt
 
 } // namespace
 
-Result<> NetconfSession::applyAclAttachmentEdits(const std::vector<AclAttachmentEdit>& edits, bool commit)
+Result<> NetconfSession::applyAclAttachmentEdits(
+    const std::vector<AclAttachmentEdit>& edits, bool commit)
 {
     if (edits.empty()) {
         return {};
@@ -3326,30 +3493,34 @@ namespace {
 // top-level container, as with the ACL packet-fields leaves;
 // identity values are qualified with ietf-crypto-types.
 Result<> buildEncryptedValue(libyang::Context& ctx,
-    std::vector<libyang::DataNode>& forest, const std::string& containerBase,
+    std::vector<libyang::DataNode>& forest,
+    const std::string& containerBase,
     const std::optional<std::string>& encryptedValue,
     const std::optional<std::string>& encryptedValueFormat,
     const std::optional<std::string>& symmetricRef,
-    const std::optional<std::string>& asymmetricRef, const std::string& what)
+    const std::optional<std::string>& asymmetricRef,
+    const std::string& what)
 {
     if (!encryptedValueFormat) {
         return fail(std::format("{} encrypted value requires encrypted-value-format", what));
     }
     if (symmetricRef.has_value() == asymmetricRef.has_value()) {
-        return fail(std::format("{} encrypted value requires exactly one encrypted-by reference " "(symmetric-key-ref or asymmetric-key-ref)", what));
+        return fail(std::format("{} encrypted value requires exactly one encrypted-by reference "
+                                "(symmetric-key-ref or asymmetric-key-ref)",
+            what));
     }
     const Result<> fields[] = {
         setLeaf(ctx, forest, std::format("{}/encrypted-value-format", containerBase),
             qualifyIdentity(*encryptedValueFormat, "ietf-crypto-types")),
         setLeaf(ctx, forest, std::format("{}/encrypted-value", containerBase), *encryptedValue),
-        symmetricRef ? setLeaf(ctx, forest,
-                           std::format("{}/encrypted-by/symmetric-key-ref", containerBase),
-                           *symmetricRef)
-                     : Result<>{},
-        asymmetricRef ? setLeaf(ctx, forest,
-                            std::format("{}/encrypted-by/asymmetric-key-ref", containerBase),
-                            *asymmetricRef)
-                      : Result<>{},
+        symmetricRef
+            ? setLeaf(ctx, forest, std::format("{}/encrypted-by/symmetric-key-ref", containerBase),
+                  *symmetricRef)
+            : Result<>{},
+        asymmetricRef
+            ? setLeaf(ctx, forest, std::format("{}/encrypted-by/asymmetric-key-ref", containerBase),
+                  *asymmetricRef)
+            : Result<>{},
     };
     for (const auto& result : fields) {
         if (!result) {
@@ -3367,41 +3538,50 @@ Result<> buildSymmetricKeyForest(libyang::Context& ctx,
         if (edit.name.empty()) {
             return fail("symmetric key edit requires a name");
         }
-        const std::string base = std::format("/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='{}']", edit.name);
+        const std::string base = std::format(
+            "/ietf-keystore:keystore/symmetric-keys/symmetric-key[name='{}']", edit.name);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+                !res) {
                 return res;
             }
             continue;
         }
-        const int types = (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0) + (edit.encryptedValue ? 1 : 0);
+        const int types =
+            (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0) + (edit.encryptedValue ? 1 : 0);
         if (types > 1) {
-            return fail(std::format("symmetric key '{}' sets more than one of cleartext/hidden/encrypted", edit.name));
+            return fail(std::format(
+                "symmetric key '{}' sets more than one of cleartext/hidden/encrypted", edit.name));
         }
         if (edit.hidden && edit.keyFormat) {
-            return fail(std::format("hidden symmetric key '{}' must not carry key-format (schema must)", edit.name));
+            return fail(std::format(
+                "hidden symmetric key '{}' must not carry key-format (schema must)", edit.name));
         }
         if ((edit.cleartextKey || edit.encryptedValue) && !edit.keyFormat) {
-            return fail(std::format("symmetric key '{}' cleartext/encrypted value requires key-format", edit.name));
+            return fail(std::format(
+                "symmetric key '{}' cleartext/encrypted value requires key-format", edit.name));
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
             return res;
         }
         if (edit.keyFormat) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/key-format", base),
-                    qualifyIdentity(*edit.keyFormat, "ietf-crypto-types")); !res) {
+                    qualifyIdentity(*edit.keyFormat, "ietf-crypto-types"));
+                !res) {
                 return res;
             }
         }
         if (edit.cleartextKey) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/cleartext-symmetric-key", base),
-                    *edit.cleartextKey); !res) {
+                    *edit.cleartextKey);
+                !res) {
                 return res;
             }
         }
         if (edit.hidden) {
-            if (auto res = setNode(ctx, forest, std::format("{}/hidden-symmetric-key", base),
-                    std::nullopt); !res) {
+            if (auto res = setNode(
+                    ctx, forest, std::format("{}/hidden-symmetric-key", base), std::nullopt);
+                !res) {
                 return res;
             }
         }
@@ -3409,8 +3589,8 @@ Result<> buildSymmetricKeyForest(libyang::Context& ctx,
             if (auto res = buildEncryptedValue(ctx, forest,
                     std::format("{}/encrypted-symmetric-key", base), edit.encryptedValue,
                     edit.encryptedValueFormat, edit.encryptedBySymmetricKeyRef,
-                    edit.encryptedByAsymmetricKeyRef,
-                    std::format("symmetric key '{}'", edit.name)); !res) {
+                    edit.encryptedByAsymmetricKeyRef, std::format("symmetric key '{}'", edit.name));
+                !res) {
                 return res;
             }
         }
@@ -3426,38 +3606,44 @@ Result<> buildAsymmetricKeyForest(libyang::Context& ctx,
         if (edit.name.empty()) {
             return fail("asymmetric key edit requires a name");
         }
-        const std::string base = std::format("/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='{}']", edit.name);
+        const std::string base = std::format(
+            "/ietf-keystore:keystore/asymmetric-keys/asymmetric-key[name='{}']", edit.name);
         if (edit.remove) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name, true);
+                !res) {
                 return res;
             }
             continue;
         }
         if (edit.publicKey.has_value() != edit.publicKeyFormat.has_value()) {
-            return fail(std::format("asymmetric key '{}' public-key and public-key-format go together", edit.name));
+            return fail(std::format(
+                "asymmetric key '{}' public-key and public-key-format go together", edit.name));
         }
-        const int types = (edit.cleartextPrivateKey ? 1 : 0) + (edit.hiddenPrivateKey ? 1 : 0) + (edit.encryptedPrivateKey ? 1 : 0);
+        const int types = (edit.cleartextPrivateKey ? 1 : 0) + (edit.hiddenPrivateKey ? 1 : 0)
+            + (edit.encryptedPrivateKey ? 1 : 0);
         if (types > 1) {
-            return fail(std::format("asymmetric key '{}' sets more than one private-key type", edit.name));
+            return fail(
+                std::format("asymmetric key '{}' sets more than one private-key type", edit.name));
         }
         if (edit.hiddenPrivateKey && edit.privateKeyFormat) {
-            return fail(std::format("hidden private key '{}' must not carry private-key-format (schema must)", edit.name));
+            return fail(std::format(
+                "hidden private key '{}' must not carry private-key-format (schema must)",
+                edit.name));
         }
-        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey)
-            && !edit.privateKeyFormat) {
-            return fail(std::format("asymmetric key '{}' cleartext/encrypted private key requires private-key-format", edit.name));
+        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey) && !edit.privateKeyFormat) {
+            return fail(std::format(
+                "asymmetric key '{}' cleartext/encrypted private key requires private-key-format",
+                edit.name));
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
             return res;
         }
         const auto identity = [&](const std::string& path,
                                   const std::optional<std::string>& value) {
-            return value ? setLeaf(ctx, forest, path,
-                               qualifyIdentity(*value, "ietf-crypto-types"))
+            return value ? setLeaf(ctx, forest, path, qualifyIdentity(*value, "ietf-crypto-types"))
                          : Result<>{};
         };
-        const auto text = [&](const std::string& path,
-                              const std::optional<std::string>& value) {
+        const auto text = [&](const std::string& path, const std::optional<std::string>& value) {
             return value ? setLeaf(ctx, forest, path, *value) : Result<>{};
         };
         const Result<> fields[] = {
@@ -3472,40 +3658,49 @@ Result<> buildAsymmetricKeyForest(libyang::Context& ctx,
             }
         }
         if (edit.hiddenPrivateKey) {
-            if (auto res = setNode(ctx, forest, std::format("{}/hidden-private-key", base),
-                    std::nullopt); !res) {
+            if (auto res =
+                    setNode(ctx, forest, std::format("{}/hidden-private-key", base), std::nullopt);
+                !res) {
                 return res;
             }
         }
         if (edit.encryptedPrivateKey) {
-            if (auto res = buildEncryptedValue(ctx, forest,
-                    std::format("{}/encrypted-private-key", base), edit.encryptedPrivateKey,
-                    edit.encryptedValueFormat, edit.encryptedBySymmetricKeyRef,
-                    edit.encryptedByAsymmetricKeyRef,
-                    std::format("asymmetric key '{}'", edit.name)); !res) {
+            if (auto res =
+                    buildEncryptedValue(ctx, forest, std::format("{}/encrypted-private-key", base),
+                        edit.encryptedPrivateKey, edit.encryptedValueFormat,
+                        edit.encryptedBySymmetricKeyRef, edit.encryptedByAsymmetricKeyRef,
+                        std::format("asymmetric key '{}'", edit.name));
+                !res) {
                 return res;
             }
         }
         for (const auto& cert : edit.certificates) {
             if (cert.name.empty()) {
-                return fail(std::format("asymmetric key '{}' certificate requires a name", edit.name));
+                return fail(
+                    std::format("asymmetric key '{}' certificate requires a name", edit.name));
             }
-            const std::string certBase = std::format("{}/certificates/certificate[name='{}']", base, cert.name);
+            const std::string certBase =
+                std::format("{}/certificates/certificate[name='{}']", base, cert.name);
             if (cert.remove) {
-                if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name,
-                        true); !res) {
+                if (auto res =
+                        setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name, true);
+                    !res) {
                     return res;
                 }
                 continue;
             }
             if (!cert.certData) {
-                return fail(std::format("certificate '{}' of asymmetric key '{}' requires cert-data (mandatory in schema)", cert.name, edit.name));
+                return fail(std::format(
+                    "certificate '{}' of asymmetric key '{}' requires cert-data (mandatory in schema)",
+                    cert.name, edit.name));
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name); !res) {
+            if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), cert.name);
+                !res) {
                 return res;
             }
-            if (auto res = setLeaf(ctx, forest, std::format("{}/cert-data", certBase),
-                    *cert.certData); !res) {
+            if (auto res =
+                    setLeaf(ctx, forest, std::format("{}/cert-data", certBase), *cert.certData);
+                !res) {
                 return res;
             }
         }
@@ -3521,7 +3716,8 @@ Result<> buildTruststoreCertificateForest(libyang::Context& ctx,
         if (edit.bag.empty()) {
             return fail("truststore certificate edit requires a certificate-bag name");
         }
-        const std::string bagBase = std::format("/ietf-truststore:truststore/certificate-bags/certificate-bag[name='{}']", edit.bag);
+        const std::string bagBase = std::format(
+            "/ietf-truststore:truststore/certificate-bags/certificate-bag[name='{}']", edit.bag);
         if (edit.removeBag) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
                 !res) {
@@ -3533,8 +3729,9 @@ Result<> buildTruststoreCertificateForest(libyang::Context& ctx,
             return res;
         }
         if (edit.bagDescription) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/description", bagBase),
-                    *edit.bagDescription); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/description", bagBase), *edit.bagDescription);
+                !res) {
                 return res;
             }
         }
@@ -3550,7 +3747,9 @@ Result<> buildTruststoreCertificateForest(libyang::Context& ctx,
             continue;
         }
         if (!edit.certData) {
-            return fail(std::format("truststore certificate '{}' in bag '{}' requires cert-data (mandatory in schema)", edit.name, edit.bag));
+            return fail(std::format(
+                "truststore certificate '{}' in bag '{}' requires cert-data (mandatory in schema)",
+                edit.name, edit.bag));
         }
         if (auto res = setLeaf(ctx, forest, std::format("{}/name", certBase), edit.name); !res) {
             return res;
@@ -3571,7 +3770,8 @@ Result<> buildTruststorePublicKeyForest(libyang::Context& ctx,
         if (edit.bag.empty()) {
             return fail("truststore public-key edit requires a public-key-bag name");
         }
-        const std::string bagBase = std::format("/ietf-truststore:truststore/public-key-bags/public-key-bag[name='{}']", edit.bag);
+        const std::string bagBase = std::format(
+            "/ietf-truststore:truststore/public-key-bags/public-key-bag[name='{}']", edit.bag);
         if (edit.removeBag) {
             if (auto res = setLeaf(ctx, forest, std::format("{}/name", bagBase), edit.bag, true);
                 !res) {
@@ -3583,8 +3783,9 @@ Result<> buildTruststorePublicKeyForest(libyang::Context& ctx,
             return res;
         }
         if (edit.bagDescription) {
-            if (auto res = setLeaf(ctx, forest, std::format("{}/description", bagBase),
-                    *edit.bagDescription); !res) {
+            if (auto res = setLeaf(
+                    ctx, forest, std::format("{}/description", bagBase), *edit.bagDescription);
+                !res) {
                 return res;
             }
         }
@@ -3600,7 +3801,9 @@ Result<> buildTruststorePublicKeyForest(libyang::Context& ctx,
             continue;
         }
         if (!edit.publicKeyFormat || !edit.publicKey) {
-            return fail(std::format("truststore public key '{}' in bag '{}' requires public-key-format and public-key (mandatory)", edit.name, edit.bag));
+            return fail(std::format(
+                "truststore public key '{}' in bag '{}' requires public-key-format and public-key (mandatory)",
+                edit.name, edit.bag));
         }
         const Result<> fields[] = {
             setLeaf(ctx, forest, std::format("{}/name", keyBase), edit.name),
@@ -3618,7 +3821,6 @@ Result<> buildTruststorePublicKeyForest(libyang::Context& ctx,
 }
 
 } // namespace
-
 
 Result<> NetconfSession::applySymmetricKeyEdits(
     const std::vector<SymmetricKeyEdit>& edits, bool commit)
@@ -3682,12 +3884,15 @@ Result<> validateLeafEdits(const std::vector<LeafEdit>& edits)
         if (edit.path.size() < 2 || edit.path.front() != '/'
             || edit.path.find(':') == std::string::npos
             || edit.path.find_first_of("<> \t\n") != std::string::npos) {
-            return fail(std::format("leaf edit path must be an absolute module-qualified data path " "(no XML, no spaces): '{}'", edit.path));
+            return fail(std::format("leaf edit path must be an absolute module-qualified data path "
+                                    "(no XML, no spaces): '{}'",
+                edit.path));
         }
-        if (edit.operation != "merge" && edit.operation != "replace"
-            && edit.operation != "create" && edit.operation != "delete"
-            && edit.operation != "remove") {
-            return fail(std::format("leaf edit operation must be merge/replace/create/delete/remove, not '{}'", edit.operation));
+        if (edit.operation != "merge" && edit.operation != "replace" && edit.operation != "create"
+            && edit.operation != "delete" && edit.operation != "remove") {
+            return fail(std::format(
+                "leaf edit operation must be merge/replace/create/delete/remove, not '{}'",
+                edit.operation));
         }
     }
     return {};
@@ -3698,7 +3903,8 @@ namespace {
 // Appends generic leaf edits to an existing forest (the batched
 // multi-domain edit merges them with the typed domains' trees).
 Result<> buildLeafEditsInto(libyang::Context& context,
-    const std::vector<LeafEdit>& edits, const std::vector<ConfigEntry>& current,
+    const std::vector<LeafEdit>& edits,
+    const std::vector<ConfigEntry>& current,
     std::vector<libyang::DataNode>& forest)
 {
     if (auto valid = validateLeafEdits(edits); !valid) {
@@ -3726,7 +3932,8 @@ Result<> buildLeafEditsInto(libyang::Context& context,
 } // namespace
 
 Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& context,
-    const std::vector<LeafEdit>& edits, const std::vector<ConfigEntry>& current)
+    const std::vector<LeafEdit>& edits,
+    const std::vector<ConfigEntry>& current)
 {
     std::vector<libyang::DataNode> forest;
     if (auto built = buildLeafEditsInto(context, edits, current, forest); !built) {
@@ -3736,7 +3943,8 @@ Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& con
 }
 
 Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& context,
-    const EditBatch& batch, const std::vector<Interface>& knownInterfaces,
+    const EditBatch& batch,
+    const std::vector<Interface>& knownInterfaces,
     const std::vector<ConfigEntry>& current)
 {
     std::vector<libyang::DataNode> forest;
@@ -3862,8 +4070,7 @@ Result<> NetconfSession::applyEditBatch(const EditBatch& batch, bool commit)
     bool needCurrent = false;
     for (const auto& edit : batch.leaves) {
         needCurrent = needCurrent
-            || (!edit.value
-                && (edit.operation == "delete" || edit.operation == "remove"));
+            || (!edit.value && (edit.operation == "delete" || edit.operation == "remove"));
     }
     // Epair a-jail/b-jail deletions likewise carry no value; the
     // placeholder is the running jail name.
@@ -3891,8 +4098,8 @@ Result<> NetconfSession::applyEditBatch(const EditBatch& batch, bool commit)
     return applyEditForest(*forest, commit);
 }
 
-Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(
-    const std::string& module, const std::string& name,
+Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(const std::string& module,
+    const std::string& name,
     const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves)
 {
     if (!session_) {
@@ -3900,7 +4107,9 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(
     }
     auto ctx = session_->libyangContext();
     if (!ctx.getModuleLatest(module)) {
-        return fail(std::format("the {} module is not loaded in the client context (check the yang directory)", module));
+        return fail(std::format(
+            "the {} module is not loaded in the client context (check the yang directory)",
+            module));
     }
     const std::string base = std::format("/{}:{}", module, name);
     try {
@@ -3909,7 +4118,8 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(
             root = treeRoot(ctx.newPath(base));
         }
         for (const auto& [path, value] : leaves) {
-            const std::string full = path.starts_with("/") ? path : std::format("{}/{}", base, path);
+            const std::string full =
+                path.starts_with("/") ? path : std::format("{}/{}", base, path);
             if (!root) {
                 root = treeRoot(value ? ctx.newPath(full, *value) : ctx.newPath(full));
             } else if (value) {
@@ -3929,7 +4139,8 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendNetconfRpc(
     }
 }
 
-Result<> NetconfSession::sendNetconfRpcOk(const std::string& module, const std::string& name,
+Result<> NetconfSession::sendNetconfRpcOk(const std::string& module,
+    const std::string& name,
     const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves)
 {
     auto output = sendNetconfRpc(module, name, leaves);
@@ -3951,8 +4162,7 @@ std::vector<ConfigEntry> flattenRpcData(const std::optional<libyang::DataNode>& 
     // container); flatten every term leaf below it. Anydata children
     // keep their real data paths.
     for (const auto& entry : flattenEntries(*output)) {
-        if (entry.path.find(":data") != std::string::npos
-            && entry.path.ends_with(":data")) {
+        if (entry.path.find(":data") != std::string::npos && entry.path.ends_with(":data")) {
             continue;
         }
         result.push_back(entry);
@@ -3962,18 +4172,18 @@ std::vector<ConfigEntry> flattenRpcData(const std::optional<libyang::DataNode>& 
 
 Result<> checkWithDefaults(const std::optional<std::string>& withDefaults)
 {
-    if (withDefaults && *withDefaults != "report-all"
-        && *withDefaults != "report-all-tagged" && *withDefaults != "trim"
-        && *withDefaults != "explicit") {
-        return fail(std::format("with-defaults must be report-all/report-all-tagged/trim/explicit, not '{}'", *withDefaults));
+    if (withDefaults && *withDefaults != "report-all" && *withDefaults != "report-all-tagged"
+        && *withDefaults != "trim" && *withDefaults != "explicit") {
+        return fail(std::format(
+            "with-defaults must be report-all/report-all-tagged/trim/explicit, not '{}'",
+            *withDefaults));
     }
     return {};
 }
 
 } // namespace
 
-Result<std::vector<ConfigEntry>> NetconfSession::get(
-    const std::optional<std::string>& withDefaults)
+Result<std::vector<ConfigEntry>> NetconfSession::get(const std::optional<std::string>& withDefaults)
 {
     auto scope = mountScope();
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
@@ -3990,13 +4200,15 @@ Result<std::vector<ConfigEntry>> NetconfSession::get(
     return flattenRpcData(*output);
 }
 
-Result<std::vector<ConfigEntry>> NetconfSession::getConfig(const std::string& datastore,
-    const std::optional<std::string>& withDefaults)
+Result<std::vector<ConfigEntry>> NetconfSession::getConfig(
+    const std::string& datastore, const std::optional<std::string>& withDefaults)
 {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name) || name == "operational") {
-        return fail(std::format("get-config source must be running/candidate/startup, not '{}' (operational is get-data)", datastore));
+        return fail(std::format(
+            "get-config source must be running/candidate/startup, not '{}' (operational is get-data)",
+            datastore));
     }
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
         return std::unexpected(valid.error());
@@ -4016,14 +4228,18 @@ Result<std::vector<ConfigEntry>> NetconfSession::getConfig(const std::string& da
 Result<std::vector<ConfigEntry>> NetconfSession::getData(const std::string& datastore,
     const std::optional<std::string>& xpathFilter,
     const std::optional<std::string>& withDefaults,
-    const std::optional<bool>& configFilter, const std::vector<std::string>& originFilter,
+    const std::optional<bool>& configFilter,
+    const std::vector<std::string>& originFilter,
     const std::vector<std::string>& negatedOriginFilter,
-    const std::optional<std::string>& maxDepth, bool withOrigin)
+    const std::optional<std::string>& maxDepth,
+    bool withOrigin)
 {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name)) {
-        return fail(std::format("get-data datastore must be running/candidate/startup/operational, not '{}'", datastore));
+        return fail(std::format(
+            "get-data datastore must be running/candidate/startup/operational, not '{}'",
+            datastore));
     }
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
         return std::unexpected(valid.error());
@@ -4064,17 +4280,16 @@ Result<std::vector<ConfigEntry>> NetconfSession::getData(const std::string& data
 Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(const std::string& datastore)
 {
     auto scope = mountScope();
-    return datastoreSuffix(datastore) == "operational" ? getData(datastore)
-                                                       : getConfig(datastore);
+    return datastoreSuffix(datastore) == "operational" ? getData(datastore) : getConfig(datastore);
 }
 
-Result<> NetconfSession::editData(const std::string& datastore,
-    const std::vector<LeafEdit>& edits)
+Result<> NetconfSession::editData(const std::string& datastore, const std::vector<LeafEdit>& edits)
 {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (name != "candidate" && name != "operational") {
-        return fail(std::format("edit-data supports the candidate and operational datastores, not '{}'", datastore));
+        return fail(std::format(
+            "edit-data supports the candidate and operational datastores, not '{}'", datastore));
     }
     auto ctx = session_->libyangContext();
     auto forest = buildLeafEditForest(ctx, edits);
@@ -4086,8 +4301,8 @@ Result<> NetconfSession::editData(const std::string& datastore,
     // one call uses the C API here (see AGENTS.md), mirroring
     // src/netconf/Notifications.cpp. No XML text is assembled.
     try {
-        auto root = treeRoot(ctx.newPath("/ietf-netconf-nmda:edit-data/datastore",
-            qualifyIdentity(name, "ietf-datastores")));
+        auto root = treeRoot(ctx.newPath(
+            "/ietf-netconf-nmda:edit-data/datastore", qualifyIdentity(name, "ietf-datastores")));
         lyd_node* forestRaw = nullptr;
         for (const auto& tree : *forest) {
             lyd_node* copy = nullptr;
@@ -4107,8 +4322,8 @@ Result<> NetconfSession::editData(const std::string& datastore,
                 copy->prev = last;
             }
         }
-        const auto* module
-            = ly_ctx_get_module_implemented(retrieveContext(ctx), "ietf-netconf-nmda");
+        const auto* module =
+            ly_ctx_get_module_implemented(retrieveContext(ctx), "ietf-netconf-nmda");
         lyd_node* any = nullptr;
         if (!module
             || lyd_new_any(getRawNode(root), module, "config", forestRaw, nullptr, 0,
@@ -4133,8 +4348,7 @@ Result<> NetconfSession::deleteConfig(const std::string& target)
     if (name != "startup") {
         return fail(std::format("delete-config target must be startup, not '{}'", target));
     }
-    return sendNetconfRpcOk("ietf-netconf", "delete-config",
-        {{"target/startup", std::nullopt}});
+    return sendNetconfRpcOk("ietf-netconf", "delete-config", {{"target/startup", std::nullopt}});
 }
 
 Result<> NetconfSession::lock(const std::string& target)
@@ -4143,16 +4357,19 @@ Result<> NetconfSession::lock(const std::string& target)
     if (!isDatastoreName(name) || name == "operational") {
         return fail(std::format("lock target must be running/candidate/startup, not '{}'", target));
     }
-    return sendNetconfRpcOk("ietf-netconf", "lock", {{std::format("target/{}", name), std::nullopt}});
+    return sendNetconfRpcOk(
+        "ietf-netconf", "lock", {{std::format("target/{}", name), std::nullopt}});
 }
 
 Result<> NetconfSession::unlock(const std::string& target)
 {
     const std::string name = datastoreSuffix(target);
     if (!isDatastoreName(name) || name == "operational") {
-        return fail(std::format("unlock target must be running/candidate/startup, not '{}'", target));
+        return fail(
+            std::format("unlock target must be running/candidate/startup, not '{}'", target));
     }
-    return sendNetconfRpcOk("ietf-netconf", "unlock", {{std::format("target/{}", name), std::nullopt}});
+    return sendNetconfRpcOk(
+        "ietf-netconf", "unlock", {{std::format("target/{}", name), std::nullopt}});
 }
 
 Result<> validateCommitRequest(const CommitRequest& request)
@@ -4203,9 +4420,11 @@ Result<> NetconfSession::validate(const std::string& source)
 {
     const std::string name = datastoreSuffix(source);
     if (!isDatastoreName(name) || name == "operational") {
-        return fail(std::format("validate source must be running/candidate/startup, not '{}'", source));
+        return fail(
+            std::format("validate source must be running/candidate/startup, not '{}'", source));
     }
-    return sendNetconfRpcOk("ietf-netconf", "validate", {{std::format("source/{}", name), std::nullopt}});
+    return sendNetconfRpcOk(
+        "ietf-netconf", "validate", {{std::format("source/{}", name), std::nullopt}});
 }
 
 Result<> NetconfSession::killSession(std::uint32_t sessionId)
@@ -4213,8 +4432,8 @@ Result<> NetconfSession::killSession(std::uint32_t sessionId)
     if (sessionId == 0) {
         return fail("kill-session requires a nonzero session-id");
     }
-    return sendNetconfRpcOk("ietf-netconf", "kill-session",
-        {{"session-id", std::to_string(sessionId)}});
+    return sendNetconfRpcOk(
+        "ietf-netconf", "kill-session", {{"session-id", std::to_string(sessionId)}});
 }
 
 Result<> NetconfSession::closeSession()
@@ -4228,7 +4447,8 @@ Result<> NetconfSession::closeSession()
 }
 
 Result<std::string> NetconfSession::getSchema(const std::string& identifier,
-    const std::optional<std::string>& version, const std::optional<std::string>& format)
+    const std::optional<std::string>& version,
+    const std::optional<std::string>& format)
 {
     if (identifier.empty()) {
         return fail("get-schema requires a module identifier");
@@ -4266,8 +4486,7 @@ Result<std::string> NetconfSession::getSchema(const std::string& identifier,
                 return node.asTerm().valueStr();
             }
             char* text = nullptr;
-            if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS
-                && text) {
+            if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS && text) {
                 std::string schema(text);
                 std::free(text);
                 return schema;
@@ -4276,7 +4495,6 @@ Result<std::string> NetconfSession::getSchema(const std::string& identifier,
     }
     return fail("get-schema reply carried no schema data");
 }
-
 
 Result<std::vector<SchemaModuleInfo>> NetconfSession::schemaModules()
 {
@@ -4323,25 +4541,16 @@ namespace {
 std::string schemaKind(libyang::NodeType type)
 {
     switch (type) {
-    case libyang::NodeType::Container:
-        return "container";
-    case libyang::NodeType::List:
-        return "list";
-    case libyang::NodeType::Leaf:
-        return "leaf";
-    case libyang::NodeType::Leaflist:
-        return "leaf-list";
+    case libyang::NodeType::Container: return "container";
+    case libyang::NodeType::List: return "list";
+    case libyang::NodeType::Leaf: return "leaf";
+    case libyang::NodeType::Leaflist: return "leaf-list";
     case libyang::NodeType::AnyData:
-    case libyang::NodeType::AnyXML:
-        return "anydata";
-    case libyang::NodeType::RPC:
-        return "rpc";
-    case libyang::NodeType::Action:
-        return "action";
-    case libyang::NodeType::Notification:
-        return "notification";
-    default:
-        return {};
+    case libyang::NodeType::AnyXML: return "anydata";
+    case libyang::NodeType::RPC: return "rpc";
+    case libyang::NodeType::Action: return "action";
+    case libyang::NodeType::Notification: return "notification";
+    default: return {};
     }
 }
 
@@ -4350,14 +4559,13 @@ std::string schemaKind(libyang::NodeType type)
 // values (boolean/enumeration/identityref, through unions and
 // leafrefs) are read from the compiled schema through the C API
 // here (see AGENTS.md).
-void collectDerivedIdentities(const lysc_ident* ident,
-    std::vector<std::string>& values)
+void collectDerivedIdentities(const lysc_ident* ident, std::vector<std::string>& values)
 {
     LYA_COUNT_T u;
-    LYA_FOR(ident->derived, u) {
+    LYA_FOR(ident->derived, u)
+    {
         const lysc_ident* derived = ident->derived[u];
-        if (!derived || !derived->name || !derived->module
-            || !derived->module->name) {
+        if (!derived || !derived->name || !derived->module || !derived->module->name) {
             continue;
         }
         values.push_back(std::format("{}:{}", derived->module->name, derived->name));
@@ -4378,7 +4586,8 @@ void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values
         break;
     case LY_TYPE_ENUM: {
         const auto* enumType = reinterpret_cast<const lysc_type_enum*>(type);
-        LYA_FOR(enumType->enums, u) {
+        LYA_FOR(enumType->enums, u)
+        {
             if (enumType->enums[u].name) {
                 values.emplace_back(enumType->enums[u].name);
             }
@@ -4387,7 +4596,8 @@ void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values
     }
     case LY_TYPE_BITS: {
         const auto* bitsType = reinterpret_cast<const lysc_type_bits*>(type);
-        LYA_FOR(bitsType->bits, u) {
+        LYA_FOR(bitsType->bits, u)
+        {
             if (bitsType->bits[u].name) {
                 values.emplace_back(bitsType->bits[u].name);
             }
@@ -4396,7 +4606,8 @@ void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values
     }
     case LY_TYPE_IDENT: {
         const auto* identType = reinterpret_cast<const lysc_type_identityref*>(type);
-        LYA_FOR(identType->bases, u) {
+        LYA_FOR(identType->bases, u)
+        {
             if (identType->bases[u]) {
                 collectDerivedIdentities(identType->bases[u], values);
             }
@@ -4405,7 +4616,8 @@ void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values
     }
     case LY_TYPE_UNION: {
         const auto* unionType = reinterpret_cast<const lysc_type_union*>(type);
-        LYA_FOR(unionType->types, u) {
+        LYA_FOR(unionType->types, u)
+        {
             collectSchemaValues(unionType->types[u], values);
         }
         break;
@@ -4415,8 +4627,7 @@ void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values
         collectSchemaValues(leafrefType->realtype, values);
         break;
     }
-    default:
-        break;
+    default: break;
     }
 }
 
@@ -4452,8 +4663,10 @@ std::string schemaTypeName(const lysc_type* type)
     }
 }
 
-void walkSchema(const libyang::SchemaNode& node, const std::string& parentPath,
-    ly_ctx* rawContext, std::vector<SchemaNodeInfo>& result)
+void walkSchema(const libyang::SchemaNode& node,
+    const std::string& parentPath,
+    ly_ctx* rawContext,
+    std::vector<SchemaNodeInfo>& result)
 {
     const auto type = node.nodeType();
     if (type == libyang::NodeType::Choice || type == libyang::NodeType::Case
@@ -4481,16 +4694,16 @@ void walkSchema(const libyang::SchemaNode& node, const std::string& parentPath,
         info.config = false;
     }
     if (type == libyang::NodeType::Leaf || type == libyang::NodeType::Leaflist) {
-        if (const lysc_node* schemaNode
-            = lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
+        if (const lysc_node* schemaNode =
+                lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
             const lysc_type* valueType = type == libyang::NodeType::Leaf
                 ? reinterpret_cast<const lysc_node_leaf*>(schemaNode)->type
                 : reinterpret_cast<const lysc_node_leaflist*>(schemaNode)->type;
             info.type = schemaTypeName(valueType);
             collectSchemaValues(valueType, info.values);
             std::sort(info.values.begin(), info.values.end());
-            info.values.erase(std::unique(info.values.begin(), info.values.end()),
-                info.values.end());
+            info.values.erase(
+                std::unique(info.values.begin(), info.values.end()), info.values.end());
         }
     } else if (type == libyang::NodeType::List) {
         for (const auto& key : node.asList().keys()) {
@@ -4523,9 +4736,8 @@ Result<std::vector<SchemaNodeInfo>> NetconfSession::schemaTree()
         // over NETCONF; the enumeration is the server's, never a
         // local directory listing.
         auto module = context_->getModuleImplemented(info.name);
-        auto schema = getSchema(info.name,
-            info.revision.empty() ? std::nullopt
-                                  : std::optional(info.revision));
+        auto schema = getSchema(
+            info.name, info.revision.empty() ? std::nullopt : std::optional(info.revision));
         if (!schema && !module) {
             // Neither servable by the server (e.g. a module that
             // only exists inside a schema mount) nor known to
@@ -4553,8 +4765,8 @@ Result<> NetconfSession::setCurrentDatetime(const std::string& datetime)
     if (datetime.empty()) {
         return fail("set-current-datetime requires a date-and-time value");
     }
-    return sendNetconfRpcOk("ietf-system", "set-current-datetime",
-        {{"current-datetime", datetime}});
+    return sendNetconfRpcOk(
+        "ietf-system", "set-current-datetime", {{"current-datetime", datetime}});
 }
 
 Result<> NetconfSession::systemRestart()
@@ -4628,17 +4840,20 @@ Result<> NetconfSession::discard()
 
 namespace {
 
-Result<> validateSubtreeFilter(const std::vector<SubtreeFilterNode>& filter,
-    const char* what)
+Result<> validateSubtreeFilter(const std::vector<SubtreeFilterNode>& filter, const char* what)
 {
     for (const auto& node : filter) {
         if (node.path.size() < 2 || node.path.front() != '/'
             || node.path.find(':') == std::string::npos
             || node.path.find_first_of("<> \t\n") != std::string::npos) {
-            return fail(std::format("{} node path must be an absolute module-qualified data path " "(no XML, no spaces): '{}'", std::string(what), node.path));
+            return fail(std::format("{} node path must be an absolute module-qualified data path "
+                                    "(no XML, no spaces): '{}'",
+                std::string(what), node.path));
         }
         if (node.value && node.value->empty()) {
-            return fail(std::format("{} content-match value must not be empty; omit the value for a containment/selection node: '{}'", what, node.path));
+            return fail(std::format(
+                "{} content-match value must not be empty; omit the value for a containment/selection node: '{}'",
+                what, node.path));
         }
     }
     return {};
@@ -4649,8 +4864,10 @@ Result<> validateSubtreeFilter(const std::vector<SubtreeFilterNode>& filter,
 /// libyang-cpp does not bind anydata creation, so that one call uses
 /// the C API here (see AGENTS.md), mirroring editData above and
 /// src/netconf/Notifications.cpp. No XML text is assembled.
-Result<> attachSubtreeFilter(libyang::Context& context, libyang::DataNode& parent,
-    const char* module, const char* name,
+Result<> attachSubtreeFilter(libyang::Context& context,
+    libyang::DataNode& parent,
+    const char* module,
+    const char* name,
     const std::vector<SubtreeFilterNode>& filter)
 {
     std::vector<libyang::DataNode> forest;
@@ -4662,8 +4879,7 @@ Result<> attachSubtreeFilter(libyang::Context& context, libyang::DataNode& paren
     lyd_node* forestRaw = nullptr;
     for (const auto& tree : forest) {
         lyd_node* copy = nullptr;
-        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy)
-            != LY_SUCCESS) {
+        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy) != LY_SUCCESS) {
             lyd_free_siblings(forestRaw);
             return fail(std::format("{}{} filter", std::string("cannot build the "), name));
         }
@@ -4678,15 +4894,15 @@ Result<> attachSubtreeFilter(libyang::Context& context, libyang::DataNode& paren
             copy->prev = last;
         }
     }
-    const auto* schemaModule
-        = ly_ctx_get_module_implemented(retrieveContext(context), module);
+    const auto* schemaModule = ly_ctx_get_module_implemented(retrieveContext(context), module);
     lyd_node* any = nullptr;
     if (!schemaModule
         || lyd_new_any(getRawNode(parent), schemaModule, name, forestRaw, nullptr, 0,
                LYD_NEW_ANY_USE_VALUE, &any)
             != LY_SUCCESS) {
         lyd_free_siblings(forestRaw);
-        return fail(std::format("{}{} filter (is the subtree feature/module loaded?)", std::string("cannot build the "), name));
+        return fail(std::format("{}{} filter (is the subtree feature/module loaded?)",
+            std::string("cannot build the "), name));
     }
     return {};
 }
@@ -4707,12 +4923,14 @@ Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool mo
             || request.trigger.kind != YangPushTrigger::Kind::None) {
             return fail("datastore filters and yang-push triggers need a datastore target");
         }
-        const int streamFilters = (request.streamFilterName ? 1 : 0) + (request.streamXpathFilter ? 1 : 0) + (request.streamSubtreeFilter.empty() ? 0 : 1);
+        const int streamFilters = (request.streamFilterName ? 1 : 0)
+            + (request.streamXpathFilter ? 1 : 0) + (request.streamSubtreeFilter.empty() ? 0 : 1);
         if (streamFilters > 1) {
-            return fail("stream-filter-name, stream-xpath-filter and " "stream-subtree-filter are alternatives");
+            return fail("stream-filter-name, stream-xpath-filter and "
+                        "stream-subtree-filter are alternatives");
         }
-        if (auto valid = validateSubtreeFilter(request.streamSubtreeFilter,
-                "stream-subtree-filter");
+        if (auto valid =
+                validateSubtreeFilter(request.streamSubtreeFilter, "stream-subtree-filter");
             !valid) {
             return valid;
         }
@@ -4725,12 +4943,15 @@ Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool mo
             || !request.streamSubtreeFilter.empty()) {
             return fail("stream filters and replay need a stream target");
         }
-        const int datastoreFilters = (request.selectionFilterRef ? 1 : 0) + (request.datastoreXpathFilter ? 1 : 0) + (request.datastoreSubtreeFilter.empty() ? 0 : 1);
+        const int datastoreFilters = (request.selectionFilterRef ? 1 : 0)
+            + (request.datastoreXpathFilter ? 1 : 0)
+            + (request.datastoreSubtreeFilter.empty() ? 0 : 1);
         if (datastoreFilters > 1) {
-            return fail("selection-filter-ref, datastore-xpath-filter and " "datastore-subtree-filter are alternatives");
+            return fail("selection-filter-ref, datastore-xpath-filter and "
+                        "datastore-subtree-filter are alternatives");
         }
-        if (auto valid = validateSubtreeFilter(request.datastoreSubtreeFilter,
-                "datastore-subtree-filter");
+        if (auto valid =
+                validateSubtreeFilter(request.datastoreSubtreeFilter, "datastore-subtree-filter");
             !valid) {
             return valid;
         }
@@ -4764,17 +4985,20 @@ Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool mo
         // establish-only on-change sync parameters in the schema.
         if (request.encoding || request.dscp || request.weighting || request.dependency
             || request.replayStartTime) {
-            return fail("encoding/dscp/weighting/dependency/replay-start-time " "cannot be modified; delete and re-establish instead");
+            return fail("encoding/dscp/weighting/dependency/replay-start-time "
+                        "cannot be modified; delete and re-establish instead");
         }
         if (request.trigger.syncOnStart || !request.trigger.excludedChanges.empty()) {
-            return fail("sync-on-start/excluded-change cannot be modified; " "delete and re-establish instead");
+            return fail("sync-on-start/excluded-change cannot be modified; "
+                        "delete and re-establish instead");
         }
     }
     return {};
 }
 
 Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
-    const std::string& rpcName, std::optional<std::uint32_t> id,
+    const std::string& rpcName,
+    std::optional<std::uint32_t> id,
     const SubscriptionRequest& request)
 {
     const bool modify = rpcName == "modify-subscription";
@@ -4790,13 +5014,16 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
             return std::unexpected(valid.error());
         }
     }
-    const char* module = rpcName == "resync-subscription" ? "ietf-yang-push"
-                                                          : "ietf-subscribed-notifications";
+    const char* module =
+        rpcName == "resync-subscription" ? "ietf-yang-push" : "ietf-subscribed-notifications";
     if (!context.getModuleLatest(module)) {
-        return fail(std::format("{}{} module is not loaded in the client context (check the yang directory)", std::string("the "), module));
+        return fail(std::format(
+            "{}{} module is not loaded in the client context (check the yang directory)",
+            std::string("the "), module));
     }
     if (request.datastore && !context.getModuleLatest("ietf-yang-push")) {
-        return fail("the ietf-yang-push module is not loaded in the client context " "(check the yang directory)");
+        return fail("the ietf-yang-push module is not loaded in the client context "
+                    "(check the yang directory)");
     }
     const std::string base = std::format("/{}:{}", module, rpcName);
     std::vector<std::pair<std::string, std::string>> leaves;
@@ -4811,14 +5038,17 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
             if (!modify) {
                 leaves.emplace_back(std::format("{}/stream", base), *request.stream);
                 if (request.replayStartTime) {
-                    leaves.emplace_back(std::format("{}/replay-start-time", base), *request.replayStartTime);
+                    leaves.emplace_back(
+                        std::format("{}/replay-start-time", base), *request.replayStartTime);
                 }
             }
             if (request.streamFilterName) {
-                leaves.emplace_back(std::format("{}/stream-filter-name", base), *request.streamFilterName);
+                leaves.emplace_back(
+                    std::format("{}/stream-filter-name", base), *request.streamFilterName);
             }
             if (request.streamXpathFilter) {
-                leaves.emplace_back(std::format("{}/stream-xpath-filter", base), *request.streamXpathFilter);
+                leaves.emplace_back(
+                    std::format("{}/stream-xpath-filter", base), *request.streamXpathFilter);
             }
         }
         if (request.datastore) {
@@ -4843,15 +5073,17 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
             } else if (trigger.kind == YangPushTrigger::Kind::OnChange) {
                 // The on-change container must exist even when every
                 // parameter is defaulted; dampening-period carries it.
-                leaves.emplace_back(std::format("{}/ietf-yang-push:on-change/dampening-period", base),
+                leaves.emplace_back(
+                    std::format("{}/ietf-yang-push:on-change/dampening-period", base),
                     std::to_string(trigger.dampeningPeriodCentiseconds.value_or(0)));
                 if (trigger.syncOnStart) {
-                    leaves.emplace_back(std::format("{}/ietf-yang-push:on-change/sync-on-start", base),
+                    leaves.emplace_back(
+                        std::format("{}/ietf-yang-push:on-change/sync-on-start", base),
                         *trigger.syncOnStart ? "true" : "false");
                 }
                 for (const auto& change : trigger.excludedChanges) {
-                    leaves.emplace_back(std::format("{}/ietf-yang-push:on-change/excluded-change", base),
-                        change);
+                    leaves.emplace_back(
+                        std::format("{}/ietf-yang-push:on-change/excluded-change", base), change);
                 }
             }
         }
@@ -4867,10 +5099,12 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
                 leaves.emplace_back(std::format("{}/dscp", base), std::to_string(*request.dscp));
             }
             if (request.weighting) {
-                leaves.emplace_back(std::format("{}/weighting", base), std::to_string(*request.weighting));
+                leaves.emplace_back(
+                    std::format("{}/weighting", base), std::to_string(*request.weighting));
             }
             if (request.dependency) {
-                leaves.emplace_back(std::format("{}/dependency", base), std::to_string(*request.dependency));
+                leaves.emplace_back(
+                    std::format("{}/dependency", base), std::to_string(*request.dependency));
             }
         }
     }
@@ -4891,24 +5125,23 @@ Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
         // ietf-subscribed-notifications, datastore target in the
         // ietf-yang-push augment). Modify carries them too.
         if (!idOnly && !request.streamSubtreeFilter.empty()) {
-            if (auto attached = attachSubtreeFilter(context, *root,
-                    "ietf-subscribed-notifications", "stream-subtree-filter",
-                    request.streamSubtreeFilter);
+            if (auto attached = attachSubtreeFilter(context, *root, "ietf-subscribed-notifications",
+                    "stream-subtree-filter", request.streamSubtreeFilter);
                 !attached) {
                 return std::unexpected(attached.error());
             }
         }
         if (!idOnly && !request.datastoreSubtreeFilter.empty()) {
-            if (auto attached = attachSubtreeFilter(context, *root,
-                    "ietf-yang-push", "datastore-subtree-filter",
-                    request.datastoreSubtreeFilter);
+            if (auto attached = attachSubtreeFilter(context, *root, "ietf-yang-push",
+                    "datastore-subtree-filter", request.datastoreSubtreeFilter);
                 !attached) {
                 return std::unexpected(attached.error());
             }
         }
         return *root;
     } catch (const std::exception& exception) {
-        return std::unexpected(wrap(std::format("cannot build the {} RPC input", rpcName), exception));
+        return std::unexpected(
+            wrap(std::format("cannot build the {} RPC input", rpcName), exception));
     }
 }
 
@@ -4930,8 +5163,8 @@ Notification parseNotification(const libyang::DataNode& data, const std::string&
     notification.eventTime = eventTime;
     notification.entries = flattenEntries(data);
     if (auto id = yang::value(data, "id")) {
-        notification.subscriptionId
-            = static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
+        notification.subscriptionId =
+            static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
     }
     notification.reason = anyLeaf(data, "reason");
     notification.incompleteUpdate = yang::child(data, "incomplete-update").has_value();
@@ -4981,8 +5214,8 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
     for (;;) {
         lyd_node* envelope = nullptr;
         lyd_node* output = nullptr;
-        const NC_MSG_TYPE type
-            = nc_recv_reply(rawSession_, rpcObject, messageId, 10000, &envelope, &output);
+        const NC_MSG_TYPE type =
+            nc_recv_reply(rawSession_, rpcObject, messageId, 10000, &envelope, &output);
         if (type == NC_MSG_REPLY) {
             std::optional<libyang::DataNode> envelopeNode;
             std::optional<libyang::DataNode> result;
@@ -5000,7 +5233,8 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
                 }
                 for (const auto& entry : flattenEntries(*node)) {
                     if (entry.path.find("rpc-error") != std::string::npos) {
-                        detail += (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+                        detail += (detail.empty() ? "" : "; ")
+                            + std::format("{}={}", entry.path, entry.value);
                     }
                 }
             };
@@ -5029,21 +5263,23 @@ Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(const libyang::
             auto envelopeNode = libyang::wrapRawNode(envelope);
             for (const auto& entry : flattenEntries(envelopeNode)) {
                 if (entry.path.find("rpc-error") != std::string::npos) {
-                    detail += (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+                    detail += (detail.empty() ? "" : "; ")
+                        + std::format("{}={}", entry.path, entry.value);
                 }
             }
         }
         if (output) {
             lyd_free_all(output);
         }
-        return fail(std::format("the RPC failed{}", (detail.empty() ? std::string{} : std::format(": {}", detail))));
+        return fail(std::format(
+            "the RPC failed{}", (detail.empty() ? std::string{} : std::format(": {}", detail))));
     }
 }
 
 namespace {
 
-std::string subscriptionError(const std::optional<libyang::DataNode>& output,
-    const std::string& rpcName)
+std::string subscriptionError(
+    const std::optional<libyang::DataNode>& output, const std::string& rpcName)
 {
     if (!output) {
         return "";
@@ -5053,9 +5289,11 @@ std::string subscriptionError(const std::optional<libyang::DataNode>& output,
             || child.schema().name().find("error") != std::string::npos) {
             std::string detail;
             for (const auto& entry : flattenEntries(child)) {
-                detail += (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
+                detail +=
+                    (detail.empty() ? "" : "; ") + std::format("{}={}", entry.path, entry.value);
             }
-            return std::format("{} rejected by the server{}", rpcName, (detail.empty() ? std::string{} : std::format(": {}", detail)));
+            return std::format("{} rejected by the server{}", rpcName,
+                (detail.empty() ? std::string{} : std::format(": {}", detail)));
         }
     }
     return "";
@@ -5083,8 +5321,8 @@ Result<SubscriptionEstablished> NetconfSession::establishSubscription(
         if (auto id = yang::value(**output, "id", "ietf-subscribed-notifications")) {
             established.id = static_cast<std::uint32_t>(std::strtoul(id->c_str(), nullptr, 10));
         }
-        established.replayStartTimeRevision
-            = leaf(**output, "replay-start-time-revision", "ietf-subscribed-notifications");
+        established.replayStartTimeRevision =
+            leaf(**output, "replay-start-time-revision", "ietf-subscribed-notifications");
     }
     if (established.id == 0) {
         return fail("establish-subscription reply carried no subscription id");
@@ -5092,8 +5330,7 @@ Result<SubscriptionEstablished> NetconfSession::establishSubscription(
     return established;
 }
 
-Result<> NetconfSession::modifySubscription(std::uint32_t id,
-    const SubscriptionRequest& request)
+Result<> NetconfSession::modifySubscription(std::uint32_t id, const SubscriptionRequest& request)
 {
     auto context = session_->libyangContext();
     auto rpc = buildSubscriptionRpc(context, "modify-subscription", id, request);
@@ -5152,25 +5389,24 @@ Result<std::vector<SubscriptionInfo>> NetconfSession::subscriptions()
         if (!data) {
             return result;
         }
-        auto subscriptions
-            = findTopLevel(*data, "subscriptions", "ietf-subscribed-notifications");
+        auto subscriptions = findTopLevel(*data, "subscriptions", "ietf-subscribed-notifications");
         if (!subscriptions) {
             return result;
         }
-        for (auto node : yang::children(*subscriptions, "subscription",
-                 "ietf-subscribed-notifications")) {
+        for (auto node :
+            yang::children(*subscriptions, "subscription", "ietf-subscribed-notifications")) {
             SubscriptionInfo info;
             info.id = number(node, "id", "ietf-subscribed-notifications");
             info.stream = leaf(node, "stream", "ietf-subscribed-notifications");
             info.datastore = leaf(node, "datastore", "ietf-yang-push");
-            info.streamXpathFilter
-                = leaf(node, "stream-xpath-filter", "ietf-subscribed-notifications");
+            info.streamXpathFilter =
+                leaf(node, "stream-xpath-filter", "ietf-subscribed-notifications");
             info.datastoreXpathFilter = leaf(node, "datastore-xpath-filter", "ietf-yang-push");
             for (const auto& [name, module, target] :
-                 {std::tuple{"stream-subtree-filter", "ietf-subscribed-notifications",
-                      &info.streamSubtreeFilter},
-                     std::tuple{"datastore-subtree-filter", "ietf-yang-push",
-                         &info.datastoreSubtreeFilter}}) {
+                {std::tuple{"stream-subtree-filter", "ietf-subscribed-notifications",
+                     &info.streamSubtreeFilter},
+                    std::tuple{"datastore-subtree-filter", "ietf-yang-push",
+                        &info.datastoreSubtreeFilter}}) {
                 if (auto filter = yang::child(node, name, module)) {
                     *target = flattenEntries(*filter);
                     if (target->empty()) {

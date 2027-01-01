@@ -777,7 +777,8 @@ Result<> validateLeafEdits(const std::vector<LeafEdit>& edits);
 /// a placeholder from `current` (flattened running leaves) when the
 /// path is present there.
 Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& context,
-    const std::vector<LeafEdit>& edits, const std::vector<ConfigEntry>& current = {});
+    const std::vector<LeafEdit>& edits,
+    const std::vector<ConfigEntry>& current = {});
 
 /// The leaf edits a wireless edit expands to (stelleri-wireless leaves
 /// under the interface entry). Exposed so a wireless edit can join a
@@ -785,30 +786,25 @@ Result<std::vector<libyang::DataNode>> buildLeafEditForest(libyang::Context& con
 Result<std::vector<LeafEdit>> wirelessLeafEdits(const std::vector<WirelessEdit>& edits);
 /// The leaf edits a parent-radio edit expands to
 /// (/stelleri-wireless:wireless/radio leaves).
-Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
-    const std::vector<WirelessRadioEdit>& edits);
+Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(const std::vector<WirelessRadioEdit>& edits);
 /// The leaf edits a netgraph edit expands to
 /// (/stelleri-netgraph:netgraph node/connection leaves). Exposed so
 /// a netgraph edit can join a batched edit forest.
-Result<std::vector<LeafEdit>> netgraphLeafEdits(
-    const std::vector<NetgraphEdit>& edits);
+Result<std::vector<LeafEdit>> netgraphLeafEdits(const std::vector<NetgraphEdit>& edits);
 /// The leaf edits vnet jail-binding / epair-pair edits expand to
 /// (/stelleri-vnet:vnet leaves). Exposed so they can join a
 /// batched edit forest.
 Result<std::vector<LeafEdit>> vnetLeafEdits(
-    const std::vector<VnetJailEdit>& jailEdits,
-    const std::vector<EpairPairEdit>& pairEdits);
+    const std::vector<VnetJailEdit>& jailEdits, const std::vector<EpairPairEdit>& pairEdits);
 /// The leaf edits jail / VM / ZFS edits expand to
 /// (/stelleri-jail:jails, /stelleri-vm:virtual-machines,
 /// /stelleri-zfs:zfs leaves), validated against each domain's
 /// leaf allowlist. Exposed so they can join a batched edit
 /// forest (one commit creating a dataset, a jail on it, its
 /// vnet binding and a VM disk on a zvol).
-Result<std::vector<LeafEdit>> jailLeafEdits(
-    const std::vector<JailEdit>& edits);
+Result<std::vector<LeafEdit>> jailLeafEdits(const std::vector<JailEdit>& edits);
 Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits);
-Result<std::vector<LeafEdit>> zfsLeafEdits(
-    const std::vector<ZfsPoolEdit>& edits);
+Result<std::vector<LeafEdit>> zfsLeafEdits(const std::vector<ZfsPoolEdit>& edits);
 
 /// One batched multi-domain edit: every domain's typed edits plus
 /// generic leaf edits, built into a single libyang edit forest and
@@ -847,16 +843,13 @@ struct EditBatch {
 
     bool empty() const
     {
-        return interfaces.empty() && addresses.empty() && neighbors.empty()
-            && staticRoutes.empty() && networkInstances.empty() && lldp.empty()
-            && acls.empty() && aclAttachments.empty() && wireless.empty()
-            && wirelessRadios.empty() && netgraph.empty()
-            && vnetJails.empty() && epairPairs.empty()
-            && jails.empty() && virtualMachines.empty() && zfsPools.empty()
-            && system.empty() && nacm.empty() && ipfw.empty()
-            && symmetricKeys.empty() && asymmetricKeys.empty()
-            && truststoreCertificates.empty() && truststorePublicKeys.empty()
-            && leaves.empty();
+        return interfaces.empty() && addresses.empty() && neighbors.empty() && staticRoutes.empty()
+            && networkInstances.empty() && lldp.empty() && acls.empty() && aclAttachments.empty()
+            && wireless.empty() && wirelessRadios.empty() && netgraph.empty() && vnetJails.empty()
+            && epairPairs.empty() && jails.empty() && virtualMachines.empty() && zfsPools.empty()
+            && system.empty() && nacm.empty() && ipfw.empty() && symmetricKeys.empty()
+            && asymmetricKeys.empty() && truststoreCertificates.empty()
+            && truststorePublicKeys.empty() && leaves.empty();
     }
 };
 
@@ -868,7 +861,8 @@ struct EditBatch {
 /// single-domain applies). `current` supplies placeholder values for
 /// leaf delete/remove edits without a value.
 Result<std::vector<libyang::DataNode>> buildEditBatchForest(libyang::Context& context,
-    const EditBatch& batch, const std::vector<Interface>& knownInterfaces = {},
+    const EditBatch& batch,
+    const std::vector<Interface>& knownInterfaces = {},
     const std::vector<ConfigEntry>& current = {});
 
 /// ietf-netconf commit parameters (confirmed-commit feature).
@@ -1032,7 +1026,8 @@ Result<> validateSubscriptionRequest(const SubscriptionRequest& request, bool mo
 /// Builds the establish/modify/delete-subscription RPC input as libyang
 /// data nodes (never XML text). `id` is set for modify/delete.
 Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
-    const std::string& rpcName, std::optional<std::uint32_t> id,
+    const std::string& rpcName,
+    std::optional<std::uint32_t> id,
     const SubscriptionRequest& request);
 
 /// Parses operational ietf-routing RIBs (global and network-instance
@@ -1049,8 +1044,7 @@ std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data);
 /// state) out of a data tree forest.
 std::vector<Jail> parseJails(const libyang::DataNode& data);
 /// Parses /stelleri-vm:virtual-machines out of a data tree forest.
-std::vector<VirtualMachine> parseVirtualMachines(
-    const libyang::DataNode& data);
+std::vector<VirtualMachine> parseVirtualMachines(const libyang::DataNode& data);
 /// Parses /stelleri-zfs:zfs out of a data tree forest.
 std::vector<ZfsPool> parseZfsPools(const libyang::DataNode& data);
 /// Parses /ietf-system:system out of a data tree forest.
@@ -1078,16 +1072,21 @@ public:
 
     /// Connects to a Stelleri instance over its UNIX socket. `yangDir` sets
     /// the client-side module search path (needed to parse NETCONF replies).
-    static Result<NetconfSession> connectUnix(const std::string& path,
-        const std::string& yangDir = {});
+    static Result<NetconfSession> connectUnix(
+        const std::string& path, const std::string& yangDir = {});
 
     /// Connects to a Stelleri instance over DTLS-over-SCTP with mutual
     /// certificates. Plain SCTP is not supported and SSH never exists:
     /// missing certificate material is an error, not a fallback.
     static Result<NetconfSession> connectSctpDtls(const DtlsSctpOptions& options);
-    static Result<NetconfSession> connectSctpDtls(const std::string& host, std::uint16_t port,
-        const std::string& certPath, const std::string& keyPath, const std::string& caPath,
-        const std::string& yangDir = {}, const std::string& username = {}, const std::string& password = {});
+    static Result<NetconfSession> connectSctpDtls(const std::string& host,
+        std::uint16_t port,
+        const std::string& certPath,
+        const std::string& keyPath,
+        const std::string& caPath,
+        const std::string& yangDir = {},
+        const std::string& username = {},
+        const std::string& password = {});
 
     /// Parse host:port (or [ipv6]:port) target string.
     static Result<std::pair<std::string, std::uint16_t>> parseHostPort(const std::string& target);
@@ -1133,11 +1132,10 @@ public:
     /// scan on `interface` and return the scan-cache snapshot from
     /// the RPC output (bssid/ssid/frequency/signal/security only;
     /// channel/AKM detail is operational scan-result state).
-    Result<std::vector<WirelessScanResult>> wirelessScan(
-        const std::string& interface);
+    Result<std::vector<WirelessScanResult>> wirelessScan(const std::string& interface);
     /// stelleri-wireless wps-push-button RPC (optional pinned bssid).
-    Result<> wpsPushButton(const std::string& interface,
-        const std::optional<std::string>& bssid = std::nullopt);
+    Result<> wpsPushButton(
+        const std::string& interface, const std::optional<std::string>& bssid = std::nullopt);
     /// stelleri-wireless wps-pin RPC: with no pin the server/
     /// supplicant generates one; returns the PIN in use (empty when
     /// the reply carries none).
@@ -1145,8 +1143,7 @@ public:
         const std::optional<std::string>& bssid = std::nullopt,
         const std::optional<std::string>& pin = std::nullopt);
     /// stelleri-wireless dpp-bootstrap-qr-code RPC (DPP: URI).
-    Result<> dppBootstrapQrCode(const std::string& interface,
-        const std::string& uri);
+    Result<> dppBootstrapQrCode(const std::string& interface, const std::string& uri);
     /// Netgraph configured nodes/connections plus operational
     /// topology (every kernel node and hook, installed types).
     Result<NetgraphState> netgraphState();
@@ -1182,31 +1179,27 @@ public:
     Result<> applyWirelessEdits(const std::vector<WirelessEdit>& edits, bool commit = true);
     Result<> applyWirelessRadioEdits(
         const std::vector<WirelessRadioEdit>& edits, bool commit = true);
-    Result<> applyNetgraphEdits(const std::vector<NetgraphEdit>& edits,
-        bool commit = true);
+    Result<> applyNetgraphEdits(const std::vector<NetgraphEdit>& edits, bool commit = true);
     Result<> applyVnetEdits(const std::vector<VnetJailEdit>& jailEdits,
-        const std::vector<EpairPairEdit>& pairEdits, bool commit = true);
-    Result<> applyJailEdits(const std::vector<JailEdit>& edits,
+        const std::vector<EpairPairEdit>& pairEdits,
         bool commit = true);
-    Result<> applyVmEdits(const std::vector<VmEdit>& edits,
-        bool commit = true);
-    Result<> applyZfsEdits(const std::vector<ZfsPoolEdit>& edits,
-        bool commit = true);
+    Result<> applyJailEdits(const std::vector<JailEdit>& edits, bool commit = true);
+    Result<> applyVmEdits(const std::vector<VmEdit>& edits, bool commit = true);
+    Result<> applyZfsEdits(const std::vector<ZfsPoolEdit>& edits, bool commit = true);
     Result<> applyNeighborEdits(const std::vector<NeighborEdit>& edits, bool commit = true);
     Result<> applyAddressEdits(const std::vector<AddressEdit>& edits, bool commit = true);
     Result<> applyStaticRouteEdits(const std::vector<StaticRouteEdit>& edits, bool commit = true);
-    Result<> applyNetworkInstanceEdits(const std::vector<NetworkInstanceEdit>& edits,
-        bool commit = true);
+    Result<> applyNetworkInstanceEdits(
+        const std::vector<NetworkInstanceEdit>& edits, bool commit = true);
     Result<> applyAclEdits(const std::vector<AclEdit>& edits, bool commit = true);
     Result<> applySystemEdits(const std::vector<SystemEdit>& edits, bool commit = true);
     Result<> applyNacmEdits(const std::vector<NacmEdit>& edits, bool commit = true);
     Result<> applyIpfwEdits(const std::vector<IpfwEdit>& edits, bool commit = true);
-    Result<> applyAclAttachmentEdits(const std::vector<AclAttachmentEdit>& edits,
-        bool commit = true);
-    Result<> applySymmetricKeyEdits(const std::vector<SymmetricKeyEdit>& edits,
-        bool commit = true);
-    Result<> applyAsymmetricKeyEdits(const std::vector<AsymmetricKeyEdit>& edits,
-        bool commit = true);
+    Result<> applyAclAttachmentEdits(
+        const std::vector<AclAttachmentEdit>& edits, bool commit = true);
+    Result<> applySymmetricKeyEdits(const std::vector<SymmetricKeyEdit>& edits, bool commit = true);
+    Result<> applyAsymmetricKeyEdits(
+        const std::vector<AsymmetricKeyEdit>& edits, bool commit = true);
     Result<> applyTruststoreCertificateEdits(
         const std::vector<TruststoreCertificateEdit>& edits, bool commit = true);
     Result<> applyTruststorePublicKeyEdits(
@@ -1324,10 +1317,7 @@ private:
             : scope(operational)
         {
         }
-        ~MountScope()
-        {
-            [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
-        }
+        ~MountScope() { [[maybe_unused]] auto discarded = takeProvisionedMountInstances(); }
         OperationalScope scope;
     };
     MountScope mountScope() const;
@@ -1346,7 +1336,8 @@ private:
     Result<std::optional<libyang::DataNode>> sendNetconfRpc(const std::string& module,
         const std::string& name,
         const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves);
-    Result<> sendNetconfRpcOk(const std::string& module, const std::string& name,
+    Result<> sendNetconfRpcOk(const std::string& module,
+        const std::string& name,
         const std::vector<std::pair<std::string, std::optional<std::string>>>& leaves);
 
     // Declared before the session so it is destroyed after it: the session

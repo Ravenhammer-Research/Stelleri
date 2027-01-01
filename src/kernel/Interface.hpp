@@ -356,8 +356,7 @@ public:
     /// Unknown-to-the-table names are passed to the kernel verbatim
     /// (baseline revert of kernel-reported names); kernel rejection
     /// is surfaced.
-    Result<> setCap2Capabilities(
-        const std::vector<std::pair<std::string, bool>>& changes);
+    Result<> setCap2Capabilities(const std::vector<std::pair<std::string, bool>>& changes);
 
     Result<> addAddress(const Address& address);
     Result<> addAddress(const Address& address, const AddressOptions& options);
@@ -410,8 +409,7 @@ public:
     /// Configure this VLAN interface's parent, tag and encapsulation
     /// protocol (SIOCSETVLAN, vlanreq.vlr_proto: ETHERTYPE_VLAN for
     /// 802.1Q, ETHERTYPE_QINQ for 802.1ad; 0 selects 802.1Q).
-    Result<> setVlan(const std::string& parent, std::uint16_t tag,
-        std::uint16_t proto = 0);
+    Result<> setVlan(const std::string& parent, std::uint16_t tag, std::uint16_t proto = 0);
     /// Clear VLAN parent/tag (SIOCSETVLAN with empty parent, tag 0).
     Result<> clearVlan();
     /// Current VLAN parent/tag/proto (SIOCGETVLAN); empty parent when
@@ -457,7 +455,9 @@ public:
     /// are applied per `optionChanges` (name -> on).
     Result<> setLaggOptions(const LaggOptions& options,
         const std::vector<std::pair<std::string, bool>>& optionChanges,
-        bool applyHash, bool applyFlowidShift, bool applyRrLimit);
+        bool applyHash,
+        bool applyFlowidShift,
+        bool applyRrLimit);
 
     // Tunnel outer addresses (SIOCSIFPHYADDR/SIOCGIFPHYADDR/SIOCDIFPHYADDR)
     // for gif/gre clones (vxlan has its own commands below, though the
@@ -488,12 +488,9 @@ public:
     /// Apply the fields the caller marked present. Address/port/VNI
     /// changes may be rejected by the kernel while the interface is
     /// up/initialised; that error is surfaced, not hidden.
-    Result<> setVxlanConfig(const VxlanConfig& config,
-        const std::vector<std::string>& fields);
-    Result<> addVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac,
-        const Address& remote);
-    Result<> removeVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac,
-        const Address& remote);
+    Result<> setVxlanConfig(const VxlanConfig& config, const std::vector<std::string>& fields);
+    Result<> addVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac, const Address& remote);
+    Result<> removeVxlanFtableEntry(const std::array<std::uint8_t, 6>& mac, const Address& remote);
 
     // geneve(4) configuration over netlink (RTM_NEWLINK/RTM_GETLINK,
     // IFLA_LINKINFO kind "geneve", IFLA_GENEVE_* attributes from
@@ -503,8 +500,7 @@ public:
     /// convention as setVxlanConfig, plus "df", "ttl", "ttl-inherit",
     /// "dscp-inherit", "learn", "external"). All present fields go
     /// in one netlink message, like one ifconfig invocation.
-    Result<> setGeneveConfig(const GeneveConfig& config,
-        const std::vector<std::string>& fields);
+    Result<> setGeneveConfig(const GeneveConfig& config, const std::vector<std::string>& fields);
 
     // carp(4) virtual hosts on this interface, over the
     // generic-netlink carp family (CARP_NL_CMD_GET/SET,
@@ -571,7 +567,6 @@ public:
 
     static bool exists(const std::string& name);
 
-
     static Result<InterfaceState> get(const std::string& name);
     static Result<std::vector<InterfaceState>> list();
 
@@ -635,23 +630,21 @@ std::uint8_t mediaInstance(std::uint32_t media);
 /// EUI-64 identifier for `mac` (ifconfig 'eui64'): FF:FE inserted in
 /// the middle, universal/local bit inverted. Prefix length and the
 /// high 64 bits come from `prefix`.
-Address eui64Address(const Address& prefix,
-    const std::array<std::uint8_t, 6>& mac);
+Address eui64Address(const Address& prefix, const std::array<std::uint8_t, 6>& mac);
 /// True for a multicast IP address (geneve/vxlan group checks).
 bool isMulticastAddress(const Address& address);
 
 /// Apply "name"/"-name" low-32 capability changes to `enabled`,
 /// bounded by `supported`. IFCAP2 names are an error here; split them
 /// out with splitCapabilityChanges() first.
-Result<int> applyCapabilityChanges(int enabled, int supported,
-    const std::vector<std::string>& changes);
+Result<int> applyCapabilityChanges(
+    int enabled, int supported, const std::vector<std::string>& changes);
 
 /// Split "name"/"-name" capability changes into low-32 changes (for
 /// applyCapabilityChanges) and IFCAP2 changes as canonical
 /// name -> on pairs (for setCap2Capabilities). "rxtls" expands to
 /// rxtls4+rxtls6, as in ifconfig(8).
-Result<std::pair<std::vector<std::string>,
-    std::vector<std::pair<std::string, bool>>>>
+Result<std::pair<std::vector<std::string>, std::vector<std::pair<std::string, bool>>>>
 splitCapabilityChanges(const std::vector<std::string>& changes);
 
 /// ifconfig(8)-style names of the capability bits in `capabilities`.

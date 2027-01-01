@@ -75,7 +75,8 @@ struct Subscription {
 /// in configured (id) order.
 struct CertToNameEntry {
     std::optional<std::string> fingerprint; ///< tls-fingerprint hex, absent = any cert
-    std::string mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
+    std::string
+        mapType; ///< specified/san-rfc822-name/san-dns-name/san-ip-address/san-any/common-name
     std::optional<std::string> name; ///< specified only
     bool operator==(const CertToNameEntry&) const = default;
 };
@@ -195,8 +196,8 @@ public:
     /// subscribers (still recorded).
     void sendNotification(const libyang::DataNode& notification);
     void flushPendingNotifications();
-    void deliverLater(std::uint32_t sessionId, const libyang::DataNode& notification,
-        std::time_t timestamp);
+    void deliverLater(
+        std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
     /// Hint that operational data changed (e.g. a routing-socket
     /// event): on-change yang-push subscriptions are re-evaluated on
     /// the next runOnce instead of waiting for their dampening
@@ -216,24 +217,29 @@ public:
 private:
     static nc_server_reply* rpcTrampoline(lyd_node* rpc, nc_session* session);
     nc_server_reply* handleRpc(lyd_node* rpc, nc_session* session);
-    nc_server_reply* handleGet(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView);
-    nc_server_reply* handleGetConfig(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleGet(
+        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session, bool operationalView);
+    nc_server_reply* handleGetConfig(
+        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleEditConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleLock(const libyang::DataNode& rpc, std::uint32_t sessionId, bool lock);
     nc_server_reply* handleCopyConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleDeleteConfig(const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleSystemPower(const std::string& name, nc_session* session);
     nc_server_reply* handleEditData(const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleEstablishSubscription(lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
+    nc_server_reply* handleEstablishSubscription(
+        lyd_node* rpcRaw, const libyang::DataNode& rpc, nc_session* session);
     nc_server_reply* handleModifySubscription(const libyang::DataNode& rpc, nc_session* session);
-    nc_server_reply* handleDeleteSubscription(const libyang::DataNode& rpc, nc_session* session, bool kill);
+    nc_server_reply* handleDeleteSubscription(
+        const libyang::DataNode& rpc, nc_session* session, bool kill);
     nc_server_reply* handleResyncSubscription(const libyang::DataNode& rpc, nc_session* session);
     void checkIdleTimeout();
 
     /// NACM subject for a session, honoring transport authentication
     /// (see Subscription::subject).
     NacmSubject subjectForSession(nc_session* session) const;
-    std::optional<libyang::DataNode> filterRead(const std::optional<libyang::DataNode>& data, nc_session* session);
+    std::optional<libyang::DataNode> filterRead(
+        const std::optional<libyang::DataNode>& data, nc_session* session);
     /// NACM write check for an edit forest, including the
     /// descendant-deny-vs-parent-delete case: deleting a container
     /// is checked against every descendant present in `current`.
@@ -254,22 +260,23 @@ private:
     /// it; exec-default and the built-in wheel rule do not. With no
     /// NACM configuration the house policy applies (the transport
     /// and socket permissions are the gate), as for other RPCs.
-    Result<> checkDefaultDenyAllExec(const std::string& module,
-        const std::string& name,
-        nc_session* session);
+    Result<> checkDefaultDenyAllExec(
+        const std::string& module, const std::string& name, nc_session* session);
 
     bool maySendStream(const Subscription& subscription,
         const libyang::DataNode& notification,
         std::time_t timestamp,
         const std::optional<libyang::DataNode>& nacm);
-    void deliverToSession(std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
+    void deliverToSession(
+        std::uint32_t sessionId, const libyang::DataNode& notification, std::time_t timestamp);
     void replaySubscription(Subscription& subscription);
     void serviceSubscriptions();
     void terminateSubscription(std::uint32_t id, const std::string& reason, bool notifyOwner);
     void dropSessionSubscriptions(std::uint32_t sessionId);
     /// Selection- and NACM-filtered snapshot for a datastore
     /// subscription; also reports whether NACM excluded anything.
-    std::optional<libyang::DataNode> pushSnapshot(const Subscription& subscription, bool& incomplete);
+    std::optional<libyang::DataNode> pushSnapshot(
+        const Subscription& subscription, bool& incomplete);
     void sendPushUpdate(Subscription& subscription);
     void sendPushChange(Subscription& subscription);
     /// Operational state owned by the server itself (streams,
@@ -281,8 +288,7 @@ private:
     /// endpoints in `config` (see netconf::validateDtlsEndpoints):
     /// broken tls-server-parameters are an rpc-error naming the
     /// endpoint, not a listener that silently never binds.
-    Result<> validateSctpEndpoints(
-        const std::optional<libyang::DataNode>& config) const;
+    Result<> validateSctpEndpoints(const std::optional<libyang::DataNode>& config) const;
 
     SchemaContext& m_schema;
     Datastore& m_datastore;

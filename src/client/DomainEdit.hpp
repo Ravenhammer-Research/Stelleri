@@ -29,7 +29,6 @@ struct DomainFieldEdit {
     bool remove{false};
 };
 
-
 namespace detail {
 
 struct Domain {

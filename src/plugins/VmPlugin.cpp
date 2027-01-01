@@ -22,8 +22,7 @@ using Entries = std::map<std::string, libyang::DataNode>;
 /// Configured ZFS datasets by full name -> type, from the same
 /// candidate, so a zvol disk can be checked against the dataset
 /// definition being committed with it.
-std::map<std::string, std::string> configuredDatasets(
-    const std::optional<libyang::DataNode>& tree)
+std::map<std::string, std::string> configuredDatasets(const std::optional<libyang::DataNode>& tree)
 {
     std::map<std::string, std::string> result;
     auto zfs = yang::subtree(tree, "/stelleri-zfs:zfs");
@@ -33,16 +32,14 @@ std::map<std::string, std::string> configuredDatasets(
     for (auto pool : yang::children(*zfs, "pool", "stelleri-zfs")) {
         for (auto dataset : yang::children(pool, "dataset", "stelleri-zfs")) {
             if (auto name = yang::value(dataset, "name", "stelleri-zfs")) {
-                result[*name] = yang::value(dataset, "type", "stelleri-zfs")
-                                    .value_or("filesystem");
+                result[*name] = yang::value(dataset, "type", "stelleri-zfs").value_or("filesystem");
             }
         }
     }
     return result;
 }
 
-Result<> validate(const Entries& vms,
-    const std::optional<libyang::DataNode>& candidate)
+Result<> validate(const Entries& vms, const std::optional<libyang::DataNode>& candidate)
 {
     const auto datasets = configuredDatasets(candidate);
     std::map<std::string, std::vector<std::string>> dependsOf;
@@ -55,70 +52,66 @@ Result<> validate(const Entries& vms,
         }
         int bootDisks = 0;
         for (auto disk : yang::children(entry, "disk", kModule)) {
-            const std::string diskName
-                = yang::value(disk, "name", kModule).value_or("");
-            const std::string source
-                = yang::value(disk, "source", kModule).value_or("");
+            const std::string diskName = yang::value(disk, "name", kModule).value_or("");
+            const std::string source = yang::value(disk, "source", kModule).value_or("");
             const auto path = yang::value(disk, "path", kModule);
             const auto dataset = yang::value(disk, "dataset", kModule);
-            const std::string format
-                = yang::value(disk, "format", kModule).value_or("raw");
+            const std::string format = yang::value(disk, "format", kModule).value_or("raw");
             if (yang::boolean(disk, "boot", kModule).value_or(false)) {
                 ++bootDisks;
             }
             if (source == "zvol") {
                 if (!dataset) {
-                    return fail(std::format(
-                        "virtual machine '{}' disk '{}': source zvol needs a dataset",
-                        name, diskName));
+                    return fail(
+                        std::format("virtual machine '{}' disk '{}': source zvol needs a dataset",
+                            name, diskName));
                 }
                 if (path) {
                     return fail(std::format(
-                        "virtual machine '{}' disk '{}': source zvol takes dataset, not path",
-                        name, diskName));
+                        "virtual machine '{}' disk '{}': source zvol takes dataset, not path", name,
+                        diskName));
                 }
                 if (format != "raw") {
-                    return fail(std::format(
-                        "virtual machine '{}' disk '{}': a zvol is always raw, not {}",
-                        name, diskName, format));
+                    return fail(
+                        std::format("virtual machine '{}' disk '{}': a zvol is always raw, not {}",
+                            name, diskName, format));
                 }
                 const auto configured = datasets.find(*dataset);
-                if (configured != datasets.end()
-                    && configured->second != "volume") {
+                if (configured != datasets.end() && configured->second != "volume") {
                     return fail(std::format(
                         "virtual machine '{}' disk '{}': dataset '{}' is configured as a {}, not a volume",
                         name, diskName, *dataset, configured->second));
                 }
             } else {
                 if (!path) {
-                    return fail(std::format(
-                        "virtual machine '{}' disk '{}': source {} needs a path",
-                        name, diskName, source));
+                    return fail(
+                        std::format("virtual machine '{}' disk '{}': source {} needs a path", name,
+                            diskName, source));
                 }
                 if (dataset) {
                     return fail(std::format(
-                        "virtual machine '{}' disk '{}': source {} takes path, not dataset",
-                        name, diskName, source));
+                        "virtual machine '{}' disk '{}': source {} takes path, not dataset", name,
+                        diskName, source));
                 }
                 if (source == "device" && format != "raw") {
                     return fail(std::format(
-                        "virtual machine '{}' disk '{}': a device is always raw, not {}",
-                        name, diskName, format));
+                        "virtual machine '{}' disk '{}': a device is always raw, not {}", name,
+                        diskName, format));
                 }
             }
         }
         if (bootDisks > 1) {
-            return fail(std::format(
-                "virtual machine '{}': {} disks are marked boot; at most one may be",
-                name, bootDisks));
+            return fail(
+                std::format("virtual machine '{}': {} disks are marked boot; at most one may be",
+                    name, bootDisks));
         }
         for (auto network : yang::children(entry, "network", kModule)) {
             if (auto mac = yang::value(network, "mac-address", kModule)) {
                 auto [it, inserted] = macOwner.emplace(*mac, name);
                 if (!inserted) {
                     return fail(std::format(
-                        "mac-address {} is claimed by both virtual machine '{}' and '{}'",
-                        *mac, it->second, name));
+                        "mac-address {} is claimed by both virtual machine '{}' and '{}'", *mac,
+                        it->second, name));
                 }
             }
         }
@@ -135,8 +128,7 @@ Result<> validate(const Entries& vms,
         }
         dependsOf[name] = std::move(depends);
     }
-    return sparverius_plugin::checkDependsAcyclic(dependsOf,
-        "virtual machine");
+    return sparverius_plugin::checkDependsAcyclic(dependsOf, "virtual machine");
 }
 
 } // namespace
@@ -156,10 +148,10 @@ std::vector<std::string> VmPlugin::roots() const
 Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     const std::optional<libyang::DataNode>& running)
 {
-    const Entries desired = sparverius_plugin::entriesByKey(candidate,
-        kRootPath, "virtual-machine", kModule);
-    const Entries previous = sparverius_plugin::entriesByKey(running,
-        kRootPath, "virtual-machine", kModule);
+    const Entries desired =
+        sparverius_plugin::entriesByKey(candidate, kRootPath, "virtual-machine", kModule);
+    const Entries previous =
+        sparverius_plugin::entriesByKey(running, kRootPath, "virtual-machine", kModule);
     if (auto res = validate(desired, candidate); !res) {
         return res;
     }
@@ -175,15 +167,13 @@ Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
     for (const auto& [name, entry] : previous) {
         [[maybe_unused]] const auto& previousEntry = entry;
         if (!desired.contains(name)) {
-            operations.push_back(
-                Operation{"VM_REMOVE", name, {{"name", name}}});
+            operations.push_back(Operation{"VM_REMOVE", name, {{"name", name}}});
         }
     }
     for (const auto& [name, entry] : desired) {
         auto spec = sparverius_plugin::flattenSpec(entry);
         const auto before = previous.find(name);
-        if (before != previous.end()
-            && sparverius_plugin::flattenSpec(before->second) == spec) {
+        if (before != previous.end() && sparverius_plugin::flattenSpec(before->second) == spec) {
             continue;
         }
         operations.push_back(Operation{"VM_ENSURE", name, std::move(spec)});
@@ -192,7 +182,11 @@ Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         return {};
     }
     if (!m_backend.socketPresent || !m_backend.socketPresent()) {
-        return fail("virtual machine lifecycle needs sparverius: its " "control socket is absent, so stelleri cannot " "start, update or stop guests (sparverius " "supervises bhyve; stelleri owns the " "configuration). Nothing was applied.");
+        return fail("virtual machine lifecycle needs sparverius: its "
+                    "control socket is absent, so stelleri cannot "
+                    "start, update or stop guests (sparverius "
+                    "supervises bhyve; stelleri owns the "
+                    "configuration). Nothing was applied.");
     }
     for (const auto& operation : operations) {
         kernel::SparveriusRequest request;
@@ -200,18 +194,17 @@ Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
         request.fields = operation.fields;
         auto reply = m_backend.request(request);
         if (!reply) {
-            return fail(std::format("virtual machine '{}': {} failed: {}",
-                operation.name, operation.verb, reply.error().message));
+            return fail(std::format("virtual machine '{}': {} failed: {}", operation.name,
+                operation.verb, reply.error().message));
         }
     }
     return {};
 }
 
-Result<> VmPlugin::provideOperational(std::optional<libyang::DataNode>& root,
-    libyang::Context& ctx)
+Result<> VmPlugin::provideOperational(std::optional<libyang::DataNode>& root, libyang::Context& ctx)
 {
-    const Entries desired = sparverius_plugin::entriesByKey(root, kRootPath,
-        "virtual-machine", kModule);
+    const Entries desired =
+        sparverius_plugin::entriesByKey(root, kRootPath, "virtual-machine", kModule);
     if (desired.empty()) {
         return {};
     }
@@ -230,8 +223,7 @@ Result<> VmPlugin::provideOperational(std::optional<libyang::DataNode>& root,
             }
         }
         for (auto entry : yang::children(*vms, "virtual-machine", kModule)) {
-            const std::string name
-                = yang::value(entry, "name", kModule).value_or("");
+            const std::string name = yang::value(entry, "name", kModule).value_or("");
             sparverius_plugin::unlinkState(entry, "state", kModule);
             if (!desired.contains(name)) {
                 continue;
@@ -241,23 +233,19 @@ Result<> VmPlugin::provideOperational(std::optional<libyang::DataNode>& root,
             request.fields = {{"name", name}};
             auto reply = m_backend.request
                 ? m_backend.request(request)
-                : Result<kernel::SparveriusReply>(
-                      fail("no sparverius backend"));
+                : Result<kernel::SparveriusReply>(fail("no sparverius backend"));
             if (!reply) {
-                entry.newPath("state/supervisor", "unavailable",
-                    libyang::CreationOptions::Update);
-                entry.newPath("state/error", reply.error().message,
-                    libyang::CreationOptions::Update);
+                entry.newPath("state/supervisor", "unavailable", libyang::CreationOptions::Update);
+                entry.newPath(
+                    "state/error", reply.error().message, libyang::CreationOptions::Update);
                 continue;
             }
             if (!reply->field("supervisor")) {
-                entry.newPath("state/supervisor", "absent",
-                    libyang::CreationOptions::Update);
+                entry.newPath("state/supervisor", "absent", libyang::CreationOptions::Update);
             }
             sparverius_plugin::fillState(entry, "state", *reply,
-                {"supervisor", "pid", "console-device",
-                    "framebuffer-endpoint", "uptime-seconds", "last-exit",
-                    "error"});
+                {"supervisor", "pid", "console-device", "framebuffer-endpoint", "uptime-seconds",
+                    "last-exit", "error"});
         }
         return {};
     } catch (const std::exception& e) {

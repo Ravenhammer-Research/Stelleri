@@ -45,13 +45,12 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
 
 /// ietf-subscribed-notifications:subscription-terminated. `reason` is
 /// an identity in that module (e.g. "no-such-subscription").
-std::optional<libyang::DataNode> subscriptionTerminated(libyang::Context& ctx,
-    std::uint32_t subscriptionId,
-    const std::string& reason);
+std::optional<libyang::DataNode> subscriptionTerminated(
+    libyang::Context& ctx, std::uint32_t subscriptionId, const std::string& reason);
 
 /// ietf-subscribed-notifications:replay-completed.
-std::optional<libyang::DataNode> replayCompleted(libyang::Context& ctx,
-    std::uint32_t subscriptionId);
+std::optional<libyang::DataNode> replayCompleted(
+    libyang::Context& ctx, std::uint32_t subscriptionId);
 
 /// ietf-netconf-notifications:netconf-session-start.
 std::optional<libyang::DataNode> sessionStart(libyang::Context& ctx,

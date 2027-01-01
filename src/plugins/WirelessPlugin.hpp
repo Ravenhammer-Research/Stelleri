@@ -29,8 +29,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root,
-        libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
     /// Desired wireless configuration per interface name, translated
     /// from a candidate/running tree. Pure translation, kept separate
@@ -42,8 +42,8 @@ public:
     /// Desired parent-radio configuration per radio name, from the
     /// /stelleri-wireless:wireless/radio list. Pure translation,
     /// unit tested like desiredConfigs.
-    static std::map<std::string, kernel::WirelessRadioConfig>
-    desiredRadioConfigs(const std::optional<libyang::DataNode>& tree);
+    static std::map<std::string, kernel::WirelessRadioConfig> desiredRadioConfigs(
+        const std::optional<libyang::DataNode>& tree);
 };
 
 } // namespace stelleri

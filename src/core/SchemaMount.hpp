@@ -104,8 +104,8 @@ const std::vector<SchemaMountPoint>& schemaMountPoints();
 /// when the tree changed and should be persisted. This is the
 /// production provisioning the daemon runs before parsing startup
 /// configuration; it never invents network instances.
-Result<bool> provisionSchemaMountOperational(libyang::Context& context,
-    std::optional<libyang::DataNode>& operational);
+Result<bool> provisionSchemaMountOperational(
+    libyang::Context& context, std::optional<libyang::DataNode>& operational);
 
 /// Create shared mount contexts for the mount points in operational
 /// data. Must run before configuration below a shared mount point is
@@ -117,8 +117,8 @@ Result<bool> provisionSchemaMountOperational(libyang::Context& context,
 /// known content-id, and destroying them while mounted data
 /// exists is a use-after-free, so callers never destroy them
 /// outside parent-context teardown.
-Result<> createSharedMountContexts(libyang::Context& context,
-    const std::optional<libyang::DataNode>& operational);
+Result<> createSharedMountContexts(
+    libyang::Context& context, const std::optional<libyang::DataNode>& operational);
 
 /// Drain the mount-instance paths whose yang-library was auto-provisioned
 /// in an ext-data copy on this thread since the last drain. The Datastore
@@ -148,8 +148,7 @@ void destroySharedMountContexts(libyang::Context& context);
 /// (base->module->ctx == der->module->ctx). Building the
 /// remainder from the mounted node compiles it with the mounted
 /// context, as the data parser does.
-std::optional<libyang::DataNode> createPathAcrossMount(
-    libyang::Context& context,
+std::optional<libyang::DataNode> createPathAcrossMount(libyang::Context& context,
     std::optional<libyang::DataNode>& tree,
     const std::string& path,
     const std::optional<std::string>& value,

@@ -31,9 +31,7 @@ public:
         sparverius_plugin::Backend sparverius;
         // Read-only kernel state merged into operational data;
         // injectable so tests need no prison.
-        std::function<Result<std::optional<kernel::JailInfo>>(
-            const std::string&)>
-            findJail;
+        std::function<Result<std::optional<kernel::JailInfo>>(const std::string&)> findJail;
 
         Backend()
             : findJail([](const std::string& name) { return kernel::findJail(name); })
@@ -52,8 +50,8 @@ public:
     std::vector<std::string> roots() const override;
     Result<> apply(const std::optional<libyang::DataNode>& candidate,
         const std::optional<libyang::DataNode>& running) override;
-    Result<> provideOperational(std::optional<libyang::DataNode>& root,
-        libyang::Context& ctx) override;
+    Result<> provideOperational(
+        std::optional<libyang::DataNode>& root, libyang::Context& ctx) override;
 
 private:
     Backend m_backend;
