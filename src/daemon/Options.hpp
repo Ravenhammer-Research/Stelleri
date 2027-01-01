@@ -143,6 +143,14 @@ namespace stelleri::daemon {
         options.netconfOptions.unixSocketPath = *value;
       } else if (arg == "--no-unix-socket") {
         options.netconfOptions.unixSocketPath.reset();
+      } else if (arg == "--unix-pam") {
+        auto value = next();
+        if (!value) return std::nullopt;
+        if (value->empty()) {
+          error = "empty --unix-pam service";
+          return std::nullopt;
+        }
+        options.netconfOptions.unixPamService = *value;
       } else if (arg == "--sparverius-socket") {
         auto value = next();
         if (!value) return std::nullopt;

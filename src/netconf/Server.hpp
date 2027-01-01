@@ -118,6 +118,15 @@ namespace stelleri {
     /// NETCONF UNIX socket path. Required at startup (the UNIX socket
     /// is the only endpoint guaranteed available during boot).
     std::optional<std::string> unixSocketPath;
+    /// PAM service for UNIX-socket sessions. The peer identity is
+    /// already authenticated by libnetconf2 from socket peer
+    /// credentials (the requested username must equal the peer
+    /// uid's passwd name unless a user-mapping allows otherwise);
+    /// when this is set, the peer user must additionally pass
+    /// pam_acct_mgmt() for the service (account validity, no
+    /// password prompt: the user is already logged in). Unset:
+    /// peer-credential identity only.
+    std::optional<std::string> unixPamService;
     /// DTLS-over-SCTP bootstrap endpoints. Empty disables the
     /// bootstrap transport; endpoints configured in the datastore
     /// are served regardless.

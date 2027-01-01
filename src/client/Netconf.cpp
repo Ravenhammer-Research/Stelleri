@@ -397,7 +397,12 @@ namespace stelleri::client {
           {"ietf-tls-server",
             {"server-ident-x509-cert", "client-auth-supported",
               "client-auth-x509-cert"}},
-          {"ietf-netconf-server", {"central-netconf-server-supported"}},
+          // tls-listen gates the listen container (idle-timeout and
+          // the endpoints list the sctp/unix augments land under);
+          // without it those leaves cannot be built or enumerated
+          // here even though the server advertises the feature.
+          {"ietf-netconf-server",
+            {"central-netconf-server-supported", "tls-listen"}},
           {"stelleri-sctp-server", {"sctp-listen"}},
           {"libnetconf2-netconf-server", {"unix-socket-path"}},
         };
@@ -2123,7 +2128,8 @@ namespace stelleri::client {
           const std::pair<std::string, std::string> targets[] = {
             {"description", std::format("{}/description|", base)},
             {"enabled", std::format("{}/enabled|false", base)},
-            {"mtu", std::format("{}/ietf-ip:ipv4/mtu|0", base)},
+            // Placeholder must satisfy the leaf range (68..max).
+            {"mtu", std::format("{}/ietf-ip:ipv4/mtu|1500", base)},
             {"media",
               std::format("{}/stelleri-interfaces:media|autoselect", base)},
             {"network-instance",

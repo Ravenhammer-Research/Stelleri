@@ -27,6 +27,7 @@
 #include <format>
 #include <optional>
 #include <pwd.h>
+#include <security/pam_appl.h>
 #include <set>
 #include <sstream>
 #include <string>
@@ -370,13 +371,11 @@ namespace stelleri {
         lyd_free_all(config);
         return fail("cannot configure the NETCONF UNIX socket endpoint");
       }
-      passwd* pw = ::getpwuid(::geteuid());
-      if (!pw ||
-        nc_server_config_add_unix_user_mapping(
-          serverCtx, "stelleri-unix", pw->pw_name, "*", &config) != 0) {
-        lyd_free_all(config);
-        return fail("cannot configure the NETCONF UNIX socket user mapping");
-      }
+      // No unix user-mapping: libnetconf2 then requires the
+      // requested username to equal the peer uid's passwd name
+      // for every user, including the daemon's own. A "*" mapping
+      // for the daemon user (the old behaviour) let a root client
+      // assert any username, defeating peer-credential identity.
     }
     if (lyd_new_implicit_tree(config, LYD_IMPLICIT_NO_STATE, nullptr) !=
       LY_SUCCESS) {
@@ -762,13 +761,50 @@ namespace stelleri {
     }
   }
 
+  namespace {
+
+    // PAM account check for an already-authenticated UNIX peer:
+    // pam_acct_mgmt only, no conversation/password (the user is
+    // logged in; peer credentials proved who they are). Any PAM
+    // prompt is refused by the null conversation.
+    bool pamAccountOk(const std::string& service, const std::string& user)
+    {
+      // Fail closed on a missing service file: OpenPAM otherwise
+      // falls back to the "other" service, which permits.
+      if (service.empty() ||
+        service.find('/') != std::string::npos ||
+        !std::filesystem::exists(
+          std::filesystem::path("/etc/pam.d") / service)) {
+        return false;
+      }
+      pam_conv conv{};
+      conv.conv = [](int, const struct pam_message**,
+                      struct pam_response**, void*) -> int {
+        return PAM_CONV_ERR;
+      };
+      pam_handle_t* pamh = nullptr;
+      if (::pam_start(service.c_str(), user.c_str(), &conv, &pamh) !=
+        PAM_SUCCESS) {
+        return false;
+      }
+      const int rc = ::pam_acct_mgmt(pamh, 0);
+      ::pam_end(pamh, rc);
+      return rc == PAM_SUCCESS;
+    }
+
+  } // namespace
+
   NacmSubject NetconfServer::subjectForSession(nc_session* session) const
   {
     const std::string user =
       nc_session_get_username(session) ? nc_session_get_username(session) : "";
     switch (nc_session_get_ti(session)) {
       case NC_TI_UNIX:
-        // Username comes from UNIX peer credentials.
+        // Username is peer-derived: libnetconf2 gets the peer uid
+        // from the socket (unsock_get_uid) and rejects a requested
+        // username that is not the peer uid's passwd name, unless
+        // a configured user-mapping allows it. Groups are the
+        // system groups of that user (Nacm::subjectForUser).
         return Nacm::subjectForUser(user);
       case NC_TI_SCTP_DTLS:
         // The verified client certificate names the username sent
@@ -832,6 +868,16 @@ namespace stelleri {
             nc_session_set_status(session, NC_STATUS_INVALID);
             nc_session_free(session, nullptr);
             break;
+          }
+          if (ti == NC_TI_UNIX && m_options.unixPamService) {
+            const std::string user = nc_session_get_username(session)
+              ? nc_session_get_username(session)
+              : "";
+            if (!pamAccountOk(*m_options.unixPamService, user)) {
+              nc_session_set_status(session, NC_STATUS_INVALID);
+              nc_session_free(session, nullptr);
+              break;
+            }
           }
           if (m_options.maxSessions &&
             m_sessions.size() >= m_options.maxSessions) {

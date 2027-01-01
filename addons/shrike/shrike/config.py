@@ -748,6 +748,13 @@ class ConfigMixin:
                             rec(base + ("ntp-server", name, "address"), name)
                     if len(tail) in (4, 5) and tail[3] in (
                             "address", "association-type", "iburst", "prefer"):
+                        if not delete and tail[3] != "address":
+                            # The transport choice (udp/address) is
+                            # mandatory for a new server entry; the
+                            # grammar names servers by address, so
+                            # record it alongside the leaf or a fresh
+                            # entry fails validation.
+                            rec(base + ("ntp-server", name, "address"), name)
                         return rec(base + ("ntp-server", name, tail[3]),
                                    tail[4] if len(tail) == 5 else "")
                 return False

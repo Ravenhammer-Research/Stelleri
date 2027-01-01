@@ -243,5 +243,7 @@ def build(cmd, L, P, modesets):
             "apply the candidate configuration"),
         cmd((L("rollback"),), lambda s, p: s.do_rollback(p), config,
             "discard the candidate configuration"),
+        cmd((L("discard"),), lambda s, p: s.do_rollback(p), config,
+            "discard the candidate configuration"),
     ]
     return commands

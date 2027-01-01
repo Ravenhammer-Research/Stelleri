@@ -349,7 +349,11 @@ namespace stelleri {
       if (!current) {
         return std::unexpected(current.error());
       }
-      if (*current != target) {
+      // An empty baseline means the host had no hostname before
+      // stelleri managed it; sethostname(3) cannot unset one, so
+      // removing the leaf leaves the current name in place instead
+      // of failing the commit with an invalid empty hostname.
+      if (!target.empty() && *current != target) {
         if (auto set = m_hostname.set(target); !set) {
           return set;
         }

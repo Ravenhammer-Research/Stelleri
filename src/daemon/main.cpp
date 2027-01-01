@@ -57,6 +57,7 @@ namespace {
       "  --no-netconf               do not start the NETCONF server\n"
       "  --unix-socket PATH         NETCONF UNIX socket (default /var/run/stelleri/netconf.sock)\n"
       "  --no-unix-socket           disable the NETCONF UNIX socket\n"
+      "  --unix-pam SERVICE         PAM account check for UNIX-socket peer user (e.g. stelleri-netconf; no password prompt)\n"
       "  --sparverius-socket PATH   sparverius (PID 1) control socket for system-restart/shutdown and jail/VM/ZFS lifecycle (default /var/run/sparverius/control.sock)\n"
       "  --no-sparverius-socket     refuse system-restart/shutdown and jail/VM/ZFS lifecycle (no sparverius IPC)\n"
       "  --sctp ADDR:PORT           bootstrap DTLS-over-SCTP endpoint (repeatable; requires --dtls-cert/--dtls-key/--dtls-ca; plain SCTP does not exist)\n"

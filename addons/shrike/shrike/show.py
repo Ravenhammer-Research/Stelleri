@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import grp
+import os
+import pwd
 import re
 
 from . import output
@@ -188,6 +191,24 @@ class ShowMixin:
     def do_show_candidate(self, params: dict[str, str]) -> None:
         text = self.session.render()
         output.print_line(text if text else "(no candidate changes)")
+
+    def do_show_session(self, params: dict[str, str]) -> None:
+        # On the UNIX socket the server authenticates this same
+        # identity from peer credentials (requested username must
+        # equal the peer uid's passwd name); groups are the NACM
+        # subject's system groups.
+        entry = pwd.getpwuid(os.geteuid())
+        groups = []
+        for gid in os.getgroups():
+            try:
+                groups.append(grp.getgrgid(gid).gr_name)
+            except KeyError:
+                groups.append(str(gid))
+        output.print_line(f"user: {entry.pw_name} (uid {entry.pw_uid})")
+        output.print_line(f"groups: {', '.join(groups) if groups else '-'}")
+        output.print_line(
+            "authentication: UNIX peer credentials"
+            " (server verifies peer uid; optional PAM account check)")
 
     def do_show_instances(self, params: dict[str, str]) -> None:
         instances = self.client.discover()

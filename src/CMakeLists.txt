@@ -104,7 +104,7 @@ target_include_directories(stelleri-netconf
 # stelleri-kernel for the ietf-system set-current-datetime RPC.
 # OpenSSL::Crypto for Keystore.cpp (CMS/X509/EVP key material).
 find_package(OpenSSL REQUIRED)
-target_link_libraries(stelleri-netconf PUBLIC stelleri-core stelleri-kernel PRIVATE netconf2 yang OpenSSL::Crypto)
+target_link_libraries(stelleri-netconf PUBLIC stelleri-core stelleri-kernel PRIVATE netconf2 yang OpenSSL::Crypto pam)
 target_compile_options(stelleri-netconf PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(stelleri-client STATIC

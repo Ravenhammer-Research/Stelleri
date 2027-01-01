@@ -190,6 +190,23 @@ TEST_F(SystemPluginTest, ApplyAndRemovalReconcilesDaemons)
     EXPECT_TRUE(ntpSources.empty());
 }
 
+TEST_F(SystemPluginTest, HostnameRemovalWithEmptyBaseline)
+{
+    // A host with no hostname: setting one works, removing it must
+    // not fail trying to restore the empty baseline (sethostname
+    // cannot unset); the current name is left in place.
+    currentHostname.clear();
+    SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
+    auto tree = build({
+        {"/ietf-system:system/hostname", "lab1.example.com"},
+    });
+    ASSERT_TRUE(tree.has_value());
+    ASSERT_TRUE(plugin.apply(tree, std::nullopt).has_value());
+    EXPECT_EQ(currentHostname, "lab1.example.com");
+    ASSERT_TRUE(plugin.apply(std::nullopt, tree).has_value());
+    EXPECT_EQ(currentHostname, "lab1.example.com");
+}
+
 TEST_F(SystemPluginTest, UnconfiguredDomainsAreLeftAlone)
 {
     SystemPlugin plugin(paths, hostnameBackend, std::nullopt, daemonBackend);
