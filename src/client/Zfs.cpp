@@ -10,7 +10,8 @@
 namespace stelleri::client {
   namespace {
 
-    const detail::Domain& zfsDomain() {
+    const detail::Domain& zfsDomain()
+    {
       static const detail::Domain domain{"stelleri-zfs", "zfs", "pool",
         {"name", "enabled", "create", "destroy-on-remove", "altroot",
           "cachefile", "scrub", "vdev/name", "vdev/type", "dataset/name",
@@ -29,11 +30,13 @@ namespace stelleri::client {
   } // namespace
 
   Result<std::vector<LeafEdit>> zfsLeafEdits(
-    const std::vector<ZfsPoolEdit>& edits) {
+    const std::vector<ZfsPoolEdit>& edits)
+  {
     return detail::domainLeafEdits(zfsDomain(), edits, "zfs pool");
   }
 
-  std::vector<ZfsPool> parseZfsPools(const libyang::DataNode& data) {
+  std::vector<ZfsPool> parseZfsPools(const libyang::DataNode& data)
+  {
     std::vector<ZfsPool> result;
     const detail::Domain& domain = zfsDomain();
     auto container = detail::containerNode(data, domain);
@@ -95,7 +98,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<std::vector<ZfsPool>> NetconfSession::zfsPools() {
+  Result<std::vector<ZfsPool>> NetconfSession::zfsPools()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -109,7 +113,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyZfsEdits(
-    const std::vector<ZfsPoolEdit>& edits, bool commit) {
+    const std::vector<ZfsPoolEdit>& edits, bool commit)
+  {
     auto leafEdits = zfsLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());

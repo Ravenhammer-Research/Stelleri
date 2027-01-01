@@ -177,22 +177,23 @@ namespace stelleri::kernel {
     // the connector/csign/netaccesskey for this BSS).
     std::optional<std::string> dppConfiguratorConnectivity;
     std::optional<std::string> dppMudUrl;
-    bool empty() const {
-      return !channel && hwMode.empty() && !ieee80211n && !ieee80211ac
-        && !ieee80211ax && htCapab.empty() && vhtCapab.empty() && !maxNumSta
-        && !apIsolate && !ignoreBroadcastSsid && !bridge
-        && !wpaGroupRekeySeconds && !radiusAuthServer && !radiusAuthPort
-        && !radiusAuthSecret && !radiusAuthSecretKeystoreRef && !eapServer
-        && !eapUserFile && !eapCaCertificate && !eapServerCertificate
-        && !eapPrivateKey && !eapPrivateKeyPassphrase && !eapServerId
-        && !eapAsymmetricKeyRef && !eapCertificateRef && !eapCaTruststoreRef
-        && !eapPrivateKeyPassphraseKeystoreRef && !eapCaPem
-        && !eapServerCertificatePem && !eapPrivateKeyPem && !mobilityDomain
-        && !nasIdentifier && !r0KeyLifetimeMinutes && !r1KeyHolder
-        && !reassociationDeadlineMs && !ftOverDs && !ftPskGenerateLocal
-        && !pmkR1Push && r0kh.empty() && r1kh.empty() && !filsRealm
-        && !filsCacheId && !filsDhGroup && !dppConfiguratorConnectivity
-        && !dppMudUrl;
+    bool empty() const
+    {
+      return !channel && hwMode.empty() && !ieee80211n && !ieee80211ac &&
+        !ieee80211ax && htCapab.empty() && vhtCapab.empty() && !maxNumSta &&
+        !apIsolate && !ignoreBroadcastSsid && !bridge &&
+        !wpaGroupRekeySeconds && !radiusAuthServer && !radiusAuthPort &&
+        !radiusAuthSecret && !radiusAuthSecretKeystoreRef && !eapServer &&
+        !eapUserFile && !eapCaCertificate && !eapServerCertificate &&
+        !eapPrivateKey && !eapPrivateKeyPassphrase && !eapServerId &&
+        !eapAsymmetricKeyRef && !eapCertificateRef && !eapCaTruststoreRef &&
+        !eapPrivateKeyPassphraseKeystoreRef && !eapCaPem &&
+        !eapServerCertificatePem && !eapPrivateKeyPem && !mobilityDomain &&
+        !nasIdentifier && !r0KeyLifetimeMinutes && !r1KeyHolder &&
+        !reassociationDeadlineMs && !ftOverDs && !ftPskGenerateLocal &&
+        !pmkR1Push && r0kh.empty() && r1kh.empty() && !filsRealm &&
+        !filsCacheId && !filsDhGroup && !dppConfiguratorConnectivity &&
+        !dppMudUrl;
     }
     bool operator==(const WirelessHostapConfig&) const = default;
   };
@@ -244,12 +245,13 @@ namespace stelleri::kernel {
     /// does not revert it (no unset ioctl).
     WlanLongTailConfig longTail;
 
-    bool empty() const {
-      return mode.empty() && !parentDevice && !macAddress && !uniqueBssid
-        && !vapBssid && !beacons && !country && roaming.empty() && !powerSave
-        && !backgroundScan && !scanIntervalSeconds && !bgscanThresholdDb
-        && !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds
-        && !relativeRssi && !hostap && networks.empty() && longTail.empty();
+    bool empty() const
+    {
+      return mode.empty() && !parentDevice && !macAddress && !uniqueBssid &&
+        !vapBssid && !beacons && !country && roaming.empty() && !powerSave &&
+        !backgroundScan && !scanIntervalSeconds && !bgscanThresholdDb &&
+        !bgscanShortIntervalSeconds && !bgscanLongIntervalSeconds &&
+        !relativeRssi && !hostap && networks.empty() && longTail.empty();
     }
     bool operator==(const WirelessConfig&) const = default;
   };
@@ -386,7 +388,8 @@ namespace stelleri::kernel {
     /// channels flagged REQ_ECM are included only when true.
     std::optional<bool> ecm;
     std::optional<double> txPowerMaxDb; // dBm, .5 dB resolution
-    bool empty() const {
+    bool empty() const
+    {
       return !country && !regdomain && !location && !ecm && !txPowerMaxDb;
     }
     bool operator==(const WirelessRadioConfig&) const = default;

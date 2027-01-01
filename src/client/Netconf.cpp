@@ -40,19 +40,22 @@ extern "C" struct nc_session* nc_connect_sctp_dtls(const char* host,
 namespace stelleri::client {
   namespace {
 
-    Error wrap(std::string_view action, const std::exception& exception) {
+    Error wrap(std::string_view action, const std::exception& exception)
+    {
       return Error{std::format("{}: {}", action, exception.what())};
     }
 
     std::string leaf(const libyang::DataNode& parent,
       std::string_view name,
-      std::string_view module) {
+      std::string_view module)
+    {
       return yang::value(parent, name, module).value_or("");
     }
 
     std::uint32_t number(const libyang::DataNode& parent,
       std::string_view name,
-      std::string_view module) {
+      std::string_view module)
+    {
       const auto text = leaf(parent, name, module);
       return text.empty()
         ? 0
@@ -61,7 +64,8 @@ namespace stelleri::client {
 
     std::uint64_t number64(const libyang::DataNode& parent,
       std::string_view name,
-      std::string_view module) {
+      std::string_view module)
+    {
       const auto text = leaf(parent, name, module);
       return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
     }
@@ -70,7 +74,8 @@ namespace stelleri::client {
     // deletion uses the C API here (see AGENTS.md).
     Result<> markOperation(libyang::Context& ctx,
       const libyang::DataNode& node,
-      const std::string& operation) {
+      const std::string& operation)
+    {
       ly_ctx* rawCtx = retrieveContext(ctx);
       const lys_module* module =
         ly_ctx_get_module(rawCtx, "ietf-netconf", nullptr);
@@ -82,8 +87,7 @@ namespace stelleri::client {
           "the ietf-netconf module is not loaded in the client context");
       }
       if (lyd_new_meta(rawCtx, getRawNode(node), module, "operation",
-            operation.c_str(), 0, nullptr)
-        != LY_SUCCESS) {
+            operation.c_str(), 0, nullptr) != LY_SUCCESS) {
         return fail(std::format(
           "cannot mark the edit node with operation {}", operation));
       }
@@ -91,17 +95,20 @@ namespace stelleri::client {
     }
 
     Result<> markOperationDelete(
-      libyang::Context& ctx, const libyang::DataNode& node) {
+      libyang::Context& ctx, const libyang::DataNode& node)
+    {
       return markOperation(ctx, node, "delete");
     }
 
     // The top-level node name (with module) of an absolute data path.
-    std::string topLevelOf(const std::string& path) {
+    std::string topLevelOf(const std::string& path)
+    {
       const auto slash = path.find('/', 1);
       return path.substr(0, slash);
     }
 
-    libyang::DataNode treeRoot(libyang::DataNode node) {
+    libyang::DataNode treeRoot(libyang::DataNode node)
+    {
       while (auto parent = node.parent()) {
         node = *parent;
       }
@@ -114,7 +121,8 @@ namespace stelleri::client {
       std::vector<libyang::DataNode>& trees,
       const std::string& path,
       const std::string& value,
-      bool remove = false) {
+      bool remove = false)
+    {
       try {
         const std::string top = topLevelOf(path);
         std::optional<libyang::DataNode> node;
@@ -147,8 +155,8 @@ namespace stelleri::client {
           if (!target) {
             return fail(std::format("cannot build the edit for {}", path));
           }
-          while (target->schema().nodeType() == libyang::NodeType::Leaf
-            && target->schema().asLeaf().isKey()) {
+          while (target->schema().nodeType() == libyang::NodeType::Leaf &&
+            target->schema().asLeaf().isKey()) {
             if (auto parent = target->parent()) {
               target = *parent;
             } else {
@@ -172,7 +180,8 @@ namespace stelleri::client {
       std::vector<libyang::DataNode>& trees,
       const std::string& path,
       const std::optional<std::string>& value,
-      const std::string& operation = "merge") {
+      const std::string& operation = "merge")
+    {
       try {
         const std::string top = topLevelOf(path);
         std::optional<libyang::DataNode> node;
@@ -208,8 +217,8 @@ namespace stelleri::client {
           return fail(std::format("cannot build the edit for {}", path));
         }
         if (operation == "delete" || operation == "remove") {
-          while (target->schema().nodeType() == libyang::NodeType::Leaf
-            && target->schema().asLeaf().isKey()) {
+          while (target->schema().nodeType() == libyang::NodeType::Leaf &&
+            target->schema().asLeaf().isKey()) {
             if (auto parent = target->parent()) {
               target = *parent;
             } else {
@@ -226,7 +235,8 @@ namespace stelleri::client {
 
     std::vector<std::string> leafList(const libyang::DataNode& parent,
       std::string_view name,
-      std::string_view module) {
+      std::string_view module)
+    {
       std::vector<std::string> result;
       for (auto node : yang::children(parent, name, module)) {
         if (node.isTerm()) {
@@ -240,10 +250,11 @@ namespace stelleri::client {
     std::optional<libyang::DataNode> findTopLevel(
       const libyang::DataNode& start,
       std::string_view name,
-      std::string_view module) {
+      std::string_view module)
+    {
       for (auto sibling : start.siblings()) {
-        if (!sibling.isOpaque() && sibling.schema().name() == name
-          && sibling.schema().module().name() == module) {
+        if (!sibling.isOpaque() && sibling.schema().name() == name &&
+          sibling.schema().module().name() == module) {
           return sibling;
         }
       }
@@ -261,7 +272,8 @@ namespace stelleri::client {
       std::optional<libyang::DataNode> mountOperational;
     };
 
-    Result<ClientContext> makeClientContext(const std::string& yangDir) {
+    Result<ClientContext> makeClientContext(const std::string& yangDir)
+    {
       ClientContext result;
       auto& context = result.context;
       if (!yangDir.empty()) {
@@ -410,18 +422,20 @@ namespace stelleri::client {
             [[maybe_unused]] auto created =
               createSharedMountContexts(*context, result.mountOperational);
           }
-        } catch (const std::exception&) {}
+        } catch (const std::exception&) {
+        }
       }
       return result;
     }
 
-    std::string currentUsername() {
+    std::string currentUsername()
+    {
       passwd* pw = ::getpwuid(::geteuid());
       return pw != nullptr ? pw->pw_name : "";
     }
 
-    std::string anyLeaf(
-      const libyang::DataNode& parent, std::string_view name) {
+    std::string anyLeaf(const libyang::DataNode& parent, std::string_view name)
+    {
       // Envelope leaves (eventTime) live on opaque nodes; match by name
       // without requiring schema (yang::value throws on opaque children).
       for (auto child : parent.immediateChildren()) {
@@ -441,7 +455,8 @@ namespace stelleri::client {
       return {};
     }
 
-    std::vector<ConfigEntry> flattenEntries(const libyang::DataNode& node) {
+    std::vector<ConfigEntry> flattenEntries(const libyang::DataNode& node)
+    {
       std::vector<ConfigEntry> entries;
       if (node.isTerm()) {
         entries.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
@@ -455,7 +470,8 @@ namespace stelleri::client {
       return entries;
     }
 
-    std::string qualifyIdentity(const std::string& value, const char* module) {
+    std::string qualifyIdentity(const std::string& value, const char* module)
+    {
       return value.find(':') != std::string::npos
         ? value
         : std::format("{}:{}", std::string(module), value);
@@ -463,28 +479,29 @@ namespace stelleri::client {
 
   } // namespace
 
-  std::vector<Route> parseRoutes(const libyang::DataNode& data) {
+  std::vector<Route> parseRoutes(const libyang::DataNode& data)
+  {
     std::vector<Route> result;
     // Walk every top-level tree: RIBs live under the global
     // /ietf-routing:routing and, for mounted instances, below
     // /ietf-network-instance:network-instances/network-instance/<root>.
     for (auto top : data.siblings()) {
       for (auto node : top.childrenDfs()) {
-        if (node.isOpaque() || node.schema().name() != "rib"
-          || node.schema().module().name() != "ietf-routing") {
+        if (node.isOpaque() || node.schema().name() != "rib" ||
+          node.schema().module().name() != "ietf-routing") {
           continue;
         }
         auto parent = node.parent();
-        if (!parent || parent->isOpaque()
-          || parent->schema().name() != "ribs") {
+        if (!parent || parent->isOpaque() ||
+          parent->schema().name() != "ribs") {
           continue;
         }
         std::string instanceName;
         std::uint32_t instanceFib = 0;
         for (auto ancestor = node.parent(); ancestor;
           ancestor = ancestor->parent()) {
-          if (ancestor->schema().name() == "network-instance"
-            && ancestor->schema().module().name() == "ietf-network-instance") {
+          if (ancestor->schema().name() == "network-instance" &&
+            ancestor->schema().module().name() == "ietf-network-instance") {
             instanceName = leaf(*ancestor, "name", "ietf-network-instance");
             instanceFib = number(*ancestor, "fib", "stelleri-fib");
             break;
@@ -503,9 +520,10 @@ namespace stelleri::client {
           route.rib = ribName;
           route.addressFamily = addressFamily;
           route.networkInstance = instanceName;
-          route.fib = ribFib ? static_cast<std::uint32_t>(
-                                 std::strtoul(ribFib->c_str(), nullptr, 10))
-                             : instanceFib;
+          route.fib = ribFib
+            ? static_cast<std::uint32_t>(
+                std::strtoul(ribFib->c_str(), nullptr, 10))
+            : instanceFib;
           route.destinationPrefix = anyLeaf(entry, "destination-prefix");
           const auto slash = route.destinationPrefix.rfind('/');
           if (slash != std::string::npos) {
@@ -521,8 +539,8 @@ namespace stelleri::client {
                 std::to_string(route.prefixLength));
             }
           }
-          if (addressFamily.find("ipv6") != std::string::npos
-            || route.destination.find(':') != std::string::npos) {
+          if (addressFamily.find("ipv6") != std::string::npos ||
+            route.destination.find(':') != std::string::npos) {
             route.family = "ipv6";
           } else if (!route.destination.empty()) {
             route.family = "ipv4";
@@ -579,12 +597,12 @@ namespace stelleri::client {
           }
           bool duplicate = false;
           for (const auto& seen : result) {
-            if (seen.networkInstance == route.networkInstance
-              && seen.rib == route.rib
-              && seen.destinationPrefix == route.destinationPrefix
-              && seen.gateway == route.gateway
-              && seen
-                   .interface == route.interface && seen.specialNextHop == route.specialNextHop) {
+            if (seen.networkInstance == route.networkInstance &&
+              seen.rib == route.rib &&
+              seen.destinationPrefix == route.destinationPrefix &&
+              seen.gateway == route.gateway &&
+              seen.interface == route.interface &&
+              seen.specialNextHop == route.specialNextHop) {
               duplicate = true;
               break;
             }
@@ -599,7 +617,8 @@ namespace stelleri::client {
   }
 
   std::vector<NetworkInstance> parseNetworkInstances(
-    const libyang::DataNode& data) {
+    const libyang::DataNode& data)
+  {
     std::vector<NetworkInstance> result;
     auto instances =
       findTopLevel(data, "network-instances", "ietf-network-instance");
@@ -635,7 +654,8 @@ namespace stelleri::client {
     return result;
   }
 
-  SystemConfig parseSystemConfig(const libyang::DataNode& data) {
+  SystemConfig parseSystemConfig(const libyang::DataNode& data)
+  {
     SystemConfig config;
     auto system = findTopLevel(data, "system", "ietf-system");
     if (!system) {
@@ -701,7 +721,8 @@ namespace stelleri::client {
     return config;
   }
 
-  SystemState parseSystemState(const libyang::DataNode& data) {
+  SystemState parseSystemState(const libyang::DataNode& data)
+  {
     SystemState state;
     auto systemState = findTopLevel(data, "system-state", "ietf-system");
     if (!systemState) {
@@ -744,9 +765,12 @@ namespace stelleri::client {
     : context_(std::move(context))
     , mountOperational_(std::move(mountOperational))
     , session_(std::move(session))
-    , rawSession_(rawSession) {}
+    , rawSession_(rawSession)
+  {
+  }
 
-  NetconfSession::MountScope NetconfSession::mountScope() const {
+  NetconfSession::MountScope NetconfSession::mountScope() const
+  {
     return MountScope(mountOperational_);
   }
 
@@ -757,11 +781,13 @@ namespace stelleri::client {
     , mountOperational_(std::move(other.mountOperational_))
     , session_(std::move(other.session_))
     , rawSession_(other.rawSession_)
-    , pendingNotifications_(std::move(other.pendingNotifications_)) {
+    , pendingNotifications_(std::move(other.pendingNotifications_))
+  {
     other.rawSession_ = nullptr;
   }
 
-  NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept {
+  NetconfSession& NetconfSession::operator=(NetconfSession&& other) noexcept
+  {
     if (this != &other) {
       session_ = std::move(other.session_);
       context_ = std::move(other.context_);
@@ -774,7 +800,8 @@ namespace stelleri::client {
   }
 
   Result<NetconfSession> NetconfSession::connectUnix(
-    const std::string& path, const std::string& yangDir) {
+    const std::string& path, const std::string& yangDir)
+  {
     try {
       // The unix client sends its user name to the server before the NETCONF
       // hello; the server waits for it (nc_accept_unix_read_username).
@@ -822,20 +849,21 @@ namespace stelleri::client {
   }
 
   Result<std::pair<std::string, std::uint16_t>> NetconfSession::parseHostPort(
-    const std::string& target) {
+    const std::string& target)
+  {
     if (target.empty()) {
       return fail("missing host:port");
     }
     if (target.front() == '[') {
       const auto close = target.find(']');
-      if (close == std::string::npos || close + 2 > target.size()
-        || target[close + 1] != ':') {
+      if (close == std::string::npos || close + 2 > target.size() ||
+        target[close + 1] != ':') {
         return fail(std::format("invalid IPv6 host:port '{}'", target));
       }
       const auto host = target.substr(1, close - 1);
       const auto portText = target.substr(close + 2);
-      if (host.empty() || portText.empty()
-        || portText.find_first_not_of("0123456789") != std::string::npos) {
+      if (host.empty() || portText.empty() ||
+        portText.find_first_not_of("0123456789") != std::string::npos) {
         return fail(std::format("invalid port in '{}'", target));
       }
       const auto port = std::stoul(portText);
@@ -865,7 +893,8 @@ namespace stelleri::client {
   }
 
   Result<NetconfSession> NetconfSession::connectSctpDtls(
-    const DtlsSctpOptions& options) {
+    const DtlsSctpOptions& options)
+  {
     // Plain SCTP does not exist and SSH never will: refuse to connect
     // without DTLS certificate material instead of falling back.
     if (options.host.empty() || options.port == 0) {
@@ -891,8 +920,8 @@ namespace stelleri::client {
     try {
       const std::string user =
         options.username.empty() ? currentUsername() : options.username;
-      if (user.empty() || user.size() > 64
-        || user.find_first_of("\r\n") != std::string::npos) {
+      if (user.empty() || user.size() > 64 ||
+        user.find_first_of("\r\n") != std::string::npos) {
         return fail("DTLS/SCTP username must be 1..64 characters on one line "
                     "(the client certificate must name it)");
       }
@@ -936,7 +965,8 @@ namespace stelleri::client {
     const std::string& caPath,
     const std::string& yangDir,
     const std::string& username,
-    const std::string& password) {
+    const std::string& password)
+  {
     DtlsSctpOptions options;
     options.host = host;
     options.port = port;
@@ -949,7 +979,8 @@ namespace stelleri::client {
     return connectSctpDtls(options);
   }
 
-  Result<std::vector<Interface>> NetconfSession::interfaces() {
+  Result<std::vector<Interface>> NetconfSession::interfaces()
+  {
     auto scope = mountScope();
     try {
       auto data = session_->getData(
@@ -1082,7 +1113,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<Route>> NetconfSession::routes() {
+  Result<std::vector<Route>> NetconfSession::routes()
+  {
     auto scope = mountScope();
     try {
       auto data = session_->getData(
@@ -1096,7 +1128,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<NetworkInstance>> NetconfSession::networkInstances() {
+  Result<std::vector<NetworkInstance>> NetconfSession::networkInstances()
+  {
     auto scope = mountScope();
     try {
       auto data = session_->getData(
@@ -1110,7 +1143,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<Neighbor>> NetconfSession::neighbors() {
+  Result<std::vector<Neighbor>> NetconfSession::neighbors()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -1146,7 +1180,8 @@ namespace stelleri::client {
     }
   }
 
-  std::vector<Acl> parseAcls(const libyang::DataNode& data) {
+  std::vector<Acl> parseAcls(const libyang::DataNode& data)
+  {
     std::vector<Acl> result;
     auto aclsNode = findTopLevel(data, "acls", "ietf-access-control-list");
     if (!aclsNode) {
@@ -1220,18 +1255,18 @@ namespace stelleri::client {
           const auto dash = [](const std::string& value) {
             return value.empty() ? std::string("-") : value;
           };
-          const auto withMask = [](const std::string& mac,
-                                  const std::string& mask) {
-            if (mac.empty()) {
-              return std::string("-");
-            }
-            return std::format("{}/{}", mask.empty() ? mac : mac, mask);
-          };
+          const auto withMask =
+            [](const std::string& mac, const std::string& mask) {
+              if (mac.empty()) {
+                return std::string("-");
+              }
+              return std::format("{}/{}", mask.empty() ? mac : mac, mask);
+            };
           std::string summary = std::format("{} {} {} {} {} {}", ace.name,
             dash(ace.family), dash(ace.protocol), dash(ace.sourceNetwork),
             dash(ace.destinationNetwork), dash(ace.forwarding));
-          if (!ace.ethSourceMac.empty() || !ace.ethDestinationMac.empty()
-            || !ace.ethertype.empty()) {
+          if (!ace.ethSourceMac.empty() || !ace.ethDestinationMac.empty() ||
+            !ace.ethertype.empty()) {
             summary += std::format(" eth {} {} {}",
               withMask(ace.ethSourceMac, ace.ethSourceMacMask),
               withMask(ace.ethDestinationMac, ace.ethDestinationMacMask),
@@ -1248,7 +1283,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<std::vector<Acl>> NetconfSession::acls() {
+  Result<std::vector<Acl>> NetconfSession::acls()
+  {
     try {
       auto data = session_->get();
       if (!data) {
@@ -1264,19 +1300,21 @@ namespace stelleri::client {
 
     // Presence of a leaf by name only (grouping leaves: see parseAcls).
     // The value itself is never read for secret/public-blob leaves.
-    bool hasLeaf(const libyang::DataNode& parent, const char* name) {
+    bool hasLeaf(const libyang::DataNode& parent, const char* name)
+    {
       return yang::child(parent, name).has_value();
     }
 
-    std::string anyLeafValue(
-      const libyang::DataNode& parent, const char* name) {
+    std::string anyLeafValue(const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name).value_or("");
     }
 
     void parseEncryptedBy(const libyang::DataNode& encryptedContainer,
       std::string& valueFormat,
       std::string& symmetricRef,
-      std::string& asymmetricRef) {
+      std::string& asymmetricRef)
+    {
       valueFormat = anyLeafValue(encryptedContainer, "encrypted-value-format");
       if (auto by = yang::child(encryptedContainer, "encrypted-by")) {
         symmetricRef = anyLeafValue(*by, "symmetric-key-ref");
@@ -1286,7 +1324,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Keystore parseKeystore(const libyang::DataNode& data) {
+  Keystore parseKeystore(const libyang::DataNode& data)
+  {
     Keystore result;
     auto keystore = findTopLevel(data, "keystore", "ietf-keystore");
     if (!keystore) {
@@ -1351,7 +1390,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Truststore parseTruststore(const libyang::DataNode& data) {
+  Truststore parseTruststore(const libyang::DataNode& data)
+  {
     Truststore result;
     auto truststore = findTopLevel(data, "truststore", "ietf-truststore");
     if (!truststore) {
@@ -1414,7 +1454,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<Keystore> NetconfSession::keystore() {
+  Result<Keystore> NetconfSession::keystore()
+  {
     try {
       auto data = session_->get();
       if (!data) {
@@ -1426,7 +1467,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<SymmetricKey>> NetconfSession::symmetricKeys() {
+  Result<std::vector<SymmetricKey>> NetconfSession::symmetricKeys()
+  {
     auto store = keystore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1434,7 +1476,8 @@ namespace stelleri::client {
     return store->symmetricKeys;
   }
 
-  Result<std::vector<AsymmetricKey>> NetconfSession::asymmetricKeys() {
+  Result<std::vector<AsymmetricKey>> NetconfSession::asymmetricKeys()
+  {
     auto store = keystore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1442,7 +1485,8 @@ namespace stelleri::client {
     return store->asymmetricKeys;
   }
 
-  Result<Truststore> NetconfSession::truststore() {
+  Result<Truststore> NetconfSession::truststore()
+  {
     try {
       auto data = session_->get();
       if (!data) {
@@ -1455,7 +1499,8 @@ namespace stelleri::client {
   }
 
   Result<std::vector<TruststoreCertificate>>
-  NetconfSession::truststoreCertificates() {
+  NetconfSession::truststoreCertificates()
+  {
     auto store = truststore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1464,7 +1509,8 @@ namespace stelleri::client {
   }
 
   Result<std::vector<TruststorePublicKey>>
-  NetconfSession::truststorePublicKeys() {
+  NetconfSession::truststorePublicKeys()
+  {
     auto store = truststore();
     if (!store) {
       return std::unexpected(store.error());
@@ -1472,7 +1518,8 @@ namespace stelleri::client {
     return store->publicKeys;
   }
 
-  Result<LldpState> NetconfSession::lldpState() {
+  Result<LldpState> NetconfSession::lldpState()
+  {
     try {
       // The reply is a libyang data tree (parsed by libnetconf2-cpp from
       // the server's serialization); read leaves off the nodes. Never
@@ -1522,7 +1569,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors() {
+  Result<std::vector<LldpNeighbor>> NetconfSession::lldpNeighbors()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -1578,10 +1626,10 @@ namespace stelleri::client {
                   address = leaf(*state, "address", "openconfig-lldp");
                 }
               }
-              if (!address.empty()
-                && std::find(n.managementAddresses.begin(),
-                     n.managementAddresses.end(), address)
-                  == n.managementAddresses.end()) {
+              if (!address.empty() &&
+                std::find(n.managementAddresses.begin(),
+                  n.managementAddresses.end(),
+                  address) == n.managementAddresses.end()) {
                 n.managementAddresses.push_back(address);
               }
             }
@@ -1599,7 +1647,8 @@ namespace stelleri::client {
 
   Result<> NetconfSession::advertiseInstance(const std::string& name,
     const std::string& description,
-    const std::string& managementInterface) {
+    const std::string& managementInterface)
+  {
     // Advertising is not part of the LLDP-discovery exception: it is
     // LLDP configuration the server applies to lldpd, written over
     // NETCONF.
@@ -1617,7 +1666,8 @@ namespace stelleri::client {
     return applyLldpEdits({edit});
   }
 
-  Result<std::vector<ConfigEntry>> NetconfSession::runningConfig() {
+  Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
+  {
     auto scope = mountScope();
     try {
       auto data = session_->get();
@@ -1642,7 +1692,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<SystemConfig> NetconfSession::systemConfig() {
+  Result<SystemConfig> NetconfSession::systemConfig()
+  {
     try {
       auto data = session_->get();
       if (!data) {
@@ -1655,7 +1706,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<SystemState> NetconfSession::systemState() {
+  Result<SystemState> NetconfSession::systemState()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -1669,7 +1721,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyEditForest(
-    const std::vector<libyang::DataNode>& trees, bool commit) {
+    const std::vector<libyang::DataNode>& trees, bool commit)
+  {
     auto scope = mountScope();
     try {
       // libnetconf2 takes the edit as serialized data; libyang produces
@@ -1679,8 +1732,8 @@ namespace stelleri::client {
         // EmptyContainers: explicitly created empty containers (e.g. a
         // vrf-root mount point) must survive serialization to the edit.
         auto one = tree.printStr(libyang::DataFormat::XML,
-          libyang::PrintFlags::Siblings
-            | libyang::PrintFlags::EmptyContainers);
+          libyang::PrintFlags::Siblings |
+            libyang::PrintFlags::EmptyContainers);
         if (!one) {
           return fail("cannot serialize the edit");
         }
@@ -1713,7 +1766,8 @@ namespace stelleri::client {
     }
   }
 
-  std::vector<std::pair<std::string, std::string>> interfaceCloneTypes() {
+  std::vector<std::pair<std::string, std::string>> interfaceCloneTypes()
+  {
     // Mirrors kernel::ianaTypeForCloneDriver (src/kernel/Interface.cpp)
     // plus wlan, whose VAP creation goes through stelleri-wireless.
     // FreeBSD-only kinds with no iana-if-type identity carry the
@@ -1746,7 +1800,8 @@ namespace stelleri::client {
     };
   }
 
-  std::optional<std::string> cloneTypeIdentity(const std::string& cloneType) {
+  std::optional<std::string> cloneTypeIdentity(const std::string& cloneType)
+  {
     for (const auto& [driver, identity] : interfaceCloneTypes()) {
       if (driver == cloneType) {
         return identity;
@@ -1764,7 +1819,8 @@ namespace stelleri::client {
     Result<> buildInterfaceForest(libyang::Context& ctx,
       const std::vector<InterfaceEdit>& edits,
       const std::vector<Interface>& known,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const auto typeOf = [&known](const std::string& name) -> std::string {
         for (const auto& interface : known) {
           if (interface.name == name && !interface.type.empty()) {
@@ -2020,8 +2076,8 @@ namespace stelleri::client {
               return result;
             }
           }
-          if (edit.tunnelSource.has_value()
-            != edit.tunnelDestination.has_value()) {
+          if (edit.tunnelSource.has_value() !=
+            edit.tunnelDestination.has_value()) {
             return fail(
               "tunnel-source and tunnel-destination must be set together");
           }
@@ -2172,7 +2228,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyInterfaceEdits(
-    const std::vector<InterfaceEdit>& edits, bool commit) {
+    const std::vector<InterfaceEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2199,7 +2256,8 @@ namespace stelleri::client {
     Result<> buildAddressForest(libyang::Context& ctx,
       const std::vector<AddressEdit>& edits,
       const std::vector<Interface>& known,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const auto typeOf = [&known](const std::string& name) -> std::string {
         for (const auto& interface : known) {
           if (interface.name == name && !interface.type.empty()) {
@@ -2210,8 +2268,8 @@ namespace stelleri::client {
       };
 
       for (const auto& edit : edits) {
-        if (edit.interface.empty() || edit.ip.empty()
-          || (edit.family != "ipv4" && edit.family != "ipv6")) {
+        if (edit.interface.empty() || edit.ip.empty() ||
+          (edit.family != "ipv4" && edit.family != "ipv6")) {
           return fail(
             "address edit requires interface, ip, and family ipv4/ipv6");
         }
@@ -2264,7 +2322,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyAddressEdits(
-    const std::vector<AddressEdit>& edits, bool commit) {
+    const std::vector<AddressEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2290,10 +2349,11 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildStaticRouteForest(libyang::Context& ctx,
       const std::vector<StaticRouteEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
-        if (edit.protocolName.empty() || edit.destinationPrefix.empty()
-          || (edit.family != "ipv4" && edit.family != "ipv6")) {
+        if (edit.protocolName.empty() || edit.destinationPrefix.empty() ||
+          (edit.family != "ipv4" && edit.family != "ipv6")) {
           return fail(
             "static route edit requires protocol name, destination-prefix, and family ipv4/ipv6");
         }
@@ -2392,9 +2452,9 @@ namespace stelleri::client {
           continue;
         }
         if (edit.specialNextHop) {
-          if (*edit.specialNextHop != "blackhole"
-            && *edit.specialNextHop != "unreachable"
-            && *edit.specialNextHop != "prohibit") {
+          if (*edit.specialNextHop != "blackhole" &&
+            *edit.specialNextHop != "unreachable" &&
+            *edit.specialNextHop != "prohibit") {
             return fail(std::format(
               "unsupported special-next-hop '{}'", *edit.specialNextHop));
           }
@@ -2434,7 +2494,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyStaticRouteEdits(
-    const std::vector<StaticRouteEdit>& edits, bool commit) {
+    const std::vector<StaticRouteEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2454,7 +2515,8 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildNetworkInstanceForest(libyang::Context& ctx,
       const std::vector<NetworkInstanceEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
         if (edit.name.empty()) {
           return fail("network-instance edit requires a name");
@@ -2471,8 +2533,8 @@ namespace stelleri::client {
           continue;
         }
         std::string container;
-        if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root"
-          || edit.rootType == "vv-root") {
+        if (edit.rootType == "vrf-root" || edit.rootType == "vsi-root" ||
+          edit.rootType == "vv-root") {
           container =
             std::format("{}/ietf-network-instance:{}", base, edit.rootType);
         } else {
@@ -2493,8 +2555,8 @@ namespace stelleri::client {
         // explicit case selection.
         bool created = false;
         for (auto& tree : forest) {
-          if (topLevelOf(tree.path())
-            == topLevelOf(std::format("{}/name", base))) {
+          if (topLevelOf(tree.path()) ==
+            topLevelOf(std::format("{}/name", base))) {
             if (auto node = tree.newPath(container)) {
               getRawNode(*node)->flags &= ~LYD_DEFAULT;
               created = true;
@@ -2570,7 +2632,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyNetworkInstanceEdits(
-    const std::vector<NetworkInstanceEdit>& edits, bool commit) {
+    const std::vector<NetworkInstanceEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2591,7 +2654,8 @@ namespace stelleri::client {
     Result<> buildLldpForest(libyang::Context& ctx,
       const std::vector<LldpEdit>& edits,
       const std::vector<Interface>& known,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const auto typeOf = [&known](const std::string& name) -> std::string {
         for (const auto& interface : known) {
           if (interface.name == name && !interface.type.empty()) {
@@ -2782,7 +2846,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyLldpEdits(
-    const std::vector<LldpEdit>& edits, bool commit) {
+    const std::vector<LldpEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2816,10 +2881,11 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildNeighborForest(libyang::Context& ctx,
       const std::vector<NeighborEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
-        if (edit.interface.empty() || edit.ip.empty()
-          || (edit.family != "ipv4" && edit.family != "ipv6")) {
+        if (edit.interface.empty() || edit.ip.empty() ||
+          (edit.family != "ipv4" && edit.family != "ipv6")) {
           return fail(
             "neighbor edit requires interface, ip, and family ipv4/ipv6");
         }
@@ -2854,7 +2920,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyNeighborEdits(
-    const std::vector<NeighborEdit>& edits, bool commit) {
+    const std::vector<NeighborEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -2874,7 +2941,8 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildAclForest(libyang::Context& ctx,
       const std::vector<AclEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       auto qualified = [](const std::string& value, const char* module) {
         return value.find(':') != std::string::npos
           ? value
@@ -2915,20 +2983,20 @@ namespace stelleri::client {
           }
         }
         for (const auto& ace : edit.aces) {
-          if (ace.name.empty()
-            || (ace.family != "ipv4" && ace.family != "ipv6"
-              && ace.family != "eth")) {
+          if (ace.name.empty() ||
+            (ace.family != "ipv4" && ace.family != "ipv6" &&
+              ace.family != "eth")) {
             return fail("ACE edit requires a name and family ipv4/ipv6/eth");
           }
-          const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask
-            || ace.ethDestinationMac || ace.ethDestinationMacMask
-            || ace.ethertype;
-          if (ace.family == "eth"
-            && (ace.protocol || ace.sourceNetwork || ace.destinationNetwork
-              || ace.dscp || ace.ecn || ace.length || ace.ttl || ace.flowLabel
-              || ace.ihl || ace.ipv4Flags || ace.offset || ace.identification
-              || ace.sourcePort || ace.destinationPort || ace.icmpType
-              || ace.icmpCode)) {
+          const bool hasEth = ace.ethSourceMac || ace.ethSourceMacMask ||
+            ace.ethDestinationMac || ace.ethDestinationMacMask ||
+            ace.ethertype;
+          if (ace.family == "eth" &&
+            (ace.protocol || ace.sourceNetwork || ace.destinationNetwork ||
+              ace.dscp || ace.ecn || ace.length || ace.ttl || ace.flowLabel ||
+              ace.ihl || ace.ipv4Flags || ace.offset || ace.identification ||
+              ace.sourcePort || ace.destinationPort || ace.icmpType ||
+              ace.icmpCode)) {
             return fail(std::format(
               "eth ACE '{}' carries IP/L4 match fields; use family ipv4/ipv6 for a mixed eth+IP ACE",
               ace.name));
@@ -2944,8 +3012,8 @@ namespace stelleri::client {
                           "destination-mac-address",
                 ace.name));
           }
-          if (hasEth && edit.type
-            && edit.type->find("eth") == std::string::npos) {
+          if (hasEth && edit.type &&
+            edit.type->find("eth") == std::string::npos) {
             return fail(std::format(
               "ACE '{}' has eth matches but ACL type '{}' is not an eth/mixed-eth type",
               ace.name, *edit.type));
@@ -3013,8 +3081,8 @@ namespace stelleri::client {
             }
           }
           if (ace.forwarding) {
-            if (*ace.forwarding != "accept" && *ace.forwarding != "drop"
-              && *ace.forwarding != "reject") {
+            if (*ace.forwarding != "accept" && *ace.forwarding != "drop" &&
+              *ace.forwarding != "reject") {
               return fail(std::format(
                 "unsupported forwarding action '{}'", *ace.forwarding));
             }
@@ -3025,8 +3093,8 @@ namespace stelleri::client {
               return res;
             }
           }
-          const int ipfwActions = (ace.natInstance ? 1 : 0)
-            + (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
+          const int ipfwActions = (ace.natInstance ? 1 : 0) +
+            (ace.pipe ? 1 : 0) + (ace.queue ? 1 : 0);
           if (ipfwActions > 1) {
             return fail(
               "ACE edit sets more than one of nat-instance/pipe/queue");
@@ -3174,7 +3242,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyAclEdits(
-    const std::vector<AclEdit>& edits, bool commit) {
+    const std::vector<AclEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -3195,12 +3264,14 @@ namespace stelleri::client {
 
       Result<> text(const std::string& path,
         const std::optional<std::string>& value,
-        bool remove = false) const {
+        bool remove = false) const
+      {
         return value ? setLeaf(ctx, forest, path, *value, remove) : Result<>{};
       }
       Result<> boolean(const std::string& path,
         const std::optional<bool>& value,
-        bool remove = false) const {
+        bool remove = false) const
+      {
         return value
           ? setLeaf(ctx, forest, path, *value ? "true" : "false", remove)
           : Result<>{};
@@ -3208,14 +3279,16 @@ namespace stelleri::client {
       template <typename Number>
       Result<> number(const std::string& path,
         const std::optional<Number>& value,
-        bool remove = false) const {
+        bool remove = false) const
+      {
         return value
           ? setLeaf(ctx, forest, path, std::to_string(*value), remove)
           : Result<>{};
       }
       Result<> removeFields(const std::vector<std::string>& fields,
         const std::vector<std::pair<std::string, std::string>>& targets,
-        const std::string& what) const {
+        const std::string& what) const
+      {
         for (const auto& field : fields) {
           bool known = false;
           for (const auto& [name, spec] : targets) {
@@ -3239,15 +3312,18 @@ namespace stelleri::client {
       }
     };
 
-    bool isDatastoreName(const std::string& name) {
-      return name == "running" || name == "candidate" || name == "startup"
-        || name == "operational";
+    bool isDatastoreName(const std::string& name)
+    {
+      return name == "running" || name == "candidate" || name == "startup" ||
+        name == "operational";
     }
 
-    std::string datastoreSuffix(const std::string& datastore) {
+    std::string datastoreSuffix(const std::string& datastore)
+    {
       const auto colon = datastore.rfind(':');
-      return colon == std::string::npos ? datastore
-                                        : datastore.substr(colon + 1);
+      return colon == std::string::npos
+        ? datastore
+        : datastore.substr(colon + 1);
     }
 
   } // namespace
@@ -3260,7 +3336,8 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildSystemForest(libyang::Context& ctx,
       const std::vector<SystemEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const LeafSetter set{ctx, forest};
       const std::string base = "/ietf-system:system";
       for (const auto& edit : edits) {
@@ -3358,8 +3435,8 @@ namespace stelleri::client {
             }
             continue;
           }
-          if (!device.path || device.path->empty()
-            || device.path->find_first_of(" \t\r\n") != std::string::npos) {
+          if (!device.path || device.path->empty() ||
+            device.path->find_first_of(" \t\r\n") != std::string::npos) {
             return fail(std::format(
               "gps device '{}' needs a path without whitespace (device path or gpsd URL)",
               device.name));
@@ -3399,7 +3476,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applySystemEdits(
-    const std::vector<SystemEdit>& edits, bool commit) {
+    const std::vector<SystemEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -3419,7 +3497,8 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildNacmForest(libyang::Context& ctx,
       const std::vector<NacmEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const LeafSetter set{ctx, forest};
       const std::string base = "/ietf-netconf-acm:nacm";
       for (const auto& edit : edits) {
@@ -3516,15 +3595,15 @@ namespace stelleri::client {
               }
               continue;
             }
-            const int kinds = (rule.rpcName ? 1 : 0)
-              + (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
+            const int kinds = (rule.rpcName ? 1 : 0) +
+              (rule.notificationName ? 1 : 0) + (rule.path ? 1 : 0);
             if (kinds > 1) {
               return fail(std::format(
                 "NACM rule '{}' sets more than one of rpc-name/notification-name/path",
                 rule.name));
             }
-            if (rule.action && *rule.action != "permit"
-              && *rule.action != "deny") {
+            if (rule.action && *rule.action != "permit" &&
+              *rule.action != "deny") {
               return fail(std::format(
                 "NACM rule action must be permit or deny, not '{}'",
                 *rule.action));
@@ -3568,7 +3647,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyNacmEdits(
-    const std::vector<NacmEdit>& edits, bool commit) {
+    const std::vector<NacmEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -3588,7 +3668,8 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildIpfwForest(libyang::Context& ctx,
       const std::vector<IpfwEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       const LeafSetter set{ctx, forest};
       const std::string base = "/stelleri-ipfw:ipfw";
       for (const auto& edit : edits) {
@@ -3720,7 +3801,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyIpfwEdits(
-    const std::vector<IpfwEdit>& edits, bool commit) {
+    const std::vector<IpfwEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -3740,10 +3822,11 @@ namespace stelleri::client {
     // domain into one forest and sends a single edit-config.
     Result<> buildAclAttachmentForest(libyang::Context& ctx,
       const std::vector<AclAttachmentEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
-        if (edit.interface.empty() || edit.aclName.empty()
-          || (edit.direction != "ingress" && edit.direction != "egress")) {
+        if (edit.interface.empty() || edit.aclName.empty() ||
+          (edit.direction != "ingress" && edit.direction != "egress")) {
           return fail(
             "ACL attachment needs interface, acl name and ingress/egress");
         }
@@ -3762,7 +3845,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applyAclAttachmentEdits(
-    const std::vector<AclAttachmentEdit>& edits, bool commit) {
+    const std::vector<AclAttachmentEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -3788,7 +3872,8 @@ namespace stelleri::client {
       const std::optional<std::string>& encryptedValueFormat,
       const std::optional<std::string>& symmetricRef,
       const std::optional<std::string>& asymmetricRef,
-      const std::string& what) {
+      const std::string& what)
+    {
       if (!encryptedValueFormat) {
         return fail(std::format(
           "{} encrypted value requires encrypted-value-format", what));
@@ -3826,7 +3911,8 @@ namespace stelleri::client {
 
     Result<> buildSymmetricKeyForest(libyang::Context& ctx,
       const std::vector<SymmetricKeyEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
         if (edit.name.empty()) {
           return fail("symmetric key edit requires a name");
@@ -3842,8 +3928,8 @@ namespace stelleri::client {
           }
           continue;
         }
-        const int types = (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0)
-          + (edit.encryptedValue ? 1 : 0);
+        const int types = (edit.cleartextKey ? 1 : 0) + (edit.hidden ? 1 : 0) +
+          (edit.encryptedValue ? 1 : 0);
         if (types > 1) {
           return fail(std::format(
             "symmetric key '{}' sets more than one of cleartext/hidden/encrypted",
@@ -3904,7 +3990,8 @@ namespace stelleri::client {
 
     Result<> buildAsymmetricKeyForest(libyang::Context& ctx,
       const std::vector<AsymmetricKeyEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
         if (edit.name.empty()) {
           return fail("asymmetric key edit requires a name");
@@ -3925,9 +4012,8 @@ namespace stelleri::client {
             "asymmetric key '{}' public-key and public-key-format go together",
             edit.name));
         }
-        const int types = (edit.cleartextPrivateKey ? 1 : 0)
-          + (edit.hiddenPrivateKey ? 1 : 0)
-          + (edit.encryptedPrivateKey ? 1 : 0);
+        const int types = (edit.cleartextPrivateKey ? 1 : 0) +
+          (edit.hiddenPrivateKey ? 1 : 0) + (edit.encryptedPrivateKey ? 1 : 0);
         if (types > 1) {
           return fail(std::format(
             "asymmetric key '{}' sets more than one private-key type",
@@ -3938,8 +4024,8 @@ namespace stelleri::client {
             "hidden private key '{}' must not carry private-key-format (schema must)",
             edit.name));
         }
-        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey)
-          && !edit.privateKeyFormat) {
+        if ((edit.cleartextPrivateKey || edit.encryptedPrivateKey) &&
+          !edit.privateKeyFormat) {
           return fail(std::format(
             "asymmetric key '{}' cleartext/encrypted private key requires private-key-format",
             edit.name));
@@ -4028,7 +4114,8 @@ namespace stelleri::client {
 
     Result<> buildTruststoreCertificateForest(libyang::Context& ctx,
       const std::vector<TruststoreCertificateEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
         if (edit.bag.empty()) {
           return fail(
@@ -4091,7 +4178,8 @@ namespace stelleri::client {
 
     Result<> buildTruststorePublicKeyForest(libyang::Context& ctx,
       const std::vector<TruststorePublicKeyEdit>& edits,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       for (const auto& edit : edits) {
         if (edit.bag.empty()) {
           return fail(
@@ -4157,7 +4245,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> NetconfSession::applySymmetricKeyEdits(
-    const std::vector<SymmetricKeyEdit>& edits, bool commit) {
+    const std::vector<SymmetricKeyEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -4170,7 +4259,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyAsymmetricKeyEdits(
-    const std::vector<AsymmetricKeyEdit>& edits, bool commit) {
+    const std::vector<AsymmetricKeyEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -4183,7 +4273,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyTruststoreCertificateEdits(
-    const std::vector<TruststoreCertificateEdit>& edits, bool commit) {
+    const std::vector<TruststoreCertificateEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -4197,7 +4288,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyTruststorePublicKeyEdits(
-    const std::vector<TruststorePublicKeyEdit>& edits, bool commit) {
+    const std::vector<TruststorePublicKeyEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
@@ -4210,19 +4302,20 @@ namespace stelleri::client {
     return forest.empty() ? Result<>{} : applyEditForest(forest, commit);
   }
 
-  Result<> validateLeafEdits(const std::vector<LeafEdit>& edits) {
+  Result<> validateLeafEdits(const std::vector<LeafEdit>& edits)
+  {
     for (const auto& edit : edits) {
-      if (edit.path.size() < 2 || edit.path.front() != '/'
-        || edit.path.find(':') == std::string::npos
-        || edit.path.find_first_of("<> \t\n") != std::string::npos) {
+      if (edit.path.size() < 2 || edit.path.front() != '/' ||
+        edit.path.find(':') == std::string::npos ||
+        edit.path.find_first_of("<> \t\n") != std::string::npos) {
         return fail(std::format(
           "leaf edit path must be an absolute module-qualified data path "
           "(no XML, no spaces): '{}'",
           edit.path));
       }
-      if (edit.operation != "merge" && edit.operation != "replace"
-        && edit.operation != "create" && edit.operation != "delete"
-        && edit.operation != "remove") {
+      if (edit.operation != "merge" && edit.operation != "replace" &&
+        edit.operation != "create" && edit.operation != "delete" &&
+        edit.operation != "remove") {
         return fail(std::format(
           "leaf edit operation must be merge/replace/create/delete/remove, not '{}'",
           edit.operation));
@@ -4238,14 +4331,15 @@ namespace stelleri::client {
     Result<> buildLeafEditsInto(libyang::Context& context,
       const std::vector<LeafEdit>& edits,
       const std::vector<ConfigEntry>& current,
-      std::vector<libyang::DataNode>& forest) {
+      std::vector<libyang::DataNode>& forest)
+    {
       if (auto valid = validateLeafEdits(edits); !valid) {
         return valid;
       }
       for (const auto& edit : edits) {
         std::optional<std::string> value = edit.value;
-        if (!value
-          && (edit.operation == "delete" || edit.operation == "remove")) {
+        if (!value &&
+          (edit.operation == "delete" || edit.operation == "remove")) {
           // Placeholder from the current value so the edit tree can
           // carry the leaf being deleted.
           for (const auto& entry : current) {
@@ -4269,7 +4363,8 @@ namespace stelleri::client {
   Result<std::vector<libyang::DataNode>> buildLeafEditForest(
     libyang::Context& context,
     const std::vector<LeafEdit>& edits,
-    const std::vector<ConfigEntry>& current) {
+    const std::vector<ConfigEntry>& current)
+  {
     std::vector<libyang::DataNode> forest;
     if (auto built = buildLeafEditsInto(context, edits, current, forest);
       !built) {
@@ -4282,7 +4377,8 @@ namespace stelleri::client {
     libyang::Context& context,
     const EditBatch& batch,
     const std::vector<Interface>& knownInterfaces,
-    const std::vector<ConfigEntry>& current) {
+    const std::vector<ConfigEntry>& current)
+  {
     std::vector<libyang::DataNode> forest;
     const Result<> built[] = {
       buildInterfaceForest(context, batch.interfaces, knownInterfaces, forest),
@@ -4357,14 +4453,15 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyLeafEdits(
-    const std::vector<LeafEdit>& edits, bool commit) {
+    const std::vector<LeafEdit>& edits, bool commit)
+  {
     if (edits.empty()) {
       return {};
     }
     std::vector<ConfigEntry> current;
     for (const auto& edit : edits) {
-      if (!edit.value
-        && (edit.operation == "delete" || edit.operation == "remove")) {
+      if (!edit.value &&
+        (edit.operation == "delete" || edit.operation == "remove")) {
         if (auto running = runningConfig()) {
           current = std::move(*running);
         }
@@ -4379,12 +4476,13 @@ namespace stelleri::client {
     return forest->empty() ? Result<>{} : applyEditForest(*forest, commit);
   }
 
-  Result<> NetconfSession::editConfig(const std::vector<LeafEdit>& edits) {
+  Result<> NetconfSession::editConfig(const std::vector<LeafEdit>& edits)
+  {
     return applyLeafEdits(edits, false);
   }
 
-  Result<> NetconfSession::applyEditBatch(
-    const EditBatch& batch, bool commit) {
+  Result<> NetconfSession::applyEditBatch(const EditBatch& batch, bool commit)
+  {
     if (batch.empty()) {
       return {};
     }
@@ -4407,9 +4505,9 @@ namespace stelleri::client {
     std::vector<ConfigEntry> current;
     bool needCurrent = false;
     for (const auto& edit : batch.leaves) {
-      needCurrent = needCurrent
-        || (!edit.value
-          && (edit.operation == "delete" || edit.operation == "remove"));
+      needCurrent = needCurrent ||
+        (!edit.value &&
+          (edit.operation == "delete" || edit.operation == "remove"));
     }
     // Epair a-jail/b-jail deletions likewise carry no value; the
     // placeholder is the running jail name.
@@ -4441,7 +4539,8 @@ namespace stelleri::client {
     const std::string& module,
     const std::string& name,
     const std::vector<std::pair<std::string, std::optional<std::string>>>&
-      leaves) {
+      leaves)
+  {
     if (!session_) {
       return fail("the session is closed");
     }
@@ -4486,7 +4585,8 @@ namespace stelleri::client {
   Result<> NetconfSession::sendNetconfRpcOk(const std::string& module,
     const std::string& name,
     const std::vector<std::pair<std::string, std::optional<std::string>>>&
-      leaves) {
+      leaves)
+  {
     auto output = sendNetconfRpc(module, name, leaves);
     if (!output) {
       return std::unexpected(output.error());
@@ -4497,7 +4597,8 @@ namespace stelleri::client {
   namespace {
 
     std::vector<ConfigEntry> flattenRpcData(
-      const std::optional<libyang::DataNode>& output) {
+      const std::optional<libyang::DataNode>& output)
+    {
       std::vector<ConfigEntry> result;
       if (!output) {
         return result;
@@ -4506,8 +4607,8 @@ namespace stelleri::client {
       // container); flatten every term leaf below it. Anydata children
       // keep their real data paths.
       for (const auto& entry : flattenEntries(*output)) {
-        if (entry.path.find(":data") != std::string::npos
-          && entry.path.ends_with(":data")) {
+        if (entry.path.find(":data") != std::string::npos &&
+          entry.path.ends_with(":data")) {
           continue;
         }
         result.push_back(entry);
@@ -4515,11 +4616,11 @@ namespace stelleri::client {
       return result;
     }
 
-    Result<> checkWithDefaults(
-      const std::optional<std::string>& withDefaults) {
-      if (withDefaults && *withDefaults != "report-all"
-        && *withDefaults != "report-all-tagged" && *withDefaults != "trim"
-        && *withDefaults != "explicit") {
+    Result<> checkWithDefaults(const std::optional<std::string>& withDefaults)
+    {
+      if (withDefaults && *withDefaults != "report-all" &&
+        *withDefaults != "report-all-tagged" && *withDefaults != "trim" &&
+        *withDefaults != "explicit") {
         return fail(std::format(
           "with-defaults must be report-all/report-all-tagged/trim/explicit, not '{}'",
           *withDefaults));
@@ -4530,7 +4631,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<std::vector<ConfigEntry>> NetconfSession::get(
-    const std::optional<std::string>& withDefaults) {
+    const std::optional<std::string>& withDefaults)
+  {
     auto scope = mountScope();
     if (auto valid = checkWithDefaults(withDefaults); !valid) {
       return std::unexpected(valid.error());
@@ -4549,7 +4651,8 @@ namespace stelleri::client {
 
   Result<std::vector<ConfigEntry>> NetconfSession::getConfig(
     const std::string& datastore,
-    const std::optional<std::string>& withDefaults) {
+    const std::optional<std::string>& withDefaults)
+  {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name) || name == "operational") {
@@ -4581,7 +4684,8 @@ namespace stelleri::client {
     const std::vector<std::string>& originFilter,
     const std::vector<std::string>& negatedOriginFilter,
     const std::optional<std::string>& maxDepth,
-    bool withOrigin) {
+    bool withOrigin)
+  {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (!isDatastoreName(name)) {
@@ -4629,14 +4733,17 @@ namespace stelleri::client {
   }
 
   Result<std::vector<ConfigEntry>> NetconfSession::datastoreConfig(
-    const std::string& datastore) {
+    const std::string& datastore)
+  {
     auto scope = mountScope();
-    return datastoreSuffix(datastore) == "operational" ? getData(datastore)
-                                                       : getConfig(datastore);
+    return datastoreSuffix(datastore) == "operational"
+      ? getData(datastore)
+      : getConfig(datastore);
   }
 
   Result<> NetconfSession::editData(
-    const std::string& datastore, const std::vector<LeafEdit>& edits) {
+    const std::string& datastore, const std::vector<LeafEdit>& edits)
+  {
     auto scope = mountScope();
     const std::string name = datastoreSuffix(datastore);
     if (name != "candidate" && name != "operational") {
@@ -4660,9 +4767,8 @@ namespace stelleri::client {
       lyd_node* forestRaw = nullptr;
       for (const auto& tree : *forest) {
         lyd_node* copy = nullptr;
-        if (lyd_dup_siblings(
-              getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy)
-          != LY_SUCCESS) {
+        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE,
+              &copy) != LY_SUCCESS) {
           lyd_free_siblings(forestRaw);
           return fail("cannot build the edit-data payload");
         }
@@ -4680,10 +4786,9 @@ namespace stelleri::client {
       const auto* module = ly_ctx_get_module_implemented(
         retrieveContext(ctx), "ietf-netconf-nmda");
       lyd_node* any = nullptr;
-      if (!module
-        || lyd_new_any(getRawNode(root), module, "config", forestRaw, nullptr,
-             0, LYD_NEW_ANY_USE_VALUE, &any)
-          != LY_SUCCESS) {
+      if (!module ||
+        lyd_new_any(getRawNode(root), module, "config", forestRaw, nullptr, 0,
+          LYD_NEW_ANY_USE_VALUE, &any) != LY_SUCCESS) {
         lyd_free_siblings(forestRaw);
         return fail("cannot build the edit-data payload");
       }
@@ -4698,7 +4803,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<> NetconfSession::deleteConfig(const std::string& target) {
+  Result<> NetconfSession::deleteConfig(const std::string& target)
+  {
     const std::string name = datastoreSuffix(target);
     if (name != "startup") {
       return fail(
@@ -4708,7 +4814,8 @@ namespace stelleri::client {
       "ietf-netconf", "delete-config", {{"target/startup", std::nullopt}});
   }
 
-  Result<> NetconfSession::lock(const std::string& target) {
+  Result<> NetconfSession::lock(const std::string& target)
+  {
     const std::string name = datastoreSuffix(target);
     if (!isDatastoreName(name) || name == "operational") {
       return fail(std::format(
@@ -4718,7 +4825,8 @@ namespace stelleri::client {
       {{std::format("target/{}", name), std::nullopt}});
   }
 
-  Result<> NetconfSession::unlock(const std::string& target) {
+  Result<> NetconfSession::unlock(const std::string& target)
+  {
     const std::string name = datastoreSuffix(target);
     if (!isDatastoreName(name) || name == "operational") {
       return fail(std::format(
@@ -4728,7 +4836,8 @@ namespace stelleri::client {
       {{std::format("target/{}", name), std::nullopt}});
   }
 
-  Result<> validateCommitRequest(const CommitRequest& request) {
+  Result<> validateCommitRequest(const CommitRequest& request)
+  {
     if (request.persist && !request.confirmed) {
       return fail("persist requires a confirmed commit");
     }
@@ -4741,7 +4850,8 @@ namespace stelleri::client {
     return {};
   }
 
-  Result<> NetconfSession::commit(const CommitRequest& request) {
+  Result<> NetconfSession::commit(const CommitRequest& request)
+  {
     if (auto valid = validateCommitRequest(request); !valid) {
       return valid;
     }
@@ -4763,7 +4873,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::cancelCommit(
-    const std::optional<std::string>& persistId) {
+    const std::optional<std::string>& persistId)
+  {
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves;
     if (persistId) {
       leaves.emplace_back("persist-id", *persistId);
@@ -4771,7 +4882,8 @@ namespace stelleri::client {
     return sendNetconfRpcOk("ietf-netconf", "cancel-commit", leaves);
   }
 
-  Result<> NetconfSession::validate(const std::string& source) {
+  Result<> NetconfSession::validate(const std::string& source)
+  {
     const std::string name = datastoreSuffix(source);
     if (!isDatastoreName(name) || name == "operational") {
       return fail(std::format(
@@ -4782,7 +4894,8 @@ namespace stelleri::client {
       {{std::format("source/{}", name), std::nullopt}});
   }
 
-  Result<> NetconfSession::killSession(std::uint32_t sessionId) {
+  Result<> NetconfSession::killSession(std::uint32_t sessionId)
+  {
     if (sessionId == 0) {
       return fail("kill-session requires a nonzero session-id");
     }
@@ -4790,7 +4903,8 @@ namespace stelleri::client {
       {{"session-id", std::to_string(sessionId)}});
   }
 
-  Result<> NetconfSession::closeSession() {
+  Result<> NetconfSession::closeSession()
+  {
     auto result = sendNetconfRpcOk("ietf-netconf", "close-session", {});
     // The server closes the transport after the reply; drop our end
     // either way so later calls fail locally instead of hanging.
@@ -4801,7 +4915,8 @@ namespace stelleri::client {
 
   Result<std::string> NetconfSession::getSchema(const std::string& identifier,
     const std::optional<std::string>& version,
-    const std::optional<std::string>& format) {
+    const std::optional<std::string>& format)
+  {
     if (identifier.empty()) {
       return fail("get-schema requires a module identifier");
     }
@@ -4831,16 +4946,17 @@ namespace stelleri::client {
         }
       }
       for (const auto& node : nodes) {
-        if (node.isOpaque() || node.schema().name() != "data"
-          || node.schema().module().name() != "ietf-netconf-monitoring") {
+        if (node.isOpaque() || node.schema().name() != "data" ||
+          node.schema().module().name() != "ietf-netconf-monitoring") {
           continue;
         }
         if (node.isTerm()) {
           return node.asTerm().valueStr();
         }
         char* text = nullptr;
-        if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS
-          && text) {
+        if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) ==
+            LY_SUCCESS &&
+          text) {
           std::string schema(text);
           std::free(text);
           return schema;
@@ -4850,7 +4966,8 @@ namespace stelleri::client {
     return fail("get-schema reply carried no schema data");
   }
 
-  Result<std::vector<SchemaModuleInfo>> NetconfSession::schemaModules() {
+  Result<std::vector<SchemaModuleInfo>> NetconfSession::schemaModules()
+  {
     auto scope = mountScope();
     std::optional<libyang::DataNode> data;
     try {
@@ -4894,7 +5011,8 @@ namespace stelleri::client {
 
   namespace {
 
-    std::string schemaKind(libyang::NodeType type) {
+    std::string schemaKind(libyang::NodeType type)
+    {
       switch (type) {
         case libyang::NodeType::Container: return "container";
         case libyang::NodeType::List: return "list";
@@ -4915,12 +5033,14 @@ namespace stelleri::client {
     // leafrefs) are read from the compiled schema through the C API
     // here (see AGENTS.md).
     void collectDerivedIdentities(
-      const lysc_ident* ident, std::vector<std::string>& values) {
+      const lysc_ident* ident, std::vector<std::string>& values)
+    {
       LYA_COUNT_T u;
-      LYA_FOR(ident->derived, u) {
+      LYA_FOR(ident->derived, u)
+      {
         const lysc_ident* derived = ident->derived[u];
-        if (!derived || !derived->name || !derived->module
-          || !derived->module->name) {
+        if (!derived || !derived->name || !derived->module ||
+          !derived->module->name) {
           continue;
         }
         values.push_back(
@@ -4930,7 +5050,8 @@ namespace stelleri::client {
     }
 
     void collectSchemaValues(
-      const lysc_type* type, std::vector<std::string>& values) {
+      const lysc_type* type, std::vector<std::string>& values)
+    {
       if (!type) {
         return;
       }
@@ -4944,7 +5065,8 @@ namespace stelleri::client {
           {
             const auto* enumType =
               reinterpret_cast<const lysc_type_enum*>(type);
-            LYA_FOR(enumType->enums, u) {
+            LYA_FOR(enumType->enums, u)
+            {
               if (enumType->enums[u].name) {
                 values.emplace_back(enumType->enums[u].name);
               }
@@ -4955,7 +5077,8 @@ namespace stelleri::client {
           {
             const auto* bitsType =
               reinterpret_cast<const lysc_type_bits*>(type);
-            LYA_FOR(bitsType->bits, u) {
+            LYA_FOR(bitsType->bits, u)
+            {
               if (bitsType->bits[u].name) {
                 values.emplace_back(bitsType->bits[u].name);
               }
@@ -4966,7 +5089,8 @@ namespace stelleri::client {
           {
             const auto* identType =
               reinterpret_cast<const lysc_type_identityref*>(type);
-            LYA_FOR(identType->bases, u) {
+            LYA_FOR(identType->bases, u)
+            {
               if (identType->bases[u]) {
                 collectDerivedIdentities(identType->bases[u], values);
               }
@@ -4977,7 +5101,8 @@ namespace stelleri::client {
           {
             const auto* unionType =
               reinterpret_cast<const lysc_type_union*>(type);
-            LYA_FOR(unionType->types, u) {
+            LYA_FOR(unionType->types, u)
+            {
               collectSchemaValues(unionType->types[u], values);
             }
             break;
@@ -4993,7 +5118,8 @@ namespace stelleri::client {
       }
     }
 
-    std::string schemaTypeName(const lysc_type* type) {
+    std::string schemaTypeName(const lysc_type* type)
+    {
       if (!type) {
         return {};
       }
@@ -5027,11 +5153,12 @@ namespace stelleri::client {
     void walkSchema(const libyang::SchemaNode& node,
       const std::string& parentPath,
       ly_ctx* rawContext,
-      std::vector<SchemaNodeInfo>& result) {
+      std::vector<SchemaNodeInfo>& result)
+    {
       const auto type = node.nodeType();
-      if (type == libyang::NodeType::Choice || type == libyang::NodeType::Case
-        || type == libyang::NodeType::Input
-        || type == libyang::NodeType::Output) {
+      if (type == libyang::NodeType::Choice ||
+        type == libyang::NodeType::Case || type == libyang::NodeType::Input ||
+        type == libyang::NodeType::Output) {
         // Transparent for completion: children complete directly
         // under the parent path.
         for (auto child : node.immediateChildren()) {
@@ -5054,8 +5181,8 @@ namespace stelleri::client {
         // RPC/action/notification nodes have no config statement.
         info.config = false;
       }
-      if (type == libyang::NodeType::Leaf
-        || type == libyang::NodeType::Leaflist) {
+      if (type == libyang::NodeType::Leaf ||
+        type == libyang::NodeType::Leaflist) {
         if (const lysc_node* schemaNode =
               lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
           const lysc_type* valueType = type == libyang::NodeType::Leaf
@@ -5081,7 +5208,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<std::vector<SchemaNodeInfo>> NetconfSession::schemaTree() {
+  Result<std::vector<SchemaNodeInfo>> NetconfSession::schemaTree()
+  {
     auto modules = schemaModules();
     if (!modules) {
       return std::unexpected(modules.error());
@@ -5122,7 +5250,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<> NetconfSession::setCurrentDatetime(const std::string& datetime) {
+  Result<> NetconfSession::setCurrentDatetime(const std::string& datetime)
+  {
     if (datetime.empty()) {
       return fail("set-current-datetime requires a date-and-time value");
     }
@@ -5130,15 +5259,18 @@ namespace stelleri::client {
       "ietf-system", "set-current-datetime", {{"current-datetime", datetime}});
   }
 
-  Result<> NetconfSession::systemRestart() {
+  Result<> NetconfSession::systemRestart()
+  {
     return sendNetconfRpcOk("ietf-system", "system-restart", {});
   }
 
-  Result<> NetconfSession::systemShutdown() {
+  Result<> NetconfSession::systemShutdown()
+  {
     return sendNetconfRpcOk("ietf-system", "system-shutdown", {});
   }
 
-  Result<> NetconfSession::killSubscription(std::uint32_t id) {
+  Result<> NetconfSession::killSubscription(std::uint32_t id)
+  {
     auto context = session_->libyangContext();
     // kill-subscription has the delete-subscription input shape.
     auto rpc = buildSubscriptionRpc(context, "delete-subscription", id, {});
@@ -5162,7 +5294,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::copyConfig(
-    const std::string& source, const std::string& target) {
+    const std::string& source, const std::string& target)
+  {
     const auto map =
       [](const std::string& name) -> std::optional<libnetconf::Datastore> {
       if (name == "running") {
@@ -5189,7 +5322,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<> NetconfSession::discard() {
+  Result<> NetconfSession::discard()
+  {
     try {
       session_->discard();
       return {};
@@ -5202,11 +5336,12 @@ namespace stelleri::client {
   namespace {
 
     Result<> validateSubtreeFilter(
-      const std::vector<SubtreeFilterNode>& filter, const char* what) {
+      const std::vector<SubtreeFilterNode>& filter, const char* what)
+    {
       for (const auto& node : filter) {
-        if (node.path.size() < 2 || node.path.front() != '/'
-          || node.path.find(':') == std::string::npos
-          || node.path.find_first_of("<> \t\n") != std::string::npos) {
+        if (node.path.size() < 2 || node.path.front() != '/' ||
+          node.path.find(':') == std::string::npos ||
+          node.path.find_first_of("<> \t\n") != std::string::npos) {
           return fail(std::format(
             "{} node path must be an absolute module-qualified data path "
             "(no XML, no spaces): '{}'",
@@ -5230,7 +5365,8 @@ namespace stelleri::client {
       libyang::DataNode& parent,
       const char* module,
       const char* name,
-      const std::vector<SubtreeFilterNode>& filter) {
+      const std::vector<SubtreeFilterNode>& filter)
+    {
       std::vector<libyang::DataNode> forest;
       for (const auto& node : filter) {
         if (auto res = setNode(context, forest, node.path, node.value); !res) {
@@ -5240,9 +5376,8 @@ namespace stelleri::client {
       lyd_node* forestRaw = nullptr;
       for (const auto& tree : forest) {
         lyd_node* copy = nullptr;
-        if (lyd_dup_siblings(
-              getRawNode(tree), nullptr, LYD_DUP_RECURSIVE, &copy)
-          != LY_SUCCESS) {
+        if (lyd_dup_siblings(getRawNode(tree), nullptr, LYD_DUP_RECURSIVE,
+              &copy) != LY_SUCCESS) {
           lyd_free_siblings(forestRaw);
           return fail(std::format(
             "{}{} filter", std::string("cannot build the "), name));
@@ -5261,10 +5396,9 @@ namespace stelleri::client {
       const auto* schemaModule =
         ly_ctx_get_module_implemented(retrieveContext(context), module);
       lyd_node* any = nullptr;
-      if (!schemaModule
-        || lyd_new_any(getRawNode(parent), schemaModule, name, forestRaw,
-             nullptr, 0, LYD_NEW_ANY_USE_VALUE, &any)
-          != LY_SUCCESS) {
+      if (!schemaModule ||
+        lyd_new_any(getRawNode(parent), schemaModule, name, forestRaw, nullptr,
+          0, LYD_NEW_ANY_USE_VALUE, &any) != LY_SUCCESS) {
         lyd_free_siblings(forestRaw);
         return fail(
           std::format("{}{} filter (is the subtree feature/module loaded?)",
@@ -5276,7 +5410,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<> validateSubscriptionRequest(
-    const SubscriptionRequest& request, bool modify) {
+    const SubscriptionRequest& request, bool modify)
+  {
     if (request.stream.has_value() == request.datastore.has_value()) {
       return fail(
         "subscription requires exactly one of a stream or datastore target");
@@ -5285,15 +5420,15 @@ namespace stelleri::client {
       if (request.stream->empty()) {
         return fail("subscription stream name must not be empty");
       }
-      if (request.datastoreXpathFilter || request.selectionFilterRef
-        || !request.datastoreSubtreeFilter.empty()
-        || request.trigger.kind != YangPushTrigger::Kind::None) {
+      if (request.datastoreXpathFilter || request.selectionFilterRef ||
+        !request.datastoreSubtreeFilter.empty() ||
+        request.trigger.kind != YangPushTrigger::Kind::None) {
         return fail(
           "datastore filters and yang-push triggers need a datastore target");
       }
-      const int streamFilters = (request.streamFilterName ? 1 : 0)
-        + (request.streamXpathFilter ? 1 : 0)
-        + (request.streamSubtreeFilter.empty() ? 0 : 1);
+      const int streamFilters = (request.streamFilterName ? 1 : 0) +
+        (request.streamXpathFilter ? 1 : 0) +
+        (request.streamSubtreeFilter.empty() ? 0 : 1);
       if (streamFilters > 1) {
         return fail("stream-filter-name, stream-xpath-filter and "
                     "stream-subtree-filter are alternatives");
@@ -5308,13 +5443,13 @@ namespace stelleri::client {
       if (request.datastore->empty()) {
         return fail("subscription datastore must not be empty");
       }
-      if (request.replayStartTime || request.streamFilterName
-        || request.streamXpathFilter || !request.streamSubtreeFilter.empty()) {
+      if (request.replayStartTime || request.streamFilterName ||
+        request.streamXpathFilter || !request.streamSubtreeFilter.empty()) {
         return fail("stream filters and replay need a stream target");
       }
-      const int datastoreFilters = (request.selectionFilterRef ? 1 : 0)
-        + (request.datastoreXpathFilter ? 1 : 0)
-        + (request.datastoreSubtreeFilter.empty() ? 0 : 1);
+      const int datastoreFilters = (request.selectionFilterRef ? 1 : 0) +
+        (request.datastoreXpathFilter ? 1 : 0) +
+        (request.datastoreSubtreeFilter.empty() ? 0 : 1);
       if (datastoreFilters > 1) {
         return fail("selection-filter-ref, datastore-xpath-filter and "
                     "datastore-subtree-filter are alternatives");
@@ -5330,8 +5465,8 @@ namespace stelleri::client {
           return fail(
             "periodic yang-push requires a nonzero period (centiseconds)");
         }
-        if (trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
-          || !trigger.excludedChanges.empty()) {
+        if (trigger.dampeningPeriodCentiseconds || trigger.syncOnStart ||
+          !trigger.excludedChanges.empty()) {
           return fail(
             "dampening/sync/excluded-change are on-change parameters");
         }
@@ -5340,14 +5475,14 @@ namespace stelleri::client {
           return fail("period/anchor-time are periodic parameters");
         }
         for (const auto& change : trigger.excludedChanges) {
-          if (change != "create" && change != "delete" && change != "insert"
-            && change != "move" && change != "replace") {
+          if (change != "create" && change != "delete" && change != "insert" &&
+            change != "move" && change != "replace") {
             return fail(std::format("unknown excluded-change '{}'", change));
           }
         }
-      } else if (trigger.periodCentiseconds || trigger.anchorTime
-        || trigger.dampeningPeriodCentiseconds || trigger.syncOnStart
-        || !trigger.excludedChanges.empty()) {
+      } else if (trigger.periodCentiseconds || trigger.anchorTime ||
+        trigger.dampeningPeriodCentiseconds || trigger.syncOnStart ||
+        !trigger.excludedChanges.empty()) {
         return fail(
           "yang-push trigger parameters require a periodic or on-change trigger");
       }
@@ -5355,13 +5490,13 @@ namespace stelleri::client {
     if (modify) {
       // modify-subscription carries neither encoding/qos nor the
       // establish-only on-change sync parameters in the schema.
-      if (request.encoding || request.dscp || request.weighting
-        || request.dependency || request.replayStartTime) {
+      if (request.encoding || request.dscp || request.weighting ||
+        request.dependency || request.replayStartTime) {
         return fail("encoding/dscp/weighting/dependency/replay-start-time "
                     "cannot be modified; delete and re-establish instead");
       }
-      if (request.trigger.syncOnStart
-        || !request.trigger.excludedChanges.empty()) {
+      if (request.trigger.syncOnStart ||
+        !request.trigger.excludedChanges.empty()) {
         return fail("sync-on-start/excluded-change cannot be modified; "
                     "delete and re-establish instead");
       }
@@ -5372,7 +5507,8 @@ namespace stelleri::client {
   Result<libyang::DataNode> buildSubscriptionRpc(libyang::Context& context,
     const std::string& rpcName,
     std::optional<std::uint32_t> id,
-    const SubscriptionRequest& request) {
+    const SubscriptionRequest& request)
+  {
     const bool modify = rpcName == "modify-subscription";
     const bool idOnly =
       rpcName == "delete-subscription" || rpcName == "resync-subscription";
@@ -5533,7 +5669,8 @@ namespace stelleri::client {
   }
 
   Notification parseNotification(
-    const libyang::DataNode& data, const std::string& eventTime) {
+    const libyang::DataNode& data, const std::string& eventTime)
+  {
     Notification notification;
     if (data.isOpaque()) {
       // Unknown notification (its module is not in the client context):
@@ -5578,7 +5715,8 @@ namespace stelleri::client {
   }
 
   Result<std::optional<libyang::DataNode>> NetconfSession::sendRpc(
-    const libyang::DataNode& rpc) {
+    const libyang::DataNode& rpc)
+  {
     auto scope = mountScope();
     if (!rawSession_) {
       return fail("the session has no raw NETCONF handle for generic RPCs");
@@ -5617,18 +5755,18 @@ namespace stelleri::client {
         }
         // An rpc-error is delivered as NC_MSG_REPLY; surface it as a failure.
         std::string detail;
-        auto extractErrors = [&](
-                               const std::optional<libyang::DataNode>& node) {
-          if (!node) {
-            return;
-          }
-          for (const auto& entry : flattenEntries(*node)) {
-            if (entry.path.find("rpc-error") != std::string::npos) {
-              detail += (detail.empty() ? "" : "; ")
-                + std::format("{}={}", entry.path, entry.value);
+        auto extractErrors =
+          [&](const std::optional<libyang::DataNode>& node) {
+            if (!node) {
+              return;
             }
-          }
-        };
+            for (const auto& entry : flattenEntries(*node)) {
+              if (entry.path.find("rpc-error") != std::string::npos) {
+                detail += (detail.empty() ? "" : "; ") +
+                  std::format("{}={}", entry.path, entry.value);
+              }
+            }
+          };
         extractErrors(envelopeNode);
         extractErrors(result);
         if (!detail.empty()) {
@@ -5654,8 +5792,8 @@ namespace stelleri::client {
         auto envelopeNode = libyang::wrapRawNode(envelope);
         for (const auto& entry : flattenEntries(envelopeNode)) {
           if (entry.path.find("rpc-error") != std::string::npos) {
-            detail += (detail.empty() ? "" : "; ")
-              + std::format("{}={}", entry.path, entry.value);
+            detail += (detail.empty() ? "" : "; ") +
+              std::format("{}={}", entry.path, entry.value);
           }
         }
       }
@@ -5671,17 +5809,18 @@ namespace stelleri::client {
 
     std::string subscriptionError(
       const std::optional<libyang::DataNode>& output,
-      const std::string& rpcName) {
+      const std::string& rpcName)
+    {
       if (!output) {
         return "";
       }
       for (auto child : output->immediateChildren()) {
-        if (child.schema().name().find("error-info") != std::string::npos
-          || child.schema().name().find("error") != std::string::npos) {
+        if (child.schema().name().find("error-info") != std::string::npos ||
+          child.schema().name().find("error") != std::string::npos) {
           std::string detail;
           for (const auto& entry : flattenEntries(child)) {
-            detail += (detail.empty() ? "" : "; ")
-              + std::format("{}={}", entry.path, entry.value);
+            detail += (detail.empty() ? "" : "; ") +
+              std::format("{}={}", entry.path, entry.value);
           }
           return std::format("{} rejected by the server{}", rpcName,
             (detail.empty() ? std::string{} : std::format(": {}", detail)));
@@ -5693,7 +5832,8 @@ namespace stelleri::client {
   } // namespace
 
   Result<SubscriptionEstablished> NetconfSession::establishSubscription(
-    const SubscriptionRequest& request) {
+    const SubscriptionRequest& request)
+  {
     auto context = session_->libyangContext();
     auto rpc = buildSubscriptionRpc(
       context, "establish-subscription", std::nullopt, request);
@@ -5725,7 +5865,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::modifySubscription(
-    std::uint32_t id, const SubscriptionRequest& request) {
+    std::uint32_t id, const SubscriptionRequest& request)
+  {
     auto context = session_->libyangContext();
     auto rpc =
       buildSubscriptionRpc(context, "modify-subscription", id, request);
@@ -5743,7 +5884,8 @@ namespace stelleri::client {
     return {};
   }
 
-  Result<> NetconfSession::deleteSubscription(std::uint32_t id) {
+  Result<> NetconfSession::deleteSubscription(std::uint32_t id)
+  {
     auto context = session_->libyangContext();
     auto rpc = buildSubscriptionRpc(context, "delete-subscription", id, {});
     if (!rpc) {
@@ -5760,7 +5902,8 @@ namespace stelleri::client {
     return {};
   }
 
-  Result<> NetconfSession::resyncSubscription(std::uint32_t id) {
+  Result<> NetconfSession::resyncSubscription(std::uint32_t id)
+  {
     auto context = session_->libyangContext();
     auto rpc = buildSubscriptionRpc(context, "resync-subscription", id, {});
     if (!rpc) {
@@ -5777,7 +5920,8 @@ namespace stelleri::client {
     return {};
   }
 
-  Result<std::vector<SubscriptionInfo>> NetconfSession::subscriptions() {
+  Result<std::vector<SubscriptionInfo>> NetconfSession::subscriptions()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -5827,7 +5971,8 @@ namespace stelleri::client {
   }
 
   Result<std::optional<Notification>> NetconfSession::pollNotification(
-    int timeoutMs) {
+    int timeoutMs)
+  {
     if (!pendingNotifications_.empty()) {
       auto notification = std::move(pendingNotifications_.front());
       pendingNotifications_.erase(pendingNotifications_.begin());

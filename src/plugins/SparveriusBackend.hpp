@@ -30,7 +30,8 @@ namespace stelleri::sparverius_plugin {
     std::function<bool()> socketPresent;
 
     Backend() = default;
-    Backend(std::optional<std::filesystem::path> socketPath) {
+    Backend(std::optional<std::filesystem::path> socketPath)
+    {
       request = [socketPath](const kernel::SparveriusRequest& req) {
         return kernel::sparveriusRequest(socketPath, req);
       };
@@ -54,7 +55,8 @@ namespace stelleri::sparverius_plugin {
   inline void flattenInto(const libyang::DataNode& node,
     const std::string& prefix,
     std::vector<std::pair<std::string, std::string>>& fields,
-    std::map<std::string, std::size_t>& counters) {
+    std::map<std::string, std::size_t>& counters)
+  {
     for (auto child : node.immediateChildren()) {
       const std::string name(child.schema().name());
       // Operational state and the mounted vnet tree are not
@@ -90,7 +92,8 @@ namespace stelleri::sparverius_plugin {
   }
 
   inline std::vector<std::pair<std::string, std::string>> flattenSpec(
-    const libyang::DataNode& entry) {
+    const libyang::DataNode& entry)
+  {
     std::vector<std::pair<std::string, std::string>> fields;
     std::map<std::string, std::size_t> counters;
     flattenInto(entry, "", fields, counters);
@@ -103,7 +106,8 @@ namespace stelleri::sparverius_plugin {
     const std::string& rootPath,
     const char* listName,
     const char* module,
-    const char* keyLeaf = "name") {
+    const char* keyLeaf = "name")
+  {
     std::map<std::string, libyang::DataNode> result;
     auto root = yang::subtree(tree, rootPath);
     if (!root) {
@@ -125,7 +129,8 @@ namespace stelleri::sparverius_plugin {
   inline void fillState(libyang::DataNode& entry,
     const char* stateName,
     const kernel::SparveriusReply& reply,
-    const std::vector<std::string>& leaves) {
+    const std::vector<std::string>& leaves)
+  {
     for (const auto& leaf : leaves) {
       if (auto value = reply.field(leaf)) {
         entry.newPath(std::format("{}/{}", stateName, leaf), *value,
@@ -136,9 +141,9 @@ namespace stelleri::sparverius_plugin {
 
   /// Unlink an existing state container so stale state from the
   /// running tree copy cannot survive into operational data.
-  inline void unlinkState(const libyang::DataNode& entry,
-    const char* stateName,
-    const char* module) {
+  inline void unlinkState(
+    const libyang::DataNode& entry, const char* stateName, const char* module)
+  {
     for (auto child : yang::children(entry, stateName, module)) {
       child.unlink();
     }
@@ -151,7 +156,8 @@ namespace stelleri::sparverius_plugin {
   /// meaningful).
   inline Result<> checkDependsAcyclic(
     const std::map<std::string, std::vector<std::string>>& dependsOf,
-    const std::string& what) {
+    const std::string& what)
+  {
     std::map<std::string, int> mark; // 1 = in stack, 2 = done
     std::function<Result<>(const std::string&)> visit =
       [&](const std::string& name) -> Result<> {

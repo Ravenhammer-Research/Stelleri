@@ -25,23 +25,29 @@ namespace stelleri {
     class SocketSession : public NetgraphSession {
     public:
       explicit SocketSession(kernel::NetgraphSocket socket)
-        : m_socket(std::move(socket)) {}
+        : m_socket(std::move(socket))
+      {
+      }
 
-      Result<std::vector<NetgraphNodeInfo>> listNodes() override {
+      Result<std::vector<NetgraphNodeInfo>> listNodes() override
+      {
         return m_socket.listNodes();
       }
-      Result<std::vector<kernel::NetgraphTypeInfo>> listTypes() override {
+      Result<std::vector<kernel::NetgraphTypeInfo>> listTypes() override
+      {
         return m_socket.listTypes();
       }
       Result<kernel::NetgraphHookList> listHooks(
-        const NetgraphNodeInfo& node) override {
+        const NetgraphNodeInfo& node) override
+      {
         return m_socket.listHooks(node.name.empty()
             ? kernel::netgraphIdPath(node.id)
             : kernel::netgraphNodePath(node.name));
       }
       Result<> createNode(const std::string& name,
         const std::string& type,
-        const std::string& creationHook) override {
+        const std::string& creationHook) override
+      {
         // MKPEER from the control socket's own node through a
         // temporary hook, name the new node through that hook, then
         // disconnect it: no hook to the control node remains, and
@@ -62,284 +68,348 @@ namespace stelleri {
         }
         return m_socket.rmhook(".:", tempHook);
       }
-      Result<> shutdownNode(const std::string& name) override {
+      Result<> shutdownNode(const std::string& name) override
+      {
         return m_socket.shutdown(kernel::netgraphNodePath(name));
       }
       Result<> connect(const std::string& node,
         const std::string& hook,
         const std::string& peerNode,
-        const std::string& peerHook) override {
+        const std::string& peerHook) override
+      {
         return m_socket.connect(kernel::netgraphNodePath(node),
           kernel::netgraphNodePath(peerNode), hook, peerHook);
       }
       Result<> disconnect(
-        const std::string& node, const std::string& hook) override {
+        const std::string& node, const std::string& hook) override
+      {
         return m_socket.rmhook(kernel::netgraphNodePath(node), hook);
       }
 
       Result<kernel::NetgraphEtherState> etherState(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.etherState(kernel::netgraphNodePath(name));
       }
       Result<> etherSetPromiscuous(
-        const std::string& name, bool value) override {
+        const std::string& name, bool value) override
+      {
         return m_socket.etherSetPromiscuous(
           kernel::netgraphNodePath(name), value);
       }
-      Result<> etherSetAutoSource(
-        const std::string& name, bool value) override {
+      Result<> etherSetAutoSource(const std::string& name, bool value) override
+      {
         return m_socket.etherSetAutoSource(
           kernel::netgraphNodePath(name), value);
       }
       Result<> etherSetAddress(
-        const std::string& name, const std::string& mac) override {
+        const std::string& name, const std::string& mac) override
+      {
         return m_socket.etherSetAddress(kernel::netgraphNodePath(name), mac);
       }
       Result<> etherAddMulticast(
-        const std::string& name, const std::string& mac) override {
+        const std::string& name, const std::string& mac) override
+      {
         return m_socket.etherAddMulticast(kernel::netgraphNodePath(name), mac);
       }
       Result<> etherDeleteMulticast(
-        const std::string& name, const std::string& mac) override {
+        const std::string& name, const std::string& mac) override
+      {
         return m_socket.etherDeleteMulticast(
           kernel::netgraphNodePath(name), mac);
       }
       Result<kernel::NetgraphIfaceState> ifaceState(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.ifaceState(kernel::netgraphNodePath(name));
       }
       Result<> ifaceSetPointToPoint(
-        const std::string& name, bool pointToPoint) override {
+        const std::string& name, bool pointToPoint) override
+      {
         return m_socket.ifaceSetPointToPoint(
           kernel::netgraphNodePath(name), pointToPoint);
       }
       Result<kernel::NetgraphBridgeConfig> bridgeGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.bridgeGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> bridgeSetConfig(const std::string& name,
-        const kernel::NetgraphBridgeConfig& config) override {
+        const kernel::NetgraphBridgeConfig& config) override
+      {
         return m_socket.bridgeSetConfig(
           kernel::netgraphNodePath(name), config);
       }
       Result<> bridgeSetPersistent(
-        const std::string& name, bool persistent) override {
+        const std::string& name, bool persistent) override
+      {
         return m_socket.bridgeSetPersistent(
           kernel::netgraphNodePath(name), persistent);
       }
       Result<std::vector<kernel::NetgraphBridgeHost>> bridgeGetTable(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.bridgeGetTable(kernel::netgraphNodePath(name));
       }
       Result<kernel::NetgraphBridgeLinkStats> bridgeGetLinkStats(
-        const std::string& name, std::uint32_t link) override {
+        const std::string& name, std::uint32_t link) override
+      {
         return m_socket.bridgeGetLinkStats(
           kernel::netgraphNodePath(name), link);
       }
       Result<std::vector<kernel::NetgraphVlanFilter>> vlanGetTable(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.vlanGetTable(kernel::netgraphNodePath(name));
       }
       Result<> vlanAddFilter(const std::string& name,
-        const kernel::NetgraphVlanFilter& filter) override {
+        const kernel::NetgraphVlanFilter& filter) override
+      {
         return m_socket.vlanAddFilter(kernel::netgraphNodePath(name), filter);
       }
       Result<> vlanDeleteFilter(const std::string& name,
-        const kernel::NetgraphVlanFilter& filter) override {
+        const kernel::NetgraphVlanFilter& filter) override
+      {
         return m_socket.vlanDeleteFilter(
           kernel::netgraphNodePath(name), filter);
       }
-      Result<std::uint32_t> vlanGetEncap(const std::string& name) override {
+      Result<std::uint32_t> vlanGetEncap(const std::string& name) override
+      {
         return m_socket.vlanGetEncap(kernel::netgraphNodePath(name));
       }
       Result<> vlanSetEncap(
-        const std::string& name, std::uint32_t flags) override {
+        const std::string& name, std::uint32_t flags) override
+      {
         return m_socket.vlanSetEncap(kernel::netgraphNodePath(name), flags);
       }
-      Result<std::string> pppoeGetMode(const std::string& name) override {
+      Result<std::string> pppoeGetMode(const std::string& name) override
+      {
         return m_socket.pppoeGetMode(kernel::netgraphNodePath(name));
       }
       Result<> pppoeSetMode(
-        const std::string& name, const std::string& mode) override {
+        const std::string& name, const std::string& mode) override
+      {
         return m_socket.pppoeSetMode(kernel::netgraphNodePath(name), mode);
       }
       Result<> pppoeSetAddress(
-        const std::string& name, const std::string& mac) override {
+        const std::string& name, const std::string& mac) override
+      {
         return m_socket.pppoeSetAddress(kernel::netgraphNodePath(name), mac);
       }
       Result<kernel::NetgraphPppoeStatus> pppoeGetStatus(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.pppoeGetStatus(kernel::netgraphNodePath(name));
       }
       Result<> pppoeSession(const std::string& name,
         kernel::NetgraphPppoeRole role,
         const std::string& hook,
-        const std::string& serviceName) override {
+        const std::string& serviceName) override
+      {
         return m_socket.pppoeSession(
           kernel::netgraphNodePath(name), role, hook, serviceName);
       }
-      Result<> socketSetLinger(const std::string& name, bool linger) override {
+      Result<> socketSetLinger(const std::string& name, bool linger) override
+      {
         return m_socket.socketSetLinger(
           kernel::netgraphNodePath(name), linger);
       }
       Result<> ksocketBind(const std::string& name,
-        const kernel::NetgraphSocketAddress& address) override {
+        const kernel::NetgraphSocketAddress& address) override
+      {
         return m_socket.ksocketBind(kernel::netgraphNodePath(name), address);
       }
       Result<> ksocketConnect(const std::string& name,
-        const kernel::NetgraphSocketAddress& address) override {
+        const kernel::NetgraphSocketAddress& address) override
+      {
         return m_socket.ksocketConnect(
           kernel::netgraphNodePath(name), address);
       }
       Result<> ksocketListen(
-        const std::string& name, std::uint32_t backlog) override {
+        const std::string& name, std::uint32_t backlog) override
+      {
         return m_socket.ksocketListen(kernel::netgraphNodePath(name), backlog);
       }
       Result<std::optional<kernel::NetgraphSocketAddress>> ksocketGetName(
-        const std::string& name, bool peer) override {
+        const std::string& name, bool peer) override
+      {
         return m_socket.ksocketGetName(kernel::netgraphNodePath(name), peer);
       }
       Result<> bpfSetProgram(const std::string& name,
-        const kernel::NetgraphBpfProgram& program) override {
+        const kernel::NetgraphBpfProgram& program) override
+      {
         return m_socket.bpfSetProgram(kernel::netgraphNodePath(name), program);
       }
       Result<kernel::NetgraphBpfProgram> bpfGetProgram(
-        const std::string& name, const std::string& hook) override {
+        const std::string& name, const std::string& hook) override
+      {
         return m_socket.bpfGetProgram(kernel::netgraphNodePath(name), hook);
       }
       Result<kernel::NetgraphBpfHookStats> bpfGetStats(
-        const std::string& name, const std::string& hook) override {
+        const std::string& name, const std::string& hook) override
+      {
         return m_socket.bpfGetStats(kernel::netgraphNodePath(name), hook);
       }
       Result<kernel::NetgraphOne2manyConfig> one2manyGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.one2manyGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> one2manySetConfig(const std::string& name,
-        const kernel::NetgraphOne2manyConfig& config) override {
+        const kernel::NetgraphOne2manyConfig& config) override
+      {
         return m_socket.one2manySetConfig(
           kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphOne2manyLinkStats> one2manyGetLinkStats(
-        const std::string& name, std::int32_t link) override {
+        const std::string& name, std::int32_t link) override
+      {
         return m_socket.one2manyGetLinkStats(
           kernel::netgraphNodePath(name), link);
       }
       Result<kernel::NetgraphTeeStats> teeGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.teeGetStats(kernel::netgraphNodePath(name));
       }
 
       Result<kernel::NetgraphEifaceState> eifaceState(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.eifaceState(kernel::netgraphNodePath(name));
       }
       Result<> eifaceSetAddress(
-        const std::string& name, const std::string& mac) override {
+        const std::string& name, const std::string& mac) override
+      {
         return m_socket.eifaceSetAddress(kernel::netgraphNodePath(name), mac);
       }
       Result<kernel::NetgraphPppConfig> pppGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.pppGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> pppSetConfig(const std::string& name,
-        const kernel::NetgraphPppConfig& config) override {
+        const kernel::NetgraphPppConfig& config) override
+      {
         return m_socket.pppSetConfig(kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphPppLinkStats> pppGetLinkStats(
-        const std::string& name, std::uint16_t link) override {
+        const std::string& name, std::uint16_t link) override
+      {
         return m_socket.pppGetLinkStats(kernel::netgraphNodePath(name), link);
       }
       Result<kernel::NetgraphPptpgreConfig> pptpgreGetConfig(
-        const std::string& name, std::uint16_t cid) override {
+        const std::string& name, std::uint16_t cid) override
+      {
         return m_socket.pptpgreGetConfig(kernel::netgraphNodePath(name), cid);
       }
       Result<> pptpgreSetConfig(const std::string& name,
-        const kernel::NetgraphPptpgreConfig& config) override {
+        const kernel::NetgraphPptpgreConfig& config) override
+      {
         return m_socket.pptpgreSetConfig(
           kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphPptpgreStats> pptpgreGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.pptpgreGetStats(kernel::netgraphNodePath(name));
       }
       Result<kernel::NetgraphL2tpConfig> l2tpGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.l2tpGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> l2tpSetConfig(const std::string& name,
-        const kernel::NetgraphL2tpConfig& config) override {
+        const kernel::NetgraphL2tpConfig& config) override
+      {
         return m_socket.l2tpSetConfig(kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphL2tpSessionConfig> l2tpGetSessionConfig(
-        const std::string& name, std::uint16_t sessionId) override {
+        const std::string& name, std::uint16_t sessionId) override
+      {
         return m_socket.l2tpGetSessionConfig(
           kernel::netgraphNodePath(name), sessionId);
       }
       Result<> l2tpSetSessionConfig(const std::string& name,
-        const kernel::NetgraphL2tpSessionConfig& config) override {
+        const kernel::NetgraphL2tpSessionConfig& config) override
+      {
         return m_socket.l2tpSetSessionConfig(
           kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphL2tpStats> l2tpGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.l2tpGetStats(kernel::netgraphNodePath(name));
       }
       Result<kernel::NetgraphL2tpSessionStats> l2tpGetSessionStats(
-        const std::string& name, std::uint16_t sessionId) override {
+        const std::string& name, std::uint16_t sessionId) override
+      {
         return m_socket.l2tpGetSessionStats(
           kernel::netgraphNodePath(name), sessionId);
       }
       Result<kernel::NetgraphCiscoConfig> ciscoGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.ciscoGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> ciscoSetConfig(const std::string& name,
-        const kernel::NetgraphCiscoConfig& config) override {
+        const kernel::NetgraphCiscoConfig& config) override
+      {
         return m_socket.ciscoSetConfig(kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphCiscoStats> ciscoGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.ciscoGetStats(kernel::netgraphNodePath(name));
       }
       Result<> etfSetFilter(const std::string& name,
-        const kernel::NetgraphEtfFilter& filter) override {
+        const kernel::NetgraphEtfFilter& filter) override
+      {
         return m_socket.etfSetFilter(kernel::netgraphNodePath(name), filter);
       }
-      Result<> hubSetPersistent(const std::string& name) override {
+      Result<> hubSetPersistent(const std::string& name) override
+      {
         return m_socket.hubSetPersistent(kernel::netgraphNodePath(name));
       }
       Result<kernel::NetgraphEtfStats> etfGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.etfGetStats(kernel::netgraphNodePath(name));
       }
       Result<kernel::NetgraphHoleHookStats> holeGetStats(
-        const std::string& name, const std::string& hook) override {
+        const std::string& name, const std::string& hook) override
+      {
         return m_socket.holeGetStats(kernel::netgraphNodePath(name), hook);
       }
       Result<> l2tpSetSeq(const std::string& name,
-        const kernel::NetgraphL2tpSeqConfig& config) override {
+        const kernel::NetgraphL2tpSeqConfig& config) override
+      {
         return m_socket.l2tpSetSeq(kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphPipeConfig> pipeGetConfig(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.pipeGetConfig(kernel::netgraphNodePath(name));
       }
       Result<> pipeSetConfig(const std::string& name,
-        const kernel::NetgraphPipeConfig& config) override {
+        const kernel::NetgraphPipeConfig& config) override
+      {
         return m_socket.pipeSetConfig(kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphPipeStats> pipeGetStats(
-        const std::string& name) override {
+        const std::string& name) override
+      {
         return m_socket.pipeGetStats(kernel::netgraphNodePath(name));
       }
       Result<> tcpmssSetConfig(const std::string& name,
-        const kernel::NetgraphTcpmssConfig& config) override {
+        const kernel::NetgraphTcpmssConfig& config) override
+      {
         return m_socket.tcpmssSetConfig(
           kernel::netgraphNodePath(name), config);
       }
       Result<kernel::NetgraphTcpmssHookStats> tcpmssGetStats(
-        const std::string& name, const std::string& hook) override {
+        const std::string& name, const std::string& hook) override
+      {
         return m_socket.tcpmssGetStats(kernel::netgraphNodePath(name), hook);
       }
 
@@ -478,7 +548,8 @@ namespace stelleri {
       std::optional<PppSessionDesired> pppSession;
 
       /// The ksocket hook name derived from family/type/protocol.
-      std::optional<std::string> ksocketHook() const {
+      std::optional<std::string> ksocketHook() const
+      {
         if (!ksocketFamily || !ksocketType || !ksocketProtocol)
           return std::nullopt;
         return std::format("{}/{}/{}", std::to_string(*ksocketFamily),
@@ -493,10 +564,12 @@ namespace stelleri {
       std::string peerHook;
 
       auto operator<=>(const DesiredConnection&) const = default;
-      DesiredConnection reversed() const {
+      DesiredConnection reversed() const
+      {
         return {peerNode, peerHook, node, hook};
       }
-      std::string describe() const {
+      std::string describe() const
+      {
         return std::format("{}:{} <-> {}:{}", node, hook, peerNode, peerHook);
       }
     };
@@ -513,7 +586,8 @@ namespace stelleri {
     /// ietf-interfaces. Containers are returned, not created: config
     /// that is not there is not invented.
     std::vector<libyang::DataNode> netgraphContainers(
-      const std::optional<libyang::DataNode>& root) {
+      const std::optional<libyang::DataNode>& root)
+    {
       std::vector<libyang::DataNode> result;
       if (auto container = yang::subtree(root, kRootPath))
         result.push_back(*container);
@@ -538,7 +612,8 @@ namespace stelleri {
     /// wireless plugin does). Hidden/encrypted/non-octet keys do not
     /// resolve; the reference then fails naming itself.
     std::map<std::string, std::string> keystoreSecrets(
-      const std::optional<libyang::DataNode>& root) {
+      const std::optional<libyang::DataNode>& root)
+    {
       std::map<std::string, std::string> secrets;
       auto keystore = yang::subtree(root, "/ietf-keystore:keystore");
       if (!keystore) return secrets;
@@ -550,8 +625,8 @@ namespace stelleri {
         auto name = yang::value(key, "name", "ietf-keystore");
         auto cleartext = yang::value(key, "cleartext-symmetric-key");
         auto format = yang::value(key, "key-format");
-        if (!name || !cleartext || !format
-          || yang::identitySuffix(*format) != "octet-string-key-format")
+        if (!name || !cleartext || !format ||
+          yang::identitySuffix(*format) != "octet-string-key-format")
           continue;
         if (auto decoded = kernel::base64Decode(*cleartext))
           secrets[*name] = std::string(decoded->begin(), decoded->end());
@@ -566,7 +641,8 @@ namespace stelleri {
     Result<DesiredNode::PppSessionDesired> parsePppSession(
       const DesiredNode& node,
       const libyang::DataNode& sessionNode,
-      const std::map<std::string, std::string>& secrets) {
+      const std::map<std::string, std::string>& secrets)
+    {
       DesiredNode::PppSessionDesired desired;
       desired.socketPath = yang::value(sessionNode, "daemon-socket", kModule)
                              .value_or("/var/run/stelleri-ppp/control.sock");
@@ -574,22 +650,22 @@ namespace stelleri {
       const auto add = [&fields](std::string key, std::string value) {
         fields.push_back({std::move(key), std::move(value)});
       };
-      const auto addBool = [&add](const char* key, std::optional<bool> value,
-                             bool fallback) {
-        add(key, value.value_or(fallback) ? "true" : "false");
-      };
-      const auto addOptBool = [&add](
-                                const char* key, std::optional<bool> value) {
-        if (value) add(key, *value ? "true" : "false");
-      };
-      const auto addOptText = [&add](const char* key,
-                                std::optional<std::string> value) {
-        if (value) add(key, *value);
-      };
-      const auto addOptNum = [&add](const char* key,
-                               std::optional<std::uint32_t> value) {
-        if (value) add(key, std::to_string(*value));
-      };
+      const auto addBool =
+        [&add](const char* key, std::optional<bool> value, bool fallback) {
+          add(key, value.value_or(fallback) ? "true" : "false");
+        };
+      const auto addOptBool =
+        [&add](const char* key, std::optional<bool> value) {
+          if (value) add(key, *value ? "true" : "false");
+        };
+      const auto addOptText =
+        [&add](const char* key, std::optional<std::string> value) {
+          if (value) add(key, *value);
+        };
+      const auto addOptNum =
+        [&add](const char* key, std::optional<std::uint32_t> value) {
+          if (value) add(key, std::to_string(*value));
+        };
 
       add("node", node.name);
       if (node.interfaceName) add("interface", *node.interfaceName);
@@ -644,8 +720,8 @@ namespace stelleri {
           secret = found->second;
         }
         if (secret) add("auth_secret", *secret);
-        if (authProtocol != "none" && authProtocol != "eap" && !secret
-          && (role == "client" || requirePeer))
+        if (authProtocol != "none" && authProtocol != "eap" && !secret &&
+          (role == "client" || requirePeer))
           return fail(std::format(
             "netgraph ppp node '{}': auth protocol {} needs password or password-keystore-ref",
             node.name, authProtocol));
@@ -722,7 +798,8 @@ namespace stelleri {
     }
 
     Result<DesiredGraph> parseGraph(
-      const std::optional<libyang::DataNode>& root) {
+      const std::optional<libyang::DataNode>& root)
+    {
       DesiredGraph graph;
       // Kernel node names and hooks are global, so top-level and
       // mounted entries merge into one desired graph; a name or hook
@@ -841,8 +918,9 @@ namespace stelleri {
                     yang::u32(insn, "k", kModule).value_or(0)});
               }
               std::sort(instructions.begin(), instructions.end(),
-                [](
-                  const auto& a, const auto& b) { return a.first < b.first; });
+                [](const auto& a, const auto& b) {
+                  return a.first < b.first;
+                });
               for (auto& [index, instruction] : instructions) {
                 [[maybe_unused]] auto unused = index;
                 parsed.instructions.push_back(instruction);
@@ -861,7 +939,8 @@ namespace stelleri {
               try {
                 node.one2manyEnabledLinks.push_back(
                   static_cast<std::uint32_t>(std::stoul(link)));
-              } catch (...) {}
+              } catch (...) {
+              }
             }
           }
           if (auto eiface = yang::child(entry, "eiface", kModule)) {
@@ -976,16 +1055,16 @@ namespace stelleri {
           }
           if (auto pipe = yang::child(entry, "pipe", kModule)) {
             node.hasPipe = true;
-            const auto u64 = [](const libyang::DataNode& parent,
-                               const char* leaf) {
-              auto text = yang::value(parent, leaf, kModule);
-              if (!text) return std::optional<std::uint64_t>{};
-              try {
-                return std::optional<std::uint64_t>(std::stoull(*text));
-              } catch (...) {
-                return std::optional<std::uint64_t>{};
-              }
-            };
+            const auto u64 =
+              [](const libyang::DataNode& parent, const char* leaf) {
+                auto text = yang::value(parent, leaf, kModule);
+                if (!text) return std::optional<std::uint64_t>{};
+                try {
+                  return std::optional<std::uint64_t>(std::stoull(*text));
+                } catch (...) {
+                  return std::optional<std::uint64_t>{};
+                }
+              };
             node.pipe.bandwidth = u64(*pipe, "bandwidth");
             node.pipe.delayUsec = u64(*pipe, "delay");
             node.pipe.headerOffset =
@@ -1054,12 +1133,14 @@ namespace stelleri {
     struct Journal {
       std::vector<std::pair<std::string, std::function<Result<>()>>> inverses;
 
-      void record(std::string what, std::function<Result<>()> inverse) {
+      void record(std::string what, std::function<Result<>()> inverse)
+      {
         inverses.emplace_back(std::move(what), std::move(inverse));
       }
 
       /// Run inverses backwards; returns the rollback failures, if any.
-      std::string rollback() {
+      std::string rollback()
+      {
         std::string failures;
         for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) {
           if (auto result = it->second(); !result) {
@@ -1073,23 +1154,26 @@ namespace stelleri {
       }
     };
 
-    std::string pppoeKernelMode(const std::string& yangMode) {
+    std::string pppoeKernelMode(const std::string& yangMode)
+    {
       return yangMode == "three-com" ? "3Com" : yangMode;
     }
 
-    std::string pppoeYangMode(const std::string& kernelMode) {
+    std::string pppoeYangMode(const std::string& kernelMode)
+    {
       return kernelMode == "3Com" ? "three-com" : kernelMode;
     }
 
-    bool sameKsocketParams(const DesiredNode& a, const DesiredNode& b) {
-      return a.ksocketFamily == b.ksocketFamily
-        && a.ksocketType == b.ksocketType
-        && a.ksocketProtocol == b.ksocketProtocol
-        && a.ksocketBindAddress == b.ksocketBindAddress
-        && a.ksocketBindPort == b.ksocketBindPort
-        && a.ksocketConnectAddress == b.ksocketConnectAddress
-        && a.ksocketConnectPort == b.ksocketConnectPort
-        && a.ksocketListenBacklog == b.ksocketListenBacklog;
+    bool sameKsocketParams(const DesiredNode& a, const DesiredNode& b)
+    {
+      return a.ksocketFamily == b.ksocketFamily &&
+        a.ksocketType == b.ksocketType &&
+        a.ksocketProtocol == b.ksocketProtocol &&
+        a.ksocketBindAddress == b.ksocketBindAddress &&
+        a.ksocketBindPort == b.ksocketBindPort &&
+        a.ksocketConnectAddress == b.ksocketConnectAddress &&
+        a.ksocketConnectPort == b.ksocketConnectPort &&
+        a.ksocketListenBacklog == b.ksocketListenBacklog;
     }
 
     struct Reconciler {
@@ -1105,7 +1189,8 @@ namespace stelleri {
         const std::vector<kernel::PppDaemonField>&)>
         pppDaemon;
 
-      Result<> loadSnapshot() {
+      Result<> loadSnapshot()
+      {
         auto nodes = session.listNodes();
         if (!nodes) return std::unexpected(nodes.error());
         for (const auto& node : *nodes) {
@@ -1134,30 +1219,33 @@ namespace stelleri {
         return {};
       }
 
-      const DesiredNode* runningNode(const std::string& name) const {
+      const DesiredNode* runningNode(const std::string& name) const
+      {
         auto found = running.nodes.find(name);
         return found == running.nodes.end() ? nullptr : &found->second;
       }
 
       /// Whether this apply (re)creates the node, so one-way
       /// parameters must be applied even when unchanged in config.
-      bool fresh(const std::string& name) const {
+      bool fresh(const std::string& name) const
+      {
         return created.contains(name);
       }
 
-      Result<> validate() {
+      Result<> validate()
+      {
         std::set<std::pair<std::string, std::string>> usedHooks;
         std::set<DesiredConnection> seen;
         for (const auto& connection : desired.connections) {
-          if (!kernel::validNetgraphName(connection.node)
-            || !kernel::validNetgraphName(connection.peerNode)
-            || !kernel::validNetgraphHook(connection.hook)
-            || !kernel::validNetgraphHook(connection.peerHook))
+          if (!kernel::validNetgraphName(connection.node) ||
+            !kernel::validNetgraphName(connection.peerNode) ||
+            !kernel::validNetgraphHook(connection.hook) ||
+            !kernel::validNetgraphHook(connection.peerHook))
             return fail(std::format(
               "netgraph connection {} has an invalid node or hook name",
               connection.describe()));
-          if (seen.contains(connection)
-            || seen.contains(connection.reversed()))
+          if (seen.contains(connection) ||
+            seen.contains(connection.reversed()))
             return fail(std::format(
               "netgraph connection {} is a duplicate (the reverse direction is the same edge)",
               connection.describe()));
@@ -1169,8 +1257,8 @@ namespace stelleri {
               return fail(
                 std::format("netgraph hook {}:{} is used by two connections",
                   endpoint.first, endpoint.second));
-            if (!desired.nodes.contains(endpoint.first)
-              && !kernel.contains(endpoint.first))
+            if (!desired.nodes.contains(endpoint.first) &&
+              !kernel.contains(endpoint.first))
               return fail(std::format(
                 "netgraph connection {}: node '{}' has no node entry and does not exist in the kernel",
                 connection.describe(), endpoint.first));
@@ -1192,8 +1280,8 @@ namespace stelleri {
           }
         }
         for (const auto& [name, node] : desired.nodes) {
-          if (!kernel::validNetgraphName(name)
-            || !kernel::validNetgraphType(node.type))
+          if (!kernel::validNetgraphName(name) ||
+            !kernel::validNetgraphType(node.type))
             return fail(std::format("netgraph node '{}' has an invalid name "
                                     "or type '{}'",
               name, node.type));
@@ -1213,9 +1301,8 @@ namespace stelleri {
             // recreate escape, so refuse rather than claim it.
             if (previous && node.type == "etf") {
               for (const auto& filter : previous->etfFilters) {
-                if (std::find(
-                      node.etfFilters.begin(), node.etfFilters.end(), filter)
-                  == node.etfFilters.end())
+                if (std::find(node.etfFilters.begin(), node.etfFilters.end(),
+                      filter) == node.etfFilters.end())
                   return fail(std::format(
                     "netgraph etf node '{}': removing/changing a filter needs "
                     "node recreation (the kernel has no "
@@ -1223,28 +1310,28 @@ namespace stelleri {
                     name));
               }
             }
-            if (previous && node.type == "hub" && previous->hubPersistent
-              && *previous->hubPersistent && node.hubPersistent
-              && !*node.hubPersistent)
+            if (previous && node.type == "hub" && previous->hubPersistent &&
+              *previous->hubPersistent && node.hubPersistent &&
+              !*node.hubPersistent)
               return fail(std::format(
                 "netgraph hub node '{}': persistent cannot be unset on a live "
                 "unmanaged node (no kernel unset operation)",
                 name));
             continue;
           }
-          if (!kernel::netgraphCreatable(node.type)
-            && existing == kernel.end())
+          if (!kernel::netgraphCreatable(node.type) &&
+            existing == kernel.end())
             return fail(std::format(
               "netgraph node '{}' of type '{}' cannot be created on demand (ether nodes are created by the kernel per interface, socket nodes by the process holding the socket); set managed false and name an existing node",
               name, node.type));
-          if (existing != kernel.end() && existing->second.type != node.type
-            && !(previous && previous->managed
-              && previous->type == existing->second.type))
+          if (existing != kernel.end() && existing->second.type != node.type &&
+            !(previous && previous->managed &&
+              previous->type == existing->second.type))
             return fail(std::format(
               "netgraph node name '{}' is taken by an existing '{}' node that stelleri does not manage; refusing to shut it down to make a '{}' node",
               name, existing->second.type, node.type));
-          if (node.type == "ksocket" && existing == kernel.end()
-            && !node.ksocketHook())
+          if (node.type == "ksocket" && existing == kernel.end() &&
+            !node.ksocketHook())
             return fail(std::format(
               "netgraph ksocket node '{}' to be created needs family, socket-type and "
               "protocol: they name its single hook",
@@ -1270,13 +1357,13 @@ namespace stelleri {
             };
             const auto minLinks = field("multilink_min_links");
             const auto maxLinks = field("multilink_max_links");
-            if (!minLinks.empty() && !maxLinks.empty()
-              && std::stoul(minLinks) > std::stoul(maxLinks))
+            if (!minLinks.empty() && !maxLinks.empty() &&
+              std::stoul(minLinks) > std::stoul(maxLinks))
               return fail(std::format(
                 "netgraph ppp node '{}': multilink min-links exceeds max-links",
                 name));
-            if (field("ccp_required") == "true"
-              && field("ccp_enabled") != "true")
+            if (field("ccp_required") == "true" &&
+              field("ccp_enabled") != "true")
               return fail(std::format(
                 "netgraph ppp node '{}': ccp required needs ccp enabled",
                 name));
@@ -1287,15 +1374,15 @@ namespace stelleri {
               return fail(std::format(
                 "netgraph tcpmss node '{}': in-hook and out-hook are the same hook '{}'",
                 name, hook.inHook));
-            if (!desiredHookConnected(name, hook.inHook)
-              || !desiredHookConnected(name, hook.outHook))
+            if (!desiredHookConnected(name, hook.inHook) ||
+              !desiredHookConnected(name, hook.outHook))
               return fail(std::format(
                 "netgraph tcpmss node '{}': hooks '{}'/'{}' must both be connected before config",
                 name, hook.inHook, hook.outHook));
           }
-          if (node.l2tpInitialSeq
-            && (node.l2tpInitialSeq->xack != node.l2tpInitialSeq->nr
-              || node.l2tpInitialSeq->ns != node.l2tpInitialSeq->rack))
+          if (node.l2tpInitialSeq &&
+            (node.l2tpInitialSeq->xack != node.l2tpInitialSeq->nr ||
+              node.l2tpInitialSeq->ns != node.l2tpInitialSeq->rack))
             return fail(std::format(
               "netgraph l2tp node '{}': initial-sequence needs xack = nr and "
               "ns = rack (ng_l2tp(4))",
@@ -1322,8 +1409,8 @@ namespace stelleri {
                 [&](const kernel::NetgraphTcpmssConfig& candidate) {
                   return candidate.inHook == entry.inHook;
                 });
-            if (!kept && desiredHookConnected(name, entry.inHook)
-              && desiredHookConnected(name, entry.outHook))
+            if (!kept && desiredHookConnected(name, entry.inHook) &&
+              desiredHookConnected(name, entry.outHook))
               return fail(std::format(
                 "netgraph tcpmss node '{}': removing hook '{}' config while both hooks stay connected cannot unconfigure it in the kernel; disconnect a hook or recreate the node",
                 name, entry.inHook));
@@ -1333,10 +1420,11 @@ namespace stelleri {
       }
 
       bool desiredHookConnected(
-        const std::string& name, const std::string& hook) const {
+        const std::string& name, const std::string& hook) const
+      {
         for (const auto& connection : desired.connections) {
-          if ((connection.node == name && connection.hook == hook)
-            || (connection.peerNode == name && connection.peerHook == hook))
+          if ((connection.node == name && connection.hook == hook) ||
+            (connection.peerNode == name && connection.peerHook == hook))
             return true;
         }
         return false;
@@ -1344,7 +1432,8 @@ namespace stelleri {
 
       Result<kernel::PppDaemonReply> daemonRequest(
         const DesiredNode::PppSessionDesired& sessionDesired,
-        const std::string& verb) {
+        const std::string& verb)
+      {
         if (!pppDaemon) return fail("netgraph ppp session: no daemon backend");
         return pppDaemon(
           sessionDesired.socketPath, verb, sessionDesired.fields);
@@ -1355,14 +1444,15 @@ namespace stelleri {
       /// hook disconnect or node shutdown, so the daemon tears
       /// negotiation down while the bypass hook still exists.
       /// Rollback re-UPSERTs the previous session.
-      Result<> deleteRemovedPppSessions() {
+      Result<> deleteRemovedPppSessions()
+      {
         for (const auto& [name, previous] : running.nodes) {
           if (!previous.pppSession) continue;
           auto desiredNode = desired.nodes.find(name);
-          const bool kept = desiredNode != desired.nodes.end()
-            && desiredNode->second.pppSession
-            && desiredNode->second.pppSession->socketPath
-              == previous.pppSession->socketPath;
+          const bool kept = desiredNode != desired.nodes.end() &&
+            desiredNode->second.pppSession &&
+            desiredNode->second.pppSession->socketPath ==
+              previous.pppSession->socketPath;
           if (kept) continue;
           journal.record(std::format("restore ppp session on '{}'", name),
             [this, old = *previous.pppSession] {
@@ -1382,16 +1472,16 @@ namespace stelleri {
       /// negotiate. An absent daemon socket fails the commit here
       /// and the journal rolls the graph back; negotiation itself
       /// is asynchronous and reported in session state.
-      Result<> applyPppSessions() {
+      Result<> applyPppSessions()
+      {
         for (const auto& [name, node] : desired.nodes) {
           if (!node.pppSession) continue;
           const DesiredNode* previous = runningNode(name);
-          const bool unchanged = previous && previous->pppSession
-            && *previous->pppSession == *node.pppSession && !fresh(name);
+          const bool unchanged = previous && previous->pppSession &&
+            *previous->pppSession == *node.pppSession && !fresh(name);
           if (unchanged) continue;
-          if (previous && previous->pppSession
-            && previous->pppSession->socketPath
-              == node.pppSession->socketPath) {
+          if (previous && previous->pppSession &&
+            previous->pppSession->socketPath == node.pppSession->socketPath) {
             journal.record(std::format("restore ppp session on '{}'", name),
               [this, old = *previous->pppSession] {
                 auto reply = daemonRequest(old, "UPSERT");
@@ -1418,7 +1508,8 @@ namespace stelleri {
       /// entries are terminated. PPPoE/tcpmss removal with the hook
       /// kept was refused in validate(); with the hook removed,
       /// disconnect is the kernel removal.
-      Result<> removeKernelSessions() {
+      Result<> removeKernelSessions()
+      {
         for (const auto& [name, previous] : running.nodes) {
           auto desiredNode = desired.nodes.find(name);
           if (desiredNode == desired.nodes.end())
@@ -1479,7 +1570,8 @@ namespace stelleri {
       /// Inverse of shutting `name` down: recreate it as the running
       /// configuration had it and reconnect its snapshot edges to
       /// named peers.
-      std::function<Result<>()> recreateInverse(const std::string& name) {
+      std::function<Result<>()> recreateInverse(const std::string& name)
+      {
         const DesiredNode* previous = runningNode(name);
         std::vector<DesiredConnection> edges;
         auto hooks = kernelHooks.find(name);
@@ -1532,7 +1624,8 @@ namespace stelleri {
         };
       }
 
-      Result<> shutdownManaged(const std::string& name, const char* why) {
+      Result<> shutdownManaged(const std::string& name, const char* why)
+      {
         if (!kernel.contains(name)) return {};
         journal.record(std::format("{}{}' ({})",
                          std::string("recreate netgraph node '"), name, why),
@@ -1543,7 +1636,8 @@ namespace stelleri {
         return {};
       }
 
-      Result<> shutdownRemovedAndReplaced() {
+      Result<> shutdownRemovedAndReplaced()
+      {
         for (const auto& [name, previous] : running.nodes) {
           if (!previous.managed) continue;
           auto desiredNode = desired.nodes.find(name);
@@ -1557,20 +1651,19 @@ namespace stelleri {
           if (existing == kernel.end()) continue;
           const DesiredNode* previous = runningNode(name);
           const bool typeChanged = existing->second.type != node.type;
-          const bool ksocketChanged = node.type == "ksocket" && previous
-            && previous->managed && !sameKsocketParams(node, *previous);
+          const bool ksocketChanged = node.type == "ksocket" && previous &&
+            previous->managed && !sameKsocketParams(node, *previous);
           bool etfChanged = false;
           if (node.type == "etf" && previous && previous->managed) {
             for (const auto& filter : previous->etfFilters)
-              if (std::find(
-                    node.etfFilters.begin(), node.etfFilters.end(), filter)
-                == node.etfFilters.end())
+              if (std::find(node.etfFilters.begin(), node.etfFilters.end(),
+                    filter) == node.etfFilters.end())
                 etfChanged = true;
           }
-          const bool hubChanged = node.type == "hub" && previous
-            && previous->managed && previous->hubPersistent
-            && *previous->hubPersistent && node.hubPersistent
-            && !*node.hubPersistent;
+          const bool hubChanged = node.type == "hub" && previous &&
+            previous->managed && previous->hubPersistent &&
+            *previous->hubPersistent && node.hubPersistent &&
+            !*node.hubPersistent;
           if (typeChanged || ksocketChanged || etfChanged || hubChanged) {
             if (auto result = shutdownManaged(name,
                   typeChanged        ? "type changed"
@@ -1584,7 +1677,8 @@ namespace stelleri {
         return {};
       }
 
-      std::string creationHookFor(const DesiredNode& node) {
+      std::string creationHookFor(const DesiredNode& node)
+      {
         if (node.type == "ksocket") {
           if (auto hook = node.ksocketHook()) return *hook;
         }
@@ -1595,7 +1689,8 @@ namespace stelleri {
         return kernel::netgraphCreationHook(node.type).value_or("hook");
       }
 
-      Result<> createMissing() {
+      Result<> createMissing()
+      {
         for (const auto& [name, node] : desired.nodes) {
           if (!node.managed || kernel.contains(name)) continue;
           journal.record(
@@ -1619,21 +1714,24 @@ namespace stelleri {
       bool desiredEdge(const std::string& node,
         const std::string& hook,
         const std::string& peerNode,
-        const std::string& peerHook) const {
+        const std::string& peerHook) const
+      {
         for (const auto& connection : desired.connections) {
-          if (connection == DesiredConnection{node, hook, peerNode, peerHook}
-            || connection.reversed()
-              == DesiredConnection{node, hook, peerNode, peerHook})
+          if (connection ==
+              DesiredConnection{node, hook, peerNode, peerHook} ||
+            connection.reversed() ==
+              DesiredConnection{node, hook, peerNode, peerHook})
             return true;
         }
         return false;
       }
 
-      Result<> disconnectUndesired() {
+      Result<> disconnectUndesired()
+      {
         for (const auto& [name, hooks] : kernelHooks) {
           auto desiredNode = desired.nodes.find(name);
-          const bool manageHooks = desiredNode != desired.nodes.end()
-            && desiredNode->second.manageHooks;
+          const bool manageHooks = desiredNode != desired.nodes.end() &&
+            desiredNode->second.manageHooks;
           for (const auto& hook : hooks) {
             if (desiredEdge(name, hook.hook, hook.peer.name, hook.peerHook))
               continue;
@@ -1642,9 +1740,9 @@ namespace stelleri {
             // connection needs, which must be freed.
             bool needed = false;
             for (const auto& connection : desired.connections) {
-              if ((connection.node == name && connection.hook == hook.hook)
-                || (connection.peerNode == name
-                  && connection.peerHook == hook.hook))
+              if ((connection.node == name && connection.hook == hook.hook) ||
+                (connection.peerNode == name &&
+                  connection.peerHook == hook.hook))
                 needed = true;
             }
             if (!manageHooks && !needed) continue;
@@ -1662,7 +1760,8 @@ namespace stelleri {
         return {};
       }
 
-      Result<> connectMissing() {
+      Result<> connectMissing()
+      {
         // Refresh hooks: creations and disconnects changed them, and
         // an edge may already exist in either direction.
         std::set<DesiredConnection> present;
@@ -1679,8 +1778,8 @@ namespace stelleri {
           }
         }
         for (const auto& connection : desired.connections) {
-          if (present.contains(connection)
-            || present.contains(connection.reversed()))
+          if (present.contains(connection) ||
+            present.contains(connection.reversed()))
             continue;
           journal.record(std::format("disconnect netgraph connection {}",
                            connection.describe()),
@@ -1699,7 +1798,8 @@ namespace stelleri {
 
       // Typed parameters, applied per node. `recordJournal` is false
       // when recreating a node during rollback.
-      Result<> applyTyped(const DesiredNode& node, bool recordJournal = true) {
+      Result<> applyTyped(const DesiredNode& node, bool recordJournal = true)
+      {
         const std::string& name = node.name;
         const DesiredNode* previous = runningNode(name);
         const bool isFresh = fresh(name);
@@ -1712,8 +1812,8 @@ namespace stelleri {
         if (node.hasEther) {
           auto state = session.etherState(name);
           if (!state) return std::unexpected(state.error());
-          if (node.etherPromiscuous
-            && *node.etherPromiscuous != state->promiscuous) {
+          if (node.etherPromiscuous &&
+            *node.etherPromiscuous != state->promiscuous) {
             record(std::format("restore ether promiscuous on '{}'", name),
               [this, name, old = state->promiscuous] {
                 return session.etherSetPromiscuous(name, old);
@@ -1723,8 +1823,8 @@ namespace stelleri {
               !result)
               return result;
           }
-          if (node.etherAutoSource
-            && *node.etherAutoSource != state->autoSource) {
+          if (node.etherAutoSource &&
+            *node.etherAutoSource != state->autoSource) {
             record(std::format("restore ether auto-source on '{}'", name),
               [this, name, old = state->autoSource] {
                 return session.etherSetAutoSource(name, old);
@@ -1734,8 +1834,8 @@ namespace stelleri {
               !result)
               return result;
           }
-          if (node.etherAddress
-            && *node.etherAddress != state->ethernetAddress) {
+          if (node.etherAddress &&
+            *node.etherAddress != state->ethernetAddress) {
             record(std::format("restore ether address on '{}'", name),
               [this, name, old = state->ethernetAddress] {
                 return session.etherSetAddress(name, old);
@@ -1760,9 +1860,8 @@ namespace stelleri {
               return result;
           }
           for (const auto& mac : before) {
-            if (std::find(
-                  node.etherMulticast.begin(), node.etherMulticast.end(), mac)
-              != node.etherMulticast.end())
+            if (std::find(node.etherMulticast.begin(),
+                  node.etherMulticast.end(), mac) != node.etherMulticast.end())
               continue;
             record(std::format("rejoin multicast {} on '{}'", mac, name),
               [this, name, mac] {
@@ -1772,9 +1871,9 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasIface && node.ifacePointToPoint
-          && (isFresh || !previous
-            || previous->ifacePointToPoint != node.ifacePointToPoint)) {
+        if (node.hasIface && node.ifacePointToPoint &&
+          (isFresh || !previous ||
+            previous->ifacePointToPoint != node.ifacePointToPoint)) {
           // No getter: nothing to journal to.
           if (auto result =
                 session.ifaceSetPointToPoint(name, *node.ifacePointToPoint);
@@ -1802,17 +1901,17 @@ namespace stelleri {
             if (auto result = session.bridgeSetConfig(name, wanted); !result)
               return result;
           }
-          if (node.bridgePersistent
-            && (isFresh || !previous
-              || previous->bridgePersistent != node.bridgePersistent)) {
+          if (node.bridgePersistent &&
+            (isFresh || !previous ||
+              previous->bridgePersistent != node.bridgePersistent)) {
             if (auto result =
                   session.bridgeSetPersistent(name, *node.bridgePersistent);
               !result)
               return result;
           }
         }
-        if (node.hasVlan
-          && (node.vlanEncapFromFilter || node.vlanEncapFromNomatch)) {
+        if (node.hasVlan &&
+          (node.vlanEncapFromFilter || node.vlanEncapFromNomatch)) {
           auto encap = session.vlanGetEncap(name);
           if (!encap) return std::unexpected(encap.error());
           std::uint32_t wanted = *encap;
@@ -1845,18 +1944,18 @@ namespace stelleri {
                 return result;
             }
           }
-          if (node.pppoeAddress
-            && (isFresh || !previous
-              || previous->pppoeAddress != node.pppoeAddress)) {
+          if (node.pppoeAddress &&
+            (isFresh || !previous ||
+              previous->pppoeAddress != node.pppoeAddress)) {
             if (auto result =
                   session.pppoeSetAddress(name, *node.pppoeAddress);
               !result)
               return result;
           }
         }
-        if (node.hasSocket && node.socketLinger
-          && (isFresh || !previous
-            || previous->socketLinger != node.socketLinger)) {
+        if (node.hasSocket && node.socketLinger &&
+          (isFresh || !previous ||
+            previous->socketLinger != node.socketLinger)) {
           if (auto result = session.socketSetLinger(name, *node.socketLinger);
             !result)
             return result;
@@ -1891,9 +1990,9 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasOne2many
-          && (node.one2manyXmit || node.one2manyFail
-            || !node.one2manyEnabledLinks.empty())) {
+        if (node.hasOne2many &&
+          (node.one2manyXmit || node.one2manyFail ||
+            !node.one2manyEnabledLinks.empty())) {
           auto current = session.one2manyGetConfig(name);
           if (!current) return std::unexpected(current.error());
           kernel::NetgraphOne2manyConfig wanted = *current;
@@ -1913,8 +2012,8 @@ namespace stelleri {
             wanted.enabledLinks.assign(
               std::max<std::size_t>(wanted.enabledLinks.size(),
                 *std::max_element(node.one2manyEnabledLinks.begin(),
-                  node.one2manyEnabledLinks.end())
-                  + 1),
+                  node.one2manyEnabledLinks.end()) +
+                  1),
               false);
             for (const auto link : node.one2manyEnabledLinks)
               wanted.enabledLinks[link] = true;
@@ -1928,9 +2027,9 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasEiface && node.eifaceAddress
-          && (isFresh || !previous
-            || previous->eifaceAddress != node.eifaceAddress)) {
+        if (node.hasEiface && node.eifaceAddress &&
+          (isFresh || !previous ||
+            previous->eifaceAddress != node.eifaceAddress)) {
           if (auto result =
                 session.eifaceSetAddress(name, *node.eifaceAddress);
             !result)
@@ -2021,10 +2120,10 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasL2tp
-          && (node.l2tpEnabled || node.l2tpMatchId || node.l2tpTunnelId
-            || node.l2tpPeerId || node.l2tpPeerWin || node.l2tpRexmitMax
-            || node.l2tpRexmitMaxTo)) {
+        if (node.hasL2tp &&
+          (node.l2tpEnabled || node.l2tpMatchId || node.l2tpTunnelId ||
+            node.l2tpPeerId || node.l2tpPeerWin || node.l2tpRexmitMax ||
+            node.l2tpRexmitMaxTo)) {
           auto current = session.l2tpGetConfig(name);
           if (!current) return std::unexpected(current.error());
           kernel::NetgraphL2tpConfig wanted = *current;
@@ -2066,9 +2165,9 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasL2tp && node.l2tpInitialSeq
-          && (isFresh || !previous
-            || previous->l2tpInitialSeq != node.l2tpInitialSeq)) {
+        if (node.hasL2tp && node.l2tpInitialSeq &&
+          (isFresh || !previous ||
+            previous->l2tpInitialSeq != node.l2tpInitialSeq)) {
           // NGM_L2TP_SET_SEQ is only valid before enabling. If
           // the kernel tunnel is enabled and the sequence
           // changed, refuse: silently skipping would claim a
@@ -2115,9 +2214,9 @@ namespace stelleri {
               return result;
           }
         }
-        if (node.hasHub && node.hubPersistent && *node.hubPersistent
-          && (isFresh || !previous
-            || previous->hubPersistent != node.hubPersistent)) {
+        if (node.hasHub && node.hubPersistent && *node.hubPersistent &&
+          (isFresh || !previous ||
+            previous->hubPersistent != node.hubPersistent)) {
           if (auto result = session.hubSetPersistent(name); !result)
             return result;
         }
@@ -2127,7 +2226,8 @@ namespace stelleri {
       /// Parameters whose hook must exist first: l2tp session config
       /// and etf filters (match hook). Applied after connections.
       Result<> applyPostConnect(
-        const DesiredNode& node, bool recordJournal = true) {
+        const DesiredNode& node, bool recordJournal = true)
+      {
         const std::string& name = node.name;
         const DesiredNode* previous = runningNode(name);
         auto record = [&](
@@ -2170,8 +2270,8 @@ namespace stelleri {
             ? previous->etfFilters
             : std::vector<kernel::NetgraphEtfFilter>{};
           for (const auto& filter : node.etfFilters) {
-            if (std::find(before.begin(), before.end(), filter)
-              != before.end())
+            if (std::find(before.begin(), before.end(), filter) !=
+              before.end())
               continue;
             if (auto result = session.etfSetFilter(name, filter); !result)
               return result;
@@ -2181,10 +2281,10 @@ namespace stelleri {
           // No getter: reconcile against previously committed
           // hook config (fresh nodes get all of it).
           for (const auto& hook : node.tcpmssHooks) {
-            const bool unchanged = previous && !fresh(name)
-              && std::find(previous->tcpmssHooks.begin(),
-                   previous->tcpmssHooks.end(), hook)
-                != previous->tcpmssHooks.end();
+            const bool unchanged = previous && !fresh(name) &&
+              std::find(previous->tcpmssHooks.begin(),
+                previous->tcpmssHooks.end(),
+                hook) != previous->tcpmssHooks.end();
             if (unchanged) continue;
             if (auto result = session.tcpmssSetConfig(name, hook); !result)
               return result;
@@ -2194,7 +2294,8 @@ namespace stelleri {
       }
 
       Result<> applyVlanFilters(
-        const DesiredNode& node, bool recordJournal = true) {
+        const DesiredNode& node, bool recordJournal = true)
+      {
         const std::string& name = node.name;
         auto record = [&](
                         std::string what, std::function<Result<>()> inverse) {
@@ -2218,9 +2319,8 @@ namespace stelleri {
             return result;
         }
         for (const auto& filter : *table) {
-          if (std::find(
-                node.vlanFilters.begin(), node.vlanFilters.end(), filter)
-            != node.vlanFilters.end())
+          if (std::find(node.vlanFilters.begin(), node.vlanFilters.end(),
+                filter) != node.vlanFilters.end())
             continue;
           record(
             std::format("delete vlan filter {} on '{}'", filter.vid, name),
@@ -2233,7 +2333,8 @@ namespace stelleri {
         return {};
       }
 
-      Result<> applyBpf(const DesiredNode& node, bool recordJournal = true) {
+      Result<> applyBpf(const DesiredNode& node, bool recordJournal = true)
+      {
         if (!node.hasBpf) return {};
         for (const auto& program : node.bpfPrograms) {
           auto current = session.bpfGetProgram(node.name, program.hook);
@@ -2254,19 +2355,21 @@ namespace stelleri {
         return {};
       }
 
-      Result<> applyPppoeSessions(const DesiredNode& node) {
+      Result<> applyPppoeSessions(const DesiredNode& node)
+      {
         if (!node.hasPppoe) return {};
         const DesiredNode* previous = runningNode(node.name);
         for (const auto& sessionEntry : node.pppoeSessions) {
-          const bool unchanged = previous && !fresh(node.name)
-            && std::find(previous->pppoeSessions.begin(),
-                 previous->pppoeSessions.end(), sessionEntry)
-              != previous->pppoeSessions.end();
+          const bool unchanged = previous && !fresh(node.name) &&
+            std::find(previous->pppoeSessions.begin(),
+              previous->pppoeSessions.end(),
+              sessionEntry) != previous->pppoeSessions.end();
           if (unchanged) continue;
           const auto role = sessionEntry.role == "listen"
             ? kernel::NetgraphPppoeRole::Listen
-            : sessionEntry.role == "offer" ? kernel::NetgraphPppoeRole::Offer
-                                           : kernel::NetgraphPppoeRole::Client;
+            : sessionEntry.role == "offer"
+            ? kernel::NetgraphPppoeRole::Offer
+            : kernel::NetgraphPppoeRole::Client;
           if (auto result = session.pppoeSession(node.name, role,
                 sessionEntry.hook, sessionEntry.serviceName.value_or(""));
             !result)
@@ -2275,7 +2378,8 @@ namespace stelleri {
         return {};
       }
 
-      Result<> run() {
+      Result<> run()
+      {
         if (auto result = loadSnapshot(); !result) return result;
         if (auto result = validate(); !result) return result;
         Result<> result = deleteRemovedPppSessions();
@@ -2317,17 +2421,20 @@ namespace stelleri {
       }
     };
 
-    void unlinkChildren(const libyang::DataNode& parent, const char* name) {
+    void unlinkChildren(const libyang::DataNode& parent, const char* name)
+    {
       for (auto child : yang::children(parent, name, kModule)) child.unlink();
     }
 
     void update(libyang::DataNode& parent,
       const std::string& path,
-      const std::string& value) {
+      const std::string& value)
+    {
       parent.newPath(path, value, libyang::CreationOptions::Update);
     }
 
-    std::string boolText(bool value) {
+    std::string boolText(bool value)
+    {
       return value ? "true" : "false";
     }
 
@@ -2335,7 +2442,8 @@ namespace stelleri {
     /// anything else (NGM_BRIDGE_GET_STATS takes the link number; how
     /// uplink hooks are numbered is not documented in ng_bridge(4), so
     /// their statistics are not reported rather than guessed).
-    std::optional<std::uint32_t> bridgeLinkNumber(const std::string& hook) {
+    std::optional<std::uint32_t> bridgeLinkNumber(const std::string& hook)
+    {
       if (!hook.starts_with("link")) return std::nullopt;
       try {
         std::size_t used = 0;
@@ -2347,7 +2455,8 @@ namespace stelleri {
       }
     }
 
-    std::optional<std::int32_t> one2manyLinkNumber(const std::string& hook) {
+    std::optional<std::int32_t> one2manyLinkNumber(const std::string& hook)
+    {
       if (hook == "one") return -1;
       if (!hook.starts_with("many")) return std::nullopt;
       try {
@@ -2367,258 +2476,321 @@ namespace stelleri {
   return fail("netgraph operation not implemented by this session")
 
   Result<kernel::NetgraphEtherState> NetgraphSession::etherState(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::etherSetPromiscuous(const std::string&, bool) {
+  Result<> NetgraphSession::etherSetPromiscuous(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::etherSetAutoSource(const std::string&, bool) {
+  Result<> NetgraphSession::etherSetAutoSource(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::etherSetAddress(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::etherAddMulticast(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::etherDeleteMulticast(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphIfaceState> NetgraphSession::ifaceState(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::ifaceSetPointToPoint(const std::string&, bool) {
+  Result<> NetgraphSession::ifaceSetPointToPoint(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphBridgeConfig> NetgraphSession::bridgeGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::bridgeSetConfig(
-    const std::string&, const kernel::NetgraphBridgeConfig&) {
+    const std::string&, const kernel::NetgraphBridgeConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::bridgeSetPersistent(const std::string&, bool) {
+  Result<> NetgraphSession::bridgeSetPersistent(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<std::vector<kernel::NetgraphBridgeHost>>
-  NetgraphSession::bridgeGetTable(const std::string&) {
+  NetgraphSession::bridgeGetTable(const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphBridgeLinkStats> NetgraphSession::bridgeGetLinkStats(
-    const std::string&, std::uint32_t) {
+    const std::string&, std::uint32_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<std::vector<kernel::NetgraphVlanFilter>>
-  NetgraphSession::vlanGetTable(const std::string&) {
+  NetgraphSession::vlanGetTable(const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::vlanAddFilter(
-    const std::string&, const kernel::NetgraphVlanFilter&) {
+    const std::string&, const kernel::NetgraphVlanFilter&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::vlanDeleteFilter(
-    const std::string&, const kernel::NetgraphVlanFilter&) {
+    const std::string&, const kernel::NetgraphVlanFilter&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<std::uint32_t> NetgraphSession::vlanGetEncap(const std::string&) {
+  Result<std::uint32_t> NetgraphSession::vlanGetEncap(const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::vlanSetEncap(const std::string&, std::uint32_t) {
+  Result<> NetgraphSession::vlanSetEncap(const std::string&, std::uint32_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<std::string> NetgraphSession::pppoeGetMode(const std::string&) {
+  Result<std::string> NetgraphSession::pppoeGetMode(const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::pppoeSetMode(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::pppoeSetAddress(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphPppoeStatus> NetgraphSession::pppoeGetStatus(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::pppoeSession(const std::string&,
     kernel::NetgraphPppoeRole,
     const std::string&,
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::socketSetLinger(const std::string&, bool) {
+  Result<> NetgraphSession::socketSetLinger(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::ksocketBind(
-    const std::string&, const kernel::NetgraphSocketAddress&) {
+    const std::string&, const kernel::NetgraphSocketAddress&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::ksocketConnect(
-    const std::string&, const kernel::NetgraphSocketAddress&) {
+    const std::string&, const kernel::NetgraphSocketAddress&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::ksocketListen(const std::string&, std::uint32_t) {
+  Result<> NetgraphSession::ksocketListen(const std::string&, std::uint32_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<std::optional<kernel::NetgraphSocketAddress>>
-  NetgraphSession::ksocketGetName(const std::string&, bool) {
+  NetgraphSession::ksocketGetName(const std::string&, bool)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::bpfSetProgram(
-    const std::string&, const kernel::NetgraphBpfProgram&) {
+    const std::string&, const kernel::NetgraphBpfProgram&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphBpfProgram> NetgraphSession::bpfGetProgram(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphBpfHookStats> NetgraphSession::bpfGetStats(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphOne2manyConfig> NetgraphSession::one2manyGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::one2manySetConfig(
-    const std::string&, const kernel::NetgraphOne2manyConfig&) {
+    const std::string&, const kernel::NetgraphOne2manyConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphOne2manyLinkStats>
-  NetgraphSession::one2manyGetLinkStats(const std::string&, std::int32_t) {
+  NetgraphSession::one2manyGetLinkStats(const std::string&, std::int32_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphTeeStats> NetgraphSession::teeGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphEifaceState> NetgraphSession::eifaceState(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::eifaceSetAddress(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphPppConfig> NetgraphSession::pppGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::pppSetConfig(
-    const std::string&, const kernel::NetgraphPppConfig&) {
+    const std::string&, const kernel::NetgraphPppConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphPppLinkStats> NetgraphSession::pppGetLinkStats(
-    const std::string&, std::uint16_t) {
+    const std::string&, std::uint16_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphPptpgreConfig> NetgraphSession::pptpgreGetConfig(
-    const std::string&, std::uint16_t) {
+    const std::string&, std::uint16_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::pptpgreSetConfig(
-    const std::string&, const kernel::NetgraphPptpgreConfig&) {
+    const std::string&, const kernel::NetgraphPptpgreConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphPptpgreStats> NetgraphSession::pptpgreGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphL2tpConfig> NetgraphSession::l2tpGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::l2tpSetConfig(
-    const std::string&, const kernel::NetgraphL2tpConfig&) {
+    const std::string&, const kernel::NetgraphL2tpConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphL2tpSessionConfig>
-  NetgraphSession::l2tpGetSessionConfig(const std::string&, std::uint16_t) {
+  NetgraphSession::l2tpGetSessionConfig(const std::string&, std::uint16_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::l2tpSetSessionConfig(
-    const std::string&, const kernel::NetgraphL2tpSessionConfig&) {
+    const std::string&, const kernel::NetgraphL2tpSessionConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphL2tpStats> NetgraphSession::l2tpGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphL2tpSessionStats>
-  NetgraphSession::l2tpGetSessionStats(const std::string&, std::uint16_t) {
+  NetgraphSession::l2tpGetSessionStats(const std::string&, std::uint16_t)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphCiscoConfig> NetgraphSession::ciscoGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::ciscoSetConfig(
-    const std::string&, const kernel::NetgraphCiscoConfig&) {
+    const std::string&, const kernel::NetgraphCiscoConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<kernel::NetgraphCiscoStats> NetgraphSession::ciscoGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
   Result<> NetgraphSession::etfSetFilter(
-    const std::string&, const kernel::NetgraphEtfFilter&) {
+    const std::string&, const kernel::NetgraphEtfFilter&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
-  Result<> NetgraphSession::hubSetPersistent(const std::string&) {
+  Result<> NetgraphSession::hubSetPersistent(const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphEtfStats> NetgraphSession::etfGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphHoleHookStats> NetgraphSession::holeGetStats(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<> NetgraphSession::l2tpSetSeq(
-    const std::string&, const kernel::NetgraphL2tpSeqConfig&) {
+    const std::string&, const kernel::NetgraphL2tpSeqConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphPipeConfig> NetgraphSession::pipeGetConfig(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<> NetgraphSession::pipeSetConfig(
-    const std::string&, const kernel::NetgraphPipeConfig&) {
+    const std::string&, const kernel::NetgraphPipeConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphPipeStats> NetgraphSession::pipeGetStats(
-    const std::string&) {
+    const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<> NetgraphSession::tcpmssSetConfig(
-    const std::string&, const kernel::NetgraphTcpmssConfig&) {
+    const std::string&, const kernel::NetgraphTcpmssConfig&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 
   Result<kernel::NetgraphTcpmssHookStats> NetgraphSession::tcpmssGetStats(
-    const std::string&, const std::string&) {
+    const std::string&, const std::string&)
+  {
     STELLERI_NETGRAPH_UNSUPPORTED();
   }
 #undef STELLERI_NETGRAPH_UNSUPPORTED
 
   NetgraphPlugin::NetgraphPlugin(Backend backend)
-    : m_backend(std::move(backend)) {
+    : m_backend(std::move(backend))
+  {
     if (!m_backend.open) {
       m_backend.open = []() -> Result<std::unique_ptr<NetgraphSession>> {
         auto socket = kernel::NetgraphSocket::open();
@@ -2635,7 +2807,8 @@ namespace stelleri {
     }
   }
 
-  std::vector<std::string> NetgraphPlugin::roots() const {
+  std::vector<std::string> NetgraphPlugin::roots() const
+  {
     // network-instances so a commit touching only schema-mounted
     // netgraph data still triggers reconciliation (same root the
     // interfaces plugin declares for mounted interfaces); apply is
@@ -2649,15 +2822,16 @@ namespace stelleri {
 
   Result<> NetgraphPlugin::apply(
     const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     auto desiredParsed = parseGraph(candidate);
     if (!desiredParsed) return std::unexpected(desiredParsed.error());
     auto previousParsed = parseGraph(running);
     if (!previousParsed) return std::unexpected(previousParsed.error());
     const DesiredGraph& desired = *desiredParsed;
     const DesiredGraph& previous = *previousParsed;
-    if (desired.nodes.empty() && desired.connections.empty()
-      && previous.nodes.empty() && previous.connections.empty())
+    if (desired.nodes.empty() && desired.connections.empty() &&
+      previous.nodes.empty() && previous.connections.empty())
       return {};
     auto session = m_backend.open();
     if (!session) return std::unexpected(session.error());
@@ -2667,7 +2841,8 @@ namespace stelleri {
   }
 
   Result<> NetgraphPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     try {
       std::optional<libyang::DataNode> container =
         yang::subtree(root, kRootPath);

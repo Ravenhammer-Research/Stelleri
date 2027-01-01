@@ -23,7 +23,8 @@ namespace stelleri {
     /// list where `!name` denies, `!!name` allows exactly and anything else is
     /// an fnmatch allowlist. Without a pattern every interface is allowed.
     bool patternAllows(
-      const std::optional<std::string>& pattern, const std::string& name) {
+      const std::optional<std::string>& pattern, const std::string& name)
+    {
       if (!pattern || pattern->empty()) {
         return true;
       }
@@ -60,7 +61,8 @@ namespace stelleri {
     // disabling transmission. The effective TTL reported back is
     // hello * round(ttl / hello), which may differ from the configured
     // ttl when it is not a multiple of the hello timer.
-    int clampTimer(long long value, int fallback, int maximum) {
+    int clampTimer(long long value, int fallback, int maximum)
+    {
       if (value <= 0) {
         return fallback;
       }
@@ -68,7 +70,8 @@ namespace stelleri {
     }
 
     // lldpd subtype strings to openconfig-lldp-types enum names.
-    std::string mapIdType(const std::string& lldpdType) {
+    std::string mapIdType(const std::string& lldpdType)
+    {
       if (lldpdType == "mac") return "MAC_ADDRESS";
       if (lldpdType == "local") return "LOCAL";
       if (lldpdType == "ifname") return "INTERFACE_NAME";
@@ -82,7 +85,8 @@ namespace stelleri {
     }
 
     std::optional<long long> integerValue(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       auto text = yang::value(parent, name, kModule);
       if (!text) {
         return std::nullopt;
@@ -96,12 +100,14 @@ namespace stelleri {
 
   } // namespace
 
-  std::vector<std::string> LldpPlugin::roots() const {
+  std::vector<std::string> LldpPlugin::roots() const
+  {
     return {kRootPath};
   }
 
   kernel::LldpSettings LldpPlugin::desiredSettings(
-    const std::optional<libyang::DataNode>& candidate) {
+    const std::optional<libyang::DataNode>& candidate)
+  {
     kernel::LldpSettings settings;
     // Advertised when the operator does not set a system description, so
     // peer Stelleri instances can be discovered (`show instances`).
@@ -185,7 +191,8 @@ namespace stelleri {
   }
 
   Result<> LldpPlugin::apply(const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     auto lldp = yang::subtree(candidate, kRootPath);
     if (!lldp) {
       if (yang::subtree(running, kRootPath)) {
@@ -263,7 +270,8 @@ namespace stelleri {
   }
 
   Result<> LldpPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     // Operational LLDP state is best-effort: without a running lldpd the
     // rest of the operational datastore must still answer.
     if (!kernel::lldpdAvailable()) {
@@ -289,10 +297,10 @@ namespace stelleri {
         }
       }
 
-      const auto update = [&lldp](const std::string& path,
-                            const std::string& value) {
-        lldp->newPath(path, value, libyang::CreationOptions::Update);
-      };
+      const auto update =
+        [&lldp](const std::string& path, const std::string& value) {
+          lldp->newPath(path, value, libyang::CreationOptions::Update);
+        };
       update("state/enabled", settings->enabled ? "true" : "false");
       update("state/hello-timer", std::to_string(settings->helloTimer));
       update("state/ttl", std::to_string(settings->ttl));

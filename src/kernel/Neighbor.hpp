@@ -50,7 +50,9 @@ namespace stelleri::kernel {
 
   private:
     explicit NeighborSocket(UniqueFd fd)
-      : m_fd(std::move(fd)) {}
+      : m_fd(std::move(fd))
+    {
+    }
 
     Result<> request(std::uint16_t type,
       std::uint16_t flags,

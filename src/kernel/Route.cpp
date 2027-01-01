@@ -30,7 +30,8 @@ namespace stelleri::kernel {
     class FibScope {
     public:
       explicit FibScope(int fib)
-        : m_lock(g_fibMutex) {
+        : m_lock(g_fibMutex)
+      {
         m_previous = ::setfib(fib);
         if (m_previous < 0) {
           throw std::runtime_error(
@@ -38,7 +39,8 @@ namespace stelleri::kernel {
         }
       }
 
-      ~FibScope() {
+      ~FibScope()
+      {
         if (m_previous >= 0) {
           [[maybe_unused]] const auto restored = ::setfib(m_previous);
         }
@@ -52,11 +54,13 @@ namespace stelleri::kernel {
       int m_previous = -1;
     };
 
-    constexpr std::size_t roundup(std::size_t len) {
+    constexpr std::size_t roundup(std::size_t len)
+    {
       return len > 0 ? (1 + ((len - 1) | (sizeof(long) - 1))) : sizeof(long);
     }
 
-    in_addr mask4(std::uint8_t prefix) {
+    in_addr mask4(std::uint8_t prefix)
+    {
       in_addr mask{};
       auto* bytes = reinterpret_cast<std::uint8_t*>(&mask);
       for (std::uint8_t i = 0; i < prefix && i < 32; ++i) {
@@ -65,7 +69,8 @@ namespace stelleri::kernel {
       return mask;
     }
 
-    in6_addr mask6(std::uint8_t prefix) {
+    in6_addr mask6(std::uint8_t prefix)
+    {
       in6_addr mask{};
       for (std::uint8_t i = 0; i < prefix && i < 128; ++i) {
         mask.s6_addr[i / 8] |= static_cast<std::uint8_t>(0x80u >> (i % 8));
@@ -77,11 +82,13 @@ namespace stelleri::kernel {
     public:
       Message() { std::memset(m_buffer.data(), 0, m_buffer.size()); }
 
-      rt_msghdr* header() {
+      rt_msghdr* header()
+      {
         return reinterpret_cast<rt_msghdr*>(m_buffer.data());
       }
 
-      void append(const sockaddr* sa) {
+      void append(const sockaddr* sa)
+      {
         const auto len = roundup(sa->sa_len);
         if (m_offset + len > m_buffer.size()) {
           throw std::runtime_error("routing message too large");
@@ -90,7 +97,8 @@ namespace stelleri::kernel {
         m_offset += len;
       }
 
-      void finalize() {
+      void finalize()
+      {
         header()->rtm_msglen = static_cast<u_short>(m_offset);
       }
 
@@ -105,7 +113,8 @@ namespace stelleri::kernel {
     void appendSockaddr(Message& message,
       const Address& address,
       bool prefixAsMask,
-      const std::string& interface = {}) {
+      const std::string& interface = {})
+    {
       if (address.family == AF_INET) {
         sockaddr_in sin{};
         sin.sin_len = sizeof(sin);
@@ -122,8 +131,8 @@ namespace stelleri::kernel {
         std::memcpy(&sin6.sin6_addr, address.bytes.data(), 16);
         if (prefixAsMask) {
           sin6.sin6_addr = mask6(address.prefixLength);
-        } else if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr)
-          && !interface.empty()) {
+        } else if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr) &&
+          !interface.empty()) {
           sin6.sin6_scope_id = ::if_nametoindex(interface.c_str());
         }
         message.append(reinterpret_cast<const sockaddr*>(&sin6));
@@ -143,7 +152,8 @@ namespace stelleri::kernel {
       int flags = 0;
     };
 
-    ParsedMessage parseMessage(const rt_msghdr& header) {
+    ParsedMessage parseMessage(const rt_msghdr& header)
+    {
       ParsedMessage parsed;
       parsed.flags = header.rtm_flags;
 
@@ -242,7 +252,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<RouteSocket> RouteSocket::open(int fib) {
+  Result<RouteSocket> RouteSocket::open(int fib)
+  {
     UniqueFd fd;
     try {
       FibScope scope(fib);
@@ -257,7 +268,8 @@ namespace stelleri::kernel {
     return RouteSocket(std::move(fd), fib);
   }
 
-  Result<> RouteSocket::send(int type, const Route& route) {
+  Result<> RouteSocket::send(int type, const Route& route)
+  {
     try {
       Message message;
       auto* hdr = message.header();
@@ -298,7 +310,8 @@ namespace stelleri::kernel {
   }
 
   Result<> RouteSocket::exchange(
-    const char* data, std::size_t size, int sequence) {
+    const char* data, std::size_t size, int sequence)
+  {
     if (::write(m_fd.get(), data, size) < 0) {
       return fail(std::string("route write: ") + std::strerror(errno), errno);
     }
@@ -321,15 +334,16 @@ namespace stelleri::kernel {
         continue;
       }
       if (replyHeader->rtm_errno) {
-        return fail(std::string("route operation: ")
-            + std::strerror(replyHeader->rtm_errno),
+        return fail(std::string("route operation: ") +
+            std::strerror(replyHeader->rtm_errno),
           replyHeader->rtm_errno);
       }
       return {};
     }
   }
 
-  Result<std::vector<RouteEntry>> RouteSocket::list(int fib) {
+  Result<std::vector<RouteEntry>> RouteSocket::list(int fib)
+  {
     int mib[7] = {CTL_NET, PF_ROUTE, 0, AF_UNSPEC, NET_RT_DUMP, 0, fib};
     std::size_t needed = 0;
     if (::sysctl(mib, 7, nullptr, &needed, nullptr, 0) < 0) {
@@ -377,15 +391,18 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<> RouteSocket::add(const Route& route) {
+  Result<> RouteSocket::add(const Route& route)
+  {
     return send(RTM_ADD, route);
   }
 
-  Result<> RouteSocket::remove(const Route& route) {
+  Result<> RouteSocket::remove(const Route& route)
+  {
     return send(RTM_DELETE, route);
   }
 
-  Result<RouteMonitor> RouteMonitor::open(int fib) {
+  Result<RouteMonitor> RouteMonitor::open(int fib)
+  {
     UniqueFd fd;
     try {
       FibScope scope(fib);
@@ -406,7 +423,8 @@ namespace stelleri::kernel {
     return RouteMonitor(std::move(fd), fib);
   }
 
-  Result<std::vector<RouteEvent>> RouteMonitor::drain() {
+  Result<std::vector<RouteEvent>> RouteMonitor::drain()
+  {
     std::vector<RouteEvent> events;
     std::array<char, 8192> buffer{};
     for (;;) {
@@ -426,13 +444,13 @@ namespace stelleri::kernel {
       }
 
       for (const char* next = buffer.data(); next < buffer.data() + length;) {
-        if (static_cast<std::size_t>(buffer.data() + length - next)
-          < sizeof(rt_msghdr)) {
+        if (static_cast<std::size_t>(buffer.data() + length - next) <
+          sizeof(rt_msghdr)) {
           break;
         }
         const auto* header = reinterpret_cast<const rt_msghdr*>(next);
-        if (header->rtm_msglen < sizeof(rt_msghdr)
-          || next + header->rtm_msglen > buffer.data() + length) {
+        if (header->rtm_msglen < sizeof(rt_msghdr) ||
+          next + header->rtm_msglen > buffer.data() + length) {
           break;
         }
         next += header->rtm_msglen;
@@ -463,7 +481,8 @@ namespace stelleri::kernel {
 
   namespace {
 
-    const char* algoSysctl(int family, bool list) {
+    const char* algoSysctl(int family, bool list)
+    {
       if (family == AF_INET) {
         return list ? "net.route.algo.inet.algo_list"
                     : "net.route.algo.inet.algo";
@@ -475,7 +494,8 @@ namespace stelleri::kernel {
       return nullptr;
     }
 
-    Result<std::string> readSysctlString(const char* name) {
+    Result<std::string> readSysctlString(const char* name)
+    {
       std::size_t needed = 0;
       if (::sysctlbyname(name, nullptr, &needed, nullptr, 0) < 0) {
         return fail(
@@ -495,7 +515,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::vector<std::string> parseFibAlgoList(const std::string& text) {
+  std::vector<std::string> parseFibAlgoList(const std::string& text)
+  {
     std::vector<std::string> names;
     std::size_t pos = 0;
     while (pos < text.size()) {
@@ -520,7 +541,8 @@ namespace stelleri::kernel {
     return names;
   }
 
-  Result<FibLookupAlgorithm> fibLookupAlgorithm(int fib, int family) {
+  Result<FibLookupAlgorithm> fibLookupAlgorithm(int fib, int family)
+  {
     const char* currentName = algoSysctl(family, false);
     const char* listName = algoSysctl(family, true);
     if (currentName == nullptr) {
@@ -549,8 +571,8 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<> setFibLookupAlgorithm(
-    int fib, int family, const std::string& name) {
+  Result<> setFibLookupAlgorithm(int fib, int family, const std::string& name)
+  {
     const char* sysctlName = algoSysctl(family, false);
     if (sysctlName == nullptr) {
       return fail("unsupported address family for FIB lookup algorithm");
@@ -563,8 +585,7 @@ namespace stelleri::kernel {
     try {
       FibScope scope(fib);
       if (::sysctlbyname(
-            sysctlName, nullptr, nullptr, name.c_str(), name.size() + 1)
-        < 0) {
+            sysctlName, nullptr, nullptr, name.c_str(), name.size() + 1) < 0) {
         return fail(std::format("sysctl {}={}: {}", sysctlName, name,
                       std::strerror(errno)),
           errno);
@@ -583,11 +604,12 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<bool> routeMultipath() {
+  Result<bool> routeMultipath()
+  {
     unsigned int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0)
-      < 0) {
+    if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0) <
+      0) {
       return fail(
         std::string("sysctl net.route.multipath: ") + std::strerror(errno),
         errno);
@@ -598,11 +620,11 @@ namespace stelleri::kernel {
     return value != 0;
   }
 
-  Result<> setRouteMultipath(bool enabled) {
+  Result<> setRouteMultipath(bool enabled)
+  {
     unsigned int value = enabled ? 1 : 0;
-    if (::sysctlbyname(
-          "net.route.multipath", nullptr, nullptr, &value, sizeof(value))
-      < 0) {
+    if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value,
+          sizeof(value)) < 0) {
       return fail(
         std::string("sysctl net.route.multipath: ") + std::strerror(errno),
         errno);

@@ -13,12 +13,14 @@ namespace stelleri::client {
     constexpr const char* kModule = "stelleri-netgraph";
     constexpr const char* kRoot = "/stelleri-netgraph:netgraph";
 
-    std::string leaf(const libyang::DataNode& parent, const char* name) {
+    std::string leaf(const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name, kModule).value_or("");
     }
 
     std::uint32_t unsignedLeaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       auto text = yang::value(parent, name, kModule);
       return text
         ? static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 10))
@@ -26,17 +28,19 @@ namespace stelleri::client {
     }
 
     std::optional<std::uint32_t> optionalUnsignedLeaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       if (!yang::value(parent, name, kModule)) return std::nullopt;
       return unsignedLeaf(parent, name);
     }
 
     std::optional<libyang::DataNode> netgraphNode(
-      const std::optional<libyang::DataNode>& data) {
+      const std::optional<libyang::DataNode>& data)
+    {
       if (!data) return std::nullopt;
       for (auto sibling : data->siblings()) {
-        if (sibling.schema().name() == "netgraph"
-          && sibling.schema().module().name() == kModule)
+        if (sibling.schema().name() == "netgraph" &&
+          sibling.schema().module().name() == kModule)
           return sibling;
       }
       return std::nullopt;
@@ -46,11 +50,13 @@ namespace stelleri::client {
     /// cannot contain quotes (the YANG pattern forbids the path
     /// separators and whitespace; a quote would still be legal there,
     /// so quote defensively like the wireless code does).
-    std::string keyLiteral(const std::string& value) {
+    std::string keyLiteral(const std::string& value)
+    {
       return std::format("'{}'", value);
     }
 
-    bool validToken(const std::string& value) {
+    bool validToken(const std::string& value)
+    {
       if (value.empty() || value.size() > 31) return false;
       for (const char c : value) {
         if (c == '.' || c == ':' || c == ' ' || c == '\t') return false;
@@ -58,22 +64,24 @@ namespace stelleri::client {
       return true;
     }
 
-    std::string boolText(bool value) {
+    std::string boolText(bool value)
+    {
       return value ? "true" : "false";
     }
 
   } // namespace
 
   Result<std::vector<LeafEdit>> netgraphLeafEdits(
-    const std::vector<NetgraphEdit>& edits) {
+    const std::vector<NetgraphEdit>& edits)
+  {
     std::vector<LeafEdit> leafEdits;
     const auto set = [&leafEdits](std::string path, std::string value) {
       leafEdits.push_back({std::move(path), std::move(value), "merge"});
     };
-    const auto setBool = [&set](const std::string& path,
-                           const std::optional<bool>& value) {
-      if (value) set(path, boolText(*value));
-    };
+    const auto setBool =
+      [&set](const std::string& path, const std::optional<bool>& value) {
+        if (value) set(path, boolText(*value));
+      };
     const auto setText = [&set](const std::string& path,
                            const std::optional<std::string>& value) {
       if (value) set(path, *value);
@@ -86,8 +94,8 @@ namespace stelleri::client {
     for (const auto& edit : edits) {
       if (!edit.peerNode.empty()) {
         // Connection edit: create or delete the edge entry.
-        if (!validToken(edit.name) || !validToken(edit.hook)
-          || !validToken(edit.peerNode) || !validToken(edit.peerHook))
+        if (!validToken(edit.name) || !validToken(edit.hook) ||
+          !validToken(edit.peerNode) || !validToken(edit.peerHook))
           return fail(std::format(
             "netgraph connection {}:{} <-> {}:{} has an invalid node or hook name",
             edit.name, edit.hook, edit.peerNode, edit.peerHook));
@@ -202,8 +210,8 @@ namespace stelleri::client {
           if (instruction.k)
             set(std::format("{}/k", insn), std::to_string(*instruction.k));
         }
-        if (!program.matchHook && !program.notMatchHook
-          && program.instructions.empty())
+        if (!program.matchHook && !program.notMatchHook &&
+          program.instructions.empty())
           leafEdits.push_back({path, std::nullopt, "merge"});
       }
       setText(std::format("{}/one2many/transmit-algorithm", base),
@@ -216,11 +224,11 @@ namespace stelleri::client {
 
       for (const auto& leafEdit : edit.leafEdits) {
         const std::string& path = leafEdit.path;
-        const bool valid = !path.empty() && path.front() != '/'
-          && path.find("..") == std::string::npos
-          && path.find("//") == std::string::npos
-          && path.find(':') == std::string::npos
-          && path.find_first_of(" \t\n\"") == std::string::npos;
+        const bool valid = !path.empty() && path.front() != '/' &&
+          path.find("..") == std::string::npos &&
+          path.find("//") == std::string::npos &&
+          path.find(':') == std::string::npos &&
+          path.find_first_of(" \t\n\"") == std::string::npos;
         if (!valid)
           return fail(std::format(
             "invalid netgraph leaf path '{}' for node '{}'", path, edit.name));
@@ -238,7 +246,8 @@ namespace stelleri::client {
     return leafEdits;
   }
 
-  Result<NetgraphState> NetconfSession::netgraphState() {
+  Result<NetgraphState> NetconfSession::netgraphState()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -312,7 +321,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyNetgraphEdits(
-    const std::vector<NetgraphEdit>& edits, bool commit) {
+    const std::vector<NetgraphEdit>& edits, bool commit)
+  {
     auto leafEdits = netgraphLeafEdits(edits);
     if (!leafEdits) return std::unexpected(leafEdits.error());
     if (leafEdits->empty()) return {};

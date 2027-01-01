@@ -18,13 +18,14 @@ namespace stelleri::kernel {
 
   namespace {
 
-    bool validModuleName(std::string_view name) {
+    bool validModuleName(std::string_view name)
+    {
       if (name.empty() || name.size() > 64) {
         return false;
       }
       for (const char c : name) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-          || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_' || c == '-';
         if (!ok) {
           return false;
         }
@@ -34,7 +35,8 @@ namespace stelleri::kernel {
 
     // OID number of a sysctl node (e.g. net.link.me -> mib[2]), or -1
     // when the node does not exist.
-    int sysctlNodeNumber(const char* name) {
+    int sysctlNodeNumber(const char* name)
+    {
       int mib[CTL_MAXNAME];
       std::size_t length = CTL_MAXNAME;
       if (::sysctlnametomib(name, mib, &length) < 0 || length < 3) {
@@ -54,7 +56,8 @@ namespace stelleri::kernel {
     // number, refuse with a clear error instead of panicking the
     // box. On a fixed kernel the node number is auto-assigned and
     // this never fires.
-    Result<> checkMeGreCollision(std::string_view name) {
+    Result<> checkMeGreCollision(std::string_view name)
+    {
       const char* otherFile = nullptr;
       const char* otherNode = nullptr;
       if (name == "if_gre") {
@@ -84,7 +87,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<> ensureModule(std::string_view name) {
+  Result<> ensureModule(std::string_view name)
+  {
     if (!validModuleName(name)) {
       return fail(
         std::format("invalid kernel module name '{}'", name), EINVAL);
@@ -111,9 +115,8 @@ namespace stelleri::kernel {
       // the documented equivalent of the loader tunable.
       // kenv(2) has no libc prototype in the system headers.
       if (::syscall(
-            SYS_kenv, KENV_SET, "net.inet.ip.fw.default_to_accept", "1")
-          < 0
-        && errno != EEXIST) {
+            SYS_kenv, KENV_SET, "net.inet.ip.fw.default_to_accept", "1") < 0 &&
+        errno != EEXIST) {
         return fail(std::format("kenv net.inet.ip.fw.default_to_accept=1: {}",
                       std::strerror(errno)),
           errno);
@@ -129,7 +132,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> ensureCloneModule(std::string_view cloneType) {
+  Result<> ensureCloneModule(std::string_view cloneType)
+  {
     // Clone types whose providing module is not if_<type>.ko.
     if (cloneType == "pflog" || cloneType == "pfsync" || cloneType == "carp") {
       return ensureModule(cloneType);

@@ -12,14 +12,16 @@ namespace stelleri::client {
 
     constexpr const char* kModule = "stelleri-vnet";
 
-    std::string leaf(const libyang::DataNode& parent, const char* name) {
+    std::string leaf(const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name, kModule).value_or("");
     }
 
-    std::optional<libyang::DataNode> vnetNode(const libyang::DataNode& data) {
+    std::optional<libyang::DataNode> vnetNode(const libyang::DataNode& data)
+    {
       for (auto sibling : data.siblings()) {
-        if (sibling.schema().name() == "vnet"
-          && sibling.schema().module().name() == kModule) {
+        if (sibling.schema().name() == "vnet" &&
+          sibling.schema().module().name() == kModule) {
           return sibling;
         }
       }
@@ -27,16 +29,19 @@ namespace stelleri::client {
     }
 
     /// XPath string literal for a list key value.
-    std::string keyLiteral(const std::string& value) {
+    std::string keyLiteral(const std::string& value)
+    {
       return std::format("'{}'", value);
     }
 
-    std::string jailBase(const std::string& name) {
+    std::string jailBase(const std::string& name)
+    {
       return std::format(
         "/stelleri-vnet:vnet/jail[name={}]", keyLiteral(name));
     }
 
-    std::string pairBase(const std::string& name) {
+    std::string pairBase(const std::string& name)
+    {
       return std::format(
         "/stelleri-vnet:vnet/epair-pair[name={}]", keyLiteral(name));
     }
@@ -45,12 +50,14 @@ namespace stelleri::client {
     // edit fails here instead of at the server. Duplicated rather
     // than shared with the kernel wrapper: the client library is
     // NETCONF-only and must not link kernel code.
-    bool validJailName(const std::string& name) {
-      return !name.empty() && name.size() <= 64
-        && name.find_first_of("./ \t\'\"") == std::string::npos;
+    bool validJailName(const std::string& name)
+    {
+      return !name.empty() && name.size() <= 64 &&
+        name.find_first_of("./ \t\'\"") == std::string::npos;
     }
 
-    bool validPairName(const std::string& name) {
+    bool validPairName(const std::string& name)
+    {
       if (!name.starts_with("epair") || name.size() <= 5 || name.size() > 14) {
         return false;
       }
@@ -59,7 +66,8 @@ namespace stelleri::client {
 
   } // namespace
 
-  std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data) {
+  std::vector<VnetJail> parseVnetJails(const libyang::DataNode& data)
+  {
     std::vector<VnetJail> result;
     auto vnet = vnetNode(data);
     if (!vnet) {
@@ -97,7 +105,8 @@ namespace stelleri::client {
     return result;
   }
 
-  std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data) {
+  std::vector<EpairPair> parseEpairPairs(const libyang::DataNode& data)
+  {
     std::vector<EpairPair> result;
     auto vnet = vnetNode(data);
     if (!vnet) {
@@ -135,7 +144,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<std::vector<VnetJail>> NetconfSession::vnetJails() {
+  Result<std::vector<VnetJail>> NetconfSession::vnetJails()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -148,7 +158,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<EpairPair>> NetconfSession::epairPairs() {
+  Result<std::vector<EpairPair>> NetconfSession::epairPairs()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -164,12 +175,13 @@ namespace stelleri::client {
 
   Result<std::vector<LeafEdit>> vnetLeafEdits(
     const std::vector<VnetJailEdit>& jailEdits,
-    const std::vector<EpairPairEdit>& pairEdits) {
+    const std::vector<EpairPairEdit>& pairEdits)
+  {
     std::vector<LeafEdit> leafEdits;
-    const auto set = [&leafEdits](
-                       const std::string& path, const std::string& value) {
-      leafEdits.push_back(LeafEdit{path, value, "merge"});
-    };
+    const auto set =
+      [&leafEdits](const std::string& path, const std::string& value) {
+        leafEdits.push_back(LeafEdit{path, value, "merge"});
+      };
     for (const auto& edit : jailEdits) {
       if (!validJailName(edit.name)) {
         return fail(std::format(
@@ -248,7 +260,8 @@ namespace stelleri::client {
   Result<> NetconfSession::applyVnetEdits(
     const std::vector<VnetJailEdit>& jailEdits,
     const std::vector<EpairPairEdit>& pairEdits,
-    bool commit) {
+    bool commit)
+  {
     auto leafEdits = vnetLeafEdits(jailEdits, pairEdits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());

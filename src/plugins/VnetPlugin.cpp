@@ -25,7 +25,8 @@ namespace stelleri {
     /// list. Mounted entries below a network-instance root are not
     /// host interfaces and are not assignment targets.
     std::map<std::string, libyang::DataNode> interfaceEntries(
-      const std::optional<libyang::DataNode>& tree) {
+      const std::optional<libyang::DataNode>& tree)
+    {
       std::map<std::string, libyang::DataNode> result;
       auto interfaces = yang::subtree(tree, "/ietf-interfaces:interfaces");
       if (!interfaces) {
@@ -45,7 +46,8 @@ namespace stelleri {
     /// pointing at an enabled jail. Disabled bindings assign nothing
     /// (their interfaces are reclaimed, see apply()).
     std::map<std::string, std::string> assignments(
-      const VnetPlugin::Desired& desired) {
+      const VnetPlugin::Desired& desired)
+    {
       std::map<std::string, std::string> result;
       for (const auto& [name, jail] : desired.jails) {
         if (!jail.enabled) {
@@ -83,7 +85,8 @@ namespace stelleri {
     /// also had them disabled keeps reconcile honest after a manual
     /// loan outside stelleri.
     std::map<std::string, std::string> disabledAssignments(
-      const VnetPlugin::Desired& desired) {
+      const VnetPlugin::Desired& desired)
+    {
       std::map<std::string, std::string> result;
       for (const auto& [name, jail] : desired.jails) {
         if (jail.enabled) {
@@ -116,7 +119,8 @@ namespace stelleri {
     }
 
     Result<> validateDesired(const VnetPlugin::Desired& desired,
-      const std::optional<libyang::DataNode>& candidate) {
+      const std::optional<libyang::DataNode>& candidate)
+    {
       for (const auto& [name, jail] : desired.jails) {
         if (!kernel::validJailName(name)) {
           return fail(std::format(
@@ -125,8 +129,8 @@ namespace stelleri {
         }
         std::set<std::string> seen;
         for (const auto& interface : jail.interfaces) {
-          if (interface.empty() || interface.size() >= 16
-            || interface.find_first_of(" \t/'\"[]") != std::string::npos) {
+          if (interface.empty() || interface.size() >= 16 ||
+            interface.find_first_of(" \t/'\"[]") != std::string::npos) {
             return fail(std::format(
               "vnet jail '{}': interface name '{}' is not a usable interface name",
               name, interface));
@@ -288,7 +292,8 @@ namespace stelleri {
       return {};
     }
 
-    void unlinkChildren(const libyang::DataNode& parent, const char* name) {
+    void unlinkChildren(const libyang::DataNode& parent, const char* name)
+    {
       for (auto child : yang::children(parent, name, kModule)) {
         child.unlink();
       }
@@ -299,7 +304,8 @@ namespace stelleri {
   namespace {
 
     std::optional<kernel::Address> parseInJailAddress(
-      const std::string& text, int family, std::uint8_t prefixLength) {
+      const std::string& text, int family, std::uint8_t prefixLength)
+    {
       kernel::Address address;
       address.family = family;
       address.prefixLength = prefixLength;
@@ -311,7 +317,8 @@ namespace stelleri {
 
     Result<> rejectUnsupported(const libyang::DataNode& parent,
       const std::set<std::string>& allowed,
-      const std::string& where) {
+      const std::string& where)
+    {
       for (auto child : parent.immediateChildren()) {
         const std::string name(child.schema().name());
         if (!allowed.contains(name)) {
@@ -326,7 +333,8 @@ namespace stelleri {
   } // namespace
 
   Result<std::map<std::string, VnetPlugin::MountedConfig>>
-  VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree) {
+  VnetPlugin::mountedConfig(const std::optional<libyang::DataNode>& tree)
+  {
     std::map<std::string, MountedConfig> result;
     auto jails = yang::subtree(tree, "/stelleri-jail:jails");
     if (!jails) {
@@ -466,7 +474,8 @@ namespace stelleri {
                 int prefixLength = -1;
                 try {
                   prefixLength = std::stoi(prefix->substr(slash + 1));
-                } catch (...) {}
+                } catch (...) {
+                }
                 auto destination =
                   parseInJailAddress(prefix->substr(0, slash), family,
                     static_cast<std::uint8_t>(
@@ -529,9 +538,12 @@ namespace stelleri {
   }
 
   VnetPlugin::VnetPlugin(Backend backend)
-    : m_backend(std::move(backend)) {}
+    : m_backend(std::move(backend))
+  {
+  }
 
-  std::vector<std::string> VnetPlugin::roots() const {
+  std::vector<std::string> VnetPlugin::roots() const
+  {
     // The interfaces root is included so peer-interface and
     // assigned-entry validation run on interface-only commits;
     // apply() returns immediately when neither tree has vnet
@@ -540,7 +552,8 @@ namespace stelleri {
   }
 
   VnetPlugin::Desired VnetPlugin::desiredConfig(
-    const std::optional<libyang::DataNode>& tree) {
+    const std::optional<libyang::DataNode>& tree)
+  {
     Desired desired;
     auto vnet = yang::subtree(tree, kRootPath);
     if (!vnet) {
@@ -568,7 +581,8 @@ namespace stelleri {
   }
 
   Result<> VnetPlugin::apply(const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const Desired desired = desiredConfig(candidate);
     const Desired previous = desiredConfig(running);
 
@@ -586,8 +600,8 @@ namespace stelleri {
       // skipping in-jail removals silently.
       return std::unexpected(previousMounted.error());
     }
-    if (desired.empty() && previous.empty() && mounted->empty()
-      && previousMounted->empty()) {
+    if (desired.empty() && previous.empty() && mounted->empty() &&
+      previousMounted->empty()) {
       return {};
     }
     // Mounted interfaces must be assigned to that jail (or be
@@ -685,8 +699,8 @@ namespace stelleri {
       }
     }
     for (const auto& [interface, jailName] : reclaim) {
-      if (desiredAssignments.contains(interface)
-        && desiredAssignments.at(interface) == jailName) {
+      if (desiredAssignments.contains(interface) &&
+        desiredAssignments.at(interface) == jailName) {
         continue;
       }
       if (m_backend.interfaceExists(interface)) {
@@ -740,8 +754,8 @@ namespace stelleri {
     for (const auto& [name, pair] : desired.pairs) {
       [[maybe_unused]] const auto& desiredPair = pair;
       auto ends = kernel::epairEnds(name);
-      if (m_backend.interfaceExists(ends->first)
-        || m_backend.interfaceExists(ends->second)) {
+      if (m_backend.interfaceExists(ends->first) ||
+        m_backend.interfaceExists(ends->second)) {
         continue;
       }
       if (previous.pairs.contains(name)) {
@@ -809,8 +823,8 @@ namespace stelleri {
           }
         }
         for (const auto& route : before->second.routes) {
-          if (std::find(config.routes.begin(), config.routes.end(), route)
-            == config.routes.end()) {
+          if (std::find(config.routes.begin(), config.routes.end(), route) ==
+            config.routes.end()) {
             ops.removeRoutes.push_back(route);
           }
         }
@@ -860,7 +874,8 @@ namespace stelleri {
   }
 
   Result<> VnetPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     const Desired desired = desiredConfig(root);
     if (desired.empty()) {
       return {};
@@ -880,11 +895,11 @@ namespace stelleri {
         }
       }
 
-      const auto update = [](libyang::DataNode& parent,
-                            const std::string& path,
-                            const std::string& value) {
-        parent.newPath(path, value, libyang::CreationOptions::Update);
-      };
+      const auto update =
+        [](libyang::DataNode& parent, const std::string& path,
+          const std::string& value) {
+          parent.newPath(path, value, libyang::CreationOptions::Update);
+        };
 
       // Configured jail entries already in the tree; state goes
       // under them. A configured jail that does not exist gets
@@ -960,9 +975,9 @@ namespace stelleri {
           std::string location;
           if (m_backend.interfaceExists(interface)) {
             location = "host";
-          } else if (present
-            && std::find(present->begin(), present->end(), interface)
-              != present->end()) {
+          } else if (present &&
+            std::find(present->begin(), present->end(), interface) !=
+              present->end()) {
             location = "jail";
           } else if (!present && binding->second.enabled) {
             // Absent from the host, jail exists, in-jail

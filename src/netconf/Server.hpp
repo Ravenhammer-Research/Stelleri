@@ -215,7 +215,8 @@ namespace stelleri {
     std::string usernameForSession(std::uint32_t sessionId) const;
 
     void setMaxSessions(std::uint16_t value) { m_options.maxSessions = value; }
-    void setIdleTimeout(std::uint32_t seconds) {
+    void setIdleTimeout(std::uint32_t seconds)
+    {
       m_options.idleTimeoutSeconds = seconds;
     }
 

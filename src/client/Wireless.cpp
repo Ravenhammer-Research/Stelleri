@@ -14,12 +14,14 @@ namespace stelleri::client {
 
     constexpr const char* kModule = "stelleri-wireless";
 
-    std::string leaf(const libyang::DataNode& parent, const char* name) {
+    std::string leaf(const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name, kModule).value_or("");
     }
 
     std::optional<std::int32_t> signedLeaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       auto text = yang::value(parent, name, kModule);
       if (!text) {
         return std::nullopt;
@@ -29,7 +31,8 @@ namespace stelleri::client {
     }
 
     std::uint32_t unsignedLeaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       auto text = yang::value(parent, name, kModule);
       return text
         ? static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 10))
@@ -37,13 +40,14 @@ namespace stelleri::client {
     }
 
     std::optional<libyang::DataNode> interfacesNode(
-      const std::optional<libyang::DataNode>& data) {
+      const std::optional<libyang::DataNode>& data)
+    {
       if (!data) {
         return std::nullopt;
       }
       for (auto sibling : data->siblings()) {
-        if (sibling.schema().name() == "interfaces"
-          && sibling.schema().module().name() == "ietf-interfaces") {
+        if (sibling.schema().name() == "interfaces" &&
+          sibling.schema().module().name() == "ietf-interfaces") {
           return sibling;
         }
       }
@@ -51,13 +55,15 @@ namespace stelleri::client {
     }
 
     /// XPath string literal for a list key value.
-    std::string keyLiteral(const std::string& value) {
+    std::string keyLiteral(const std::string& value)
+    {
       return std::format("'{}'", value);
     }
 
   } // namespace
 
-  Result<std::vector<WirelessState>> NetconfSession::wirelessStates() {
+  Result<std::vector<WirelessState>> NetconfSession::wirelessStates()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -178,7 +184,8 @@ namespace stelleri::client {
     }
   }
 
-  Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks() {
+  Result<std::vector<WirelessNetwork>> NetconfSession::wirelessNetworks()
+  {
     try {
       auto data = session_->get();
       std::vector<WirelessNetwork> result;
@@ -236,7 +243,8 @@ namespace stelleri::client {
   /// tx-params/roam-params/wme-ac/wep-key/app-ie lists, and the
   /// chan-list/mac-acl-entry leaf-lists). Deeper segments are
   /// shape-checked only; libyang validates the actual leaf.
-  bool validLongTailPath(const std::string& path) {
+  bool validLongTailPath(const std::string& path)
+  {
     static const std::set<std::string> kFirst = {
       "ampdu-tx",
       "ampdu-rx",
@@ -321,16 +329,16 @@ namespace stelleri::client {
       "wep-key",
       "app-ie",
     };
-    if (path.empty() || path.front() == '/' || path.back() == '/'
-      || path.find("..") != std::string::npos
-      || path.find("//") != std::string::npos
-      || path.find(':') != std::string::npos) {
+    if (path.empty() || path.front() == '/' || path.back() == '/' ||
+      path.find("..") != std::string::npos ||
+      path.find("//") != std::string::npos ||
+      path.find(':') != std::string::npos) {
       return false;
     }
     for (const char ch : path) {
-      const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-        || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '/'
-        || ch == '[' || ch == ']' || ch == '=' || ch == '\'' || ch == '.';
+      const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+        (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '/' ||
+        ch == '[' || ch == ']' || ch == '=' || ch == '\'' || ch == '.';
       if (!ok) {
         return false;
       }
@@ -340,12 +348,13 @@ namespace stelleri::client {
   }
 
   Result<std::vector<LeafEdit>> wirelessLeafEdits(
-    const std::vector<WirelessEdit>& edits) {
+    const std::vector<WirelessEdit>& edits)
+  {
     std::vector<LeafEdit> leafEdits;
-    const auto set = [&leafEdits](
-                       const std::string& path, const std::string& value) {
-      leafEdits.push_back(LeafEdit{path, value, "merge"});
-    };
+    const auto set =
+      [&leafEdits](const std::string& path, const std::string& value) {
+        leafEdits.push_back(LeafEdit{path, value, "merge"});
+      };
     for (const auto& edit : edits) {
       if (edit.interface.empty()) {
         return fail("wireless edit requires an interface name");
@@ -575,7 +584,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyWirelessEdits(
-    const std::vector<WirelessEdit>& edits, bool commit) {
+    const std::vector<WirelessEdit>& edits, bool commit)
+  {
     auto leafEdits = wirelessLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());
@@ -586,7 +596,8 @@ namespace stelleri::client {
     return applyLeafEdits(*leafEdits, commit);
   }
 
-  Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios() {
+  Result<std::vector<WirelessRadio>> NetconfSession::wirelessRadios()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -596,8 +607,8 @@ namespace stelleri::client {
       }
       std::optional<libyang::DataNode> container;
       for (auto sibling : data->siblings()) {
-        if (sibling.schema().name() == "wireless"
-          && sibling.schema().module().name() == kModule) {
+        if (sibling.schema().name() == "wireless" &&
+          sibling.schema().module().name() == kModule) {
           container = sibling;
           break;
         }
@@ -677,7 +688,8 @@ namespace stelleri::client {
   }
 
   Result<std::vector<LeafEdit>> wirelessRadioLeafEdits(
-    const std::vector<WirelessRadioEdit>& edits) {
+    const std::vector<WirelessRadioEdit>& edits)
+  {
     std::vector<LeafEdit> leafEdits;
     for (const auto& edit : edits) {
       if (edit.name.empty()) {
@@ -706,8 +718,8 @@ namespace stelleri::client {
           LeafEdit{std::format("{}/tx-power-max", base), buffer, "merge"});
       }
       for (const auto& field : edit.removeFields) {
-        if (field != "country" && field != "regdomain"
-          && field != "tx-power-max") {
+        if (field != "country" && field != "regdomain" &&
+          field != "tx-power-max") {
           return fail(std::format(
             "cannot delete wireless radio field '{}' (want country/regdomain/tx-power-max)",
             field));
@@ -720,7 +732,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyWirelessRadioEdits(
-    const std::vector<WirelessRadioEdit>& edits, bool commit) {
+    const std::vector<WirelessRadioEdit>& edits, bool commit)
+  {
     auto leafEdits = wirelessRadioLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());
@@ -735,7 +748,8 @@ namespace stelleri::client {
   // dpp-bootstrap-qr-code): input trees are libyang data nodes built
   // by sendNetconfRpc, output read back as data nodes. No XML text.
   Result<std::vector<WirelessScanResult>> NetconfSession::wirelessScan(
-    const std::string& interface) {
+    const std::string& interface)
+  {
     if (interface.empty()) {
       return fail("wireless-scan requires an interface");
     }
@@ -764,7 +778,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::wpsPushButton(
-    const std::string& interface, const std::optional<std::string>& bssid) {
+    const std::string& interface, const std::optional<std::string>& bssid)
+  {
     if (interface.empty()) {
       return fail("wps-push-button requires an interface");
     }
@@ -778,13 +793,14 @@ namespace stelleri::client {
 
   Result<std::string> NetconfSession::wpsPin(const std::string& interface,
     const std::optional<std::string>& bssid,
-    const std::optional<std::string>& pin) {
+    const std::optional<std::string>& pin)
+  {
     if (interface.empty()) {
       return fail("wps-pin requires an interface");
     }
-    if (pin
-      && (pin->empty()
-        || pin->find_first_not_of("0123456789") != std::string::npos)) {
+    if (pin &&
+      (pin->empty() ||
+        pin->find_first_not_of("0123456789") != std::string::npos)) {
       return fail("wps-pin pin must be digits only (schema pattern [0-9]+)");
     }
     std::vector<std::pair<std::string, std::optional<std::string>>> leaves = {
@@ -806,7 +822,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::dppBootstrapQrCode(
-    const std::string& interface, const std::string& uri) {
+    const std::string& interface, const std::string& uri)
+  {
     if (interface.empty()) {
       return fail("dpp-bootstrap-qr-code requires an interface");
     }

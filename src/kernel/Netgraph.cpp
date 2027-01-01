@@ -48,12 +48,14 @@
 namespace stelleri::kernel {
   namespace {
 
-    std::unexpected<Error> errnoFail(const std::string& what) {
+    std::unexpected<Error> errnoFail(const std::string& what)
+    {
       const int code = errno;
       return fail(std::format("{}: {}", what, std::strerror(code)), code);
     }
 
-    bool validToken(const std::string& value) {
+    bool validToken(const std::string& value)
+    {
       if (value.empty() || value.size() > 31) return false;
       for (const char c : value) {
         if (c == '.' || c == ':' || c == ' ' || c == '\t' || c == '\0')
@@ -63,7 +65,8 @@ namespace stelleri::kernel {
     }
 
     template <typename T>
-    std::vector<std::uint8_t> toBytes(const T& value) {
+    std::vector<std::uint8_t> toBytes(const T& value)
+    {
       std::vector<std::uint8_t> bytes(sizeof(T));
       std::memcpy(bytes.data(), &value, sizeof(T));
       return bytes;
@@ -71,7 +74,8 @@ namespace stelleri::kernel {
 
     template <typename T>
     Result<T> fromBytes(
-      std::span<const std::uint8_t> payload, const char* what) {
+      std::span<const std::uint8_t> payload, const char* what)
+    {
       if (payload.size() < sizeof(T))
         return fail(std::format(
           "netgraph {} reply too short ({} bytes)", what, payload.size()));
@@ -80,38 +84,45 @@ namespace stelleri::kernel {
       return value;
     }
 
-    std::string fixedString(const char* text, std::size_t size) {
+    std::string fixedString(const char* text, std::size_t size)
+    {
       std::size_t length = 0;
       while (length < size && text[length] != '\0') ++length;
       return std::string(text, length);
     }
 
     template <std::size_t Size>
-    void copyFixed(char (&dest)[Size], const std::string& value) {
+    void copyFixed(char (&dest)[Size], const std::string& value)
+    {
       std::memset(dest, 0, Size);
       std::memcpy(dest, value.data(), std::min(value.size(), Size - 1));
     }
 
-    NetgraphNodeInfo nodeInfoOf(const struct nodeinfo& info) {
+    NetgraphNodeInfo nodeInfoOf(const struct nodeinfo& info)
+    {
       return {fixedString(info.name, sizeof(info.name)),
         fixedString(info.type, sizeof(info.type)),
         static_cast<std::uint32_t>(info.id), info.hooks};
     }
 
-    std::vector<std::uint8_t> stringBytes(const std::string& value) {
+    std::vector<std::uint8_t> stringBytes(const std::string& value)
+    {
       return {value.begin(), value.end()};
     }
 
-    std::vector<std::uint8_t> int32Bytes(std::int32_t value) {
+    std::vector<std::uint8_t> int32Bytes(std::int32_t value)
+    {
       return toBytes(value);
     }
 
-    std::vector<std::uint8_t> uint32Bytes(std::uint32_t value) {
+    std::vector<std::uint8_t> uint32Bytes(std::uint32_t value)
+    {
       return toBytes(value);
     }
 
     Result<std::string> replyString(
-      std::span<const std::uint8_t> payload, const char* what) {
+      std::span<const std::uint8_t> payload, const char* what)
+    {
       if (payload.empty())
         return fail(std::format("netgraph {} reply empty", what));
       return fixedString(
@@ -119,45 +130,54 @@ namespace stelleri::kernel {
     }
 
     Result<std::uint32_t> replyUint32(
-      std::span<const std::uint8_t> payload, const char* what) {
+      std::span<const std::uint8_t> payload, const char* what)
+    {
       return fromBytes<std::uint32_t>(payload, what);
     }
 
     Result<bool> replyBool(
-      std::span<const std::uint8_t> payload, const char* what) {
+      std::span<const std::uint8_t> payload, const char* what)
+    {
       auto value = fromBytes<std::int32_t>(payload, what);
       if (!value) return std::unexpected(value.error());
       return *value != 0;
     }
 
-    Result<> noReply(Result<std::vector<std::uint8_t>> result) {
+    Result<> noReply(Result<std::vector<std::uint8_t>> result)
+    {
       if (!result) return std::unexpected(result.error());
       return {};
     }
 
   } // namespace
 
-  bool validNetgraphName(const std::string& name) {
+  bool validNetgraphName(const std::string& name)
+  {
     return validToken(name);
   }
 
-  bool validNetgraphHook(const std::string& hook) {
+  bool validNetgraphHook(const std::string& hook)
+  {
     return validToken(hook);
   }
 
-  bool validNetgraphType(const std::string& type) {
+  bool validNetgraphType(const std::string& type)
+  {
     return validToken(type);
   }
 
-  std::string netgraphNodePath(const std::string& name) {
+  std::string netgraphNodePath(const std::string& name)
+  {
     return std::format("{}:", name);
   }
 
-  std::string netgraphIdPath(std::uint32_t id) {
+  std::string netgraphIdPath(std::uint32_t id)
+  {
     return std::format("[{}]:", id);
   }
 
-  std::optional<std::string> netgraphCreationHook(const std::string& type) {
+  std::optional<std::string> netgraphCreationHook(const std::string& type)
+  {
     // One hook each type is known to accept on a fresh node; the
     // creating MKPEER connects through it and the plugin then
     // disconnects the temporary control-socket hook.
@@ -182,7 +202,8 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  bool netgraphCreatable(const std::string& type) {
+  bool netgraphCreatable(const std::string& type)
+  {
     // ether nodes are created by the kernel per Ethernet interface
     // (and the module does not autoload); a socket node belongs to
     // the process holding the PF_NETGRAPH socket.
@@ -191,7 +212,8 @@ namespace stelleri::kernel {
 
   std::vector<std::uint8_t> encodeNetgraphMkpeer(const std::string& type,
     const std::string& ourHook,
-    const std::string& peerHook) {
+    const std::string& peerHook)
+  {
     struct ngm_mkpeer request{};
     copyFixed(request.type, type);
     copyFixed(request.ourhook, ourHook);
@@ -201,7 +223,8 @@ namespace stelleri::kernel {
 
   std::vector<std::uint8_t> encodeNetgraphConnect(const std::string& peerPath,
     const std::string& ourHook,
-    const std::string& peerHook) {
+    const std::string& peerHook)
+  {
     struct ngm_connect request{};
     copyFixed(request.path, peerPath);
     copyFixed(request.ourhook, ourHook);
@@ -209,26 +232,29 @@ namespace stelleri::kernel {
     return toBytes(request);
   }
 
-  std::vector<std::uint8_t> encodeNetgraphRmhook(const std::string& hook) {
+  std::vector<std::uint8_t> encodeNetgraphRmhook(const std::string& hook)
+  {
     struct ngm_rmhook request{};
     copyFixed(request.ourhook, hook);
     return toBytes(request);
   }
 
-  std::vector<std::uint8_t> encodeNetgraphName(const std::string& name) {
+  std::vector<std::uint8_t> encodeNetgraphName(const std::string& name)
+  {
     struct ngm_name request{};
     copyFixed(request.name, name);
     return toBytes(request);
   }
 
   Result<std::vector<NetgraphNodeInfo>> parseNetgraphNodeList(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     if (payload.size() < sizeof(std::uint32_t))
       return fail("netgraph node list reply too short");
     std::uint32_t count = 0;
     std::memcpy(&count, payload.data(), sizeof(count));
-    const std::size_t needed = sizeof(std::uint32_t)
-      + static_cast<std::size_t>(count) * sizeof(struct nodeinfo);
+    const std::size_t needed = sizeof(std::uint32_t) +
+      static_cast<std::size_t>(count) * sizeof(struct nodeinfo);
     if (payload.size() < needed)
       return fail("netgraph node list reply truncated");
     std::vector<NetgraphNodeInfo> nodes;
@@ -244,7 +270,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphHookList> parseNetgraphHookList(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto header = fromBytes<struct nodeinfo>(payload, "hook list");
     if (!header) return std::unexpected(header.error());
     const std::size_t count = header->hooks;
@@ -268,7 +295,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<NetgraphTypeInfo>> parseNetgraphTypeList(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto count = fromBytes<std::uint32_t>(payload, "type list");
     if (!count) return std::unexpected(count.error());
     const std::size_t needed =
@@ -289,20 +317,22 @@ namespace stelleri::kernel {
   }
 
   std::optional<std::array<std::uint8_t, 6>> parseMacAddress(
-    const std::string& text) {
+    const std::string& text)
+  {
     std::array<std::uint8_t, 6> address{};
     unsigned int octets[6] = {};
     char extra = '\0';
     if (std::sscanf(text.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x%c", &octets[0],
-          &octets[1], &octets[2], &octets[3], &octets[4], &octets[5], &extra)
-      != 6)
+          &octets[1], &octets[2], &octets[3], &octets[4], &octets[5],
+          &extra) != 6)
       return std::nullopt;
     for (std::size_t i = 0; i < address.size(); ++i)
       address[i] = static_cast<std::uint8_t>(octets[i]);
     return address;
   }
 
-  std::string formatMacAddress(const std::array<std::uint8_t, 6>& address) {
+  std::string formatMacAddress(const std::array<std::uint8_t, 6>& address)
+  {
     char text[18];
     std::snprintf(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x",
       address[0], address[1], address[2], address[3], address[4], address[5]);
@@ -310,7 +340,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<std::uint8_t>> encodeNetgraphSockaddr(
-    const NetgraphSocketAddress& address) {
+    const NetgraphSocketAddress& address)
+  {
     struct in_addr v4{};
     if (::inet_pton(AF_INET, address.address.c_str(), &v4) == 1) {
       struct sockaddr_in sin{};
@@ -335,7 +366,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphSocketAddress> decodeNetgraphSockaddr(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     if (payload.size() < sizeof(struct sockaddr))
       return fail("netgraph socket address reply too short");
     const auto* sa = reinterpret_cast<const struct sockaddr*>(payload.data());
@@ -350,8 +382,8 @@ namespace stelleri::kernel {
     if (sa->sa_family == AF_INET6) {
       auto sin6 = fromBytes<struct sockaddr_in6>(payload, "socket address");
       if (!sin6) return std::unexpected(sin6.error());
-      if (::inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text))
-        == nullptr)
+      if (::inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text)) ==
+        nullptr)
         return errnoFail("netgraph inet_ntop");
       return NetgraphSocketAddress{text, ntohs(sin6->sin6_port)};
     }
@@ -359,7 +391,8 @@ namespace stelleri::kernel {
       "netgraph socket address family {} is not IP", sa->sa_family));
   }
 
-  Result<NetgraphSocket> NetgraphSocket::open() {
+  Result<NetgraphSocket> NetgraphSocket::open()
+  {
     if (auto loaded = ensureModule("ng_socket"); !loaded) {
       return std::unexpected(loaded.error());
     }
@@ -374,7 +407,8 @@ namespace stelleri::kernel {
     std::uint32_t cookie,
     std::uint32_t command,
     std::span<const std::uint8_t> payload,
-    bool expectReply) {
+    bool expectReply)
+  {
     // sockaddr_ng sg_data is 32 bytes (NG_NODESIZ) on FreeBSD 16:
     // a 31-character node name plus ':' exactly fills it.
     if (path.size() > sizeof(sockaddr_ng::sg_data))
@@ -398,13 +432,12 @@ namespace stelleri::kernel {
     std::memcpy(address.sg_data, path.data(),
       std::min(path.size(), sizeof(address.sg_data)));
     if (::sendto(m_fd.get(), message.data(), message.size(), 0,
-          reinterpret_cast<struct sockaddr*>(&address), sizeof(address))
-      < 0)
+          reinterpret_cast<struct sockaddr*>(&address), sizeof(address)) < 0)
       return errnoFail(std::format("netgraph message to {}", path));
     if (!expectReply) return std::vector<std::uint8_t>{};
 
-    const auto deadline = std::chrono::steady_clock::now()
-      + std::chrono::milliseconds(m_timeoutMs);
+    const auto deadline = std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(m_timeoutMs);
     std::vector<std::uint8_t> buffer(256 * 1024);
     while (true) {
       const auto remaining =
@@ -433,8 +466,8 @@ namespace stelleri::kernel {
       // Asynchronous messages (ng_pppoe success/fail/close, ...) and
       // late replies to abandoned tokens arrive on the same socket;
       // only the matching token is this exchange's reply.
-      if (reply->header.token != token
-        || (reply->header.flags & NGF_RESP) == 0)
+      if (reply->header.token != token ||
+        (reply->header.flags & NGF_RESP) == 0)
         continue;
       const std::size_t arglen = reply->header.arglen;
       if (sizeof(struct ng_mesg) + arglen > static_cast<std::size_t>(received))
@@ -443,21 +476,24 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<std::vector<NetgraphNodeInfo>> NetgraphSocket::listNodes() {
+  Result<std::vector<NetgraphNodeInfo>> NetgraphSocket::listNodes()
+  {
     auto reply =
       sendMessage(".:", NGM_GENERIC_COOKIE, NGM_LISTNODES, {}, true);
     if (!reply) return std::unexpected(reply.error());
     return parseNetgraphNodeList(*reply);
   }
 
-  Result<std::vector<NetgraphTypeInfo>> NetgraphSocket::listTypes() {
+  Result<std::vector<NetgraphTypeInfo>> NetgraphSocket::listTypes()
+  {
     auto reply =
       sendMessage(".:", NGM_GENERIC_COOKIE, NGM_LISTTYPES, {}, true);
     if (!reply) return std::unexpected(reply.error());
     return parseNetgraphTypeList(*reply);
   }
 
-  Result<NetgraphNodeInfo> NetgraphSocket::nodeInfo(const std::string& path) {
+  Result<NetgraphNodeInfo> NetgraphSocket::nodeInfo(const std::string& path)
+  {
     auto reply = sendMessage(path, NGM_GENERIC_COOKIE, NGM_NODEINFO, {}, true);
     if (!reply) return std::unexpected(reply.error());
     auto info = fromBytes<struct nodeinfo>(*reply, "node info");
@@ -465,7 +501,8 @@ namespace stelleri::kernel {
     return nodeInfoOf(*info);
   }
 
-  Result<NetgraphHookList> NetgraphSocket::listHooks(const std::string& path) {
+  Result<NetgraphHookList> NetgraphSocket::listHooks(const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_GENERIC_COOKIE, NGM_LISTHOOKS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -475,7 +512,8 @@ namespace stelleri::kernel {
   Result<> NetgraphSocket::mkpeer(const std::string& path,
     const std::string& type,
     const std::string& ourHook,
-    const std::string& peerHook) {
+    const std::string& peerHook)
+  {
     if (auto loaded = ensureModule(std::format("ng_{}", type)); !loaded) {
       return loaded;
     }
@@ -486,30 +524,35 @@ namespace stelleri::kernel {
   Result<> NetgraphSocket::connect(const std::string& path,
     const std::string& peerPath,
     const std::string& ourHook,
-    const std::string& peerHook) {
+    const std::string& peerHook)
+  {
     return noReply(sendMessage(path, NGM_GENERIC_COOKIE, NGM_CONNECT,
       encodeNetgraphConnect(peerPath, ourHook, peerHook), false));
   }
 
   Result<> NetgraphSocket::rmhook(
-    const std::string& path, const std::string& hook) {
+    const std::string& path, const std::string& hook)
+  {
     return noReply(sendMessage(path, NGM_GENERIC_COOKIE, NGM_RMHOOK,
       encodeNetgraphRmhook(hook), false));
   }
 
   Result<> NetgraphSocket::name(
-    const std::string& path, const std::string& name) {
+    const std::string& path, const std::string& name)
+  {
     return noReply(sendMessage(
       path, NGM_GENERIC_COOKIE, NGM_NAME, encodeNetgraphName(name), false));
   }
 
-  Result<> NetgraphSocket::shutdown(const std::string& path) {
+  Result<> NetgraphSocket::shutdown(const std::string& path)
+  {
     return noReply(
       sendMessage(path, NGM_GENERIC_COOKIE, NGM_SHUTDOWN, {}, false));
   }
 
   Result<NetgraphEtherState> NetgraphSocket::etherState(
-    const std::string& path) {
+    const std::string& path)
+  {
     NetgraphEtherState state;
     auto ifname =
       sendMessage(path, NGM_ETHER_COOKIE, NGM_ETHER_GET_IFNAME, {}, true);
@@ -545,13 +588,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::etherSetPromiscuous(
-    const std::string& path, bool value) {
+    const std::string& path, bool value)
+  {
     return noReply(sendMessage(path, NGM_ETHER_COOKIE, NGM_ETHER_SET_PROMISC,
       int32Bytes(value ? 1 : 0), false));
   }
 
   Result<> NetgraphSocket::etherSetAutoSource(
-    const std::string& path, bool value) {
+    const std::string& path, bool value)
+  {
     return noReply(sendMessage(path, NGM_ETHER_COOKIE, NGM_ETHER_SET_AUTOSRC,
       int32Bytes(value ? 1 : 0), false));
   }
@@ -561,7 +606,8 @@ namespace stelleri::kernel {
     Result<> etherMacMessage(NetgraphSocket& socket,
       const std::string& path,
       std::uint32_t command,
-      const std::string& mac) {
+      const std::string& mac)
+    {
       auto address = parseMacAddress(mac);
       if (!address) return fail(std::format("invalid MAC address: {}", mac));
       return noReply(socket.sendMessage(path, NGM_ETHER_COOKIE, command,
@@ -572,22 +618,26 @@ namespace stelleri::kernel {
   } // namespace
 
   Result<> NetgraphSocket::etherSetAddress(
-    const std::string& path, const std::string& mac) {
+    const std::string& path, const std::string& mac)
+  {
     return etherMacMessage(*this, path, NGM_ETHER_SET_ENADDR, mac);
   }
 
   Result<> NetgraphSocket::etherAddMulticast(
-    const std::string& path, const std::string& mac) {
+    const std::string& path, const std::string& mac)
+  {
     return etherMacMessage(*this, path, NGM_ETHER_ADD_MULTI, mac);
   }
 
   Result<> NetgraphSocket::etherDeleteMulticast(
-    const std::string& path, const std::string& mac) {
+    const std::string& path, const std::string& mac)
+  {
     return etherMacMessage(*this, path, NGM_ETHER_DEL_MULTI, mac);
   }
 
   Result<NetgraphIfaceState> NetgraphSocket::ifaceState(
-    const std::string& path) {
+    const std::string& path)
+  {
     NetgraphIfaceState state;
     auto ifname =
       sendMessage(path, NGM_IFACE_COOKIE, NGM_IFACE_GET_IFNAME, {}, true);
@@ -605,13 +655,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::ifaceSetPointToPoint(
-    const std::string& path, bool pointToPoint) {
+    const std::string& path, bool pointToPoint)
+  {
     return noReply(sendMessage(path, NGM_IFACE_COOKIE,
       pointToPoint ? NGM_IFACE_POINT2POINT : NGM_IFACE_BROADCAST, {}, false));
   }
 
   Result<NetgraphBridgeConfig> NetgraphSocket::bridgeGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_BRIDGE_COOKIE, NGM_BRIDGE_GET_CONFIG, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -622,7 +674,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::bridgeSetConfig(
-    const std::string& path, const NetgraphBridgeConfig& config) {
+    const std::string& path, const NetgraphBridgeConfig& config)
+  {
     struct ng_bridge_config raw{};
     raw.debugLevel = config.debugLevel;
     raw.loopTimeout = config.loopTimeout;
@@ -633,20 +686,22 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::bridgeSetPersistent(
-    const std::string& path, bool persistent) {
+    const std::string& path, bool persistent)
+  {
     return noReply(sendMessage(path, NGM_BRIDGE_COOKIE,
       NGM_BRIDGE_SET_PERSISTENT, int32Bytes(persistent ? 1 : 0), false));
   }
 
   Result<std::vector<NetgraphBridgeHost>> NetgraphSocket::bridgeGetTable(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_BRIDGE_COOKIE, NGM_BRIDGE_GET_TABLE, {}, true);
     if (!reply) return std::unexpected(reply.error());
     auto count = fromBytes<std::uint32_t>(*reply, "bridge table");
     if (!count) return std::unexpected(count.error());
-    if (reply->size()
-      < sizeof(std::uint32_t) + *count * sizeof(struct ng_bridge_hostent))
+    if (reply->size() <
+      sizeof(std::uint32_t) + *count * sizeof(struct ng_bridge_hostent))
       return fail("netgraph bridge table reply truncated");
     std::vector<NetgraphBridgeHost> hosts;
     hosts.reserve(*count);
@@ -665,7 +720,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphBridgeLinkStats> NetgraphSocket::bridgeGetLinkStats(
-    const std::string& path, std::uint32_t link) {
+    const std::string& path, std::uint32_t link)
+  {
     auto reply = sendMessage(
       path, NGM_BRIDGE_COOKIE, NGM_BRIDGE_GET_STATS, uint32Bytes(link), true);
     if (!reply) return std::unexpected(reply.error());
@@ -681,7 +737,8 @@ namespace stelleri::kernel {
 
   namespace {
 
-    struct ng_vlan_filter vlanFilterOf(const NetgraphVlanFilter& filter) {
+    struct ng_vlan_filter vlanFilterOf(const NetgraphVlanFilter& filter)
+    {
       struct ng_vlan_filter raw{};
       copyFixed(raw.hook_name, filter.hook);
       raw.vid = filter.vid;
@@ -693,14 +750,15 @@ namespace stelleri::kernel {
   } // namespace
 
   Result<std::vector<NetgraphVlanFilter>> NetgraphSocket::vlanGetTable(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_VLAN_COOKIE, NGM_VLAN_GET_TABLE, {}, true);
     if (!reply) return std::unexpected(reply.error());
     auto count = fromBytes<std::uint32_t>(*reply, "vlan table");
     if (!count) return std::unexpected(count.error());
-    if (reply->size()
-      < sizeof(std::uint32_t) + *count * sizeof(struct ng_vlan_filter))
+    if (reply->size() <
+      sizeof(std::uint32_t) + *count * sizeof(struct ng_vlan_filter))
       return fail("netgraph vlan table reply truncated");
     std::vector<NetgraphVlanFilter> filters;
     filters.reserve(*count);
@@ -716,18 +774,21 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::vlanAddFilter(
-    const std::string& path, const NetgraphVlanFilter& filter) {
+    const std::string& path, const NetgraphVlanFilter& filter)
+  {
     return noReply(sendMessage(path, NGM_VLAN_COOKIE, NGM_VLAN_ADD_FILTER,
       toBytes(vlanFilterOf(filter)), false));
   }
 
   Result<> NetgraphSocket::vlanDeleteFilter(
-    const std::string& path, const NetgraphVlanFilter& filter) {
+    const std::string& path, const NetgraphVlanFilter& filter)
+  {
     return noReply(sendMessage(path, NGM_VLAN_COOKIE, NGM_VLAN_DEL_FILTER,
       toBytes(vlanFilterOf(filter)), false));
   }
 
-  Result<std::uint32_t> NetgraphSocket::vlanGetEncap(const std::string& path) {
+  Result<std::uint32_t> NetgraphSocket::vlanGetEncap(const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_VLAN_COOKIE, NGM_VLAN_GET_ENCAP, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -735,12 +796,14 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::vlanSetEncap(
-    const std::string& path, std::uint32_t flags) {
+    const std::string& path, std::uint32_t flags)
+  {
     return noReply(sendMessage(
       path, NGM_VLAN_COOKIE, NGM_VLAN_SET_ENCAP, uint32Bytes(flags), false));
   }
 
-  Result<std::string> NetgraphSocket::pppoeGetMode(const std::string& path) {
+  Result<std::string> NetgraphSocket::pppoeGetMode(const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PPPOE_COOKIE, NGM_PPPOE_GETMODE, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -748,13 +811,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::pppoeSetMode(
-    const std::string& path, const std::string& mode) {
+    const std::string& path, const std::string& mode)
+  {
     return noReply(sendMessage(
       path, NGM_PPPOE_COOKIE, NGM_PPPOE_SETMODE, stringBytes(mode), false));
   }
 
   Result<> NetgraphSocket::pppoeSetAddress(
-    const std::string& path, const std::string& mac) {
+    const std::string& path, const std::string& mac)
+  {
     auto address = parseMacAddress(mac);
     if (!address) return fail(std::format("invalid MAC address: {}", mac));
     return noReply(sendMessage(path, NGM_PPPOE_COOKIE, NGM_PPPOE_SETENADDR,
@@ -762,7 +827,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPppoeStatus> NetgraphSocket::pppoeGetStatus(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PPPOE_COOKIE, NGM_PPPOE_GET_STATUS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -774,7 +840,8 @@ namespace stelleri::kernel {
   Result<> NetgraphSocket::pppoeSession(const std::string& path,
     NetgraphPppoeRole role,
     const std::string& hook,
-    const std::string& serviceName) {
+    const std::string& serviceName)
+  {
     struct ngpppoe_init_data init{};
     copyFixed(init.hook, hook);
     init.data_len = static_cast<std::uint16_t>(serviceName.size());
@@ -782,20 +849,23 @@ namespace stelleri::kernel {
     payload.insert(payload.end(), serviceName.begin(), serviceName.end());
     const std::uint32_t command = role == NetgraphPppoeRole::Client
       ? NGM_PPPOE_CONNECT
-      : role == NetgraphPppoeRole::Listen ? NGM_PPPOE_LISTEN
-                                          : NGM_PPPOE_OFFER;
+      : role == NetgraphPppoeRole::Listen
+      ? NGM_PPPOE_LISTEN
+      : NGM_PPPOE_OFFER;
     return noReply(
       sendMessage(path, NGM_PPPOE_COOKIE, command, payload, false));
   }
 
   Result<> NetgraphSocket::socketSetLinger(
-    const std::string& path, bool linger) {
+    const std::string& path, bool linger)
+  {
     return noReply(sendMessage(path, NGM_SOCKET_COOKIE,
       linger ? NGM_SOCK_CMD_LINGER : NGM_SOCK_CMD_NOLINGER, {}, false));
   }
 
   Result<> NetgraphSocket::ksocketBind(
-    const std::string& path, const NetgraphSocketAddress& address) {
+    const std::string& path, const NetgraphSocketAddress& address)
+  {
     auto sockaddr = encodeNetgraphSockaddr(address);
     if (!sockaddr) return std::unexpected(sockaddr.error());
     return noReply(sendMessage(
@@ -803,7 +873,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::ksocketConnect(
-    const std::string& path, const NetgraphSocketAddress& address) {
+    const std::string& path, const NetgraphSocketAddress& address)
+  {
     auto sockaddr = encodeNetgraphSockaddr(address);
     if (!sockaddr) return std::unexpected(sockaddr.error());
     return noReply(sendMessage(
@@ -811,13 +882,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::ksocketListen(
-    const std::string& path, std::uint32_t backlog) {
+    const std::string& path, std::uint32_t backlog)
+  {
     return noReply(sendMessage(path, NGM_KSOCKET_COOKIE, NGM_KSOCKET_LISTEN,
       uint32Bytes(backlog), false));
   }
 
   Result<std::optional<NetgraphSocketAddress>> NetgraphSocket::ksocketGetName(
-    const std::string& path, bool peer) {
+    const std::string& path, bool peer)
+  {
     auto reply = sendMessage(path, NGM_KSOCKET_COOKIE,
       peer ? NGM_KSOCKET_GETPEERNAME : NGM_KSOCKET_GETNAME, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -828,7 +901,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::bpfSetProgram(
-    const std::string& path, const NetgraphBpfProgram& program) {
+    const std::string& path, const NetgraphBpfProgram& program)
+  {
     struct ng_bpf_hookprog header{};
     copyFixed(header.thisHook, program.hook);
     copyFixed(header.ifMatch, program.matchHook);
@@ -850,7 +924,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphBpfProgram> NetgraphSocket::bpfGetProgram(
-    const std::string& path, const std::string& hook) {
+    const std::string& path, const std::string& hook)
+  {
     auto reply = sendMessage(
       path, NGM_BPF_COOKIE, NGM_BPF_GET_PROGRAM, stringBytes(hook), true);
     if (!reply) return std::unexpected(reply.error());
@@ -858,10 +933,10 @@ namespace stelleri::kernel {
       return fail("netgraph bpf program reply too short");
     struct ng_bpf_hookprog header{};
     std::memcpy(&header, reply->data(), sizeof(struct ng_bpf_hookprog));
-    if (header.bpf_prog_len < 0
-      || reply->size() < sizeof(struct ng_bpf_hookprog)
-          + static_cast<std::size_t>(header.bpf_prog_len)
-            * sizeof(struct bpf_insn))
+    if (header.bpf_prog_len < 0 ||
+      reply->size() < sizeof(struct ng_bpf_hookprog) +
+          static_cast<std::size_t>(header.bpf_prog_len) *
+            sizeof(struct bpf_insn))
       return fail("netgraph bpf program reply truncated");
     NetgraphBpfProgram program;
     program.hook = fixedString(header.thisHook, sizeof(header.thisHook));
@@ -879,7 +954,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphBpfHookStats> NetgraphSocket::bpfGetStats(
-    const std::string& path, const std::string& hook) {
+    const std::string& path, const std::string& hook)
+  {
     auto reply = sendMessage(
       path, NGM_BPF_COOKIE, NGM_BPF_GET_STATS, stringBytes(hook), true);
     if (!reply) return std::unexpected(reply.error());
@@ -891,7 +967,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphOne2manyConfig> NetgraphSocket::one2manyGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply = sendMessage(
       path, NGM_ONE2MANY_COOKIE, NGM_ONE2MANY_GET_CONFIG, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -907,17 +984,19 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::one2manySetConfig(
-    const std::string& path, const NetgraphOne2manyConfig& config) {
-    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyXmit::RoundRobin)
-      == NG_ONE2MANY_XMIT_ROUNDROBIN);
-    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyXmit::All)
-      == NG_ONE2MANY_XMIT_ALL);
-    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyXmit::Failover)
-      == NG_ONE2MANY_XMIT_FAILOVER);
-    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyFail::Manual)
-      == NG_ONE2MANY_FAIL_MANUAL);
-    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyFail::Notify)
-      == NG_ONE2MANY_FAIL_NOTIFY);
+    const std::string& path, const NetgraphOne2manyConfig& config)
+  {
+    static_assert(
+      static_cast<std::uint32_t>(NetgraphOne2manyXmit::RoundRobin) ==
+      NG_ONE2MANY_XMIT_ROUNDROBIN);
+    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyXmit::All) ==
+      NG_ONE2MANY_XMIT_ALL);
+    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyXmit::Failover) ==
+      NG_ONE2MANY_XMIT_FAILOVER);
+    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyFail::Manual) ==
+      NG_ONE2MANY_FAIL_MANUAL);
+    static_assert(static_cast<std::uint32_t>(NetgraphOne2manyFail::Notify) ==
+      NG_ONE2MANY_FAIL_NOTIFY);
     struct ng_one2many_config raw{};
     raw.xmitAlg = static_cast<std::uint32_t>(config.xmitAlg);
     raw.failAlg = static_cast<std::uint32_t>(config.failAlg);
@@ -929,7 +1008,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphOne2manyLinkStats> NetgraphSocket::one2manyGetLinkStats(
-    const std::string& path, std::int32_t link) {
+    const std::string& path, std::int32_t link)
+  {
     auto reply = sendMessage(path, NGM_ONE2MANY_COOKIE, NGM_ONE2MANY_GET_STATS,
       int32Bytes(link), true);
     if (!reply) return std::unexpected(reply.error());
@@ -940,8 +1020,8 @@ namespace stelleri::kernel {
       stats->xmitOctets, stats->xmitPackets, stats->memoryFailures};
   }
 
-  Result<NetgraphTeeStats> NetgraphSocket::teeGetStats(
-    const std::string& path) {
+  Result<NetgraphTeeStats> NetgraphSocket::teeGetStats(const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_TEE_COOKIE, NGM_TEE_GET_STATS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -957,11 +1037,13 @@ namespace stelleri::kernel {
 
   namespace {
 
-    std::vector<std::uint8_t> uint16Bytes(std::uint16_t value) {
+    std::vector<std::uint8_t> uint16Bytes(std::uint16_t value)
+    {
       return toBytes(value);
     }
 
-    struct ng_ppp_node_conf rawPppConfig(const NetgraphPppConfig& config) {
+    struct ng_ppp_node_conf rawPppConfig(const NetgraphPppConfig& config)
+    {
       struct ng_ppp_node_conf raw{};
       raw.bund.mrru = config.bundle.mrru;
       raw.bund.enableMultilink = config.bundle.enableMultilink ? 1 : 0;
@@ -993,7 +1075,8 @@ namespace stelleri::kernel {
       return raw;
     }
 
-    NetgraphPppConfig pppConfigOf(const struct ng_ppp_node_conf& raw) {
+    NetgraphPppConfig pppConfigOf(const struct ng_ppp_node_conf& raw)
+    {
       NetgraphPppConfig config;
       config.bundle.mrru = raw.bund.mrru;
       config.bundle.enableMultilink = raw.bund.enableMultilink != 0;
@@ -1028,26 +1111,29 @@ namespace stelleri::kernel {
   } // namespace
 
   std::vector<std::uint8_t> encodeNetgraphPppConfig(
-    const NetgraphPppConfig& config) {
-    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::None)
-      == NG_PPP_COMPRESS_NONE);
-    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Simple)
-      == NG_PPP_COMPRESS_SIMPLE);
-    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Full)
-      == NG_PPP_COMPRESS_FULL);
+    const NetgraphPppConfig& config)
+  {
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::None) ==
+      NG_PPP_COMPRESS_NONE);
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Simple) ==
+      NG_PPP_COMPRESS_SIMPLE);
+    static_assert(static_cast<std::uint8_t>(NetgraphPppCompression::Full) ==
+      NG_PPP_COMPRESS_FULL);
     static_assert(kNetgraphPppMaxLinks == NG_PPP_MAX_LINKS);
     return toBytes(rawPppConfig(config));
   }
 
   Result<NetgraphPppConfig> parseNetgraphPppConfig(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto raw = fromBytes<struct ng_ppp_node_conf>(payload, "ppp config");
     if (!raw) return std::unexpected(raw.error());
     return pppConfigOf(*raw);
   }
 
   std::vector<std::uint8_t> encodeNetgraphEtfFilter(
-    const NetgraphEtfFilter& filter) {
+    const NetgraphEtfFilter& filter)
+  {
     struct ng_etffilter raw{};
     copyFixed(raw.matchhook, filter.hook);
     raw.ethertype = filter.ethertype;
@@ -1055,7 +1141,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<std::uint8_t>> encodeNetgraphCiscoConfig(
-    const NetgraphCiscoConfig& config) {
+    const NetgraphCiscoConfig& config)
+  {
     struct ng_cisco_ipaddr raw{};
     if (::inet_pton(AF_INET, config.address.c_str(), &raw.ipaddr) != 1)
       return fail(std::format(
@@ -1067,20 +1154,22 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphCiscoConfig> parseNetgraphCiscoConfig(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto raw = fromBytes<struct ng_cisco_ipaddr>(payload, "cisco ipaddr");
     if (!raw) return std::unexpected(raw.error());
     char address[INET_ADDRSTRLEN] = {};
     char netmask[INET_ADDRSTRLEN] = {};
-    if (::inet_ntop(AF_INET, &raw->ipaddr, address, sizeof(address)) == nullptr
-      || ::inet_ntop(AF_INET, &raw->netmask, netmask, sizeof(netmask))
-        == nullptr)
+    if (::inet_ntop(AF_INET, &raw->ipaddr, address, sizeof(address)) ==
+        nullptr ||
+      ::inet_ntop(AF_INET, &raw->netmask, netmask, sizeof(netmask)) == nullptr)
       return errnoFail("netgraph cisco inet_ntop");
     return NetgraphCiscoConfig{address, netmask};
   }
 
   Result<NetgraphEifaceState> NetgraphSocket::eifaceState(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_EIFACE_COOKIE, NGM_EIFACE_GET_IFNAME, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1099,7 +1188,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::eifaceSetAddress(
-    const std::string& path, const std::string& mac) {
+    const std::string& path, const std::string& mac)
+  {
     auto address = parseMacAddress(mac);
     if (!address) return fail(std::format("invalid MAC address: {}", mac));
     return noReply(sendMessage(path, NGM_EIFACE_COOKIE, NGM_EIFACE_SET,
@@ -1107,7 +1197,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPppConfig> NetgraphSocket::pppGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PPP_COOKIE, NGM_PPP_GET_CONFIG, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1115,13 +1206,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::pppSetConfig(
-    const std::string& path, const NetgraphPppConfig& config) {
+    const std::string& path, const NetgraphPppConfig& config)
+  {
     return noReply(sendMessage(path, NGM_PPP_COOKIE, NGM_PPP_SET_CONFIG,
       encodeNetgraphPppConfig(config), false));
   }
 
   Result<NetgraphPppLinkStats> NetgraphSocket::pppGetLinkStats(
-    const std::string& path, std::uint16_t link) {
+    const std::string& path, std::uint16_t link)
+  {
     auto reply = sendMessage(
       path, NGM_PPP_COOKIE, NGM_PPP_GET_LINK_STATS64, uint16Bytes(link), true);
     if (!reply) return std::unexpected(reply.error());
@@ -1133,7 +1226,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPptpgreConfig> NetgraphSocket::pptpgreGetConfig(
-    const std::string& path, std::uint16_t cid) {
+    const std::string& path, std::uint16_t cid)
+  {
     auto reply = sendMessage(path, NGM_PPTPGRE_COOKIE, NGM_PPTPGRE_GET_CONFIG,
       uint16Bytes(cid), true);
     if (!reply) return std::unexpected(reply.error());
@@ -1145,7 +1239,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::pptpgreSetConfig(
-    const std::string& path, const NetgraphPptpgreConfig& config) {
+    const std::string& path, const NetgraphPptpgreConfig& config)
+  {
     struct ng_pptpgre_conf raw{};
     raw.enabled = config.enabled ? 1 : 0;
     raw.enableDelayedAck = config.enableDelayedAck ? 1 : 0;
@@ -1160,7 +1255,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPptpgreStats> NetgraphSocket::pptpgreGetStats(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PPTPGRE_COOKIE, NGM_PPTPGRE_GET_STATS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1174,7 +1270,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphL2tpConfig> NetgraphSocket::l2tpGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_CONFIG, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1186,7 +1283,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::l2tpSetConfig(
-    const std::string& path, const NetgraphL2tpConfig& config) {
+    const std::string& path, const NetgraphL2tpConfig& config)
+  {
     struct ng_l2tp_config raw{};
     raw.enabled = config.enabled ? 1 : 0;
     raw.match_id = config.matchId ? 1 : 0;
@@ -1200,7 +1298,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphL2tpSessionConfig> NetgraphSocket::l2tpGetSessionConfig(
-    const std::string& path, std::uint16_t sessionId) {
+    const std::string& path, std::uint16_t sessionId)
+  {
     auto reply = sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_SESS_CONFIG,
       uint16Bytes(sessionId), true);
     if (!reply) return std::unexpected(reply.error());
@@ -1212,7 +1311,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::l2tpSetSessionConfig(
-    const std::string& path, const NetgraphL2tpSessionConfig& config) {
+    const std::string& path, const NetgraphL2tpSessionConfig& config)
+  {
     struct ng_l2tp_sess_config raw{};
     raw.session_id = config.sessionId;
     raw.peer_id = config.peerId;
@@ -1224,7 +1324,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphL2tpStats> NetgraphSocket::l2tpGetStats(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_STATS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1239,7 +1340,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphL2tpSessionStats> NetgraphSocket::l2tpGetSessionStats(
-    const std::string& path, std::uint16_t sessionId) {
+    const std::string& path, std::uint16_t sessionId)
+  {
     auto reply = sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_GET_SESSION_STATS,
       uint16Bytes(sessionId), true);
     if (!reply) return std::unexpected(reply.error());
@@ -1251,7 +1353,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphCiscoConfig> NetgraphSocket::ciscoGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_CISCO_COOKIE, NGM_CISCO_GET_IPADDR, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1259,7 +1362,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::ciscoSetConfig(
-    const std::string& path, const NetgraphCiscoConfig& config) {
+    const std::string& path, const NetgraphCiscoConfig& config)
+  {
     auto payload = encodeNetgraphCiscoConfig(config);
     if (!payload) return std::unexpected(payload.error());
     return noReply(sendMessage(
@@ -1267,7 +1371,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphCiscoStats> NetgraphSocket::ciscoGetStats(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_CISCO_COOKIE, NGM_CISCO_GET_STATUS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1277,18 +1382,20 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::etfSetFilter(
-    const std::string& path, const NetgraphEtfFilter& filter) {
+    const std::string& path, const NetgraphEtfFilter& filter)
+  {
     return noReply(sendMessage(path, NGM_ETF_COOKIE, NGM_ETF_SET_FILTER,
       encodeNetgraphEtfFilter(filter), false));
   }
 
-  Result<> NetgraphSocket::hubSetPersistent(const std::string& path) {
+  Result<> NetgraphSocket::hubSetPersistent(const std::string& path)
+  {
     return noReply(
       sendMessage(path, NGM_HUB_COOKIE, NGM_HUB_SET_PERSISTENT, {}, false));
   }
 
-  Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(
-    const std::string& path) {
+  Result<NetgraphEtfStats> NetgraphSocket::etfGetStats(const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_ETF_COOKIE, NGM_ETF_GET_STATUS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1298,7 +1405,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphHoleHookStats> NetgraphSocket::holeGetStats(
-    const std::string& path, const std::string& hook) {
+    const std::string& path, const std::string& hook)
+  {
     // GET_STATS only: a state read must not clear the counters
     // (NGM_HOLE_GETCLR_STATS / CLR_STATS are never sent here).
     auto reply = sendMessage(
@@ -1310,7 +1418,8 @@ namespace stelleri::kernel {
   }
 
   std::vector<std::uint8_t> encodeNetgraphL2tpSeq(
-    const NetgraphL2tpSeqConfig& config) {
+    const NetgraphL2tpSeqConfig& config)
+  {
     struct ng_l2tp_seq_config raw{};
     raw.ns = config.ns;
     raw.nr = config.nr;
@@ -1320,20 +1429,23 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphL2tpSeqConfig> parseNetgraphL2tpSeq(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto raw = fromBytes<struct ng_l2tp_seq_config>(payload, "l2tp seq");
     if (!raw) return std::unexpected(raw.error());
     return NetgraphL2tpSeqConfig{raw->ns, raw->nr, raw->rack, raw->xack};
   }
 
   Result<> NetgraphSocket::l2tpSetSeq(
-    const std::string& path, const NetgraphL2tpSeqConfig& config) {
+    const std::string& path, const NetgraphL2tpSeqConfig& config)
+  {
     return noReply(sendMessage(path, NGM_L2TP_COOKIE, NGM_L2TP_SET_SEQ,
       encodeNetgraphL2tpSeq(config), false));
   }
 
   Result<std::vector<std::string>> parseNetgraphEifaceIfaddrs(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     // The kernel copies each ifaddr's sockaddr with stride
     // SA_SIZE(sa) = max(sa_len, sizeof(sockaddr)); entries are
     // mostly sockaddr_dl (AF_LINK) but the list is the interface
@@ -1357,12 +1469,12 @@ namespace stelleri::kernel {
       // sdl_len covers only the fixed header plus the name/address
       // bytes actually present, so it is often smaller than
       // sizeof(struct sockaddr_dl) (whose sdl_data has slack space).
-      if (sa->sa_family == AF_LINK
-        && saLen >= offsetof(struct sockaddr_dl, sdl_data)) {
+      if (sa->sa_family == AF_LINK &&
+        saLen >= offsetof(struct sockaddr_dl, sdl_data)) {
         const auto* sdl = reinterpret_cast<const struct sockaddr_dl*>(sa);
-        if (sdl->sdl_alen == 6
-          && static_cast<std::size_t>(sdl->sdl_nlen) + 6
-            <= saLen - offsetof(struct sockaddr_dl, sdl_data)) {
+        if (sdl->sdl_alen == 6 &&
+          static_cast<std::size_t>(sdl->sdl_nlen) + 6 <=
+            saLen - offsetof(struct sockaddr_dl, sdl_data)) {
           std::array<std::uint8_t, 6> mac{};
           std::memcpy(mac.data(), sdl->sdl_data + sdl->sdl_nlen, 6);
           result.push_back(formatMacAddress(mac));
@@ -1375,8 +1487,9 @@ namespace stelleri::kernel {
 
   namespace {
 
-    struct ng_pipe_hookcfg rawPipeHook(const NetgraphPipeHookConfig& config,
-      const struct ng_pipe_hookcfg& base) {
+    struct ng_pipe_hookcfg rawPipeHook(
+      const NetgraphPipeHookConfig& config, const struct ng_pipe_hookcfg& base)
+    {
       struct ng_pipe_hookcfg raw = base;
       raw.bandwidth = config.bandwidth;
       raw.ber = config.ber;
@@ -1391,7 +1504,8 @@ namespace stelleri::kernel {
       return raw;
     }
 
-    NetgraphPipeHookConfig pipeHookOf(const struct ng_pipe_hookcfg& raw) {
+    NetgraphPipeHookConfig pipeHookOf(const struct ng_pipe_hookcfg& raw)
+    {
       NetgraphPipeHookConfig config;
       config.bandwidth = raw.bandwidth;
       config.ber = raw.ber;
@@ -1406,7 +1520,8 @@ namespace stelleri::kernel {
       return config;
     }
 
-    NetgraphPipeHookStats pipeStatsOf(const struct ng_pipe_hookstat& raw) {
+    NetgraphPipeHookStats pipeStatsOf(const struct ng_pipe_hookstat& raw)
+    {
       return {raw.fwd_octets, raw.fwd_frames, raw.in_disc_octets,
         raw.in_disc_frames, raw.out_disc_octets, raw.out_disc_frames};
     }
@@ -1414,7 +1529,8 @@ namespace stelleri::kernel {
   } // namespace
 
   std::vector<std::uint8_t> encodeNetgraphPipeConfig(
-    const NetgraphPipeConfig& config) {
+    const NetgraphPipeConfig& config)
+  {
     struct ng_pipe_cfg raw{};
     raw.bandwidth = config.bandwidth;
     raw.delay = config.delayUsec;
@@ -1426,7 +1542,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPipeConfig> parseNetgraphPipeConfig(
-    std::span<const std::uint8_t> payload) {
+    std::span<const std::uint8_t> payload)
+  {
     auto raw = fromBytes<struct ng_pipe_cfg>(payload, "pipe config");
     if (!raw) return std::unexpected(raw.error());
     NetgraphPipeConfig config;
@@ -1440,7 +1557,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPipeConfig> NetgraphSocket::pipeGetConfig(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_GET_CFG, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1448,7 +1566,8 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::pipeSetConfig(
-    const std::string& path, const NetgraphPipeConfig& config) {
+    const std::string& path, const NetgraphPipeConfig& config)
+  {
     // Merge over the kernel's current struct so hookcfg fields
     // this wrapper does not model keep their kernel values instead
     // of being zeroed by a set.
@@ -1470,7 +1589,8 @@ namespace stelleri::kernel {
   }
 
   Result<NetgraphPipeStats> NetgraphSocket::pipeGetStats(
-    const std::string& path) {
+    const std::string& path)
+  {
     auto reply =
       sendMessage(path, NGM_PIPE_COOKIE, NGM_PIPE_GET_STATS, {}, true);
     if (!reply) return std::unexpected(reply.error());
@@ -1481,7 +1601,8 @@ namespace stelleri::kernel {
   }
 
   std::vector<std::uint8_t> encodeNetgraphTcpmssConfig(
-    const NetgraphTcpmssConfig& config) {
+    const NetgraphTcpmssConfig& config)
+  {
     struct ng_tcpmss_config raw{};
     copyFixed(raw.inHook, config.inHook);
     copyFixed(raw.outHook, config.outHook);
@@ -1490,13 +1611,15 @@ namespace stelleri::kernel {
   }
 
   Result<> NetgraphSocket::tcpmssSetConfig(
-    const std::string& path, const NetgraphTcpmssConfig& config) {
+    const std::string& path, const NetgraphTcpmssConfig& config)
+  {
     return noReply(sendMessage(path, NGM_TCPMSS_COOKIE, NGM_TCPMSS_CONFIG,
       encodeNetgraphTcpmssConfig(config), false));
   }
 
   Result<NetgraphTcpmssHookStats> NetgraphSocket::tcpmssGetStats(
-    const std::string& path, const std::string& hook) {
+    const std::string& path, const std::string& hook)
+  {
     auto reply = sendMessage(
       path, NGM_TCPMSS_COOKIE, NGM_TCPMSS_GET_STATS, stringBytes(hook), true);
     if (!reply) return std::unexpected(reply.error());
@@ -1510,13 +1633,14 @@ namespace stelleri::kernel {
 
   namespace {
 
-    std::string percentEncode(const std::string& value) {
+    std::string percentEncode(const std::string& value)
+    {
       static constexpr char kHex[] = "0123456789ABCDEF";
       std::string result;
       for (const unsigned char c : value) {
-        const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-          || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
-          || c == ':';
+        const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+          c == ':';
         if (plain) {
           result += static_cast<char>(c);
         } else {
@@ -1528,7 +1652,8 @@ namespace stelleri::kernel {
       return result;
     }
 
-    Result<std::string> percentDecode(const std::string& value) {
+    Result<std::string> percentDecode(const std::string& value)
+    {
       const auto hex = [](char c) -> int {
         if (c >= '0' && c <= '9') return c - '0';
         if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -1541,8 +1666,8 @@ namespace stelleri::kernel {
           result += value[i];
           continue;
         }
-        if (i + 2 >= value.size() || hex(value[i + 1]) < 0
-          || hex(value[i + 2]) < 0)
+        if (i + 2 >= value.size() || hex(value[i + 1]) < 0 ||
+          hex(value[i + 2]) < 0)
           return fail(std::format(
             "ppp daemon reply: bad percent-encoding in '{}'", value));
         result +=
@@ -1555,7 +1680,8 @@ namespace stelleri::kernel {
   } // namespace
 
   std::optional<std::string> PppDaemonReply::field(
-    const std::string& key) const {
+    const std::string& key) const
+  {
     for (const auto& entry : fields) {
       if (entry.key == key) return entry.value;
     }
@@ -1563,7 +1689,8 @@ namespace stelleri::kernel {
   }
 
   std::string encodePppDaemonRequest(
-    const std::string& verb, const std::vector<PppDaemonField>& fields) {
+    const std::string& verb, const std::vector<PppDaemonField>& fields)
+  {
     std::string request = std::format("STELLERI-PPP/1 {}\n", verb);
     for (const auto& field : fields)
       request.append(
@@ -1572,7 +1699,8 @@ namespace stelleri::kernel {
     return request;
   }
 
-  Result<PppDaemonReply> parsePppDaemonReply(const std::string& text) {
+  Result<PppDaemonReply> parsePppDaemonReply(const std::string& text)
+  {
     PppDaemonReply reply;
     std::size_t pos = 0;
     bool first = true;
@@ -1620,9 +1748,10 @@ namespace stelleri::kernel {
 
   Result<PppDaemonReply> pppDaemonRequest(const std::string& socketPath,
     const std::string& verb,
-    const std::vector<PppDaemonField>& fields) {
-    if (socketPath.empty()
-      || socketPath.size() >= sizeof(sockaddr_un::sun_path))
+    const std::vector<PppDaemonField>& fields)
+  {
+    if (socketPath.empty() ||
+      socketPath.size() >= sizeof(sockaddr_un::sun_path))
       return fail(std::format(
         "ppp daemon socket path '{}' does not fit sun_path", socketPath));
     UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
@@ -1630,9 +1759,8 @@ namespace stelleri::kernel {
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, socketPath.data(), socketPath.size());
-    if (::connect(
-          fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address))
-      < 0)
+    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
+          sizeof(address)) < 0)
       return fail(
         std::format(
           "ppp bypass daemon at {}: {} (the daemon owns PPP negotiation; stelleri does not fall back to a config file)",

@@ -16,14 +16,16 @@ namespace stelleri::netconf {
 
   namespace {
 
-    std::string nodeName(const libyang::DataNode& node) {
+    std::string nodeName(const libyang::DataNode& node)
+    {
       if (node.isOpaque()) {
         return node.asOpaque().name().name;
       }
       return node.schema().name();
     }
 
-    std::optional<std::string> nodeValue(const libyang::DataNode& node) {
+    std::optional<std::string> nodeValue(const libyang::DataNode& node)
+    {
       if (node.isOpaque()) {
         return node.asOpaque().value();
       }
@@ -33,7 +35,8 @@ namespace stelleri::netconf {
       return std::nullopt;
     }
 
-    std::vector<libyang::DataNode> siblings(const libyang::DataNode& node) {
+    std::vector<libyang::DataNode> siblings(const libyang::DataNode& node)
+    {
       std::vector<libyang::DataNode> result;
       for (auto sibling : node.siblings()) {
         result.push_back(sibling);
@@ -41,7 +44,8 @@ namespace stelleri::netconf {
       return result;
     }
 
-    std::vector<libyang::DataNode> children(const libyang::DataNode& node) {
+    std::vector<libyang::DataNode> children(const libyang::DataNode& node)
+    {
       std::vector<libyang::DataNode> result;
       for (auto child : node.immediateChildren()) {
         result.push_back(child);
@@ -50,7 +54,8 @@ namespace stelleri::netconf {
     }
 
     bool matches(
-      const libyang::DataNode& data, const libyang::DataNode& filter) {
+      const libyang::DataNode& data, const libyang::DataNode& filter)
+    {
       if (nodeName(data) != nodeName(filter)) {
         return false;
       }
@@ -85,7 +90,8 @@ namespace stelleri::netconf {
     /// Remove children of `data` that are not selected by `filter`. An empty
     /// filter node is a containment node and keeps the whole subtree.
     void pruneChildren(
-      libyang::DataNode& data, const libyang::DataNode& filter) {
+      libyang::DataNode& data, const libyang::DataNode& filter)
+    {
       const auto filterChildren = children(filter);
       if (filterChildren.empty() || data.isTerm()) {
         return;
@@ -114,7 +120,8 @@ namespace stelleri::netconf {
     /// anyxml values are stored as serialized XML, not as child nodes. Parse the
     /// value into opaque nodes so the matcher can walk it.
     std::optional<libyang::DataNode> opaqueFilterTree(
-      const libyang::DataNode& filter, libyang::Context& ctx) {
+      const libyang::DataNode& filter, libyang::Context& ctx)
+    {
       // As in Server::anydataForest: lyd_any_value_str drops
       // default-flagged empty non-presence containers, which in a
       // subtree filter are the selection itself (<vrf-root/>).
@@ -153,7 +160,8 @@ namespace stelleri::netconf {
 
   } // namespace
 
-  FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc) {
+  FilterSpec parseFilter(libyang::Context& ctx, const libyang::DataNode& rpc)
+  {
     // NMDA get-data and RFC 8639/8641 subscriptions use dedicated
     // leaves/anydata instead of the ietf-netconf filter element.
     for (const auto* leaf :
@@ -183,7 +191,8 @@ namespace stelleri::netconf {
   Result<std::optional<libyang::DataNode>> applyXPathFilter(
     const std::optional<libyang::DataNode>& data,
     const std::string& xpath,
-    libyang::Context& ctx) {
+    libyang::Context& ctx)
+  {
     if (!data || xpath.empty()) {
       return data;
     }
@@ -219,7 +228,8 @@ namespace stelleri::netconf {
   Result<std::optional<libyang::DataNode>> applyFilter(
     const std::optional<libyang::DataNode>& data,
     const FilterSpec& filter,
-    libyang::Context& ctx) {
+    libyang::Context& ctx)
+  {
     if (filter.subtree) {
       return applySubtreeFilter(data, *filter.subtree, ctx);
     }
@@ -230,7 +240,8 @@ namespace stelleri::netconf {
   }
 
   Result<> validateNotificationXPath(
-    libyang::Context& ctx, const std::string& xpath) {
+    libyang::Context& ctx, const std::string& xpath)
+  {
     ly_set* set = nullptr;
     const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr,
       xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
@@ -256,15 +267,16 @@ namespace stelleri::netconf {
   }
 
   Result<> validateDatastoreXPath(
-    libyang::Context& ctx, const std::string& xpath) {
+    libyang::Context& ctx, const std::string& xpath)
+  {
     ly_set* set = nullptr;
     const LY_ERR rc = lys_find_xpath_atoms(retrieveContext(ctx), nullptr,
       xpath.c_str(), LYS_FIND_NO_MATCH_ERROR, &set);
     bool found = false;
     if (set) {
       for (uint32_t i = 0; i < set->count; ++i) {
-        if (set->snodes[i]->nodetype
-          & (LYS_CONTAINER | LYS_LIST | LYS_LEAF | LYS_LEAFLIST)) {
+        if (set->snodes[i]->nodetype &
+          (LYS_CONTAINER | LYS_LIST | LYS_LEAF | LYS_LEAFLIST)) {
           found = true;
           break;
         }
@@ -284,7 +296,8 @@ namespace stelleri::netconf {
 
   Result<bool> matchesFilter(const libyang::DataNode& notification,
     const FilterSpec& filter,
-    libyang::Context& ctx) {
+    libyang::Context& ctx)
+  {
     if (filter.subtree) {
       auto res = applySubtreeFilter(notification, *filter.subtree, ctx);
       if (!res) {
@@ -306,7 +319,8 @@ namespace stelleri::netconf {
   Result<std::optional<libyang::DataNode>> applySubtreeFilter(
     const std::optional<libyang::DataNode>& data,
     const libyang::DataNode& filter,
-    libyang::Context& ctx) {
+    libyang::Context& ctx)
+  {
     if (!data) {
       return std::optional<libyang::DataNode>{};
     }
@@ -316,9 +330,9 @@ namespace stelleri::netconf {
     // Wrapper filters (the RPC <filter> element, subscription anydata)
     // are term/anydata leaves carrying top-level filter nodes as children
     // or opaque content; a direct filter tree's own forest holds them.
-    const bool wrapper = filter.isOpaque() || filter.isTerm()
-      || filter.schema().nodeType() == libyang::NodeType::AnyData
-      || filter.schema().nodeType() == libyang::NodeType::AnyXML;
+    const bool wrapper = filter.isOpaque() || filter.isTerm() ||
+      filter.schema().nodeType() == libyang::NodeType::AnyData ||
+      filter.schema().nodeType() == libyang::NodeType::AnyXML;
     if (!wrapper) {
       filterNodes = siblings(filter);
     } else {

@@ -25,7 +25,8 @@ namespace stelleri {
   /// enabled=false so callers can distinguish "disabled" from "unknown" and
   /// refuse/skip deliberately instead of falling back to FIB 0.
   inline std::vector<NetworkInstanceInfo> networkInstances(
-    const std::optional<libyang::DataNode>& tree) {
+    const std::optional<libyang::DataNode>& tree)
+  {
     std::vector<NetworkInstanceInfo> result;
     auto instances =
       yang::subtree(tree, "/ietf-network-instance:network-instances");
@@ -52,7 +53,8 @@ namespace stelleri {
   }
 
   inline std::optional<NetworkInstanceInfo> findNetworkInstance(
-    const std::optional<libyang::DataNode>& tree, const std::string& name) {
+    const std::optional<libyang::DataNode>& tree, const std::string& name)
+  {
     for (auto& info : networkInstances(tree)) {
       if (info.name == name) {
         return info;
@@ -65,14 +67,15 @@ namespace stelleri {
   /// Instances whose FIB does not fit in int are omitted (callers that need
   /// to distinguish that from "unknown" use networkInstances()).
   inline std::map<std::string, std::uint32_t> networkInstanceFibs(
-    const std::optional<libyang::DataNode>& tree) {
+    const std::optional<libyang::DataNode>& tree)
+  {
     std::map<std::string, std::uint32_t> result;
     for (const auto& info : networkInstances(tree)) {
       if (!info.enabled) {
         continue;
       }
-      if (info.fib
-        > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+      if (info.fib >
+        static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
         continue;
       }
       result[info.name] = info.fib;

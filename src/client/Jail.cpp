@@ -10,7 +10,8 @@
 namespace stelleri::client {
   namespace {
 
-    const detail::Domain& jailDomain() {
+    const detail::Domain& jailDomain()
+    {
       static const detail::Domain domain{"stelleri-jail", "jails", "jail",
         {"name", "enabled", "path", "dataset", "hostname", "persist", "vnet",
           "allow-raw-sockets", "allow-sysvipc", "allow-chflags", "allow-mount",
@@ -25,11 +26,13 @@ namespace stelleri::client {
   } // namespace
 
   Result<std::vector<LeafEdit>> jailLeafEdits(
-    const std::vector<JailEdit>& edits) {
+    const std::vector<JailEdit>& edits)
+  {
     return detail::domainLeafEdits(jailDomain(), edits, "jail");
   }
 
-  std::vector<Jail> parseJails(const libyang::DataNode& data) {
+  std::vector<Jail> parseJails(const libyang::DataNode& data)
+  {
     std::vector<Jail> result;
     const detail::Domain& domain = jailDomain();
     auto container = detail::containerNode(data, domain);
@@ -63,7 +66,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<std::vector<Jail>> NetconfSession::jails() {
+  Result<std::vector<Jail>> NetconfSession::jails()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -77,7 +81,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyJailEdits(
-    const std::vector<JailEdit>& edits, bool commit) {
+    const std::vector<JailEdit>& edits, bool commit)
+  {
     auto leafEdits = jailLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());

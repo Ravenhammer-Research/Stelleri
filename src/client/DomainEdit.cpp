@@ -9,20 +9,23 @@
 namespace stelleri::client::detail {
   namespace {
 
-    std::string keyLiteral(const std::string& value) {
+    std::string keyLiteral(const std::string& value)
+    {
       return std::format("'{}'", value);
     }
 
-    bool validEntryName(const std::string& name) {
-      return !name.empty() && name.size() <= 64
-        && name.find_first_of("./ \t'\"") == std::string::npos;
+    bool validEntryName(const std::string& name)
+    {
+      return !name.empty() && name.size() <= 64 &&
+        name.find_first_of("./ \t'\"") == std::string::npos;
     }
 
     /// Relative path with list keys stripped, for allowlist lookup:
     /// mount[destination='/dev']/source -> mount/source. Also
     /// validates the key syntax so a caller cannot smuggle a
     /// different path past the allowlist.
-    std::optional<std::string> strippedPath(const std::string& path) {
+    std::optional<std::string> strippedPath(const std::string& path)
+    {
       std::string result;
       std::size_t start = 0;
       while (start < path.size()) {
@@ -57,14 +60,14 @@ namespace stelleri::client::detail {
         }
         const auto bracket = segment.find('[');
         const std::string name = segment.substr(0, bracket);
-        if (name.empty()
-          || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")
-            != std::string::npos) {
+        if (name.empty() ||
+          name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") !=
+            std::string::npos) {
           return std::nullopt;
         }
-        if (bracket != std::string::npos
-          && (segment.back() != ']'
-            || segment.find('=', bracket) == std::string::npos)) {
+        if (bracket != std::string::npos &&
+          (segment.back() != ']' ||
+            segment.find('=', bracket) == std::string::npos)) {
           return std::nullopt;
         }
         if (!result.empty()) {
@@ -86,7 +89,8 @@ namespace stelleri::client::detail {
 
   Result<std::vector<LeafEdit>> domainLeafEdits(const Domain& domain,
     const std::vector<DomainFieldEdit>& edits,
-    const char* what) {
+    const char* what)
+  {
     std::vector<LeafEdit> leafEdits;
     for (const auto& edit : edits) {
       if (!validEntryName(edit.name)) {
@@ -128,10 +132,10 @@ namespace stelleri::client::detail {
         // dataset[...]) may be removed by its key path.
         static const std::set<std::string> sublists = {
           "mount", "rctl", "disk", "network", "vdev", "dataset", "snapshot"};
-        if (!stripped
-          || (!domain.leaves.contains(*stripped)
-            && !domain.leafLists.contains(*stripped)
-            && !sublists.contains(*stripped))) {
+        if (!stripped ||
+          (!domain.leaves.contains(*stripped) &&
+            !domain.leafLists.contains(*stripped) &&
+            !sublists.contains(*stripped))) {
           return fail(
             std::format("{} '{}': unknown or invalid field to remove '{}'",
               what, edit.name, path));
@@ -144,10 +148,11 @@ namespace stelleri::client::detail {
   }
 
   std::optional<libyang::DataNode> containerNode(
-    const libyang::DataNode& data, const Domain& domain) {
+    const libyang::DataNode& data, const Domain& domain)
+  {
     for (auto sibling : data.siblings()) {
-      if (sibling.schema().name() == domain.container
-        && sibling.schema().module().name() == domain.module) {
+      if (sibling.schema().name() == domain.container &&
+        sibling.schema().module().name() == domain.module) {
         return sibling;
       }
     }
@@ -155,18 +160,21 @@ namespace stelleri::client::detail {
   }
 
   std::string leaf(
-    const libyang::DataNode& parent, const char* name, const char* module) {
+    const libyang::DataNode& parent, const char* name, const char* module)
+  {
     return yang::value(parent, name, module).value_or("");
   }
 
   std::uint64_t u64Leaf(
-    const libyang::DataNode& parent, const char* name, const char* module) {
+    const libyang::DataNode& parent, const char* name, const char* module)
+  {
     const auto text = yang::value(parent, name, module);
     return text ? std::strtoull(text->c_str(), nullptr, 10) : 0;
   }
 
   std::vector<std::pair<std::string, std::string>> flattened(
-    const libyang::DataNode& entry) {
+    const libyang::DataNode& entry)
+  {
     std::vector<std::pair<std::string, std::string>> result;
     for (auto node : entry.childrenDfs()) {
       if (node.isTerm()) {

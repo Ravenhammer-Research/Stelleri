@@ -37,11 +37,15 @@ namespace stelleri {
 
       Backend()
         : findJail(
-            [](const std::string& name) { return kernel::findJail(name); }) {}
+            [](const std::string& name) { return kernel::findJail(name); })
+      {
+      }
       Backend(std::optional<std::filesystem::path> socketPath)
         : sparverius(socketPath)
         , findJail(
-            [](const std::string& name) { return kernel::findJail(name); }) {}
+            [](const std::string& name) { return kernel::findJail(name); })
+      {
+      }
     };
 
     explicit JailPlugin(Backend backend = {});

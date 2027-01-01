@@ -76,7 +76,9 @@ namespace stelleri::kernel {
   private:
     RouteSocket(UniqueFd fd, int fib)
       : m_fd(std::move(fd))
-      , m_fib(fib) {}
+      , m_fib(fib)
+    {
+    }
 
     Result<> send(int type, const Route& route);
     Result<> exchange(const char* data, std::size_t size, int sequence);
@@ -135,7 +137,9 @@ namespace stelleri::kernel {
   private:
     RouteMonitor(UniqueFd fd, int fib)
       : m_fd(std::move(fd))
-      , m_fib(fib) {}
+      , m_fib(fib)
+    {
+    }
 
     UniqueFd m_fd;
     int m_fib = 0;

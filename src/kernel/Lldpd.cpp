@@ -15,7 +15,8 @@
 namespace stelleri::kernel {
   namespace {
 
-    Result<> requireLldpd() {
+    Result<> requireLldpd()
+    {
       // lldpctl creates a connection even when the daemon is absent and then
       // returns empty results, which would look like "no configuration".
       const std::string path(lldpcli::LldpCtl::get_default_transport());
@@ -28,12 +29,14 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  bool lldpdAvailable() {
+  bool lldpdAvailable()
+  {
     const std::string path(lldpcli::LldpCtl::get_default_transport());
     return std::filesystem::exists(path);
   }
 
-  Result<> applyLldpSettings(const LldpSettings& settings) {
+  Result<> applyLldpSettings(const LldpSettings& settings)
+  {
     if (auto ready = requireLldpd(); !ready) {
       return ready;
     }
@@ -68,7 +71,8 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<LldpSettings> readLldpSettings() {
+  Result<LldpSettings> readLldpSettings()
+  {
     if (auto ready = requireLldpd(); !ready) {
       return std::unexpected(ready.error());
     }
@@ -97,12 +101,13 @@ namespace stelleri::kernel {
       settings.advertiseCapabilities = !advertiseCap || *advertiseCap != 0;
       return settings;
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot read the lldpd configuration: ")
-        + exception.what());
+      return fail(std::string("cannot read the lldpd configuration: ") +
+        exception.what());
     }
   }
 
-  Result<std::vector<LldpNeighbor>> listLldpNeighbors() {
+  Result<std::vector<LldpNeighbor>> listLldpNeighbors()
+  {
     if (auto ready = requireLldpd(); !ready) {
       return std::unexpected(ready.error());
     }

@@ -7,7 +7,8 @@
 
 namespace stelleri::netconf {
 
-  std::optional<std::time_t> parseDateTime(const std::string& value) {
+  std::optional<std::time_t> parseDateTime(const std::string& value)
+  {
     std::tm tm{};
     int year = 0;
     int month = 0;
@@ -17,12 +18,11 @@ namespace stelleri::netconf {
     int second = 0;
     int consumed = 0;
     if (std::sscanf(value.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &year, &month,
-          &day, &hour, &minute, &second, &consumed)
-      != 6) {
+          &day, &hour, &minute, &second, &consumed) != 6) {
       return std::nullopt;
     }
-    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31
-      || hour > 23 || minute > 59 || second > 60) {
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 ||
+      hour > 23 || minute > 59 || second > 60) {
       return std::nullopt;
     }
     std::string rest = value.substr(static_cast<std::size_t>(consumed));
@@ -40,8 +40,8 @@ namespace stelleri::netconf {
     long offset = 0;
     if (rest == "Z" || rest == "z") {
       offset = 0;
-    } else if (rest.size() == 6 && (rest[0] == '+' || rest[0] == '-')
-      && rest[3] == ':') {
+    } else if (rest.size() == 6 && (rest[0] == '+' || rest[0] == '-') &&
+      rest[3] == ':') {
       const int hours = std::stoi(rest.substr(1, 2));
       const int minutes = std::stoi(rest.substr(4, 2));
       offset = (hours * 3600L + minutes * 60L) * (rest[0] == '-' ? -1 : 1);
@@ -58,7 +58,8 @@ namespace stelleri::netconf {
     return utc - offset;
   }
 
-  std::string formatDateTime(std::time_t value) {
+  std::string formatDateTime(std::time_t value)
+  {
     std::tm tm{};
     ::gmtime_r(&value, &tm);
     char buffer[32] = {};
@@ -67,7 +68,8 @@ namespace stelleri::netconf {
   }
 
   void NotificationLog::record(
-    std::time_t timestamp, const libyang::DataNode& notification) {
+    std::time_t timestamp, const libyang::DataNode& notification)
+  {
     std::lock_guard lock(m_mutex);
     if (m_capacity == 0) {
       return;
@@ -79,7 +81,8 @@ namespace stelleri::netconf {
     }
   }
 
-  std::optional<std::time_t> NotificationLog::agedTime() const {
+  std::optional<std::time_t> NotificationLog::agedTime() const
+  {
     std::lock_guard lock(m_mutex);
     if (m_entries.empty()) {
       return std::nullopt;
@@ -88,7 +91,8 @@ namespace stelleri::netconf {
   }
 
   std::vector<LoggedNotification> NotificationLog::replay(
-    std::time_t start, std::optional<std::time_t> stop) const {
+    std::time_t start, std::optional<std::time_t> stop) const
+  {
     std::lock_guard lock(m_mutex);
     std::vector<LoggedNotification> result;
     for (const auto& entry : m_entries) {
@@ -103,12 +107,14 @@ namespace stelleri::netconf {
     return result;
   }
 
-  std::size_t NotificationLog::size() const {
+  std::size_t NotificationLog::size() const
+  {
     std::lock_guard lock(m_mutex);
     return m_entries.size();
   }
 
-  void NotificationLog::clear() {
+  void NotificationLog::clear()
+  {
     std::lock_guard lock(m_mutex);
     m_entries.clear();
   }

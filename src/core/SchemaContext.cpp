@@ -23,8 +23,8 @@ namespace stelleri {
     // ly_ctx_set_searchdir() are too late for them. The creation
     // search path is a PATH_SEPARATOR (':') separated list, so pass
     // every bundled directory up front, in canonical order.
-    std::filesystem::path yangSearchPath(
-      const std::filesystem::path& yangDir) {
+    std::filesystem::path yangSearchPath(const std::filesystem::path& yangDir)
+    {
       std::string path;
       for (const auto* subdirectory :
         {"ietf", "iana", "libnetconf2", "openconfig", "", "libyang"}) {
@@ -105,7 +105,8 @@ namespace stelleri {
       "stelleri-system",
     };
 
-    std::vector<std::string> featuresFor(std::string_view module) {
+    std::vector<std::string> featuresFor(std::string_view module)
+    {
       if (module == "ietf-netconf") {
         return {"candidate", "startup", "validate", "xpath",
           "confirmed-commit", "writable-running"};
@@ -219,7 +220,8 @@ namespace stelleri {
 
   SchemaContext::SchemaContext(std::filesystem::path yangDir)
     : m_context(
-        yangSearchPath(yangDir), libyang::ContextOptions::DisableSearchCwd) {
+        yangSearchPath(yangDir), libyang::ContextOptions::DisableSearchCwd)
+  {
     // Search-directory order is the duplicate-module resolution rule:
     // several modules exist in more than one bundled directory
     // (ietf-yang-library, ietf-yang-schema-mount, ietf-datastores,

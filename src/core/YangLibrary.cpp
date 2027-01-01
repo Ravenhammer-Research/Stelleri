@@ -28,7 +28,8 @@ namespace stelleri {
     struct ContentIdHash {
       std::uint64_t state = 14695981039346656037ull; // FNV offset basis
 
-      void add(const std::string& text) {
+      void add(const std::string& text)
+      {
         for (const unsigned char byte : text) {
           state ^= byte;
           state *= 1099511628211ull; // FNV prime
@@ -38,7 +39,8 @@ namespace stelleri {
         state *= 1099511628211ull;
       }
 
-      std::string hex() const {
+      std::string hex() const
+      {
         static constexpr char digits[] = "0123456789abcdef";
         std::string result;
         result.reserve(16);
@@ -50,7 +52,8 @@ namespace stelleri {
     };
 
     std::optional<std::string> childValue(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       for (auto child : parent.immediateChildren()) {
         if (child.schema().name() == name && child.isTerm()) {
           return child.asTerm().valueStr();
@@ -65,13 +68,13 @@ namespace stelleri {
     /// through another search directory) would mount a different file
     /// than the parent context loaded. Modules compiled into libyang
     /// have no file; only those keep the file://@internal marker.
-    bool setRealLocations(ly_ctx* ctx, lyd_node* data) {
+    bool setRealLocations(ly_ctx* ctx, lyd_node* data)
+    {
       ly_set* set = nullptr;
       if (lyd_find_xpath(data,
             "/ietf-yang-library:yang-library/module-set/module | "
             "/ietf-yang-library:yang-library/module-set/import-only-module",
-            &set)
-        != LY_SUCCESS) {
+            &set) != LY_SUCCESS) {
         return false;
       }
       bool ok = true;
@@ -106,8 +109,7 @@ namespace stelleri {
           lyd_free_tree(child);
         }
         ok = lyd_new_term(set->dnodes[i], nullptr, "location",
-               location.c_str(), 0, nullptr)
-          == LY_SUCCESS;
+               location.c_str(), 0, nullptr) == LY_SUCCESS;
       }
       ly_set_free(set, nullptr);
       return ok;
@@ -120,7 +122,8 @@ namespace stelleri {
     /// deliberately excluded: moving the yang directory does not change
     /// the schema.
     std::optional<std::string> moduleSetContentId(
-      const libyang::DataNode& yangLibrary) {
+      const libyang::DataNode& yangLibrary)
+    {
       std::vector<std::string> entries;
       try {
         // Relative to the yang-library node: below a schema-mount
@@ -166,7 +169,8 @@ namespace stelleri {
   } // namespace
 
   std::optional<libyang::DataNode> generateYangLibrary(
-    libyang::Context& context) {
+    libyang::Context& context)
+  {
     ly_ctx* ctx = retrieveContext(context);
     lyd_node* data = nullptr;
     // Placeholder content-id, replaced below with the module-set hash
@@ -183,8 +187,7 @@ namespace stelleri {
         std::format("datastore[name='{}']/schema", datastore);
       const char* value = "complete";
       if (lyd_new_path2(data, nullptr, path.c_str(), value,
-            std::strlen(value) * 8, 0, 0, nullptr, nullptr)
-        != LY_SUCCESS) {
+            std::strlen(value) * 8, 0, 0, nullptr, nullptr) != LY_SUCCESS) {
         lyd_free_all(data);
         return std::nullopt;
       }
@@ -207,8 +210,8 @@ namespace stelleri {
         const std::string fibPath = fib->filepath;
         const auto slash = fibPath.rfind('/');
         if (slash != std::string::npos) {
-          location = "file://" + fibPath.substr(0, slash)
-            + "/stelleri-mounted-deviations@2026-12-31.yang";
+          location = "file://" + fibPath.substr(0, slash) +
+            "/stelleri-mounted-deviations@2026-12-31.yang";
         }
       }
       const std::string entry = "module-set[name='complete']"
@@ -225,8 +228,7 @@ namespace stelleri {
       for (const auto& [leaf, value] : leaves) {
         const std::string path = entry + "/" + leaf;
         if (lyd_new_path2(data, nullptr, path.c_str(), value.c_str(),
-              value.size() * 8, 0, 0, nullptr, nullptr)
-          != LY_SUCCESS) {
+              value.size() * 8, 0, 0, nullptr, nullptr) != LY_SUCCESS) {
           lyd_free_all(data);
           return std::nullopt;
         }
@@ -248,7 +250,8 @@ namespace stelleri {
     return yangLibrary;
   }
 
-  bool yangLibraryContentIdMatches(const libyang::DataNode& yangLibrary) {
+  bool yangLibraryContentIdMatches(const libyang::DataNode& yangLibrary)
+  {
     const auto computed = moduleSetContentId(yangLibrary);
     if (!computed) {
       return false;
@@ -262,7 +265,8 @@ namespace stelleri {
   }
 
   Result<std::vector<std::string>> dependencyOrder(
-    libyang::Context& context, const std::vector<std::string>& modules) {
+    libyang::Context& context, const std::vector<std::string>& modules)
+  {
     const ly_ctx* ctx = retrieveContext(context);
     const std::set<std::string> available(modules.begin(), modules.end());
     std::set<std::string> done;
@@ -282,12 +286,14 @@ namespace stelleri {
         const lys_module* module = ly_ctx_get_module_latest(ctx, name.c_str());
         if (module && module->parsed) {
           LYA_COUNT_T i;
-          LYA_FOR(module->parsed->imports, i) {
+          LYA_FOR(module->parsed->imports, i)
+          {
             if (module->parsed->imports[i].name) {
               visit(module->parsed->imports[i].name);
             }
           }
-          LYA_FOR(module->parsed->includes, i) {
+          LYA_FOR(module->parsed->includes, i)
+          {
             if (module->parsed->includes[i].name) {
               visit(module->parsed->includes[i].name);
             }

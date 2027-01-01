@@ -16,7 +16,8 @@ namespace stelleri::client {
 
   namespace {
 
-    Result<> requireLldpd() {
+    Result<> requireLldpd()
+    {
       // lldpctl creates a connection even when the daemon is absent and then
       // returns empty results, which would look like "no neighbors".
       const std::string path(lldpcli::LldpCtl::get_default_transport());
@@ -27,7 +28,8 @@ namespace stelleri::client {
       return {};
     }
 
-    std::string hexBytes(const std::vector<std::byte>& bytes) {
+    std::string hexBytes(const std::vector<std::byte>& bytes)
+    {
       std::string text;
       text.reserve(bytes.size() * 2);
       for (const auto byte : bytes) {
@@ -39,12 +41,14 @@ namespace stelleri::client {
   } // namespace
 
   bool looksLikeStelleri(
-    const std::string& name, const std::string& description) {
-    return description.rfind(kStelleriDescriptionPrefix, 0) == 0
-      || name.rfind(kStelleriDescriptionPrefix, 0) == 0;
+    const std::string& name, const std::string& description)
+  {
+    return description.rfind(kStelleriDescriptionPrefix, 0) == 0 ||
+      name.rfind(kStelleriDescriptionPrefix, 0) == 0;
   }
 
-  Result<std::vector<Instance>> discoverInstances() {
+  Result<std::vector<Instance>> discoverInstances()
+  {
     if (auto ready = requireLldpd(); !ready) {
       return std::unexpected(ready.error());
     }

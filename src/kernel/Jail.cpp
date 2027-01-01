@@ -27,7 +27,8 @@
 namespace stelleri::kernel {
   namespace {
 
-    Error errnoError(std::string_view what) {
+    Error errnoError(std::string_view what)
+    {
       return Error(std::format("{}: {}", what, std::strerror(errno)), errno);
     }
 
@@ -45,7 +46,8 @@ namespace stelleri::kernel {
     int jailGet(const std::optional<std::string>& name,
       const std::optional<int>& lastJid,
       bool withVnet,
-      JailInfo& info) {
+      JailInfo& info)
+    {
       // Buffers the kernel writes into. Sizes are the parameter
       // maxima: jail names and hostnames fit MAXHOSTNAMELEN, path
       // is a filesystem path.
@@ -113,7 +115,8 @@ namespace stelleri::kernel {
     /// it and mark vnetKnown=false.
     int jailGetAny(const std::optional<std::string>& name,
       const std::optional<int>& lastJid,
-      JailInfo& info) {
+      JailInfo& info)
+    {
       const int result = jailGet(name, lastJid, true, info);
       if (result >= 0 || errno != EINVAL) {
         return result;
@@ -121,10 +124,9 @@ namespace stelleri::kernel {
       return jailGet(name, lastJid, false, info);
     }
 
-    Result<> vnetIoctl(const std::string& interface,
-      int jid,
-      u_long request,
-      const char* what) {
+    Result<> vnetIoctl(
+      const std::string& interface, int jid, u_long request, const char* what)
+    {
       if (interface.empty() || interface.size() >= IFNAMSIZ) {
         return fail(std::format(
           "{}: interface name '{}' does not fit IFNAMSIZ", what, interface));
@@ -148,7 +150,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::optional<JailInfo>> findJail(const std::string& name) {
+  Result<std::optional<JailInfo>> findJail(const std::string& name)
+  {
     JailInfo info;
     if (jailGetAny(name, std::nullopt, info) < 0) {
       if (errno == ENOENT) {
@@ -160,7 +163,8 @@ namespace stelleri::kernel {
     return info;
   }
 
-  Result<std::vector<JailInfo>> listJails() {
+  Result<std::vector<JailInfo>> listJails()
+  {
     std::vector<JailInfo> result;
     int lastJid = 0;
     for (;;) {
@@ -177,7 +181,8 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<> moveInterfaceToJail(const std::string& interface, int jid) {
+  Result<> moveInterfaceToJail(const std::string& interface, int jid)
+  {
     // SIOCSIFVNET: if_vmove_loan() in the kernel. The interface
     // must be in the caller's (host) vnet and the jail a child
     // prison with its own vnet; anything else is the kernel's
@@ -185,13 +190,15 @@ namespace stelleri::kernel {
     return vnetIoctl(interface, jid, SIOCSIFVNET, "SIOCSIFVNET");
   }
 
-  Result<> reclaimInterfaceFromJail(const std::string& interface, int jid) {
+  Result<> reclaimInterfaceFromJail(const std::string& interface, int jid)
+  {
     // SIOCSIFRVNET: if_vmove_reclaim(). Issued from the host with
     // the interface name as it is inside the jail.
     return vnetIoctl(interface, jid, SIOCSIFRVNET, "SIOCSIFRVNET");
   }
 
-  Result<std::vector<std::string>> listJailInterfaces(int jid) {
+  Result<std::vector<std::string>> listJailInterfaces(int jid)
+  {
     if (jid <= 0) {
       return fail(std::format(
         "listJailInterfaces: invalid jail id {}", std::to_string(jid)));
@@ -317,17 +324,19 @@ namespace stelleri::kernel {
     return result;
   }
 
-  bool validJailName(const std::string& name) {
+  bool validJailName(const std::string& name)
+  {
     if (name.empty() || name.size() > 64) {
       return false;
     }
     return std::none_of(name.begin(), name.end(), [](char c) {
-      return c == '.' || c == '/' || c == ' ' || c == '\t' || c == '\n'
-        || c == '\'' || c == '"';
+      return c == '.' || c == '/' || c == ' ' || c == '\t' || c == '\n' ||
+        c == '\'' || c == '"';
     });
   }
 
-  bool validEpairPairName(const std::string& name) {
+  bool validEpairPairName(const std::string& name)
+  {
     if (!name.starts_with("epair") || name.size() <= 5) {
       return false;
     }
@@ -341,14 +350,16 @@ namespace stelleri::kernel {
   }
 
   std::optional<std::pair<std::string, std::string>> epairEnds(
-    const std::string& name) {
+    const std::string& name)
+  {
     if (!validEpairPairName(name)) {
       return std::nullopt;
     }
     return std::pair{std::format("{}a", name), std::format("{}b", name)};
   }
 
-  Result<> applyInJail(int jid, const JailNetworkOps& ops) {
+  Result<> applyInJail(int jid, const JailNetworkOps& ops)
+  {
     if (jid <= 0) {
       return fail(std::format("applyInJail: invalid jail id {}", jid));
     }
@@ -484,14 +495,14 @@ namespace stelleri::kernel {
         return std::unexpected(errnoError("waitpid for in-jail apply"));
       }
     }
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0
-      && text.starts_with("OK")) {
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+      text.starts_with("OK")) {
       return {};
     }
     if (text.starts_with("ERR ")) {
       std::string message = text.substr(4);
-      while (!message.empty()
-        && (message.back() == '\n' || message.back() == '\r')) {
+      while (!message.empty() &&
+        (message.back() == '\n' || message.back() == '\r')) {
         message.pop_back();
       }
       return fail(message);

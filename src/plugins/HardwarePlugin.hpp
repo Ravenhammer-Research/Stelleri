@@ -52,7 +52,9 @@ namespace stelleri {
 
       Backend()
         : inventory([] { return kernel::hardwareInventory(); })
-        , now([] { return std::time(nullptr); }) {}
+        , now([] { return std::time(nullptr); })
+      {
+      }
     };
 
     explicit HardwarePlugin(Backend backend = {});

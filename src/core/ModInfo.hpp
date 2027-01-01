@@ -33,25 +33,30 @@ namespace stelleri {
     Changed = 0x0200,
   };
 
-  constexpr ModInfoState operator|(ModInfoState a, ModInfoState b) {
+  constexpr ModInfoState operator|(ModInfoState a, ModInfoState b)
+  {
     return static_cast<ModInfoState>(
       static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
   }
 
-  constexpr ModInfoState& operator|=(ModInfoState& a, ModInfoState b) {
+  constexpr ModInfoState& operator|=(ModInfoState& a, ModInfoState b)
+  {
     return a = a | b;
   }
 
-  constexpr ModInfoState operator&(ModInfoState a, ModInfoState b) {
+  constexpr ModInfoState operator&(ModInfoState a, ModInfoState b)
+  {
     return static_cast<ModInfoState>(
       static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
   }
 
-  constexpr ModInfoState operator~(ModInfoState a) {
+  constexpr ModInfoState operator~(ModInfoState a)
+  {
     return static_cast<ModInfoState>(~static_cast<std::uint16_t>(a));
   }
 
-  constexpr bool hasState(ModInfoState value, ModInfoState flag) {
+  constexpr bool hasState(ModInfoState value, ModInfoState flag)
+  {
     return (value & flag) != ModInfoState::None;
   }
 
@@ -117,7 +122,8 @@ namespace stelleri {
     const std::vector<ModInfoModule>& modules() const { return m_mods; }
     ModInfoModule* find(const std::string& module);
     const ModInfoModule* find(const std::string& module) const;
-    bool contains(const std::string& module) const {
+    bool contains(const std::string& module) const
+    {
       return find(module) != nullptr;
     }
 
@@ -128,14 +134,16 @@ namespace stelleri {
     /// Diff with the previous datastore content including implicit defaults
     /// (sysrepo's ds_diff); used for internal change detection.
     std::optional<libyang::DataNode>& datastoreDiff() { return m_dsDiff; }
-    const std::optional<libyang::DataNode>& datastoreDiff() const {
+    const std::optional<libyang::DataNode>& datastoreDiff() const
+    {
       return m_dsDiff;
     }
 
     /// Diff of explicit changes only, delivered to change subscribers and
     /// used for config-change notifications (sysrepo's notify_diff).
     std::optional<libyang::DataNode>& notifyDiff() { return m_notifyDiff; }
-    const std::optional<libyang::DataNode>& notifyDiff() const {
+    const std::optional<libyang::DataNode>& notifyDiff() const
+    {
       return m_notifyDiff;
     }
 

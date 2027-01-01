@@ -26,7 +26,8 @@ namespace stelleri {
     std::optional<libyang::DataNode> diffSiblings(
       const std::optional<libyang::DataNode>& first,
       const std::optional<libyang::DataNode>& second,
-      bool defaults) {
+      bool defaults)
+    {
       lyd_node* diff = nullptr;
       const uint16_t options = defaults ? LYD_DIFF_DEFAULTS : 0;
       const LY_ERR rc = lyd_diff_siblings(first ? getRawNode(*first) : nullptr,
@@ -42,8 +43,8 @@ namespace stelleri {
 
     /// Whether the diff contains a change of `mod` (its own nodes or nodes it
     /// augments into other modules), honouring the module's XPaths when set.
-    bool diffHasModule(
-      const libyang::DataNode& diff, const ModInfoModule& mod) {
+    bool diffHasModule(const libyang::DataNode& diff, const ModInfoModule& mod)
+    {
       if (!mod.xpaths.empty()) {
         for (const auto& xpath : mod.xpaths) {
           if (diff.findPath(xpath.xpath)) {
@@ -65,7 +66,8 @@ namespace stelleri {
       return false;
     }
 
-    std::vector<const lys_module*> importedModules(const lys_module* module) {
+    std::vector<const lys_module*> importedModules(const lys_module* module)
+    {
       std::vector<const lys_module*> result;
       std::set<std::string> seen;
       auto consider = [&result, &seen](const lys_module* imported) {
@@ -74,21 +76,25 @@ namespace stelleri {
         }
       };
       LYA_COUNT_T u;
-      LYA_FOR(module->parsed->imports, u) {
+      LYA_FOR(module->parsed->imports, u)
+      {
         consider(module->parsed->imports[u].module);
       }
-      LYA_FOR(module->parsed->includes, u) {
+      LYA_FOR(module->parsed->includes, u)
+      {
         LYA_COUNT_T v;
         const lysp_submodule* submodule =
           module->parsed->includes[u].submodule;
-        LYA_FOR(submodule->imports, v) {
+        LYA_FOR(submodule->imports, v)
+        {
           consider(submodule->imports[v].module);
         }
       }
       return result;
     }
 
-    bool moduleImports(const lys_module* module, const lys_module* imported) {
+    bool moduleImports(const lys_module* module, const lys_module* imported)
+    {
       for (const auto* candidate : importedModules(module)) {
         if (candidate == imported) {
           return true;
@@ -106,7 +112,8 @@ namespace stelleri {
     /// (lyd_insert_child LY_EINVAL). The duplicate stays in the original
     /// contexts throughout.
     std::optional<libyang::DataNode> selectWithAncestors(
-      libyang::Context&, const libyang::DataNode& node) {
+      libyang::Context&, const libyang::DataNode& node)
+    {
       std::vector<libyang::DataNode> chain;
       for (std::optional<libyang::DataNode> current = node; current;
         current = current->parent()) {
@@ -143,8 +150,8 @@ namespace stelleri {
             continue;
           }
           // Keep list keys: the entry is meaningless without them.
-          if (children[j].schema().nodeType() == libyang::NodeType::Leaf
-            && children[j].schema().asLeaf().isKey()) {
+          if (children[j].schema().nodeType() == libyang::NodeType::Leaf &&
+            children[j].schema().asLeaf().isKey()) {
             continue;
           }
           children[j].unlink();
@@ -157,10 +164,13 @@ namespace stelleri {
   } // namespace
 
   ModInfo::ModInfo(DatastoreType ds)
-    : m_ds(ds) {}
+    : m_ds(ds)
+  {
+  }
 
   void ModInfo::add(
-    const std::string& module, std::optional<std::string> xpath) {
+    const std::string& module, std::optional<std::string> xpath)
+  {
     ModInfoModule* mod = find(module);
     if (!mod) {
       m_mods.push_back(ModInfoModule{.module = module});
@@ -186,7 +196,8 @@ namespace stelleri {
   Result<> ModInfo::collectXpath(libyang::Context& ctx,
     const std::string& xpath,
     DatastoreType ds,
-    const std::function<bool(const std::string& module)>& hasSessionChanges) {
+    const std::function<bool(const std::string& module)>& hasSessionChanges)
+  {
     ly_ctx* rawCtx = retrieveContext(ctx);
     ly_set* set = nullptr;
     const LY_ERR rc = lys_find_xpath(
@@ -206,14 +217,13 @@ namespace stelleri {
           "XPath '{}' selects mounted-schema data of module '{}', which cannot be subscribed by XPath",
           xpath, snode->module->name));
       }
-      if ((snode->nodetype & (LYS_RPC | LYS_NOTIF))
-        || ((snode->flags & LYS_CONFIG_R)
-          && ds != DatastoreType::Operational)) {
+      if ((snode->nodetype & (LYS_RPC | LYS_NOTIF)) ||
+        ((snode->flags & LYS_CONFIG_R) && ds != DatastoreType::Operational)) {
         continue;
       }
       const std::string module = snode->module->name;
-      if (!snode->module->implemented || module == "ietf-netconf"
-        || module == "yang") {
+      if (!snode->module->implemented || module == "ietf-netconf" ||
+        module == "yang") {
         continue;
       }
 
@@ -234,14 +244,15 @@ namespace stelleri {
     return {};
   }
 
-  Result<> ModInfo::collectDeps(libyang::Context& ctx) {
+  Result<> ModInfo::collectDeps(libyang::Context& ctx)
+  {
     const ly_ctx* rawCtx = retrieveContext(ctx);
     std::deque<std::string> queue;
     for (const auto& mod : m_mods) {
-      if ((hasState(mod.state, ModInfoState::Req)
-            && hasState(mod.state, ModInfoState::Changed))
-        || hasState(mod.state, ModInfoState::InvDep)
-        || hasState(mod.state, ModInfoState::Dep)) {
+      if ((hasState(mod.state, ModInfoState::Req) &&
+            hasState(mod.state, ModInfoState::Changed)) ||
+        hasState(mod.state, ModInfoState::InvDep) ||
+        hasState(mod.state, ModInfoState::Dep)) {
         queue.push_back(mod.module);
       }
     }
@@ -256,9 +267,9 @@ namespace stelleri {
         continue;
       }
       const bool expandImporters =
-        (hasState(current->state, ModInfoState::Req)
-          && hasState(current->state, ModInfoState::Changed))
-        || hasState(current->state, ModInfoState::InvDep);
+        (hasState(current->state, ModInfoState::Req) &&
+          hasState(current->state, ModInfoState::Changed)) ||
+        hasState(current->state, ModInfoState::InvDep);
       const lys_module* module =
         ly_ctx_get_module_implemented(rawCtx, name.c_str());
       if (!module || !module->parsed) {
@@ -274,8 +285,8 @@ namespace stelleri {
           }
           add(imported->name);
           auto* dep = find(imported->name);
-          if (!hasState(dep->state, ModInfoState::Req)
-            && !hasState(dep->state, ModInfoState::InvDep)) {
+          if (!hasState(dep->state, ModInfoState::Req) &&
+            !hasState(dep->state, ModInfoState::InvDep)) {
             dep->state |= ModInfoState::Dep;
           }
           if (dep->permission == ModInfoPermission::None) {
@@ -289,8 +300,8 @@ namespace stelleri {
         const lys_module* candidate = nullptr;
         uint32_t index = 0;
         while ((candidate = ly_ctx_get_module_iter(rawCtx, &index))) {
-          if (candidate == module || !candidate->implemented
-            || !candidate->parsed || !moduleImports(candidate, module)) {
+          if (candidate == module || !candidate->implemented ||
+            !candidate->parsed || !moduleImports(candidate, module)) {
             continue;
           }
           add(candidate->name);
@@ -309,7 +320,8 @@ namespace stelleri {
     return {};
   }
 
-  ModInfoModule* ModInfo::find(const std::string& module) {
+  ModInfoModule* ModInfo::find(const std::string& module)
+  {
     for (auto& mod : m_mods) {
       if (mod.module == module) {
         return &mod;
@@ -318,7 +330,8 @@ namespace stelleri {
     return nullptr;
   }
 
-  const ModInfoModule* ModInfo::find(const std::string& module) const {
+  const ModInfoModule* ModInfo::find(const std::string& module) const
+  {
     for (const auto& mod : m_mods) {
       if (mod.module == module) {
         return &mod;
@@ -328,7 +341,8 @@ namespace stelleri {
   }
 
   Result<> ModInfo::createDiffs(
-    const std::optional<libyang::DataNode>& previous) {
+    const std::optional<libyang::DataNode>& previous)
+  {
     try {
       m_dsDiff = diffSiblings(previous, m_data, true);
       m_notifyDiff = diffSiblings(previous, m_data, false);
@@ -350,7 +364,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<> ModInfo::collectDiff() {
+  Result<> ModInfo::collectDiff()
+  {
     if (!m_notifyDiff) {
       return {};
     }
@@ -373,7 +388,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<> ModInfo::populateDataHandles(libyang::Context& ctx) {
+  Result<> ModInfo::populateDataHandles(libyang::Context& ctx)
+  {
     for (auto& mod : m_mods) {
       mod.data.reset();
       mod.state = mod.state & ~ModInfoState::Data;
@@ -430,7 +446,8 @@ namespace stelleri {
     return {};
   }
 
-  Result<> ModInfo::consolidate(libyang::Context& ctx) {
+  Result<> ModInfo::consolidate(libyang::Context& ctx)
+  {
     try {
       return consolidateChecked(ctx);
     } catch (const std::exception& e) {
@@ -438,7 +455,8 @@ namespace stelleri {
     }
   }
 
-  Result<> ModInfo::consolidateChecked(libyang::Context& ctx) {
+  Result<> ModInfo::consolidateChecked(libyang::Context& ctx)
+  {
     if (auto res = collectDiff(); !res) {
       return res;
     }
@@ -452,9 +470,9 @@ namespace stelleri {
       mod.state = mod.state & ~ModInfoState::New;
       if (hasState(mod.state, ModInfoState::Changed)) {
         mod.permission = ModInfoPermission::Write;
-      } else if (hasState(mod.state, ModInfoState::Dep)
-        || hasState(mod.state, ModInfoState::InvDep)
-        || hasState(mod.state, ModInfoState::Req)) {
+      } else if (hasState(mod.state, ModInfoState::Dep) ||
+        hasState(mod.state, ModInfoState::InvDep) ||
+        hasState(mod.state, ModInfoState::Req)) {
         mod.permission = ModInfoPermission::Read;
       } else {
         mod.permission = ModInfoPermission::None;
@@ -464,7 +482,8 @@ namespace stelleri {
   }
 
   Result<bool> ModInfo::diffAt(
-    libyang::Context& ctx, const std::string& path) const {
+    libyang::Context& ctx, const std::string& path) const
+  {
     if (!lys_find_path(retrieveContext(ctx), nullptr, path.c_str(), 0)) {
       return fail(std::format("invalid diff path '{}'", path));
     }

@@ -10,7 +10,8 @@
 namespace stelleri::client {
   namespace {
 
-    const detail::Domain& vmDomain() {
+    const detail::Domain& vmDomain()
+    {
       static const detail::Domain domain{"stelleri-vm", "virtual-machines",
         "virtual-machine",
         {"name", "enabled", "cpus", "memory-mib", "firmware", "bootrom",
@@ -25,12 +26,14 @@ namespace stelleri::client {
 
   } // namespace
 
-  Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits) {
+  Result<std::vector<LeafEdit>> vmLeafEdits(const std::vector<VmEdit>& edits)
+  {
     return detail::domainLeafEdits(vmDomain(), edits, "virtual machine");
   }
 
   std::vector<VirtualMachine> parseVirtualMachines(
-    const libyang::DataNode& data) {
+    const libyang::DataNode& data)
+  {
     std::vector<VirtualMachine> result;
     const detail::Domain& domain = vmDomain();
     auto container = detail::containerNode(data, domain);
@@ -59,7 +62,8 @@ namespace stelleri::client {
     return result;
   }
 
-  Result<std::vector<VirtualMachine>> NetconfSession::virtualMachines() {
+  Result<std::vector<VirtualMachine>> NetconfSession::virtualMachines()
+  {
     try {
       auto data = session_->getData(
         libnetconf::NmdaDatastore::Operational, std::nullopt);
@@ -74,7 +78,8 @@ namespace stelleri::client {
   }
 
   Result<> NetconfSession::applyVmEdits(
-    const std::vector<VmEdit>& edits, bool commit) {
+    const std::vector<VmEdit>& edits, bool commit)
+  {
     auto leafEdits = vmLeafEdits(edits);
     if (!leafEdits) {
       return std::unexpected(leafEdits.error());

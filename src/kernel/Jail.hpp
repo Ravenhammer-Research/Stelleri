@@ -96,9 +96,10 @@ namespace stelleri::kernel {
     std::vector<Route> removeRoutes;
     std::vector<Route> addRoutes;
 
-    bool empty() const {
-      return interfaces.empty() && removeAddresses.empty()
-        && removeRoutes.empty() && addRoutes.empty();
+    bool empty() const
+    {
+      return interfaces.empty() && removeAddresses.empty() &&
+        removeRoutes.empty() && addRoutes.empty();
     }
   };
 

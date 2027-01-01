@@ -23,7 +23,8 @@ namespace stelleri {
     /// candidate, so a zvol disk can be checked against the dataset
     /// definition being committed with it.
     std::map<std::string, std::string> configuredDatasets(
-      const std::optional<libyang::DataNode>& tree) {
+      const std::optional<libyang::DataNode>& tree)
+    {
       std::map<std::string, std::string> result;
       auto zfs = yang::subtree(tree, "/stelleri-zfs:zfs");
       if (!zfs) {
@@ -41,7 +42,8 @@ namespace stelleri {
     }
 
     Result<> validate(
-      const Entries& vms, const std::optional<libyang::DataNode>& candidate) {
+      const Entries& vms, const std::optional<libyang::DataNode>& candidate)
+    {
       const auto datasets = configuredDatasets(candidate);
       std::map<std::string, std::vector<std::string>> dependsOf;
       std::map<std::string, std::string> macOwner;
@@ -81,8 +83,8 @@ namespace stelleri {
                 name, diskName, format));
             }
             const auto configured = datasets.find(*dataset);
-            if (configured != datasets.end()
-              && configured->second != "volume") {
+            if (configured != datasets.end() &&
+              configured->second != "volume") {
               return fail(std::format(
                 "virtual machine '{}' disk '{}': dataset '{}' is configured as a {}, not a volume",
                 name, diskName, *dataset, configured->second));
@@ -141,16 +143,20 @@ namespace stelleri {
   } // namespace
 
   VmPlugin::VmPlugin(Backend backend)
-    : m_backend(std::move(backend)) {}
+    : m_backend(std::move(backend))
+  {
+  }
 
-  std::vector<std::string> VmPlugin::roots() const {
+  std::vector<std::string> VmPlugin::roots() const
+  {
     // The ZFS root too: a zvol disk's dataset type check must
     // re-run when only the dataset definition changes.
     return {kRootPath, "/stelleri-zfs:zfs"};
   }
 
   Result<> VmPlugin::apply(const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const Entries desired = sparverius_plugin::entriesByKey(
       candidate, kRootPath, "virtual-machine", kModule);
     const Entries previous = sparverius_plugin::entriesByKey(
@@ -176,8 +182,8 @@ namespace stelleri {
     for (const auto& [name, entry] : desired) {
       auto spec = sparverius_plugin::flattenSpec(entry);
       const auto before = previous.find(name);
-      if (before != previous.end()
-        && sparverius_plugin::flattenSpec(before->second) == spec) {
+      if (before != previous.end() &&
+        sparverius_plugin::flattenSpec(before->second) == spec) {
         continue;
       }
       operations.push_back(Operation{"VM_ENSURE", name, std::move(spec)});
@@ -206,7 +212,8 @@ namespace stelleri {
   }
 
   Result<> VmPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     const Entries desired = sparverius_plugin::entriesByKey(
       root, kRootPath, "virtual-machine", kModule);
     if (desired.empty()) {

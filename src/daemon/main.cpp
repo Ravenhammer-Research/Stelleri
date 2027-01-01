@@ -40,13 +40,15 @@ namespace {
 
   volatile std::sig_atomic_t g_stop = 0;
 
-  void handleSignal(int) {
+  void handleSignal(int)
+  {
     g_stop = 1;
   }
 
   using Options = stelleri::daemon::Options;
 
-  void usage(const char* program) {
+  void usage(const char* program)
+  {
     std::fprintf(stderr,
       "usage: %s [options]\n"
       "  --yang-dir DIR             YANG module directory\n"
@@ -71,7 +73,8 @@ namespace {
       program);
   }
 
-  int report(const stelleri::Error& error) {
+  int report(const stelleri::Error& error)
+  {
     std::fprintf(stderr, "stellerid: %s\n", error.message.c_str());
     return 1;
   }
@@ -80,7 +83,8 @@ namespace {
   // NETCONF. Sparverius trusts the daemon from that point on: whatever
   // interfaces need to be brought up, stelleri brings up (loopback baseline
   // is applied at startup; everything else comes from its datastore).
-  int runWaitOnline(const Options& options) {
+  int runWaitOnline(const Options& options)
+  {
     if (!options.netconfOptions.unixSocketPath) {
       std::fprintf(stderr,
         "stellerid: --wait-online requires the UNIX socket endpoint\n");
@@ -88,8 +92,8 @@ namespace {
     }
     const std::string socketPath = *options.netconfOptions.unixSocketPath;
     const bool bounded = options.waitTimeoutSeconds != 0;
-    const auto deadline = std::chrono::steady_clock::now()
-      + std::chrono::seconds(options.waitTimeoutSeconds);
+    const auto deadline = std::chrono::steady_clock::now() +
+      std::chrono::seconds(options.waitTimeoutSeconds);
     if (bounded) {
       std::fprintf(stdout,
         "stellerid: waiting for stellerid to come up (timeout %us)\n",
@@ -115,7 +119,8 @@ namespace {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv)
+{
   std::vector<std::string> args;
   for (int i = 1; i < argc; ++i) {
     args.emplace_back(argv[i]);
@@ -250,23 +255,24 @@ int main(int argc, char** argv) {
 
       // Committed changes become netconf-config-change notifications,
       // like sysrepo generates them for its notification subscribers.
-      datastore.setCommitNotification([&datastore, &server, &startupLoaded](
-                                        const stelleri::ModInfo& info,
-                                        stelleri::SessionId sessionId) {
-        const auto notification = stelleri::netconf::configChangeNotification(
-          datastore.schema().context(), info,
-          server->usernameForSession(sessionId), sessionId);
-        if (notification) {
-          server->sendNotification(*notification);
-        }
-        // A commit may have added/changed a DTLS
-        // endpoint or rotated its ietf-keystore /
-        // ietf-truststore material; re-resolve and
-        // swap the listener parameters live.
-        if (startupLoaded && server) {
-          server->refreshNetworkListeners();
-        }
-      });
+      datastore.setCommitNotification(
+        [&datastore, &server, &startupLoaded](
+          const stelleri::ModInfo& info, stelleri::SessionId sessionId) {
+          const auto notification =
+            stelleri::netconf::configChangeNotification(
+              datastore.schema().context(), info,
+              server->usernameForSession(sessionId), sessionId);
+          if (notification) {
+            server->sendNotification(*notification);
+          }
+          // A commit may have added/changed a DTLS
+          // endpoint or rotated its ietf-keystore /
+          // ietf-truststore material; re-resolve and
+          // swap the listener parameters live.
+          if (startupLoaded && server) {
+            server->refreshNetworkListeners();
+          }
+        });
     } else {
       std::printf("stellerid: NETCONF disabled\n");
     }
@@ -303,35 +309,35 @@ int main(int argc, char** argv) {
     }
 
     std::map<int, stelleri::kernel::RouteMonitor> monitors;
-    auto refreshMonitors = [&](
-                             const std::optional<libyang::DataNode>& running) {
-      std::set<int> fibs{0};
-      for (const auto& [_, fib] : stelleri::networkInstanceFibs(running)) {
-        if (fib
-          <= static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
-          fibs.insert(static_cast<int>(fib));
+    auto refreshMonitors =
+      [&](const std::optional<libyang::DataNode>& running) {
+        std::set<int> fibs{0};
+        for (const auto& [_, fib] : stelleri::networkInstanceFibs(running)) {
+          if (fib <=
+            static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
+            fibs.insert(static_cast<int>(fib));
+          }
         }
-      }
-      for (auto it = monitors.begin(); it != monitors.end();) {
-        if (!fibs.contains(it->first)) {
-          it = monitors.erase(it);
-        } else {
-          ++it;
+        for (auto it = monitors.begin(); it != monitors.end();) {
+          if (!fibs.contains(it->first)) {
+            it = monitors.erase(it);
+          } else {
+            ++it;
+          }
         }
-      }
-      for (int fib : fibs) {
-        if (monitors.contains(fib)) {
-          continue;
+        for (int fib : fibs) {
+          if (monitors.contains(fib)) {
+            continue;
+          }
+          if (auto opened = stelleri::kernel::RouteMonitor::open(fib)) {
+            monitors.emplace(fib, std::move(*opened));
+          } else {
+            std::fprintf(stderr,
+              "stellerid: route monitoring unavailable for fib %d: %s\n", fib,
+              opened.error().message.c_str());
+          }
         }
-        if (auto opened = stelleri::kernel::RouteMonitor::open(fib)) {
-          monitors.emplace(fib, std::move(*opened));
-        } else {
-          std::fprintf(stderr,
-            "stellerid: route monitoring unavailable for fib %d: %s\n", fib,
-            opened.error().message.c_str());
-        }
-      }
-    };
+      };
     refreshMonitors(datastore.getConfig(stelleri::DatastoreType::Running));
 
     while (!g_stop) {

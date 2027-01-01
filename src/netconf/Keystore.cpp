@@ -37,12 +37,14 @@ namespace stelleri::netconf {
     // each context, and this avoids depending on which module libyang
     // attributes an expanded grouping node to.
     std::optional<libyang::DataNode> child(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       return yang::child(parent, name);
     }
 
     std::optional<std::string> leaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name);
     }
 
@@ -54,7 +56,8 @@ namespace stelleri::netconf {
     template <typename T, auto Free>
     using Unique = std::unique_ptr<T, decltype([](T* ptr) { Free(ptr); })>;
 
-    std::string openSslError(const char* what) {
+    std::string openSslError(const char* what)
+    {
       const unsigned long error = ERR_get_error();
       if (error == 0) {
         return what;
@@ -64,7 +67,8 @@ namespace stelleri::netconf {
       return std::format("{}: {}", what, buffer);
     }
 
-    std::optional<std::string> base64Decode(const std::string& text) {
+    std::optional<std::string> base64Decode(const std::string& text)
+    {
       // Whitespace is not significant in the YANG binary encoding.
       std::string compact;
       for (const char ch : text) {
@@ -101,23 +105,25 @@ namespace stelleri::netconf {
       }
       BIO_set_flags(enc.get(), BIO_FLAGS_BASE64_NO_NL);
       BIO_push(enc.get(), mem.release());
-      if (BIO_write(enc.get(), out.data(), static_cast<int>(out.size())) <= 0
-        || BIO_flush(enc.get()) != 1) {
+      if (BIO_write(enc.get(), out.data(), static_cast<int>(out.size())) <=
+          0 ||
+        BIO_flush(enc.get()) != 1) {
         ERR_clear_error();
         return std::nullopt;
       }
       char* encoded = nullptr;
       const long encodedSize = BIO_get_mem_data(enc.get(), &encoded);
-      if (encodedSize < 0
-        || compact
-          != std::string(encoded, static_cast<std::size_t>(encodedSize))) {
+      if (encodedSize < 0 ||
+        compact !=
+          std::string(encoded, static_cast<std::size_t>(encodedSize))) {
         ERR_clear_error();
         return std::nullopt;
       }
       return out;
     }
 
-    Result<std::string> pemOfX509(X509* cert) {
+    Result<std::string> pemOfX509(X509* cert)
+    {
       Unique<BIO, BIO_free_all> bio(BIO_new(BIO_s_mem()));
       if (!bio || PEM_write_bio_X509(bio.get(), cert) != 1) {
         return fail(openSslError("cannot PEM-encode certificate"));
@@ -131,7 +137,8 @@ namespace stelleri::netconf {
     }
 
     std::string digestOf(
-      const std::string& a, const std::string& b, const std::string& c) {
+      const std::string& a, const std::string& b, const std::string& c)
+    {
       // SHA-256 over the resolved material; change detection for
       // endpoint rotation, not a stored credential.
       Unique<EVP_MD_CTX, EVP_MD_CTX_free> ctx(EVP_MD_CTX_new());
@@ -143,8 +150,8 @@ namespace stelleri::netconf {
       }
       for (const auto* part : {&a, &b, &c}) {
         const unsigned char separator = 0xff;
-        if (EVP_DigestUpdate(ctx.get(), part->data(), part->size()) != 1
-          || EVP_DigestUpdate(ctx.get(), &separator, 1) != 1) {
+        if (EVP_DigestUpdate(ctx.get(), part->data(), part->size()) != 1 ||
+          EVP_DigestUpdate(ctx.get(), &separator, 1) != 1) {
           ERR_clear_error();
           return {};
         }
@@ -160,11 +167,12 @@ namespace stelleri::netconf {
       return out;
     }
 
-    std::string fileStem(const std::string& endpointName) {
+    std::string fileStem(const std::string& endpointName)
+    {
       std::string stem;
       for (const char ch : endpointName) {
-        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-          || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_';
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+          (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_';
         stem.push_back(ok ? ch : '_');
       }
       if (stem.empty() || stem == "." || stem == "..") {
@@ -178,7 +186,8 @@ namespace stelleri::netconf {
 
     Result<> writeFileIfChanged(const std::filesystem::path& path,
       const std::string& content,
-      mode_t mode) {
+      mode_t mode)
+    {
       {
         std::ifstream existing(path, std::ios::binary);
         if (existing) {
@@ -227,7 +236,8 @@ namespace stelleri::netconf {
     /// Binary leaf (base64 in the tree) as raw bytes.
     Result<std::string> binaryLeaf(const libyang::DataNode& parent,
       const char* name,
-      const std::string& what) {
+      const std::string& what)
+    {
       auto text = leaf(parent, name);
       if (!text) {
         return fail(std::format("{}: missing '{}'", what, name));
@@ -241,7 +251,8 @@ namespace stelleri::netconf {
     }
 
     Result<std::string> certDataPem(
-      const libyang::DataNode& parent, const std::string& what) {
+      const libyang::DataNode& parent, const std::string& what)
+    {
       auto der = binaryLeaf(parent, "cert-data", what);
       if (!der) {
         return std::unexpected(der.error());
@@ -256,9 +267,10 @@ namespace stelleri::netconf {
     /// Cleartext private key PEM from a node carrying the
     /// ietf-crypto-types private-key grouping leaves.
     Result<std::string> privateKeyPemFrom(
-      const libyang::DataNode& node, const std::string& what) {
-      if (child(node, "hidden-private-key")
-        || child(node, "encrypted-private-key")) {
+      const libyang::DataNode& node, const std::string& what)
+    {
+      if (child(node, "hidden-private-key") ||
+        child(node, "encrypted-private-key")) {
         return fail(std::format(
           "{}: hidden/encrypted private keys are not resolved; configure a cleartext-private-key",
           what));
@@ -279,8 +291,8 @@ namespace stelleri::netconf {
     }
 
     std::optional<libyang::DataNode> keystoreAsymmetricKey(
-      const std::optional<libyang::DataNode>& config,
-      const std::string& name) {
+      const std::optional<libyang::DataNode>& config, const std::string& name)
+    {
       auto keystore = yang::subtree(config, "/ietf-keystore:keystore");
       if (!keystore) {
         return std::nullopt;
@@ -300,7 +312,8 @@ namespace stelleri::netconf {
     Result<std::string> truststoreBagPem(
       const std::optional<libyang::DataNode>& config,
       const std::string& bagName,
-      const std::string& what) {
+      const std::string& what)
+    {
       auto truststore = yang::subtree(config, "/ietf-truststore:truststore");
       auto bags =
         truststore ? child(*truststore, "certificate-bags") : std::nullopt;
@@ -337,7 +350,8 @@ namespace stelleri::netconf {
     Result<std::string> clientCertsPem(
       const std::optional<libyang::DataNode>& config,
       const libyang::DataNode& container,
-      const std::string& what) {
+      const std::string& what)
+    {
       if (auto ref = leaf(container, "central-truststore-reference")) {
         return truststoreBagPem(config, *ref, what);
       }
@@ -365,7 +379,8 @@ namespace stelleri::netconf {
 
   } // namespace
 
-  Result<std::string> certificatePemFromCertData(const std::string& der) {
+  Result<std::string> certificatePemFromCertData(const std::string& der)
+  {
     const auto* bytes = reinterpret_cast<const unsigned char*>(der.data());
     const auto size = static_cast<long>(der.size());
 
@@ -410,7 +425,8 @@ namespace stelleri::netconf {
   }
 
   Result<std::string> privateKeyPem(
-    const std::string& der, const std::string& formatIdentity) {
+    const std::string& der, const std::string& formatIdentity)
+  {
     const std::string format = yang::identitySuffix(formatIdentity);
     const auto* bytes = reinterpret_cast<const unsigned char*>(der.data());
     const auto size = static_cast<long>(der.size());
@@ -479,7 +495,8 @@ namespace stelleri::netconf {
     Result<ResolvedDtlsMaterial> resolveDtlsMaterial(
       const std::optional<libyang::DataNode>& config,
       const libyang::DataNode& tlsServerParameters,
-      const std::string& endpointName) {
+      const std::string& endpointName)
+    {
       const std::string what = std::format("DTLS endpoint '{}'", endpointName);
 
       auto identity = child(tlsServerParameters, "server-identity");
@@ -590,7 +607,8 @@ namespace stelleri::netconf {
     const std::optional<libyang::DataNode>& config,
     const libyang::DataNode& tlsServerParameters,
     const std::filesystem::path& dir,
-    const std::string& endpointName) {
+    const std::string& endpointName)
+  {
     const std::string what = std::format("DTLS endpoint '{}'", endpointName);
     auto resolved =
       resolveDtlsMaterial(config, tlsServerParameters, endpointName);
@@ -637,7 +655,8 @@ namespace stelleri::netconf {
   Result<> validateDtlsEndpoints(
     const std::optional<libyang::DataNode>& config,
     bool hasMaterialDir,
-    const std::vector<DtlsBootstrapEndpoint>& bootstrap) {
+    const std::vector<DtlsBootstrapEndpoint>& bootstrap)
+  {
     auto netconfServer =
       yang::subtree(config, "/ietf-netconf-server:netconf-server");
     if (!netconfServer) {
@@ -749,10 +768,10 @@ namespace stelleri::netconf {
               yang::value(entry, "name", "ietf-netconf-server");
             const auto fingerprint =
               yang::value(entry, "fingerprint", "ietf-netconf-server");
-            const bool known = mapType == "specified"
-              || mapType == "san-rfc822-name" || mapType == "san-dns-name"
-              || mapType == "san-ip-address" || mapType == "san-any"
-              || mapType == "common-name";
+            const bool known = mapType == "specified" ||
+              mapType == "san-rfc822-name" || mapType == "san-dns-name" ||
+              mapType == "san-ip-address" || mapType == "san-any" ||
+              mapType == "common-name";
             if (!known) {
               return fail(std::format(
                 "{}: cert-to-name map-type '{}' is not an ietf-x509-cert-to-name identity",

@@ -21,11 +21,13 @@ namespace stelleri::kernel {
 
   namespace {
 
-    constexpr std::size_t roundup8(std::size_t value) {
+    constexpr std::size_t roundup8(std::size_t value)
+    {
       return (value + 7) & ~std::size_t{7};
     }
 
-    in_addr mask4(std::uint8_t prefix) {
+    in_addr mask4(std::uint8_t prefix)
+    {
       in_addr mask{};
       auto* bytes = reinterpret_cast<std::uint8_t*>(&mask);
       for (std::uint8_t i = 0; i < prefix && i < 32; ++i) {
@@ -34,7 +36,8 @@ namespace stelleri::kernel {
       return mask;
     }
 
-    in6_addr mask6(std::uint8_t prefix) {
+    in6_addr mask6(std::uint8_t prefix)
+    {
       in6_addr mask{};
       for (std::uint8_t i = 0; i < prefix && i < 128; ++i) {
         mask.s6_addr[i / 8] |= static_cast<std::uint8_t>(0x80u >> (i % 8));
@@ -43,20 +46,23 @@ namespace stelleri::kernel {
     }
 
     template <typename T>
-    void append(std::vector<std::uint32_t>& words, const T& instruction) {
+    void append(std::vector<std::uint32_t>& words, const T& instruction)
+    {
       static_assert(sizeof(T) % sizeof(std::uint32_t) == 0);
       const auto offset = words.size();
       words.resize(offset + sizeof(T) / sizeof(std::uint32_t));
       std::memcpy(words.data() + offset, &instruction, sizeof(T));
     }
 
-    Error errnoError(const std::string& what) {
+    Error errnoError(const std::string& what)
+    {
       return Error(std::format("{}: {}", what, std::strerror(errno)), errno);
     }
 
   } // namespace
 
-  Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule) {
+  Result<EncodedRule> encodeIpfwRule(const IpfwRule& rule)
+  {
     if (rule.set > 31) {
       return fail("ipfw set must be 0..31");
     }
@@ -76,17 +82,17 @@ namespace stelleri::kernel {
         return fail("port range lower bound exceeds upper bound");
       }
     }
-    if (rule.source && rule.destination
-      && rule.source->family != rule.destination->family) {
+    if (rule.source && rule.destination &&
+      rule.source->family != rule.destination->family) {
       return fail("source and destination address families differ");
     }
-    if (rule.family != 0 && rule.family != AF_INET
-      && rule.family != AF_INET6) {
+    if (rule.family != 0 && rule.family != AF_INET &&
+      rule.family != AF_INET6) {
       return fail("unsupported address family");
     }
-    if (rule.family != 0
-      && ((rule.source && rule.source->family != rule.family)
-        || (rule.destination && rule.destination->family != rule.family))) {
+    if (rule.family != 0 &&
+      ((rule.source && rule.source->family != rule.family) ||
+        (rule.destination && rule.destination->family != rule.family))) {
       return fail("address family does not match the rule family");
     }
 
@@ -111,8 +117,8 @@ namespace stelleri::kernel {
     // matching the layer-3 pass, where the MAC/ethertype
     // instructions would simply not match but an ACE with no header
     // leaves otherwise would.
-    if (rule.layer2 || rule.sourceMac || rule.destinationMac
-      || rule.etherType) {
+    if (rule.layer2 || rule.sourceMac || rule.destinationMac ||
+      rule.etherType) {
       ipfw_insn insn{};
       insn.opcode = O_LAYER2;
       insn.len = F_INSN_SIZE(ipfw_insn);
@@ -140,17 +146,17 @@ namespace stelleri::kernel {
       ipfw_insn_mac insn{};
       insn.o.opcode = O_MACADDR2;
       insn.o.len = F_INSN_SIZE(ipfw_insn_mac);
-      const auto fillSide = [&insn](const std::optional<MacMatch>& match,
-                              std::size_t offset) {
-        if (!match) {
-          return;
-        }
-        for (std::size_t i = 0; i < match->address.bytes.size(); ++i) {
-          insn.mask[offset + i] = match->mask.bytes[i];
-          insn.addr[offset + i] = static_cast<std::uint8_t>(
-            match->address.bytes[i] & match->mask.bytes[i]);
-        }
-      };
+      const auto fillSide =
+        [&insn](const std::optional<MacMatch>& match, std::size_t offset) {
+          if (!match) {
+            return;
+          }
+          for (std::size_t i = 0; i < match->address.bytes.size(); ++i) {
+            insn.mask[offset + i] = match->mask.bytes[i];
+            insn.addr[offset + i] = static_cast<std::uint8_t>(
+              match->address.bytes[i] & match->mask.bytes[i]);
+          }
+        };
       fillSide(rule.destinationMac, 0);
       fillSide(rule.sourceMac, 6);
       append(words, insn);
@@ -245,14 +251,14 @@ namespace stelleri::kernel {
       std::strncpy(insn.name, rule.interface.c_str(), sizeof(insn.name) - 1);
       insn.name[sizeof(insn.name) - 1] = '\0';
       append(words, insn);
-    } else if (rule.direction == IpfwDirection::Ingress
-      || rule.direction == IpfwDirection::Egress) {
+    } else if (rule.direction == IpfwDirection::Ingress ||
+      rule.direction == IpfwDirection::Egress) {
       // There is no bare "out" opcode: egress is "not in" (O_IN with
       // the F_NOT flag in the length byte).
       ipfw_insn insn{};
       insn.opcode = O_IN;
-      insn.len = F_INSN_SIZE(ipfw_insn)
-        | (rule.direction == IpfwDirection::Egress ? F_NOT : 0);
+      insn.len = F_INSN_SIZE(ipfw_insn) |
+        (rule.direction == IpfwDirection::Egress ? F_NOT : 0);
       append(words, insn);
     }
 
@@ -303,11 +309,12 @@ namespace stelleri::kernel {
     return encoded;
   }
 
-  Result<int> etherIpfw() {
+  Result<int> etherIpfw()
+  {
     int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname("net.link.ether.ipfw", &value, &length, nullptr, 0)
-      < 0) {
+    if (::sysctlbyname("net.link.ether.ipfw", &value, &length, nullptr, 0) <
+      0) {
       return fail(errnoError("sysctl net.link.ether.ipfw").message, errno);
     }
     if (length != sizeof(value)) {
@@ -316,10 +323,10 @@ namespace stelleri::kernel {
     return value;
   }
 
-  Result<> setEtherIpfw(int value) {
-    if (::sysctlbyname(
-          "net.link.ether.ipfw", nullptr, nullptr, &value, sizeof(value))
-      < 0) {
+  Result<> setEtherIpfw(int value)
+  {
+    if (::sysctlbyname("net.link.ether.ipfw", nullptr, nullptr, &value,
+          sizeof(value)) < 0) {
       return fail(errnoError("sysctl net.link.ether.ipfw").message, errno);
     }
     auto actual = etherIpfw();
@@ -334,12 +341,12 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<bool> ipfwDefaultToAccept() {
+  Result<bool> ipfwDefaultToAccept()
+  {
     int value = 0;
     std::size_t length = sizeof(value);
-    if (::sysctlbyname(
-          "net.inet.ip.fw.default_to_accept", &value, &length, nullptr, 0)
-      < 0) {
+    if (::sysctlbyname("net.inet.ip.fw.default_to_accept", &value, &length,
+          nullptr, 0) < 0) {
       return fail(
         errnoError("sysctl net.inet.ip.fw.default_to_accept").message, errno);
     }
@@ -350,7 +357,8 @@ namespace stelleri::kernel {
     return value != 0;
   }
 
-  Result<IpfwSocket> IpfwSocket::open() {
+  Result<IpfwSocket> IpfwSocket::open()
+  {
     // Load ipfw on demand; ensureModule sets default_to_accept
     // first so loading it never cuts existing connectivity.
     if (auto loaded = ensureModule("ipfw"); !loaded) {
@@ -363,7 +371,8 @@ namespace stelleri::kernel {
     return IpfwSocket(std::move(fd));
   }
 
-  Result<> IpfwSocket::addRule(const IpfwRule& rule) {
+  Result<> IpfwSocket::addRule(const IpfwRule& rule)
+  {
     if (rule.natInstance) {
       if (auto loaded = ensureModule("ipfw_nat"); !loaded) {
         return loaded;
@@ -396,8 +405,8 @@ namespace stelleri::kernel {
     std::memcpy(fwRule->cmd, encoded->words.data(),
       encoded->words.size() * sizeof(std::uint32_t));
 
-    const std::size_t ruleSize = sizeof(ip_fw_rule) - sizeof(ipfw_insn)
-      + encoded->words.size() * sizeof(std::uint32_t);
+    const std::size_t ruleSize = sizeof(ip_fw_rule) - sizeof(ipfw_insn) +
+      encoded->words.size() * sizeof(std::uint32_t);
     const std::size_t alignedSize = roundup8(ruleSize);
 
     op3->opcode = IP_FW_XADD;
@@ -408,14 +417,15 @@ namespace stelleri::kernel {
 
     socklen_t length =
       sizeof(ip_fw3_opheader) + sizeof(ipfw_obj_ctlv) + alignedSize;
-    if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, storage.data(), &length)
-      != 0) {
+    if (::getsockopt(
+          m_fd.get(), IPPROTO_IP, IP_FW3, storage.data(), &length) != 0) {
       return fail(errnoError("ipfw add rule").message, errno);
     }
     return {};
   }
 
-  Result<> IpfwSocket::deleteSet(std::uint8_t set) {
+  Result<> IpfwSocket::deleteSet(std::uint8_t set)
+  {
     if (set > 31) {
       return fail("ipfw set must be 0..31");
     }
@@ -434,7 +444,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> IpfwSocket::deleteRule(std::uint32_t number, std::uint8_t set) {
+  Result<> IpfwSocket::deleteRule(std::uint32_t number, std::uint8_t set)
+  {
     if (set > 31) {
       return fail("ipfw set must be 0..31");
     }
@@ -455,7 +466,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::vector<IpfwRuleState>> IpfwSocket::listRules() {
+  Result<std::vector<IpfwRuleState>> IpfwSocket::listRules()
+  {
     // Reply layout (see ip_fw_sockopt.c "dump_config"):
     //   ipfw_cfg_lheader
     //   [ ipfw_obj_ctlv(IPFW_TLV_TBLNAME_LIST) ... ]
@@ -473,8 +485,8 @@ namespace stelleri::kernel {
       header->end_rule = IPFW_DEFAULT_RULE;
       length = static_cast<socklen_t>(buffer.size());
 
-      if (::getsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, buffer.data(), &length)
-        == 0) {
+      if (::getsockopt(
+            m_fd.get(), IPPROTO_IP, IP_FW3, buffer.data(), &length) == 0) {
         break;
       }
       if (errno != ENOMEM || attempt == 7) {
@@ -501,15 +513,16 @@ namespace stelleri::kernel {
       }
       ctlv = reinterpret_cast<ipfw_obj_ctlv*>(cursor);
     }
-    if (!(header->flags & IPFW_CFG_GET_STATIC)
-      || ctlv->head.type != IPFW_TLV_RULE_LIST) {
+    if (!(header->flags & IPFW_CFG_GET_STATIC) ||
+      ctlv->head.type != IPFW_TLV_RULE_LIST) {
       return result;
     }
 
     auto* entry = reinterpret_cast<ipfw_obj_tlv*>(ctlv + 1);
     for (std::uint32_t i = 0; i < ctlv->count; ++i) {
-      if (reinterpret_cast<std::uint8_t*>(entry) + sizeof(ipfw_obj_tlv) > end
-        || entry->type != IPFW_TLV_RULE_ENT) {
+      if (reinterpret_cast<std::uint8_t*>(entry) + sizeof(ipfw_obj_tlv) >
+          end ||
+        entry->type != IPFW_TLV_RULE_ENT) {
         return fail("malformed ipfw rule list reply");
       }
       auto* counter = reinterpret_cast<ip_fw_bcounter*>(entry + 1);
@@ -518,8 +531,8 @@ namespace stelleri::kernel {
       }
       auto* rule = reinterpret_cast<ip_fw_rule*>(
         reinterpret_cast<std::uint8_t*>(counter) + counter->size);
-      if (reinterpret_cast<std::uint8_t*>(rule) + sizeof(ip_fw_rule)
-        > reinterpret_cast<std::uint8_t*>(entry) + entry->length) {
+      if (reinterpret_cast<std::uint8_t*>(rule) + sizeof(ip_fw_rule) >
+        reinterpret_cast<std::uint8_t*>(entry) + entry->length) {
         return fail("malformed ipfw rule entry");
       }
 
@@ -539,7 +552,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words) {
+  Result<DecodedRule> decodeIpfwRule(const std::vector<std::uint32_t>& words)
+  {
     DecodedRule decoded;
     bool sawAction = false;
     std::size_t offset = 0;
@@ -564,8 +578,9 @@ namespace stelleri::kernel {
               return fail("truncated ipfw interface instruction");
             }
             std::memcpy(&ifInsn, &words[offset], sizeof(ifInsn));
-            decoded.direction = insn.opcode == O_RECV ? IpfwDirection::Ingress
-                                                      : IpfwDirection::Egress;
+            decoded.direction = insn.opcode == O_RECV
+              ? IpfwDirection::Ingress
+              : IpfwDirection::Egress;
             decoded.interface = ifInsn.name;
             break;
           }
@@ -660,7 +675,8 @@ namespace stelleri::kernel {
 
   Result<> IpfwSocket::configureNat44(std::uint16_t instance,
     const std::optional<Address>& address,
-    const std::string& interface) {
+    const std::string& interface)
+  {
     if (instance < IPFW_ARG_MIN || instance > IPFW_ARG_MAX) {
       return fail("ipfw NAT instance must be 1..65534");
     }
@@ -696,8 +712,8 @@ namespace stelleri::kernel {
     if (address) {
       std::memcpy(&request.config.ip, address->bytes.data(), 4);
     }
-    if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request))
-      < 0) {
+    if (::setsockopt(
+          m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
       return fail(
         errnoError(std::format("IP_FW_NAT44_XCONFIG {}", name)).message,
         errno);
@@ -705,7 +721,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> IpfwSocket::destroyNat44(std::uint16_t instance) {
+  Result<> IpfwSocket::destroyNat44(std::uint16_t instance)
+  {
     if (auto loaded = ensureModule("ipfw_nat"); !loaded) {
       return loaded;
     }
@@ -716,8 +733,8 @@ namespace stelleri::kernel {
     request.ntlv.head.length = sizeof(request.ntlv);
     std::strncpy(
       request.ntlv.name, name.c_str(), sizeof(request.ntlv.name) - 1);
-    if (::setsockopt(m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request))
-      < 0) {
+    if (::setsockopt(
+          m_fd.get(), IPPROTO_IP, IP_FW3, &request, sizeof(request)) < 0) {
       return fail(
         errnoError(std::format("IP_FW_NAT44_DESTROY {}", name)).message,
         errno);
@@ -727,11 +744,13 @@ namespace stelleri::kernel {
 
   namespace {
 
-    bool validDummynetNumber(std::uint16_t number) {
+    bool validDummynetNumber(std::uint16_t number)
+    {
       return number >= IPFW_ARG_MIN && number <= IPFW_ARG_MAX;
     }
 
-    void fillOid(dn_id& oid, std::size_t len, int type, std::uint32_t id) {
+    void fillOid(dn_id& oid, std::size_t len, int type, std::uint32_t id)
+    {
       oid.len = static_cast<std::uint16_t>(len);
       oid.type = static_cast<std::uint8_t>(type);
       oid.subtype = 0;
@@ -739,13 +758,15 @@ namespace stelleri::kernel {
     }
 
     template <typename T>
-    void appendObject(std::vector<std::uint8_t>& buffer, const T& object) {
+    void appendObject(std::vector<std::uint8_t>& buffer, const T& object)
+    {
       const auto offset = buffer.size();
       buffer.resize(offset + sizeof(T));
       std::memcpy(buffer.data() + offset, &object, sizeof(T));
     }
 
-    std::vector<std::uint8_t> dummynetHeader(int command) {
+    std::vector<std::uint8_t> dummynetHeader(int command)
+    {
       std::vector<std::uint8_t> buffer;
       dn_id header{};
       fillOid(header, sizeof(header), command, DN_API_VERSION);
@@ -753,7 +774,8 @@ namespace stelleri::kernel {
       return buffer;
     }
 
-    void initFlowset(dn_fs& fs) {
+    void initFlowset(dn_fs& fs)
+    {
       // Scheduler parameters the caller does not set stay at -1 so the
       // kernel reuses/defaults them (the ipfw userland convention).
       for (auto& par : fs.par) {
@@ -764,7 +786,8 @@ namespace stelleri::kernel {
   } // namespace
 
   Result<std::vector<std::uint8_t>> encodeDummynetPipe(
-    const DummynetPipe& pipe) {
+    const DummynetPipe& pipe)
+  {
     if (!validDummynetNumber(pipe.number)) {
       return fail("dummynet pipe number must be 1..65534");
     }
@@ -814,9 +837,10 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<std::uint8_t>> encodeDummynetQueue(
-    const DummynetQueue& queue) {
-    if (!validDummynetNumber(queue.number)
-      || !validDummynetNumber(queue.pipe)) {
+    const DummynetQueue& queue)
+  {
+    if (!validDummynetNumber(queue.number) ||
+      !validDummynetNumber(queue.pipe)) {
       return fail("dummynet queue and pipe numbers must be 1..65534");
     }
     if (queue.queueSize > 0x7fffffffu) {
@@ -842,7 +866,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<std::uint8_t>> encodeDummynetDelete(
-    bool pipe, std::uint16_t number) {
+    bool pipe, std::uint16_t number)
+  {
     if (!validDummynetNumber(number)) {
       return fail("dummynet pipe/queue number must be 1..65534");
     }
@@ -862,13 +887,13 @@ namespace stelleri::kernel {
 
     Result<> sendDummynet(int fd,
       const Result<std::vector<std::uint8_t>>& request,
-      const std::string& what) {
+      const std::string& what)
+    {
       if (!request) {
         return std::unexpected(request.error());
       }
       if (::setsockopt(fd, IPPROTO_IP, IP_DUMMYNET3, request->data(),
-            static_cast<socklen_t>(request->size()))
-        < 0) {
+            static_cast<socklen_t>(request->size())) < 0) {
         return fail(errnoError(what.c_str()).message, errno);
       }
       return {};
@@ -876,7 +901,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<> IpfwSocket::configureDummynetPipe(const DummynetPipe& pipe) {
+  Result<> IpfwSocket::configureDummynetPipe(const DummynetPipe& pipe)
+  {
     if (auto loaded = ensureModule("dummynet"); !loaded) {
       return loaded;
     }
@@ -884,7 +910,8 @@ namespace stelleri::kernel {
       std::format("IP_DUMMYNET3 pipe {}", pipe.number));
   }
 
-  Result<> IpfwSocket::configureDummynetQueue(const DummynetQueue& queue) {
+  Result<> IpfwSocket::configureDummynetQueue(const DummynetQueue& queue)
+  {
     if (auto loaded = ensureModule("dummynet"); !loaded) {
       return loaded;
     }
@@ -892,7 +919,8 @@ namespace stelleri::kernel {
       std::format("IP_DUMMYNET3 queue {}", queue.number));
   }
 
-  Result<> IpfwSocket::destroyDummynetPipe(std::uint16_t number) {
+  Result<> IpfwSocket::destroyDummynetPipe(std::uint16_t number)
+  {
     if (auto loaded = ensureModule("dummynet"); !loaded) {
       return loaded;
     }
@@ -900,7 +928,8 @@ namespace stelleri::kernel {
       std::format("IP_DUMMYNET3 delete pipe {}", number));
   }
 
-  Result<> IpfwSocket::destroyDummynetQueue(std::uint16_t number) {
+  Result<> IpfwSocket::destroyDummynetQueue(std::uint16_t number)
+  {
     if (auto loaded = ensureModule("dummynet"); !loaded) {
       return loaded;
     }
@@ -910,7 +939,8 @@ namespace stelleri::kernel {
 
   namespace {
 
-    IpfwRule guardRule() {
+    IpfwRule guardRule()
+    {
       IpfwRule rule;
       rule.number = kIpfwGuardRuleNumber;
       rule.set = kIpfwGuardSet;
@@ -920,7 +950,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<IpfwAllowGuard> IpfwAllowGuard::install(IpfwSocket& socket) {
+  Result<IpfwAllowGuard> IpfwAllowGuard::install(IpfwSocket& socket)
+  {
     // Default-accept kernel: the default rule already lets
     // everything through, so no guard is needed. An unreadable
     // sysctl (module not loaded) falls through to installing the
@@ -938,8 +969,8 @@ namespace stelleri::kernel {
     }
     if (auto existing = socket.listRules()) {
       for (const auto& state : *existing) {
-        if (state.set != kIpfwGuardSet
-          || state.number != kIpfwGuardRuleNumber) {
+        if (state.set != kIpfwGuardSet ||
+          state.number != kIpfwGuardRuleNumber) {
           continue;
         }
         if (state.words == encoded->words) {
@@ -947,12 +978,12 @@ namespace stelleri::kernel {
           // remove() restores the configured policy.
           return IpfwAllowGuard(&socket, true);
         }
-        return fail(
-          std::format("ipfw set {} rule {} is occupied by a foreign rule; "
-                      "refusing to reconfigure the firewall without the "
-                      "accept-all guard (a default-deny window would cut "
-                      "all traffic)",
-            kIpfwGuardSet, kIpfwGuardRuleNumber));
+        return fail(std::format(
+          "ipfw set {} rule {} is occupied by a foreign rule; "
+          "refusing to reconfigure the firewall without the "
+          "accept-all guard (a default-deny window would cut "
+          "all traffic)",
+          kIpfwGuardSet, kIpfwGuardRuleNumber));
       }
     }
     if (auto res = socket.addRule(rule); !res) {
@@ -961,7 +992,8 @@ namespace stelleri::kernel {
     return IpfwAllowGuard(&socket, true);
   }
 
-  Result<> IpfwAllowGuard::remove() {
+  Result<> IpfwAllowGuard::remove()
+  {
     if (!m_active) {
       return {};
     }
@@ -973,7 +1005,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  IpfwAllowGuard::~IpfwAllowGuard() {
+  IpfwAllowGuard::~IpfwAllowGuard()
+  {
     if (m_active) {
       [[maybe_unused]] auto removed = remove();
     }

@@ -17,7 +17,8 @@ namespace stelleri {
     constexpr const char* kModule = "ietf-hardware";
     constexpr const char* kRootPath = "/ietf-hardware:hardware";
 
-    std::string classIdentity(kernel::HardwareClass hardwareClass) {
+    std::string classIdentity(kernel::HardwareClass hardwareClass)
+    {
       switch (hardwareClass) {
         case kernel::HardwareClass::Chassis: return "iana-hardware:chassis";
         case kernel::HardwareClass::Cpu: return "iana-hardware:cpu";
@@ -39,7 +40,8 @@ namespace stelleri {
     };
 
     std::vector<ConfiguredComponent> configuredComponents(
-      const std::optional<libyang::DataNode>& root) {
+      const std::optional<libyang::DataNode>& root)
+    {
       std::vector<ConfiguredComponent> result;
       auto hardware = yang::subtree(root, kRootPath);
       if (!hardware) {
@@ -66,10 +68,11 @@ namespace stelleri {
     /// std::nullopt when it matches (RFC 8348: class, parent and
     /// parent-rel-pos must equal the detected values).
     std::optional<std::string> mismatch(const ConfiguredComponent& configured,
-      const kernel::HardwareComponent& detected) {
-      if (configured.classIdentity
-        && yang::identitySuffix(*configured.classIdentity)
-          != yang::identitySuffix(classIdentity(detected.hardwareClass))) {
+      const kernel::HardwareComponent& detected)
+    {
+      if (configured.classIdentity &&
+        yang::identitySuffix(*configured.classIdentity) !=
+          yang::identitySuffix(classIdentity(detected.hardwareClass))) {
         return std::format("class {} does not match detected {}",
           *configured.classIdentity, classIdentity(detected.hardwareClass));
       }
@@ -77,8 +80,8 @@ namespace stelleri {
         return std::format("parent {} does not match detected parent {}",
           *configured.parent, detected.parent.value_or("(none)"));
       }
-      if (configured.parentRelPos
-        && configured.parentRelPos != detected.parentRelPos) {
+      if (configured.parentRelPos &&
+        configured.parentRelPos != detected.parentRelPos) {
         return std::format(
           "parent-rel-pos {} does not match detected parent-rel-pos {}",
           *configured.parentRelPos,
@@ -89,7 +92,8 @@ namespace stelleri {
     }
 
     std::string fingerprint(
-      const std::vector<kernel::HardwareComponent>& inventory) {
+      const std::vector<kernel::HardwareComponent>& inventory)
+    {
       std::string result;
       for (const auto& component : inventory) {
         result += component.name;
@@ -108,7 +112,8 @@ namespace stelleri {
       return result;
     }
 
-    void unlinkChildren(const libyang::DataNode& parent, const char* name) {
+    void unlinkChildren(const libyang::DataNode& parent, const char* name)
+    {
       for (auto child : yang::children(parent, name, kModule)) {
         child.unlink();
       }
@@ -117,15 +122,19 @@ namespace stelleri {
   } // namespace
 
   HardwarePlugin::HardwarePlugin(Backend backend)
-    : m_backend(std::move(backend)) {}
+    : m_backend(std::move(backend))
+  {
+  }
 
-  std::vector<std::string> HardwarePlugin::roots() const {
+  std::vector<std::string> HardwarePlugin::roots() const
+  {
     return {kRootPath};
   }
 
   Result<> HardwarePlugin::apply(
     const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& /*running*/) {
+    const std::optional<libyang::DataNode>& /*running*/)
+  {
     // alias/asset-id/uri are stored configuration only; there is no
     // hardware state to reconcile. The only refusal is a configured
     // entry that names a detected component but describes different
@@ -159,7 +168,8 @@ namespace stelleri {
   }
 
   Result<> HardwarePlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     try {
       auto inventory = m_backend.inventory();
       if (!inventory) {
@@ -213,19 +223,19 @@ namespace stelleri {
             continue;
           }
           auto configuredEntry = byName.find(entryName);
-          if (configuredEntry != byName.end()
-            && mismatch(*configuredEntry->second, *found->second)) {
+          if (configuredEntry != byName.end() &&
+            mismatch(*configuredEntry->second, *found->second)) {
             mismatched.insert(entryName);
           }
           entries.emplace(entryName, entry);
         }
       }
 
-      const auto update = [](libyang::DataNode& parent,
-                            const std::string& path,
-                            const std::string& value) {
-        parent.newPath(path, value, libyang::CreationOptions::Update);
-      };
+      const auto update =
+        [](libyang::DataNode& parent, const std::string& path,
+          const std::string& value) {
+          parent.newPath(path, value, libyang::CreationOptions::Update);
+        };
 
       for (const auto& component : *inventory) {
         auto found = entries.find(component.name);

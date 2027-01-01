@@ -21,7 +21,8 @@ namespace stelleri {
     std::optional<libyang::DataNode> ensureTree(
       std::optional<libyang::DataNode>& root,
       libyang::Context& ctx,
-      const char* path) {
+      const char* path)
+    {
       if (auto existing = yang::subtree(root, path)) {
         return existing;
       }
@@ -37,13 +38,15 @@ namespace stelleri {
     // decimal64 leaf text at the YANG fraction-digits precision:
     // std::to_string(double) stops at 6 decimals, which truncates
     // latitude/longitude (fraction-digits 9, ~0.1 m at 6).
-    std::string formatDecimal(double value, int fractionDigits) {
+    std::string formatDecimal(double value, int fractionDigits)
+    {
       char buffer[64];
       std::snprintf(buffer, sizeof(buffer), "%.*f", fractionDigits, value);
       return buffer;
     }
 
-    void unlinkChild(const libyang::DataNode& parent, const char* name) {
+    void unlinkChild(const libyang::DataNode& parent, const char* name)
+    {
       if (auto child = yang::child(parent, name, kModule)) {
         child->unlink();
       }
@@ -58,7 +61,8 @@ namespace stelleri {
     : m_paths(std::move(paths))
     , m_hostname(std::move(hostnameBackend))
     , m_daemons(std::move(daemonBackend))
-    , m_sparveriusSocketPath(std::move(sparveriusSocketPath)) {
+    , m_sparveriusSocketPath(std::move(sparveriusSocketPath))
+  {
     // Default daemon backend: the kernel socket clients. Each
     // captures the paths by value so a test-injected backend is
     // the only way apply() avoids the real sockets.
@@ -88,11 +92,11 @@ namespace stelleri {
       // Desired-vs-pool reconcile in the kernel client
       // (gpsdListDevices + ACK/ERROR parsing there); no
       // reply translation in the plugin.
-      m_daemons.applyGpsDevices = [paths = m_paths](
-                                    const std::vector<std::string>& desired,
-                                    const std::vector<std::string>& previous) {
-        return kernel::gpsdReconcileDevices(paths, desired, previous);
-      };
+      m_daemons.applyGpsDevices =
+        [paths = m_paths](const std::vector<std::string>& desired,
+          const std::vector<std::string>& previous) {
+          return kernel::gpsdReconcileDevices(paths, desired, previous);
+        };
     }
     if (!m_daemons.readGpsFix) {
       m_daemons.readGpsFix = [paths = m_paths] {
@@ -108,25 +112,29 @@ namespace stelleri {
   }
 
   Result<> SystemPlugin::requestRestart(
-    const std::string& user, std::uint32_t sessionId) const {
+    const std::string& user, std::uint32_t sessionId) const
+  {
     return kernel::requestSparveriusPowerAction(
       m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Restart,
       user, sessionId);
   }
 
   Result<> SystemPlugin::requestShutdown(
-    const std::string& user, std::uint32_t sessionId) const {
+    const std::string& user, std::uint32_t sessionId) const
+  {
     return kernel::requestSparveriusPowerAction(
       m_sparveriusSocketPath.value_or(""), kernel::SystemPowerAction::Shutdown,
       user, sessionId);
   }
 
-  std::vector<std::string> SystemPlugin::roots() const {
+  std::vector<std::string> SystemPlugin::roots() const
+  {
     return {kRootPath};
   }
 
   SystemPlugin::Settings SystemPlugin::desiredSettings(
-    const std::optional<libyang::DataNode>& candidate) {
+    const std::optional<libyang::DataNode>& candidate)
+  {
     Settings settings;
     auto system = yang::subtree(candidate, kRootPath);
     if (!system) {
@@ -200,7 +208,8 @@ namespace stelleri {
     return settings;
   }
 
-  Result<> SystemPlugin::validateSettings(const Settings& settings) const {
+  Result<> SystemPlugin::validateSettings(const Settings& settings) const
+  {
     if (settings.authenticationPresent || settings.radiusPresent) {
       // Unreachable through SchemaContext (the features are not
       // advertised, so the leaves are not in the schema); refuse
@@ -216,8 +225,8 @@ namespace stelleri {
         "ietf-system timezone-utc-offset is not supported: FreeBSD keeps the "
         "timezone as a TZif zone file, use clock/timezone-name");
     }
-    if (settings.hostname
-      && (settings.hostname->empty() || settings.hostname->size() > 255)) {
+    if (settings.hostname &&
+      (settings.hostname->empty() || settings.hostname->size() > 255)) {
       return fail(std::format("invalid hostname '{}'", *settings.hostname));
     }
     if (settings.timezoneName) {
@@ -254,8 +263,8 @@ namespace stelleri {
       std::set<std::pair<std::string, std::string>> seen;
       std::set<std::string> serverOrPool;
       for (const auto& server : *settings.ntpServers) {
-        if (server.address.empty()
-          || server.address.find_first_of(" \t\r\n#") != std::string::npos) {
+        if (server.address.empty() ||
+          server.address.find_first_of(" \t\r\n#") != std::string::npos) {
           return fail(
             std::format("invalid NTP server address '{}'", server.address));
         }
@@ -265,8 +274,8 @@ namespace stelleri {
         }
         // chronyd cannot tell a pool member from a server, so
         // the same address as both is indistinguishable state.
-        if (server.associationType != "peer"
-          && !serverOrPool.insert(server.address).second) {
+        if (server.associationType != "peer" &&
+          !serverOrPool.insert(server.address).second) {
           return fail(std::format(
             "NTP address '{}' is listed as both server and pool; chronyd cannot distinguish pool members from servers, configure one association for it",
             server.address));
@@ -276,8 +285,8 @@ namespace stelleri {
     if (settings.gpsDevices) {
       std::set<std::string> seen;
       for (const auto& device : *settings.gpsDevices) {
-        if (device.empty()
-          || device.find_first_of(" \t\r\n") != std::string::npos) {
+        if (device.empty() ||
+          device.find_first_of(" \t\r\n") != std::string::npos) {
           return fail(std::format("invalid gpsd device '{}'", device));
         }
         if (!seen.insert(device).second) {
@@ -290,7 +299,8 @@ namespace stelleri {
 
   Result<> SystemPlugin::apply(
     const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const auto desired = desiredSettings(candidate);
     const auto previous = desiredSettings(running);
     if (auto valid = validateSettings(desired); !valid) {
@@ -383,18 +393,19 @@ namespace stelleri {
   }
 
   Result<> SystemPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     try {
       auto system = ensureTree(root, ctx, kRootPath);
       auto state = ensureTree(root, ctx, kStatePath);
       if (!system || !state) {
         return fail("cannot create ietf-system operational trees");
       }
-      const auto update = [](libyang::DataNode& parent,
-                            const std::string& path,
-                            const std::string& value) {
-        parent.newPath(path, value, libyang::CreationOptions::Update);
-      };
+      const auto update =
+        [](libyang::DataNode& parent, const std::string& path,
+          const std::string& value) {
+          parent.newPath(path, value, libyang::CreationOptions::Update);
+        };
 
       // An unset kernel hostname is empty, and ietf-system
       // hostname is a length-constrained string: reporting ""
@@ -477,8 +488,8 @@ namespace stelleri {
           if (auto polled = m_daemons.readGpsFix()) {
             m_gpsFixCache = *polled;
             m_gpsFixPolled = now;
-          } else if (m_gpsFixCache
-            && now - m_gpsFixPolled > std::chrono::seconds(30)) {
+          } else if (m_gpsFixCache &&
+            now - m_gpsFixPolled > std::chrono::seconds(30)) {
             m_gpsFixCache.reset();
           }
         }

@@ -43,19 +43,22 @@
 namespace stelleri::kernel {
   namespace {
 
-    Error errnoError(const std::string& what, int errorNumber = errno) {
+    Error errnoError(const std::string& what, int errorNumber = errno)
+    {
       return Error{
         std::format("{}: {}", what, std::strerror(errorNumber)), errorNumber};
     }
 
-    std::string formatMac(const std::uint8_t* mac) {
+    std::string formatMac(const std::uint8_t* mac)
+    {
       char buffer[18] = {};
       std::snprintf(buffer, sizeof(buffer), "%02x:%02x:%02x:%02x:%02x:%02x",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
       return buffer;
     }
 
-    bool parseMac(const std::string& text, std::array<std::uint8_t, 6>& mac) {
+    bool parseMac(const std::string& text, std::array<std::uint8_t, 6>& mac)
+    {
       if (text.size() != 17) {
         return false;
       }
@@ -75,14 +78,16 @@ namespace stelleri::kernel {
       return true;
     }
 
-    bool isZeroMac(const std::array<std::uint8_t, 6>& mac) {
+    bool isZeroMac(const std::array<std::uint8_t, 6>& mac)
+    {
       return std::all_of(
         mac.begin(), mac.end(), [](std::uint8_t byte) { return byte == 0; });
     }
 
     /// Strict UTF-8 validation, so a non-UTF-8 SSID is reported as absent
     /// rather than as invalid YANG string data.
-    bool validUtf8(const std::string& text) {
+    bool validUtf8(const std::string& text)
+    {
       std::size_t i = 0;
       while (i < text.size()) {
         const auto byte = static_cast<unsigned char>(text[i]);
@@ -114,10 +119,10 @@ namespace stelleri::kernel {
           codepoint = (codepoint << 6) | (cont & 0x3f);
         }
         // Overlong forms, surrogates and out-of-range codepoints.
-        if ((length == 2 && codepoint < 0x80)
-          || (length == 3 && codepoint < 0x800)
-          || (length == 4 && codepoint < 0x10000) || codepoint > 0x10ffff
-          || (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+        if ((length == 2 && codepoint < 0x80) ||
+          (length == 3 && codepoint < 0x800) ||
+          (length == 4 && codepoint < 0x10000) || codepoint > 0x10ffff ||
+          (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
           return false;
         }
         i += length;
@@ -125,7 +130,8 @@ namespace stelleri::kernel {
       return true;
     }
 
-    std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> splitLines(const std::string& text)
+    {
       std::vector<std::string> lines;
       std::size_t start = 0;
       while (start <= text.size()) {
@@ -144,7 +150,8 @@ namespace stelleri::kernel {
       return lines;
     }
 
-    std::string trim(const std::string& text) {
+    std::string trim(const std::string& text)
+    {
       const auto first = text.find_first_not_of(" \t\r\n");
       if (first == std::string::npos) {
         return {};
@@ -161,7 +168,8 @@ namespace stelleri::kernel {
       bool set,
       std::int16_t value = 0,
       void* data = nullptr,
-      std::uint16_t length = 0) {
+      std::uint16_t length = 0)
+    {
       if (interface.empty() || interface.size() >= IFNAMSIZ) {
         return fail(
           std::format("invalid interface name '{}{}", interface, "'", EINVAL));
@@ -176,26 +184,29 @@ namespace stelleri::kernel {
       request.i_val = value;
       request.i_len = length;
       request.i_data = data;
-      if (::ioctl(socket.get(), set ? SIOCS80211 : SIOCG80211, &request)
-        != 0) {
+      if (::ioctl(socket.get(), set ? SIOCS80211 : SIOCG80211, &request) !=
+        0) {
         return std::unexpected(errnoError(std::format("{} type {} on {}",
           set ? "SIOCS80211" : "SIOCG80211", type, interface)));
       }
       return request;
     }
 
-    bool enterprise(const std::string& security) {
+    bool enterprise(const std::string& security)
+    {
       return security == "WPA2_ENTERPRISE" || security == "WPA3_ENTERPRISE";
     }
 
-    bool validMode(const std::string& mode) {
-      return mode.empty() || mode == "station" || mode == "adhoc"
-        || mode == "ibss" || mode == "mesh" || mode == "monitor"
-        || mode == "hostap" || mode == "wds" || mode == "ahdemo"
-        || mode == "tdma";
+    bool validMode(const std::string& mode)
+    {
+      return mode.empty() || mode == "station" || mode == "adhoc" ||
+        mode == "ibss" || mode == "mesh" || mode == "monitor" ||
+        mode == "hostap" || mode == "wds" || mode == "ahdemo" ||
+        mode == "tdma";
     }
 
-    int opmodeFor(const std::string& mode) {
+    int opmodeFor(const std::string& mode)
+    {
       if (mode == "adhoc" || mode == "ibss") {
         return IEEE80211_M_IBSS;
       }
@@ -219,12 +230,14 @@ namespace stelleri::kernel {
       return IEEE80211_M_STA;
     }
 
-    bool personal(const std::string& security) {
-      return security == "WPA2_PERSONAL" || security == "WPA3_SAE"
-        || security == "WPA3_2_SAE_TRANSITION";
+    bool personal(const std::string& security)
+    {
+      return security == "WPA2_PERSONAL" || security == "WPA3_SAE" ||
+        security == "WPA3_2_SAE_TRANSITION";
     }
 
-    int managementFrameProtectionValue(const WirelessNetwork& network) {
+    int managementFrameProtectionValue(const WirelessNetwork& network)
+    {
       if (network.managementFrameProtection == "disabled") {
         return 0;
       }
@@ -236,10 +249,10 @@ namespace stelleri::kernel {
       }
       // Security-mode defaults: WPA3 and Enhanced Open require PMF,
       // WPA2-Enterprise negotiates it, the rest leave it off.
-      if (network.security == "WPA3_SAE"
-        || network.security == "WPA3_2_SAE_TRANSITION"
-        || network.security == "WPA3_ENTERPRISE"
-        || network.security == "ENHANCED_OPEN") {
+      if (network.security == "WPA3_SAE" ||
+        network.security == "WPA3_2_SAE_TRANSITION" ||
+        network.security == "WPA3_ENTERPRISE" ||
+        network.security == "ENHANCED_OPEN") {
         return 2;
       }
       if (network.security == "WPA2_ENTERPRISE") {
@@ -248,14 +261,16 @@ namespace stelleri::kernel {
       return 0;
     }
 
-    bool controlSocketSafe(const std::string& value) {
+    bool controlSocketSafe(const std::string& value)
+    {
       // The control socket is a line protocol: a newline or NUL in a
       // value would split the command. Reject, never sanitize silently.
-      return value.find_first_of("\n\r") == std::string::npos
-        && value.find('\0') == std::string::npos;
+      return value.find_first_of("\n\r") == std::string::npos &&
+        value.find('\0') == std::string::npos;
     }
 
-    std::string hexEncode(const std::string& bytes) {
+    std::string hexEncode(const std::string& bytes)
+    {
       static constexpr char digits[] = "0123456789abcdef";
       std::string out;
       out.reserve(bytes.size() * 2);
@@ -267,7 +282,8 @@ namespace stelleri::kernel {
       return out;
     }
 
-    std::optional<std::string> hexDecode(const std::string& text) {
+    std::optional<std::string> hexDecode(const std::string& text)
+    {
       if (text.size() % 2 != 0) {
         return std::nullopt;
       }
@@ -292,7 +308,8 @@ namespace stelleri::kernel {
     /// SSID in wpa_supplicant/hostapd field form: quoted when it is
     /// plain UTF-8 text, unquoted hex (two digits per octet) when it
     /// is not -- the form both daemons accept for arbitrary octets.
-    std::string ssidFieldValue(const std::string& ssid) {
+    std::string ssidFieldValue(const std::string& ssid)
+    {
       if (validUtf8(ssid) && controlSocketSafe(ssid)) {
         return wpaQuote(ssid);
       }
@@ -301,11 +318,13 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::string effectiveSsid(const WirelessNetwork& network) {
+  std::string effectiveSsid(const WirelessNetwork& network)
+  {
     return network.ssidOctets.value_or(network.ssid);
   }
 
-  std::string base64Encode(const std::string& bytes) {
+  std::string base64Encode(const std::string& bytes)
+  {
     static constexpr char table[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string out;
@@ -325,7 +344,8 @@ namespace stelleri::kernel {
     return out;
   }
 
-  std::string pemEncode(const std::string& label, const std::string& der) {
+  std::string pemEncode(const std::string& label, const std::string& der)
+  {
     static constexpr char table[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string body;
@@ -350,7 +370,8 @@ namespace stelleri::kernel {
     return out;
   }
 
-  std::string wpaQuote(const std::string& value) {
+  std::string wpaQuote(const std::string& value)
+  {
     std::string quoted = "\"";
     for (const char ch : value) {
       if (ch == '"' || ch == '\\') {
@@ -372,7 +393,8 @@ namespace stelleri::kernel {
   Result<std::vector<std::pair<std::string, std::string>>> wpaNetworkFields(
     const WirelessNetwork& network,
     const std::string& interfaceMode,
-    const std::string& blobPrefix) {
+    const std::string& blobPrefix)
+  {
     using Fields = std::vector<std::pair<std::string, std::string>>;
     const std::string ssid = effectiveSsid(network);
     if (ssid.empty() || ssid.size() > IEEE80211_NWID_LEN) {
@@ -394,9 +416,9 @@ namespace stelleri::kernel {
         std::format("unknown wireless operating mode '{}'", interfaceMode),
         EINVAL);
     }
-    if (interfaceMode == "monitor" || interfaceMode == "hostap"
-      || interfaceMode == "wds" || interfaceMode == "ahdemo"
-      || interfaceMode == "tdma") {
+    if (interfaceMode == "monitor" || interfaceMode == "hostap" ||
+      interfaceMode == "wds" || interfaceMode == "ahdemo" ||
+      interfaceMode == "tdma") {
       // Monitor/ahdemo/tdma VAPs take no network block; hostap
       // needs hostapd, not wpa_supplicant. Reject instead of
       // silently configuring a station network on a
@@ -407,10 +429,10 @@ namespace stelleri::kernel {
           network.ssid, interfaceMode),
         EINVAL);
     }
-    if (!network.managementFrameProtection.empty()
-      && network.managementFrameProtection != "disabled"
-      && network.managementFrameProtection != "optional"
-      && network.managementFrameProtection != "required") {
+    if (!network.managementFrameProtection.empty() &&
+      network.managementFrameProtection != "disabled" &&
+      network.managementFrameProtection != "optional" &&
+      network.managementFrameProtection != "required") {
       return fail(std::format("unknown management-frame-protection '{}'",
                     network.managementFrameProtection),
         EINVAL);
@@ -443,32 +465,32 @@ namespace stelleri::kernel {
           network.ssid, *network.passwordKeystoreRef),
         EINVAL);
     }
-    if (network.asymmetricKeyRef && !network.privateKeyPem
-      && !network.privateKey) {
+    if (network.asymmetricKeyRef && !network.privateKeyPem &&
+      !network.privateKey) {
       return fail(
         std::format(
           "wireless network '{}' asymmetric-key ref '{}' did not resolve to a cleartext private key in ietf-keystore",
           network.ssid, *network.asymmetricKeyRef),
         EINVAL);
     }
-    if (network.certificateRef && !network.clientCertificatePem
-      && !network.clientCertificate) {
+    if (network.certificateRef && !network.clientCertificatePem &&
+      !network.clientCertificate) {
       return fail(
         std::format(
           "wireless network '{}' certificate ref '{}' did not resolve to a certificate in ietf-keystore",
           network.ssid, *network.certificateRef),
         EINVAL);
     }
-    if (network.privateKeyPassphraseKeystoreRef
-      && !network.privateKeyPassphrase) {
+    if (network.privateKeyPassphraseKeystoreRef &&
+      !network.privateKeyPassphrase) {
       return fail(
         std::format(
           "wireless network '{}' private-key-passphrase-keystore-ref '{}' did not resolve to a cleartext symmetric key in ietf-keystore",
           network.ssid, *network.privateKeyPassphraseKeystoreRef),
         EINVAL);
     }
-    if (network.caTruststoreRef && !network.caCertificatePem
-      && !network.caCertificate) {
+    if (network.caTruststoreRef && !network.caCertificatePem &&
+      !network.caCertificate) {
       return fail(
         std::format(
           "wireless network '{}' ca-certificate-truststore-ref '{}' did not resolve to certificates in ietf-truststore",
@@ -534,8 +556,8 @@ namespace stelleri::kernel {
     if (network.security == "OPEN") {
       fields.emplace_back("key_mgmt", "NONE");
     } else if (personal(network.security)) {
-      if (!network.passphrase || network.passphrase->size() < 8
-        || network.passphrase->size() > 63) {
+      if (!network.passphrase || network.passphrase->size() < 8 ||
+        network.passphrase->size() > 63) {
         return fail(
           std::format(
             "wireless network '{}' needs an 8..63 character passphrase",
@@ -549,14 +571,16 @@ namespace stelleri::kernel {
       fields.emplace_back("pairwise", "CCMP");
       fields.emplace_back("group", "CCMP");
       std::string keyMgmt = network.security == "WPA2_PERSONAL" ? "WPA-PSK"
-        : network.security == "WPA3_SAE"                        ? "SAE"
-                                         : "SAE WPA-PSK";
+        : network.security == "WPA3_SAE"
+        ? "SAE"
+        : "SAE WPA-PSK";
       if (network.fastTransition) {
         // 802.11r: add the FT AKM alongside, so FT and non-FT
         // BSSs of the same ESS both work.
         keyMgmt += network.security == "WPA2_PERSONAL" ? " FT-PSK"
-          : network.security == "WPA3_SAE"             ? " FT-SAE"
-                                                       : " FT-SAE FT-PSK";
+          : network.security == "WPA3_SAE"
+          ? " FT-SAE"
+          : " FT-SAE FT-PSK";
       }
       if (network.fils) {
         return fail(
@@ -575,11 +599,11 @@ namespace stelleri::kernel {
       fields.emplace_back("pairwise", "CCMP");
       fields.emplace_back("group", "CCMP");
     } else { // enterprise
-      const bool simMethod = network.eapMethod == "SIM"
-        || network.eapMethod == "AKA" || network.eapMethod == "AKA_PRIME";
-      if (network.eapMethod != "PEAP" && network.eapMethod != "TTLS"
-        && network.eapMethod != "TLS" && network.eapMethod != "PWD"
-        && network.eapMethod != "FAST" && !simMethod) {
+      const bool simMethod = network.eapMethod == "SIM" ||
+        network.eapMethod == "AKA" || network.eapMethod == "AKA_PRIME";
+      if (network.eapMethod != "PEAP" && network.eapMethod != "TTLS" &&
+        network.eapMethod != "TLS" && network.eapMethod != "PWD" &&
+        network.eapMethod != "FAST" && !simMethod) {
         return fail(
           std::format(
             "wireless network '{}' needs an EAP method (PEAP/TTLS/TLS/PWD/FAST/SIM/AKA/AKA_PRIME)",
@@ -593,8 +617,9 @@ namespace stelleri::kernel {
       }
       std::string keyMgmt = "WPA-EAP";
       if (network.fils) {
-        keyMgmt = network.fastTransition ? "FT-FILS-SHA256 FILS-SHA256 WPA-EAP"
-                                         : "FILS-SHA256 WPA-EAP";
+        keyMgmt = network.fastTransition
+          ? "FT-FILS-SHA256 FILS-SHA256 WPA-EAP"
+          : "FILS-SHA256 WPA-EAP";
       } else if (network.fastTransition) {
         keyMgmt = "FT-EAP WPA-EAP";
       }
@@ -612,8 +637,8 @@ namespace stelleri::kernel {
         fields.emplace_back(
           "anonymous_identity", wpaQuote(*network.anonymousIdentity));
       }
-      if (network.eapMethod != "TLS" && !simMethod
-        && network.eapMethod != "FAST") {
+      if (network.eapMethod != "TLS" && !simMethod &&
+        network.eapMethod != "FAST") {
         if (!network.password || network.password->empty()) {
           return fail(
             std::format(
@@ -625,8 +650,8 @@ namespace stelleri::kernel {
         }
         fields.emplace_back("password", wpaQuote(*network.password));
       }
-      if (network.eapMethod == "PEAP" || network.eapMethod == "TTLS"
-        || (network.eapMethod == "FAST" && network.phase2)) {
+      if (network.eapMethod == "PEAP" || network.eapMethod == "TTLS" ||
+        (network.eapMethod == "FAST" && network.phase2)) {
         fields.emplace_back("phase2",
           wpaQuote(network.phase2.value_or(
             network.eapMethod == "PEAP" ? "auth=MSCHAPV2" : "auth=PAP")));
@@ -657,10 +682,10 @@ namespace stelleri::kernel {
       // configuration blob (SET blob, installed by the apply
       // path before this network); ca_cert/client_cert/
       // private_key accept blob://<name> in place of a path.
-      const auto credentialField = [&network, &blobPrefix](const char* field,
-                                     const std::optional<std::string>& path,
-                                     const std::optional<std::string>& pem,
-                                     const char* blobSuffix)
+      const auto credentialField =
+        [&network, &blobPrefix](const char* field,
+          const std::optional<std::string>& path,
+          const std::optional<std::string>& pem, const char* blobSuffix)
         -> Result<std::optional<std::pair<std::string, std::string>>> {
         if (path) {
           return std::pair<std::string, std::string>{field, wpaQuote(*path)};
@@ -740,26 +765,28 @@ namespace stelleri::kernel {
     return fields;
   }
 
-  std::uint32_t channelForFrequency(std::uint32_t frequencyMhz) {
+  std::uint32_t channelForFrequency(std::uint32_t frequencyMhz)
+  {
     if (frequencyMhz == 2484) {
       return 14;
     }
-    if (frequencyMhz >= 2412 && frequencyMhz <= 2472
-      && (frequencyMhz - 2407) % 5 == 0) {
+    if (frequencyMhz >= 2412 && frequencyMhz <= 2472 &&
+      (frequencyMhz - 2407) % 5 == 0) {
       return (frequencyMhz - 2407) / 5;
     }
-    if (frequencyMhz >= 5000 && frequencyMhz < 5900
-      && (frequencyMhz - 5000) % 5 == 0) {
+    if (frequencyMhz >= 5000 && frequencyMhz < 5900 &&
+      (frequencyMhz - 5000) % 5 == 0) {
       return (frequencyMhz - 5000) / 5;
     }
-    if (frequencyMhz >= 5955 && frequencyMhz <= 7115
-      && (frequencyMhz - 5950) % 5 == 0) {
+    if (frequencyMhz >= 5955 && frequencyMhz <= 7115 &&
+      (frequencyMhz - 5950) % 5 == 0) {
       return (frequencyMhz - 5950) / 5;
     }
     return 0;
   }
 
-  std::string operatingFrequencyFor(std::uint32_t frequencyMhz) {
+  std::string operatingFrequencyFor(std::uint32_t frequencyMhz)
+  {
     if (frequencyMhz >= 2400 && frequencyMhz < 2500) {
       return "FREQ_2GHZ";
     }
@@ -774,26 +801,28 @@ namespace stelleri::kernel {
 
   namespace {
 
-    std::string clientStateFor(const std::string& wpaState) {
+    std::string clientStateFor(const std::string& wpaState)
+    {
       if (wpaState == "COMPLETED") {
         return "AUTHENTICATED";
       }
-      if (wpaState == "ASSOCIATED" || wpaState == "4WAY_HANDSHAKE"
-        || wpaState == "GROUP_HANDSHAKE") {
+      if (wpaState == "ASSOCIATED" || wpaState == "4WAY_HANDSHAKE" ||
+        wpaState == "GROUP_HANDSHAKE") {
         return "ASSOCIATED";
       }
-      if (wpaState == "AUTHENTICATING" || wpaState == "ASSOCIATING"
-        || wpaState == "SCANNING") {
+      if (wpaState == "AUTHENTICATING" || wpaState == "ASSOCIATING" ||
+        wpaState == "SCANNING") {
         return "L2AUTH_REQD";
       }
-      if (wpaState == "DISCONNECTED" || wpaState == "INACTIVE"
-        || wpaState == "INTERFACE_DISABLED") {
+      if (wpaState == "DISCONNECTED" || wpaState == "INACTIVE" ||
+        wpaState == "INTERFACE_DISABLED") {
         return "INACTIVE";
       }
       return {};
     }
 
-    std::uint32_t parseUnsigned(const std::string& text) {
+    std::uint32_t parseUnsigned(const std::string& text)
+    {
       if (text.empty()) {
         return 0;
       }
@@ -802,7 +831,8 @@ namespace stelleri::kernel {
       return end == text.c_str() ? 0 : static_cast<std::uint32_t>(value);
     }
 
-    std::int32_t parseSigned(const std::string& text) {
+    std::int32_t parseSigned(const std::string& text)
+    {
       if (text.empty()) {
         return 0;
       }
@@ -813,7 +843,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<WirelessState> parseWpaStatus(const std::string& reply) {
+  Result<WirelessState> parseWpaStatus(const std::string& reply)
+  {
     WirelessState state;
     state.wpaSupplicantAvailable = true;
     for (const auto& line : splitLines(reply)) {
@@ -854,9 +885,8 @@ namespace stelleri::kernel {
     }
     // STATUS reports ssid/bssid of the selected network even before
     // association completes; only call it associated state then.
-    if (state.wpaState == "DISCONNECTED" || state.wpaState == "INACTIVE"
-      || state.wpaState == "SCANNING"
-      || state.wpaState == "INTERFACE_DISABLED") {
+    if (state.wpaState == "DISCONNECTED" || state.wpaState == "INACTIVE" ||
+      state.wpaState == "SCANNING" || state.wpaState == "INTERFACE_DISABLED") {
       state.ssid.reset();
       state.ssidOctets.reset();
       state.bssid.reset();
@@ -865,7 +895,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<WirelessScanResult>> parseWpaScanResults(
-    const std::string& reply) {
+    const std::string& reply)
+  {
     std::vector<WirelessScanResult> results;
     for (const auto& line : splitLines(reply)) {
       if (line.empty() || line.starts_with("bssid")) {
@@ -903,9 +934,9 @@ namespace stelleri::kernel {
           result.ssid = ssid;
         }
       }
-      result.privacy = flags.find("[WPA") != std::string::npos
-        || flags.find("[RSN") != std::string::npos
-        || flags.find("[WEP") != std::string::npos;
+      result.privacy = flags.find("[WPA") != std::string::npos ||
+        flags.find("[RSN") != std::string::npos ||
+        flags.find("[WEP") != std::string::npos;
       // Flags look like [WPA2-PSK-CCMP][RSN-SAE-CCMP][ESS]. Map the
       // AKM tokens; anything unrecognized leaves security unset
       // rather than guessed.
@@ -946,60 +977,61 @@ namespace stelleri::kernel {
   std::pair<std::string, std::vector<std::string>> securityFromIes(
     bool privacy,
     const std::vector<std::uint8_t>& rsnIe,
-    const std::vector<std::uint8_t>& wpaIe) {
+    const std::vector<std::uint8_t>& wpaIe)
+  {
     std::vector<std::string> akms;
     bool rsn = false;
     bool wpa1 = false;
-    const auto readAkms = [&akms](const std::uint8_t* data, std::size_t length,
-                            bool isRsn) {
-      // RSN IE body: version(2) group cipher(4) pairwise count(2)
-      // pairwise(4*n) AKM count(2) AKM(4*m) [capabilities(2)...].
-      // WPA IE body is the same after the 4-byte OUI/type prefix.
-      std::size_t offset = isRsn ? 2 : 6;
-      const auto u16le = [data, length](std::size_t at) -> int {
-        if (at + 2 > length) {
-          return -1;
-        }
-        return data[at] | (data[at + 1] << 8);
-      };
-      offset += 4; // group cipher
-      const int pairwiseCount = u16le(offset);
-      if (pairwiseCount < 0) {
-        return;
-      }
-      offset += 2 + static_cast<std::size_t>(pairwiseCount) * 4;
-      const int akmCount = u16le(offset);
-      if (akmCount < 0) {
-        return;
-      }
-      offset += 2;
-      for (int i = 0; i < akmCount; ++i, offset += 4) {
-        if (offset + 4 > length) {
+    const auto readAkms =
+      [&akms](const std::uint8_t* data, std::size_t length, bool isRsn) {
+        // RSN IE body: version(2) group cipher(4) pairwise count(2)
+        // pairwise(4*n) AKM count(2) AKM(4*m) [capabilities(2)...].
+        // WPA IE body is the same after the 4-byte OUI/type prefix.
+        std::size_t offset = isRsn ? 2 : 6;
+        const auto u16le = [data, length](std::size_t at) -> int {
+          if (at + 2 > length) {
+            return -1;
+          }
+          return data[at] | (data[at + 1] << 8);
+        };
+        offset += 4; // group cipher
+        const int pairwiseCount = u16le(offset);
+        if (pairwiseCount < 0) {
           return;
         }
-        // OUI 00-0f-ac (RSN) / 00-50-f2 (WPA), then suite type.
-        const std::uint8_t suite = data[offset + 3];
-        const char* name = nullptr;
-        switch (suite) {
-          case 1: name = "802.1X"; break;
-          case 2: name = "PSK"; break;
-          case 3: name = "FT-802.1X"; break;
-          case 4: name = "FT-PSK"; break;
-          case 5: name = "802.1X-SHA256"; break;
-          case 6: name = "PSK-SHA256"; break;
-          case 8: name = "SAE"; break;
-          case 9: name = "FT-SAE"; break;
-          case 11: name = "802.1X-SUITE-B"; break;
-          case 12: name = "802.1X-SUITE-B-192"; break;
-          case 18: name = "OWE"; break;
-          default: break;
+        offset += 2 + static_cast<std::size_t>(pairwiseCount) * 4;
+        const int akmCount = u16le(offset);
+        if (akmCount < 0) {
+          return;
         }
-        if (name != nullptr
-          && std::find(akms.begin(), akms.end(), name) == akms.end()) {
-          akms.emplace_back(name);
+        offset += 2;
+        for (int i = 0; i < akmCount; ++i, offset += 4) {
+          if (offset + 4 > length) {
+            return;
+          }
+          // OUI 00-0f-ac (RSN) / 00-50-f2 (WPA), then suite type.
+          const std::uint8_t suite = data[offset + 3];
+          const char* name = nullptr;
+          switch (suite) {
+            case 1: name = "802.1X"; break;
+            case 2: name = "PSK"; break;
+            case 3: name = "FT-802.1X"; break;
+            case 4: name = "FT-PSK"; break;
+            case 5: name = "802.1X-SHA256"; break;
+            case 6: name = "PSK-SHA256"; break;
+            case 8: name = "SAE"; break;
+            case 9: name = "FT-SAE"; break;
+            case 11: name = "802.1X-SUITE-B"; break;
+            case 12: name = "802.1X-SUITE-B-192"; break;
+            case 18: name = "OWE"; break;
+            default: break;
+          }
+          if (name != nullptr &&
+            std::find(akms.begin(), akms.end(), name) == akms.end()) {
+            akms.emplace_back(name);
+          }
         }
-      }
-    };
+      };
     if (rsnIe.size() >= 2) {
       rsn = true;
       readAkms(rsnIe.data(), rsnIe.size(), true);
@@ -1031,14 +1063,15 @@ namespace stelleri::kernel {
   }
 
   std::vector<WirelessScanResult> parseNet80211ScanResults(
-    const std::uint8_t* data, std::size_t length) {
+    const std::uint8_t* data, std::size_t length)
+  {
     std::vector<WirelessScanResult> results;
     std::size_t offset = 0;
     while (offset + sizeof(ieee80211req_scan_result) <= length) {
       ieee80211req_scan_result record{};
       std::memcpy(&record, data + offset, sizeof(record));
-      if (record.isr_len < sizeof(record)
-        || offset + record.isr_len > length) {
+      if (record.isr_len < sizeof(record) ||
+        offset + record.isr_len > length) {
         break; // malformed tail; keep what decoded cleanly
       }
       WirelessScanResult result;
@@ -1086,8 +1119,8 @@ namespace stelleri::kernel {
           const std::uint8_t* body = data + offset + at + 2;
           if (id == IEEE80211_ELEMID_RSN) {
             rsnIe.assign(body, body + ieLen);
-          } else if (id == 221 && ieLen >= 4 && body[0] == 0x00
-            && body[1] == 0x50 && body[2] == 0xf2 && body[3] == 0x01) {
+          } else if (id == 221 && ieLen >= 4 && body[0] == 0x00 &&
+            body[1] == 0x50 && body[2] == 0xf2 && body[3] == 0x01) {
             wpaIe.assign(body, body + ieLen);
           }
           at += 2 + ieLen;
@@ -1102,7 +1135,8 @@ namespace stelleri::kernel {
     return results;
   }
 
-  bool isWirelessInterface(const std::string& name) {
+  bool isWirelessInterface(const std::string& name)
+  {
     std::array<char, IFNAMSIZ> buffer{};
     auto request = net80211Request(name, IEEE80211_IOC_IC_NAME, false, 0,
       buffer.data(), static_cast<std::uint16_t>(buffer.size()));
@@ -1119,13 +1153,13 @@ namespace stelleri::kernel {
   // dispatched by VAP name, so they are read through a VAP of the
   // radio and stay absent when the radio has none.
 
-  std::vector<std::string> parseWlanDevices(const std::string& value) {
+  std::vector<std::string> parseWlanDevices(const std::string& value)
+  {
     std::vector<std::string> devices;
     std::string current;
     const auto flush = [&devices, &current] {
-      if (!current.empty()
-        && std::find(devices.begin(), devices.end(), current)
-          == devices.end()) {
+      if (!current.empty() &&
+        std::find(devices.begin(), devices.end(), current) == devices.end()) {
         devices.push_back(current);
       }
       current.clear();
@@ -1141,23 +1175,25 @@ namespace stelleri::kernel {
     return devices;
   }
 
-  std::string wirelessDriverName(const std::string& device) {
+  std::string wirelessDriverName(const std::string& device)
+  {
     std::size_t length = 0;
-    while (length < device.size()
-      && std::isalpha(static_cast<unsigned char>(device[length]))) {
+    while (length < device.size() &&
+      std::isalpha(static_cast<unsigned char>(device[length]))) {
       ++length;
     }
     return device.substr(0, length);
   }
 
-  std::vector<std::string> wirelessSupportedModes(std::uint32_t driverCaps) {
+  std::vector<std::string> wirelessSupportedModes(std::uint32_t driverCaps)
+  {
     std::vector<std::string> modes;
-    const auto add = [&modes, driverCaps](
-                       std::uint32_t bit, const char* mode) {
-      if ((driverCaps & bit) != 0) {
-        modes.emplace_back(mode);
-      }
-    };
+    const auto add =
+      [&modes, driverCaps](std::uint32_t bit, const char* mode) {
+        if ((driverCaps & bit) != 0) {
+          modes.emplace_back(mode);
+        }
+      };
     add(IEEE80211_C_STA, "station");
     add(IEEE80211_C_IBSS, "adhoc");
 #ifdef IEEE80211_C_MBSS
@@ -1176,7 +1212,8 @@ namespace stelleri::kernel {
     return modes;
   }
 
-  std::vector<std::string> wirelessCapabilities(std::uint32_t driverCaps) {
+  std::vector<std::string> wirelessCapabilities(std::uint32_t driverCaps)
+  {
     std::vector<std::string> caps;
     const auto add = [&caps, driverCaps](std::uint32_t bit, const char* name) {
       if ((driverCaps & bit) != 0) {
@@ -1216,8 +1253,8 @@ namespace stelleri::kernel {
     return caps;
   }
 
-  std::vector<std::string> wirelessCryptoCapabilities(
-    std::uint32_t cryptoCaps) {
+  std::vector<std::string> wirelessCryptoCapabilities(std::uint32_t cryptoCaps)
+  {
     std::vector<std::string> caps;
     const auto add = [&caps, cryptoCaps](std::uint32_t bit, const char* name) {
       if ((cryptoCaps & bit) != 0) {
@@ -1251,7 +1288,8 @@ namespace stelleri::kernel {
 
     /// wlanN VAPs grouped by parent device, from the interface list
     /// plus IEEE80211_IOC_IC_NAME per wireless interface.
-    std::map<std::string, std::vector<std::string>> wirelessVapsByParent() {
+    std::map<std::string, std::vector<std::string>> wirelessVapsByParent()
+    {
       std::map<std::string, std::vector<std::string>> byParent;
       ifaddrs* ifap = nullptr;
       if (::getifaddrs(&ifap) != 0) {
@@ -1259,8 +1297,8 @@ namespace stelleri::kernel {
       }
       std::vector<std::string> names;
       for (auto* ifa = ifap; ifa != nullptr; ifa = ifa->ifa_next) {
-        if (std::find(names.begin(), names.end(), ifa->ifa_name)
-          == names.end()) {
+        if (std::find(names.begin(), names.end(), ifa->ifa_name) ==
+          names.end()) {
           names.emplace_back(ifa->ifa_name);
         }
       }
@@ -1276,7 +1314,8 @@ namespace stelleri::kernel {
       return byParent;
     }
 
-    std::uint32_t channelWidthMhz(const ieee80211_channel& channel) {
+    std::uint32_t channelWidthMhz(const ieee80211_channel& channel)
+    {
       // Width from the ic_flags mode bits, widest first. The
       // IEEE80211_IS_CHAN_* macros are the header's own decoding;
       // a width the headers do not name stays 0 (absent in YANG).
@@ -1305,8 +1344,8 @@ namespace stelleri::kernel {
         return 40;
       }
 #endif
-      if ((channel.ic_flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ))
-        != 0) {
+      if ((channel.ic_flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ)) !=
+        0) {
         return 20;
       }
       return 0;
@@ -1316,7 +1355,8 @@ namespace stelleri::kernel {
     /// radio). Every request is best-effort: a driver that does not
     /// answer one leaves those fields absent.
     void readRadioStateThroughVap(
-      const std::string& vap, WirelessRadioState& state) {
+      const std::string& vap, WirelessRadioState& state)
+    {
       // i_len is int16, so cap the channel count the buffer asks
       // for; a list that fills it is reported truncated, not
       // silently complete.
@@ -1325,8 +1365,8 @@ namespace stelleri::kernel {
         (maxBytes - sizeof(ieee80211_devcaps_req)) / sizeof(ieee80211_channel);
 
       {
-        std::vector<std::uint8_t> buffer(sizeof(ieee80211_devcaps_req)
-          + maxChans * sizeof(ieee80211_channel));
+        std::vector<std::uint8_t> buffer(sizeof(ieee80211_devcaps_req) +
+          maxChans * sizeof(ieee80211_channel));
         if (auto request = net80211Request(vap, IEEE80211_IOC_DEVCAPS, false,
               0, buffer.data(), static_cast<std::uint16_t>(buffer.size()))) {
           ieee80211_devcaps_req devcaps{};
@@ -1342,8 +1382,8 @@ namespace stelleri::kernel {
         }
       }
       {
-        std::vector<std::uint8_t> buffer(sizeof(ieee80211req_chaninfo)
-          + maxChans * sizeof(ieee80211_channel));
+        std::vector<std::uint8_t> buffer(sizeof(ieee80211req_chaninfo) +
+          maxChans * sizeof(ieee80211_channel));
         if (auto request = net80211Request(vap, IEEE80211_IOC_CHANINFO, false,
               0, buffer.data(), static_cast<std::uint16_t>(buffer.size()))) {
           ieee80211req_chaninfo info{};
@@ -1375,18 +1415,17 @@ namespace stelleri::kernel {
             }
             entry.widthMhz = channelWidthMhz(channel);
             entry.maxTxPowerDb = channel.ic_maxpower / 2.0;
-            if (!entry.operatingFrequency.empty()
-              && std::find(state.bands.begin(), state.bands.end(),
-                   entry.operatingFrequency)
-                == state.bands.end()) {
+            if (!entry.operatingFrequency.empty() &&
+              std::find(state.bands.begin(), state.bands.end(),
+                entry.operatingFrequency) == state.bands.end()) {
               state.bands.push_back(entry.operatingFrequency);
             }
             state.channels.push_back(std::move(entry));
           }
           std::sort(state.channels.begin(), state.channels.end(),
             [](const WirelessRadioChannel& a, const WirelessRadioChannel& b) {
-              return std::tie(a.frequency, a.flags)
-                < std::tie(b.frequency, b.flags);
+              return std::tie(a.frequency, a.flags) <
+                std::tie(b.frequency, b.flags);
             });
           state.channels.erase(
             std::unique(state.channels.begin(), state.channels.end(),
@@ -1401,8 +1440,8 @@ namespace stelleri::kernel {
         ieee80211_regdomain regdomain{};
         if (auto request = net80211Request(vap, IEEE80211_IOC_REGDOMAIN, false,
               0, &regdomain, static_cast<std::uint16_t>(sizeof(regdomain)))) {
-          if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z'
-            && regdomain.isocc[1] >= 'A' && regdomain.isocc[1] <= 'Z') {
+          if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z' &&
+            regdomain.isocc[1] >= 'A' && regdomain.isocc[1] <= 'Z') {
             state.country =
               std::string{regdomain.isocc[0], regdomain.isocc[1]};
           }
@@ -1410,8 +1449,9 @@ namespace stelleri::kernel {
           state.regdomain = regdomainNameForSku(
             static_cast<std::uint32_t>(regdomain.regdomain));
           state.location = regdomain.location == 'I' ? "indoor"
-            : regdomain.location == 'O'              ? "outdoor"
-                                                     : "unrestricted";
+            : regdomain.location == 'O'
+            ? "outdoor"
+            : "unrestricted";
           state.ecm = regdomain.ecm != 0;
         }
       }
@@ -1432,7 +1472,8 @@ namespace stelleri::kernel {
     /// fixed database is picked up without a restart. This is the
     /// documented way to build a regdomain channel list -- stelleri
     /// never parses the XML itself.
-    std::shared_ptr<const regdata> loadRegdata() {
+    std::shared_ptr<const regdata> loadRegdata()
+    {
       static std::mutex mutex;
       static std::shared_ptr<const regdata> cached;
       std::lock_guard lock(mutex);
@@ -1447,7 +1488,8 @@ namespace stelleri::kernel {
       return cached;
     }
 
-    std::optional<std::string> regdomainNameForSku(std::uint32_t sku) {
+    std::optional<std::string> regdomainNameForSku(std::uint32_t sku)
+    {
       const auto data = loadRegdata();
       if (!data) {
         return std::nullopt;
@@ -1469,7 +1511,8 @@ namespace stelleri::kernel {
     /// regdomain that has no default country (US + FCC3).
     Result<ieee80211_regdomain> resolveRegdomain(const std::string& radio,
       const WirelessRadioConfig& config,
-      ieee80211_regdomain current) {
+      ieee80211_regdomain current)
+    {
       const auto data = loadRegdata();
       if (!data) {
         return fail(std::format(
@@ -1508,9 +1551,9 @@ namespace stelleri::kernel {
       }
       if (domain != nullptr) {
         desired.regdomain = domain->sku;
-        if (cc == nullptr
-          && (desired.country == 0 || desired.country == NO_COUNTRY)
-          && domain->cc != nullptr) {
+        if (cc == nullptr &&
+          (desired.country == 0 || desired.country == NO_COUNTRY) &&
+          domain->cc != nullptr) {
           desired.country = domain->cc->code;
           desired.isocc[0] = domain->cc->isoname[0];
           desired.isocc[1] = domain->cc->isoname[1];
@@ -1518,8 +1561,9 @@ namespace stelleri::kernel {
       }
       if (config.location) {
         desired.location = *config.location == "indoor" ? 'I'
-          : *config.location == "outdoor"               ? 'O'
-                                                        : 0;
+          : *config.location == "outdoor"
+          ? 'O'
+          : 0;
       }
       if (config.ecm) {
         desired.ecm = *config.ecm ? 1 : 0;
@@ -1548,11 +1592,12 @@ namespace stelleri::kernel {
     bool chanLookup(const ieee80211_channel* chans,
       std::size_t count,
       int freq,
-      std::uint32_t flags) {
+      std::uint32_t flags)
+    {
       flags &= IEEE80211_CHAN_ALLTURBO;
       for (std::size_t i = 0; i < count; ++i) {
-        if (chans[i].ic_freq == freq
-          && (chans[i].ic_flags & IEEE80211_CHAN_ALLTURBO) == flags) {
+        if (chans[i].ic_freq == freq &&
+          (chans[i].ic_flags & IEEE80211_CHAN_ALLTURBO) == flags) {
           return true;
         }
       }
@@ -1560,7 +1605,8 @@ namespace stelleri::kernel {
     }
 
     bool chanFind(
-      const ieee80211_channel* chans, std::size_t count, std::uint32_t flags) {
+      const ieee80211_channel* chans, std::size_t count, std::uint32_t flags)
+    {
       for (std::size_t i = 0; i < count; ++i) {
         if ((chans[i].ic_flags & flags) == flags) {
           return true;
@@ -1575,7 +1621,8 @@ namespace stelleri::kernel {
     bool checkChan(const ieee80211_channel* avail,
       std::size_t availCount,
       int freq,
-      std::uint32_t flags) {
+      std::uint32_t flags)
+    {
       flags &= ~static_cast<std::uint32_t>(REQ_FLAGS);
       if (chanLookup(avail, availCount, freq, flags)) {
         return true;
@@ -1592,12 +1639,12 @@ namespace stelleri::kernel {
       }
       if ((flags & IEEE80211_CHAN_HALF) != 0) {
         return chanFind(avail, availCount,
-          IEEE80211_CHAN_HALF
-            | (flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ)));
+          IEEE80211_CHAN_HALF |
+            (flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ)));
       }
       return chanFind(avail, availCount,
-        IEEE80211_CHAN_QUARTER
-          | (flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ)));
+        IEEE80211_CHAN_QUARTER |
+          (flags & (IEEE80211_CHAN_2GHZ | IEEE80211_CHAN_5GHZ)));
     }
 
     /// ifconfig regdomain_addchans(), minus its verbose printing.
@@ -1608,7 +1655,8 @@ namespace stelleri::kernel {
       const ieee80211_regdomain& reg,
       std::uint32_t chanFlags,
       const ieee80211_channel* avail,
-      std::size_t availCount) {
+      std::size_t availCount)
+    {
       const int hiAdj = (chanFlags & IEEE80211_CHAN_HT40U) != 0 ? -20 : 0;
       const int loAdj = (chanFlags & IEEE80211_CHAN_HT40D) != 0 ? 20 : 0;
       const int channelSep = (chanFlags & IEEE80211_CHAN_2GHZ) != 0 ? 0 : 40;
@@ -1626,20 +1674,20 @@ namespace stelleri::kernel {
             const auto missing = [chanFlags, flags](std::uint32_t bit) {
               return (chanFlags & bit) != 0 && (flags & bit) == 0;
             };
-            if (missing(IEEE80211_CHAN_VHT20) || missing(IEEE80211_CHAN_VHT40)
-              || missing(IEEE80211_CHAN_VHT80)
-              || missing(IEEE80211_CHAN_VHT160)
-              || missing(IEEE80211_CHAN_VHT80P80)) {
+            if (missing(IEEE80211_CHAN_VHT20) ||
+              missing(IEEE80211_CHAN_VHT40) || missing(IEEE80211_CHAN_VHT80) ||
+              missing(IEEE80211_CHAN_VHT160) ||
+              missing(IEEE80211_CHAN_VHT80P80)) {
               continue;
             }
             flags &= ~static_cast<std::uint32_t>(IEEE80211_CHAN_VHT);
             flags |= chanFlags & IEEE80211_CHAN_VHT;
           }
           if ((flags & IEEE80211_CHAN_HT) != 0) {
-            if (((chanFlags & IEEE80211_CHAN_HT20) != 0
-                  && (flags & IEEE80211_CHAN_HT20) == 0)
-              || ((chanFlags & IEEE80211_CHAN_HT40) != 0
-                && (flags & IEEE80211_CHAN_HT40) == 0)) {
+            if (((chanFlags & IEEE80211_CHAN_HT20) != 0 &&
+                  (flags & IEEE80211_CHAN_HT20) == 0) ||
+              ((chanFlags & IEEE80211_CHAN_HT40) != 0 &&
+                (flags & IEEE80211_CHAN_HT40) == 0)) {
               continue;
             }
             flags &= ~static_cast<std::uint32_t>(IEEE80211_CHAN_HT);
@@ -1657,8 +1705,8 @@ namespace stelleri::kernel {
           if ((flags & REQ_OUTDOOR) != 0 && reg.location == 'I') {
             continue;
           }
-          if ((flags & IEEE80211_CHAN_HT40) != 0 && prevFreq
-            && freq - *prevFreq < channelSep) {
+          if ((flags & IEEE80211_CHAN_HT40) != 0 && prevFreq &&
+            freq - *prevFreq < channelSep) {
             continue;
           }
           if (out.size() >= static_cast<std::size_t>(IEEE80211_CHAN_MAX)) {
@@ -1683,7 +1731,8 @@ namespace stelleri::kernel {
       const ieee80211_regdomain& desired,
       const ieee80211_devcaps_req& devcaps,
       const ieee80211_channel* avail,
-      std::size_t availCount) {
+      std::size_t availCount)
+    {
       const auto data = loadRegdata();
       if (!data) {
         return fail(std::format(
@@ -1714,13 +1763,13 @@ namespace stelleri::kernel {
         channels.assign(avail, avail + availCount);
         return channels;
       }
-      const auto add = [&](
-                         const netband_head& bands, std::uint32_t chanFlags) {
-        if (!LIST_EMPTY(&bands)) {
-          regdomainAddChans(
-            channels, bands, desired, chanFlags, avail, availCount);
-        }
-      };
+      const auto add =
+        [&](const netband_head& bands, std::uint32_t chanFlags) {
+          if (!LIST_EMPTY(&bands)) {
+            regdomainAddChans(
+              channels, bands, desired, chanFlags, avail, availCount);
+          }
+        };
       add(domain->bands_11b, IEEE80211_CHAN_B);
       add(domain->bands_11g, IEEE80211_CHAN_G);
       add(domain->bands_11a, IEEE80211_CHAN_A);
@@ -1783,11 +1832,12 @@ namespace stelleri::kernel {
     /// Buffer sizes are capped so i_len (uint16) cannot overflow.
     Result<> setKernelRegdomain(const std::string& radio,
       const std::string& vap,
-      const ieee80211_regdomain& desired) {
+      const ieee80211_regdomain& desired)
+    {
       constexpr std::size_t maxBytes = 60000;
       const std::size_t capacity = std::min<std::size_t>(1536,
-        (maxBytes - sizeof(ieee80211_devcaps_req))
-          / sizeof(ieee80211_channel));
+        (maxBytes - sizeof(ieee80211_devcaps_req)) /
+          sizeof(ieee80211_channel));
       std::vector<std::uint8_t> devcapsBuffer(
         IEEE80211_DEVCAPS_SIZE(capacity));
       auto* devcaps =
@@ -1840,14 +1890,16 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::vector<WirelessRadioState>> listWirelessRadios() {
+  Result<std::vector<WirelessRadioState>> listWirelessRadios()
+  {
     std::vector<std::string> names;
     std::size_t length = 0;
-    if (::sysctlbyname("net.wlan.devices", nullptr, &length, nullptr, 0) == 0
-      && length > 0) {
+    if (::sysctlbyname("net.wlan.devices", nullptr, &length, nullptr, 0) ==
+        0 &&
+      length > 0) {
       std::string value(length, '\0');
-      if (::sysctlbyname("net.wlan.devices", value.data(), &length, nullptr, 0)
-        == 0) {
+      if (::sysctlbyname(
+            "net.wlan.devices", value.data(), &length, nullptr, 0) == 0) {
         value.resize(length);
         names = parseWlanDevices(value);
       }
@@ -1878,16 +1930,17 @@ namespace stelleri::kernel {
   }
 
   Result<> validateWirelessRadioConfig(
-    const std::string& name, const WirelessRadioConfig& config) {
-    if (name.empty() || name.size() >= IFNAMSIZ
-      || wirelessDriverName(name).empty()) {
+    const std::string& name, const WirelessRadioConfig& config)
+  {
+    if (name.empty() || name.size() >= IFNAMSIZ ||
+      wirelessDriverName(name).empty()) {
       return fail(
         std::format("invalid wireless radio name '{}{}", name, "'", EINVAL));
     }
-    if (config.country
-      && (config.country->size() != 2
-        || !std::isupper(static_cast<unsigned char>((*config.country)[0]))
-        || !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
+    if (config.country &&
+      (config.country->size() != 2 ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[0])) ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
       return fail(
         std::format("invalid wireless radio country code '{}' for {}",
           config.country.value_or(""), name),
@@ -1895,21 +1948,21 @@ namespace stelleri::kernel {
     }
     if (config.regdomain) {
       const auto& regdomain = *config.regdomain;
-      const bool valid = !regdomain.empty()
-        && std::isupper(static_cast<unsigned char>(regdomain[0]))
-        && std::all_of(regdomain.begin(), regdomain.end(), [](char ch) {
-             return std::isupper(static_cast<unsigned char>(ch))
-               || std::isdigit(static_cast<unsigned char>(ch)) || ch == '_'
-               || ch == '-';
-           });
+      const bool valid = !regdomain.empty() &&
+        std::isupper(static_cast<unsigned char>(regdomain[0])) &&
+        std::all_of(regdomain.begin(), regdomain.end(), [](char ch) {
+          return std::isupper(static_cast<unsigned char>(ch)) ||
+            std::isdigit(static_cast<unsigned char>(ch)) || ch == '_' ||
+            ch == '-';
+        });
       if (!valid) {
         return fail(std::format("invalid wireless radio regdomain '{}' for {}",
                       regdomain, name),
           EINVAL);
       }
     }
-    if (config.location && *config.location != "indoor"
-      && *config.location != "outdoor" && *config.location != "unrestricted") {
+    if (config.location && *config.location != "indoor" &&
+      *config.location != "outdoor" && *config.location != "unrestricted") {
       return fail(
         std::format(
           "invalid wireless radio location '{}' for {} (indoor/outdoor/unrestricted)",
@@ -1918,8 +1971,8 @@ namespace stelleri::kernel {
     }
     if (config.txPowerMaxDb) {
       const double db = *config.txPowerMaxDb;
-      if (db < -10.0 || db > 30.0
-        || std::fabs(db * 2.0 - std::round(db * 2.0)) > 1e-9) {
+      if (db < -10.0 || db > 30.0 ||
+        std::fabs(db * 2.0 - std::round(db * 2.0)) > 1e-9) {
         return fail(
           std::format(
             "wireless radio tx-power-max for {} must be -10..30 dBm in .5 dB steps (the IEEE80211_IOC_TXPOWMAX resolution)",
@@ -1931,7 +1984,8 @@ namespace stelleri::kernel {
   }
 
   Result<> applyWirelessRadioTxPower(
-    const std::string& name, double txPowerMaxDb) {
+    const std::string& name, double txPowerMaxDb)
+  {
     WirelessRadioConfig config;
     config.txPowerMaxDb = txPowerMaxDb;
     if (auto valid = validateWirelessRadioConfig(name, config); !valid) {
@@ -1958,7 +2012,8 @@ namespace stelleri::kernel {
 
   Result<> applyWirelessRadio(const std::string& name,
     const WirelessRadioConfig& config,
-    const WirelessRadioConfig& previous) {
+    const WirelessRadioConfig& previous)
+  {
     [[maybe_unused]] const auto& unused = previous;
     if (auto valid = validateWirelessRadioConfig(name, config); !valid) {
       return valid;
@@ -1981,8 +2036,8 @@ namespace stelleri::kernel {
       // re-apply when a VAP of this radio exists. Operational
       // state reports the pending leaves; nothing here claims
       // the kernel has values it does not.
-      if (config.country || config.regdomain || config.location
-        || config.ecm) {
+      if (config.country || config.regdomain || config.location ||
+        config.ecm) {
         ieee80211_regdomain current{};
         current.country = static_cast<ISOCountryCode>(NO_COUNTRY);
         if (auto resolved = resolveRegdomain(name, config, current);
@@ -2014,7 +2069,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  std::string wpaSupplicantControlDir() {
+  std::string wpaSupplicantControlDir()
+  {
     return "/var/run/wpa_supplicant";
   }
 
@@ -2028,9 +2084,10 @@ namespace stelleri::kernel {
     public:
       static Result<WpaControl> connect(const std::string& interface,
         const std::string& directory = wpaSupplicantControlDir(),
-        const std::string& daemon = "wpa_supplicant") {
-        if (interface.empty() || interface.size() >= IFNAMSIZ
-          || interface.find('/') != std::string::npos) {
+        const std::string& daemon = "wpa_supplicant")
+      {
+        if (interface.empty() || interface.size() >= IFNAMSIZ ||
+          interface.find('/') != std::string::npos) {
           return fail(std::format(
             "invalid interface name '{}{}", interface, "'", EINVAL));
         }
@@ -2048,8 +2105,7 @@ namespace stelleri::kernel {
           sizeof(local.sun_path) - 1);
         ::unlink(control.m_clientPath.c_str());
         if (::bind(control.m_socket.get(), reinterpret_cast<sockaddr*>(&local),
-              sizeof(local))
-          != 0) {
+              sizeof(local)) != 0) {
           return std::unexpected(
             errnoError("cannot bind wpa_supplicant control client socket"));
         }
@@ -2063,15 +2119,15 @@ namespace stelleri::kernel {
         std::strncpy(
           remote.sun_path, path.c_str(), sizeof(remote.sun_path) - 1);
         if (::connect(control.m_socket.get(),
-              reinterpret_cast<sockaddr*>(&remote), sizeof(remote))
-          != 0) {
+              reinterpret_cast<sockaddr*>(&remote), sizeof(remote)) != 0) {
           return std::unexpected(errnoError(std::format(
             "cannot connect to {} control socket {}", daemon, path)));
         }
         return control;
       }
 
-      ~WpaControl() {
+      ~WpaControl()
+      {
         if (!m_clientPath.empty()) {
           ::unlink(m_clientPath.c_str());
         }
@@ -2080,7 +2136,8 @@ namespace stelleri::kernel {
       WpaControl& operator=(const WpaControl&) = delete;
       WpaControl(WpaControl&& other) noexcept
         : m_socket(std::move(other.m_socket))
-        , m_clientPath(std::move(other.m_clientPath)) {
+        , m_clientPath(std::move(other.m_clientPath))
+      {
         other.m_clientPath.clear();
       }
       WpaControl& operator=(WpaControl&&) = delete;
@@ -2091,7 +2148,8 @@ namespace stelleri::kernel {
       /// the reply matching if they do.
       /// One datagram before `deadline`; nullopt on timeout.
       Result<std::optional<std::string>> recvOne(
-        std::chrono::steady_clock::time_point deadline) {
+        std::chrono::steady_clock::time_point deadline)
+      {
         std::array<char, 65536> buffer{};
         while (std::chrono::steady_clock::now() < deadline) {
           pollfd pfd{m_socket.get(), POLLIN, 0};
@@ -2124,9 +2182,10 @@ namespace stelleri::kernel {
         return std::optional<std::string>{};
       }
 
-      Result<std::string> command(const std::string& command) {
-        if (::send(m_socket.get(), command.data(), command.size(), 0)
-          != static_cast<ssize_t>(command.size())) {
+      Result<std::string> command(const std::string& command)
+      {
+        if (::send(m_socket.get(), command.data(), command.size(), 0) !=
+          static_cast<ssize_t>(command.size())) {
           return std::unexpected(
             errnoError(std::format("cannot send '{}' to hostap daemon",
               command.substr(0, command.find(' ')))));
@@ -2156,7 +2215,8 @@ namespace stelleri::kernel {
       /// timeout. Other events are skipped.
       Result<std::optional<std::string>> waitForEvent(
         const std::vector<std::string>& markers,
-        std::chrono::steady_clock::time_point deadline) {
+        std::chrono::steady_clock::time_point deadline)
+      {
         while (true) {
           auto message = recvOne(deadline);
           if (!message) {
@@ -2174,7 +2234,8 @@ namespace stelleri::kernel {
       }
 
       /// Command that must answer OK.
-      Result<> commandOk(const std::string& commandText) {
+      Result<> commandOk(const std::string& commandText)
+      {
         auto reply = command(commandText);
         if (!reply) {
           return std::unexpected(reply.error());
@@ -2196,7 +2257,8 @@ namespace stelleri::kernel {
     /// Networks in wpa_supplicant that stelleri installed, by SSID.
     /// Ours are marked id_str="stelleri"; foreign networks are never
     /// touched, even with a colliding SSID.
-    Result<std::map<std::string, int>> stelleriNetworks(WpaControl& control) {
+    Result<std::map<std::string, int>> stelleriNetworks(WpaControl& control)
+    {
       auto reply = control.command("LIST_NETWORKS");
       if (!reply) {
         return std::unexpected(reply.error());
@@ -2253,7 +2315,8 @@ namespace stelleri::kernel {
     }
 
     Result<> applyNet80211Settings(
-      const std::string& interface, const WirelessConfig& config) {
+      const std::string& interface, const WirelessConfig& config)
+    {
       std::string roaming = config.roaming;
       if (roaming.empty() && !config.networks.empty()) {
         roaming = "manual"; // wpa_supplicant drives the state machine
@@ -2295,7 +2358,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  bool wpaSupplicantAvailable(const std::string& interface) {
+  bool wpaSupplicantAvailable(const std::string& interface)
+  {
     auto control = WpaControl::connect(interface);
     if (!control) {
       return false;
@@ -2310,13 +2374,14 @@ namespace stelleri::kernel {
     const std::optional<std::string>& macAddress,
     bool uniqueBssid,
     const std::optional<std::string>& vapBssid,
-    std::optional<bool> beacons) {
+    std::optional<bool> beacons)
+  {
     if (!validMode(mode)) {
       return fail(std::format(
         "unknown wireless operating mode '{}{}", mode, "'", EINVAL));
     }
-    if (interface.empty() || interface.size() >= IFNAMSIZ
-      || parentDevice.empty() || parentDevice.size() >= IFNAMSIZ) {
+    if (interface.empty() || interface.size() >= IFNAMSIZ ||
+      parentDevice.empty() || parentDevice.size() >= IFNAMSIZ) {
       return fail(std::format("invalid wireless VAP/parent name '{}'/'{}'",
                     interface, parentDevice),
         EINVAL);
@@ -2389,7 +2454,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> destroyWirelessVap(const std::string& interface) {
+  Result<> destroyWirelessVap(const std::string& interface)
+  {
     if (interface.empty() || interface.size() >= IFNAMSIZ) {
       return fail(
         std::format("invalid interface name '{}{}", interface, "'", EINVAL));
@@ -2411,7 +2477,8 @@ namespace stelleri::kernel {
 
     /// Kernel scan cache alone (IEEE80211_IOC_SCAN_RESULTS).
     std::vector<WirelessScanResult> kernelScanResults(
-      const std::string& interface) {
+      const std::string& interface)
+    {
       std::vector<std::uint8_t> buffer(65535);
       if (auto request =
             net80211Request(interface, IEEE80211_IOC_SCAN_RESULTS, false, 0,
@@ -2428,7 +2495,8 @@ namespace stelleri::kernel {
     /// first, as operational state is.
     std::vector<WirelessScanResult> mergeScanResults(
       std::vector<WirelessScanResult> primary,
-      const std::vector<WirelessScanResult>& kernel) {
+      const std::vector<WirelessScanResult>& kernel)
+    {
       std::map<std::string, WirelessScanResult> merged;
       for (const auto& result : kernel) {
         merged[result.bssid] = result;
@@ -2469,7 +2537,8 @@ namespace stelleri::kernel {
     /// Cache identity ignoring signal drift, for scan-completion
     /// polling on the ioctl path.
     std::map<std::string, std::string> scanSignature(
-      const std::vector<WirelessScanResult>& results) {
+      const std::vector<WirelessScanResult>& results)
+    {
       std::map<std::string, std::string> signature;
       for (const auto& result : results) {
         signature[result.bssid] = std::format("{}|{}|{}",
@@ -2480,18 +2549,18 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  bool isRouteScanEvent(const std::uint8_t* data,
-    std::size_t length,
-    std::uint32_t interfaceIndex) {
+  bool isRouteScanEvent(
+    const std::uint8_t* data, std::size_t length, std::uint32_t interfaceIndex)
+  {
 #ifdef RTM_IEEE80211_SCAN
     if (data == nullptr || length < sizeof(if_msghdr) || interfaceIndex == 0) {
       return false;
     }
     if_msghdr header{};
     std::memcpy(&header, data, sizeof(header));
-    return header.ifm_type == RTM_IEEE80211_SCAN
-      && header.ifm_index == interfaceIndex
-      && header.ifm_msglen >= sizeof(if_msghdr) && header.ifm_msglen <= length;
+    return header.ifm_type == RTM_IEEE80211_SCAN &&
+      header.ifm_index == interfaceIndex &&
+      header.ifm_msglen >= sizeof(if_msghdr) && header.ifm_msglen <= length;
 #else
     [[maybe_unused]] const auto* unusedData = data;
     [[maybe_unused]] const auto unusedLength = length;
@@ -2513,8 +2582,8 @@ namespace stelleri::kernel {
       UniqueFd socket;
       std::uint32_t interfaceIndex{0};
 
-      static std::optional<RouteScanWaiter> open(
-        const std::string& interface) {
+      static std::optional<RouteScanWaiter> open(const std::string& interface)
+      {
 #ifdef RTM_IEEE80211_SCAN
         RouteScanWaiter waiter;
         waiter.interfaceIndex = ::if_nametoindex(interface.c_str());
@@ -2529,9 +2598,8 @@ namespace stelleri::kernel {
         std::array<std::uint8_t, 4096> buffer{};
         while (true) {
           pollfd pfd{waiter.socket.get(), POLLIN, 0};
-          if (::poll(&pfd, 1, 0) <= 0
-            || ::recv(waiter.socket.get(), buffer.data(), buffer.size(), 0)
-              < 0) {
+          if (::poll(&pfd, 1, 0) <= 0 ||
+            ::recv(waiter.socket.get(), buffer.data(), buffer.size(), 0) < 0) {
             break;
           }
         }
@@ -2542,7 +2610,8 @@ namespace stelleri::kernel {
 #endif
       }
 
-      bool wait(std::chrono::steady_clock::time_point deadline) {
+      bool wait(std::chrono::steady_clock::time_point deadline)
+      {
         std::array<std::uint8_t, 4096> buffer{};
         while (std::chrono::steady_clock::now() < deadline) {
           const auto remaining =
@@ -2591,7 +2660,8 @@ namespace stelleri::kernel {
   } // namespace
 
   Result<std::vector<WirelessScanResult>> triggerWirelessScan(
-    const std::string& interface, std::uint32_t timeoutSeconds) {
+    const std::string& interface, std::uint32_t timeoutSeconds)
+  {
     if (!isWirelessInterface(interface)) {
       return fail(
         std::format("{} is not a wireless (net80211) interface", interface),
@@ -2622,8 +2692,8 @@ namespace stelleri::kernel {
         if (!event) {
           return std::unexpected(event.error());
         }
-        if (*event
-          && (*event)->find("CTRL-EVENT-SCAN-FAILED") != std::string::npos) {
+        if (*event &&
+          (*event)->find("CTRL-EVENT-SCAN-FAILED") != std::string::npos) {
           return fail(std::format(
             "wpa_supplicant scan on {} failed (CTRL-EVENT-SCAN-FAILED)",
             interface));
@@ -2670,8 +2740,8 @@ namespace stelleri::kernel {
     auto routeWaiter = RouteScanWaiter::open(interface);
     const auto before = scanSignature(kernelScanResults(interface));
     ieee80211_scan_req scan{};
-    scan.sr_flags = IEEE80211_IOC_SCAN_ACTIVE | IEEE80211_IOC_SCAN_BGSCAN
-      | IEEE80211_IOC_SCAN_NOPICK | IEEE80211_IOC_SCAN_ONCE;
+    scan.sr_flags = IEEE80211_IOC_SCAN_ACTIVE | IEEE80211_IOC_SCAN_BGSCAN |
+      IEEE80211_IOC_SCAN_NOPICK | IEEE80211_IOC_SCAN_ONCE;
     scan.sr_duration = IEEE80211_IOC_SCAN_FOREVER;
     scan.sr_nssid = 0;
     if (auto res = net80211Request(interface, IEEE80211_IOC_SCAN_REQ, true, 0,
@@ -2709,7 +2779,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::string> wpsPushButton(
-    const std::string& interface, const std::optional<std::string>& bssid) {
+    const std::string& interface, const std::optional<std::string>& bssid)
+  {
     auto control = WpaControl::connect(interface);
     if (!control) {
       return std::unexpected(control.error());
@@ -2736,7 +2807,8 @@ namespace stelleri::kernel {
 
   Result<std::string> wpsPin(const std::string& interface,
     const std::optional<std::string>& bssid,
-    const std::optional<std::string>& pin) {
+    const std::optional<std::string>& pin)
+  {
     auto control = WpaControl::connect(interface);
     if (!control) {
       return std::unexpected(control.error());
@@ -2750,8 +2822,8 @@ namespace stelleri::kernel {
       }
     }
     if (pin) {
-      if (!controlSocketSafe(*pin)
-        || pin->find_first_not_of("0123456789") != std::string::npos) {
+      if (!controlSocketSafe(*pin) ||
+        pin->find_first_not_of("0123456789") != std::string::npos) {
         return fail("WPS PIN must be digits", EINVAL);
       }
       command += std::format(" {}", *pin);
@@ -2769,7 +2841,8 @@ namespace stelleri::kernel {
   }
 
   Result<> dppBootstrapQrCode(
-    const std::string& interface, const std::string& uri) {
+    const std::string& interface, const std::string& uri)
+  {
     if (!controlSocketSafe(uri) || !uri.starts_with("DPP:")) {
       return fail("DPP bootstrap URI must start with DPP:", EINVAL);
     }
@@ -2795,8 +2868,8 @@ namespace stelleri::kernel {
 
   namespace {
 
-    Result<> writeFileAtomic(
-      const std::string& path, const std::string& text) {
+    Result<> writeFileAtomic(const std::string& path, const std::string& text)
+    {
       const std::string temporary = std::format("{}.tmp", path);
       UniqueFd fd(
         ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600));
@@ -2804,9 +2877,9 @@ namespace stelleri::kernel {
         return std::unexpected(
           errnoError(std::format("cannot write {}", temporary)));
       }
-      if (::fchmod(fd.get(), 0600) != 0
-        || ::write(fd.get(), text.data(), text.size())
-          != static_cast<ssize_t>(text.size())) {
+      if (::fchmod(fd.get(), 0600) != 0 ||
+        ::write(fd.get(), text.data(), text.size()) !=
+          static_cast<ssize_t>(text.size())) {
         return std::unexpected(
           errnoError(std::format("cannot write {}", temporary)));
       }
@@ -2818,7 +2891,8 @@ namespace stelleri::kernel {
       return {};
     }
 
-    Result<> ensureRuntimeDir(const std::string& directory) {
+    Result<> ensureRuntimeDir(const std::string& directory)
+    {
       if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) {
         return std::unexpected(
           errnoError(std::format("cannot create {}", directory)));
@@ -2833,7 +2907,8 @@ namespace stelleri::kernel {
     /// wireless writes credential material; the SET fields then
     /// name these paths. No hostapd configuration file is written.
     WirelessConfig withHostapCredentialPaths(
-      const std::string& interface, const WirelessConfig& config) {
+      const std::string& interface, const WirelessConfig& config)
+    {
       WirelessConfig copy = config;
       if (copy.hostap) {
         const std::string base =
@@ -2841,8 +2916,8 @@ namespace stelleri::kernel {
         if (copy.hostap->eapCaPem && !copy.hostap->eapCaCertificate) {
           copy.hostap->eapCaCertificate = std::format("{}-eap-ca.pem", base);
         }
-        if (copy.hostap->eapServerCertificatePem
-          && !copy.hostap->eapServerCertificate) {
+        if (copy.hostap->eapServerCertificatePem &&
+          !copy.hostap->eapServerCertificate) {
           copy.hostap->eapServerCertificate =
             std::format("{}-eap-server-cert.pem", base);
         }
@@ -2854,7 +2929,8 @@ namespace stelleri::kernel {
       return copy;
     }
 
-    Result<> writeHostapCredentialFiles(const WirelessConfig& config) {
+    Result<> writeHostapCredentialFiles(const WirelessConfig& config)
+    {
       if (!config.hostap) {
         return {};
       }
@@ -2882,14 +2958,15 @@ namespace stelleri::kernel {
       return writeOne(hostap.eapPrivateKeyPem, hostap.eapPrivateKey);
     }
 
-    bool configLineSafe(const std::string& value) {
+    bool configLineSafe(const std::string& value)
+    {
       return controlSocketSafe(value);
     }
 
-    bool hexDigits(const std::string& value, std::size_t length) {
-      return value.size() == length
-        && value.find_first_not_of("0123456789abcdefABCDEF")
-        == std::string::npos;
+    bool hexDigits(const std::string& value, std::size_t length)
+    {
+      return value.size() == length &&
+        value.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
     }
 
     /// ht_capab/vht_capab value from flag names, validated against
@@ -2898,7 +2975,8 @@ namespace stelleri::kernel {
     /// would reject the whole SET with no field context.
     Result<std::string> capabValue(const std::vector<std::string>& flags,
       const std::set<std::string>& known,
-      const char* field) {
+      const char* field)
+    {
       std::string value;
       for (const auto& flag : flags) {
         if (!known.contains(flag)) {
@@ -2914,13 +2992,15 @@ namespace stelleri::kernel {
   } // namespace
 
   std::string wpaBlobPrefix(
-    const std::string& interface, std::size_t networkIndex) {
+    const std::string& interface, std::size_t networkIndex)
+  {
     return std::format(
       "stelleri-{}-net{}", interface, std::to_string(networkIndex));
   }
 
   Result<std::vector<WpaBlob>> wpaCredentialBlobs(
-    const std::string& interface, const WirelessConfig& config) {
+    const std::string& interface, const WirelessConfig& config)
+  {
     if (interface.empty() || interface.find('/') != std::string::npos) {
       return fail(
         std::format("invalid interface name '{}{}", interface, "'", EINVAL));
@@ -2929,15 +3009,15 @@ namespace stelleri::kernel {
     for (std::size_t i = 0; i < config.networks.size(); ++i) {
       const auto& network = config.networks[i];
       const std::string prefix = wpaBlobPrefix(interface, i);
-      const auto add = [&blobs, &prefix](const std::optional<std::string>& pem,
-                         const std::optional<std::string>& path,
-                         const char* suffix) {
-        // An explicit path wins over resolved PEM, matching
-        // wpaNetworkFields; no blob is installed then.
-        if (pem && !path) {
-          blobs.push_back(WpaBlob{prefix + suffix, *pem});
-        }
-      };
+      const auto add =
+        [&blobs, &prefix](const std::optional<std::string>& pem,
+          const std::optional<std::string>& path, const char* suffix) {
+          // An explicit path wins over resolved PEM, matching
+          // wpaNetworkFields; no blob is installed then.
+          if (pem && !path) {
+            blobs.push_back(WpaBlob{prefix + suffix, *pem});
+          }
+        };
       add(network.caCertificatePem, network.caCertificate, "-ca");
       add(network.clientCertificatePem, network.clientCertificate,
         "-client-cert");
@@ -2946,12 +3026,12 @@ namespace stelleri::kernel {
     return blobs;
   }
 
-  Result<std::string> wpaBlobCommand(const WpaBlob& blob) {
-    if (blob.name.empty()
-      || blob.name.find_first_not_of(
-           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-           "0123456789_-")
-        != std::string::npos) {
+  Result<std::string> wpaBlobCommand(const WpaBlob& blob)
+  {
+    if (blob.name.empty() ||
+      blob.name.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "0123456789_-") != std::string::npos) {
       return fail(
         std::format("invalid wpa_supplicant blob name '{}'", blob.name),
         EINVAL);
@@ -2965,7 +3045,8 @@ namespace stelleri::kernel {
     return std::format("SET blob {} {}", blob.name, hexEncode(blob.data));
   }
 
-  Result<> wpaSupplicantTerminate(const std::string& interface) {
+  Result<> wpaSupplicantTerminate(const std::string& interface)
+  {
     auto control = WpaControl::connect(interface);
     if (!control) {
       return std::unexpected(control.error());
@@ -2973,11 +3054,13 @@ namespace stelleri::kernel {
     return control->commandOk("TERMINATE");
   }
 
-  std::string hostapdControlDir() {
+  std::string hostapdControlDir()
+  {
     return "/var/run/hostapd";
   }
 
-  bool hostapdAvailable(const std::string& interface) {
+  bool hostapdAvailable(const std::string& interface)
+  {
     auto control =
       WpaControl::connect(interface, hostapdControlDir(), "hostapd");
     if (!control) {
@@ -2988,7 +3071,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<std::pair<std::string, std::string>>> hostapdSetFields(
-    const std::string& interface, const WirelessConfig& config) {
+    const std::string& interface, const WirelessConfig& config)
+  {
     using Fields = std::vector<std::pair<std::string, std::string>>;
     if (interface.empty() || interface.find('/') != std::string::npos) {
       return fail(
@@ -3043,40 +3127,40 @@ namespace stelleri::kernel {
           interface, *hostap.radiusAuthSecretKeystoreRef),
         EINVAL);
     }
-    if (hostap.eapAsymmetricKeyRef && !hostap.eapPrivateKeyPem
-      && !hostap.eapPrivateKey) {
+    if (hostap.eapAsymmetricKeyRef && !hostap.eapPrivateKeyPem &&
+      !hostap.eapPrivateKey) {
       return fail(
         std::format(
           "hostap interface {} eap asymmetric-key ref '{}' did not resolve to a cleartext private key in ietf-keystore",
           interface, *hostap.eapAsymmetricKeyRef),
         EINVAL);
     }
-    if (hostap.eapCertificateRef && !hostap.eapServerCertificatePem
-      && !hostap.eapServerCertificate) {
+    if (hostap.eapCertificateRef && !hostap.eapServerCertificatePem &&
+      !hostap.eapServerCertificate) {
       return fail(
         std::format(
           "hostap interface {} eap certificate ref '{}' did not resolve to a certificate in ietf-keystore",
           interface, *hostap.eapCertificateRef),
         EINVAL);
     }
-    if (hostap.eapCaTruststoreRef && !hostap.eapCaPem
-      && !hostap.eapCaCertificate) {
+    if (hostap.eapCaTruststoreRef && !hostap.eapCaPem &&
+      !hostap.eapCaCertificate) {
       return fail(
         std::format(
           "hostap interface {} eap ca-certificate-truststore-ref '{}' did not resolve to certificates in ietf-truststore",
           interface, *hostap.eapCaTruststoreRef),
         EINVAL);
     }
-    if (hostap.eapPrivateKeyPassphraseKeystoreRef
-      && !hostap.eapPrivateKeyPassphrase) {
+    if (hostap.eapPrivateKeyPassphraseKeystoreRef &&
+      !hostap.eapPrivateKeyPassphrase) {
       return fail(
         std::format(
           "hostap interface {} eap private-key-passphrase-keystore-ref '{}' did not resolve to a cleartext symmetric key in ietf-keystore",
           interface, *hostap.eapPrivateKeyPassphraseKeystoreRef),
         EINVAL);
     }
-    if (!network.eapMethod.empty() || network.identity || network.password
-      || network.asymmetricKeyRef || network.caTruststoreRef) {
+    if (!network.eapMethod.empty() || network.identity || network.password ||
+      network.asymmetricKeyRef || network.caTruststoreRef) {
       return fail(
         std::format(
           "hostap network '{}' carries supplicant EAP parameters; the authenticator side is hostap/radius-auth-* or hostap/eap-server with its certificate leaves",
@@ -3107,8 +3191,8 @@ namespace stelleri::kernel {
       }
     }
     std::string hwMode = hostap.hwMode;
-    if (!hwMode.empty() && hwMode != "a" && hwMode != "b" && hwMode != "g"
-      && hwMode != "ad") {
+    if (!hwMode.empty() && hwMode != "a" && hwMode != "b" && hwMode != "g" &&
+      hwMode != "ad") {
       return fail(
         std::format("unknown hostap hw-mode '{}' (a/b/g/ad)", hwMode), EINVAL);
     }
@@ -3126,17 +3210,17 @@ namespace stelleri::kernel {
           channel, hwMode),
         EINVAL);
     }
-    if (config.country
-      && (config.country->size() != 2
-        || !std::isupper(static_cast<unsigned char>((*config.country)[0]))
-        || !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
+    if (config.country &&
+      (config.country->size() != 2 ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[0])) ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
       return fail(std::format("invalid wireless country code '{}'",
                     config.country.value_or("")),
         EINVAL);
     }
-    if (hostap.bridge
-      && (hostap.bridge->empty() || hostap.bridge->size() >= IFNAMSIZ
-        || !configLineSafe(*hostap.bridge))) {
+    if (hostap.bridge &&
+      (hostap.bridge->empty() || hostap.bridge->size() >= IFNAMSIZ ||
+        !configLineSafe(*hostap.bridge))) {
       return fail(std::format("invalid hostap bridge interface '{}'",
                     hostap.bridge.value_or("")),
         EINVAL);
@@ -3206,8 +3290,8 @@ namespace stelleri::kernel {
                 "hostap r1kh id '{}' must be a MAC address", holder.id),
               EINVAL);
           }
-        } else if (holder.id.empty() || !configLineSafe(holder.id)
-          || holder.id.find(' ') != std::string::npos) {
+        } else if (holder.id.empty() || !configLineSafe(holder.id) ||
+          holder.id.find(' ') != std::string::npos) {
           return fail(
             std::format(
               "hostap r0kh NAS identifier '{}' is invalid (no spaces)",
@@ -3237,10 +3321,10 @@ namespace stelleri::kernel {
     }
 
     Fields fields;
-    const auto set = [&fields](
-                       const std::string& field, const std::string& value) {
-      fields.emplace_back(field, value);
-    };
+    const auto set =
+      [&fields](const std::string& field, const std::string& value) {
+        fields.emplace_back(field, value);
+      };
     // The bootstrap file carries start_disabled=1; clearing it
     // here makes ENABLE bring the BSS up with these fields.
     set("start_disabled", "0");
@@ -3289,8 +3373,8 @@ namespace stelleri::kernel {
       set("mobility_domain", *hostap.mobilityDomain);
     }
     if (hostap.nasIdentifier) {
-      if (!configLineSafe(*hostap.nasIdentifier)
-        || hostap.nasIdentifier->find(' ') != std::string::npos) {
+      if (!configLineSafe(*hostap.nasIdentifier) ||
+        hostap.nasIdentifier->find(' ') != std::string::npos) {
         return fail("hostap nas-identifier must not contain "
                     "spaces",
           EINVAL);
@@ -3323,8 +3407,8 @@ namespace stelleri::kernel {
       set("r1kh", std::format("{} {} {}", holder.mac, holder.id, holder.key));
     }
     if (hostap.filsRealm) {
-      if (!configLineSafe(*hostap.filsRealm)
-        || hostap.filsRealm->find(' ') != std::string::npos) {
+      if (!configLineSafe(*hostap.filsRealm) ||
+        hostap.filsRealm->find(' ') != std::string::npos) {
         return fail("hostap fils-realm must not contain spaces", EINVAL);
       }
       set("fils_realm", *hostap.filsRealm);
@@ -3380,9 +3464,9 @@ namespace stelleri::kernel {
       set("wpa_group_rekey", std::to_string(*hostap.wpaGroupRekeySeconds));
     }
     if (personal(network.security)) {
-      if (!network.passphrase || network.passphrase->size() < 8
-        || network.passphrase->size() > 63
-        || !configLineSafe(*network.passphrase)) {
+      if (!network.passphrase || network.passphrase->size() < 8 ||
+        network.passphrase->size() > 63 ||
+        !configLineSafe(*network.passphrase)) {
         return fail(
           std::format(
             "hostap network '{}' needs an 8..63 character passphrase without control characters",
@@ -3390,12 +3474,14 @@ namespace stelleri::kernel {
           EINVAL);
       }
       std::string keyMgmt = network.security == "WPA2_PERSONAL" ? "WPA-PSK"
-        : network.security == "WPA3_SAE"                        ? "SAE"
-                                         : "WPA-PSK SAE";
+        : network.security == "WPA3_SAE"
+        ? "SAE"
+        : "WPA-PSK SAE";
       if (network.fastTransition) {
         keyMgmt += network.security == "WPA2_PERSONAL" ? " FT-PSK"
-          : network.security == "WPA3_SAE"             ? " FT-SAE"
-                                                       : " FT-SAE FT-PSK";
+          : network.security == "WPA3_SAE"
+          ? " FT-SAE"
+          : " FT-SAE FT-PSK";
       }
       set("wpa_key_mgmt", keyMgmt);
       set("ieee8021x", "0");
@@ -3418,8 +3504,9 @@ namespace stelleri::kernel {
     // integrated EAP server, never both silently.
     std::string keyMgmt = "WPA-EAP";
     if (network.fils) {
-      keyMgmt = network.fastTransition ? "FT-FILS-SHA256 FILS-SHA256 WPA-EAP"
-                                       : "FILS-SHA256 WPA-EAP";
+      keyMgmt = network.fastTransition
+        ? "FT-FILS-SHA256 FILS-SHA256 WPA-EAP"
+        : "FILS-SHA256 WPA-EAP";
     } else if (network.fastTransition) {
       keyMgmt = "FT-EAP WPA-EAP";
     }
@@ -3428,8 +3515,8 @@ namespace stelleri::kernel {
     const bool integrated = hostap.eapServer.value_or(false);
     set("eap_server", integrated ? "1" : "0");
     if (integrated) {
-      if (!hostap.eapUserFile || hostap.eapUserFile->empty()
-        || !configLineSafe(*hostap.eapUserFile)) {
+      if (!hostap.eapUserFile || hostap.eapUserFile->empty() ||
+        !configLineSafe(*hostap.eapUserFile)) {
         return fail(
           std::format(
             "hostap enterprise network '{}' with eap-server needs hostap/eap-user-file (the operator-managed EAP user database; stelleri does not generate it)",
@@ -3478,10 +3565,10 @@ namespace stelleri::kernel {
       }
       return fields;
     }
-    if (!hostap.radiusAuthServer || hostap.radiusAuthServer->empty()
-      || !configLineSafe(*hostap.radiusAuthServer) || !hostap.radiusAuthSecret
-      || hostap.radiusAuthSecret->empty()
-      || !configLineSafe(*hostap.radiusAuthSecret)) {
+    if (!hostap.radiusAuthServer || hostap.radiusAuthServer->empty() ||
+      !configLineSafe(*hostap.radiusAuthServer) || !hostap.radiusAuthSecret ||
+      hostap.radiusAuthSecret->empty() ||
+      !configLineSafe(*hostap.radiusAuthSecret)) {
       return fail(
         std::format(
           "hostap enterprise network '{}' needs hostap/radius-auth-server and radius-auth-secret (or its keystore ref), or hostap/eap-server with its certificate leaves",
@@ -3499,7 +3586,8 @@ namespace stelleri::kernel {
   }
 
   Result<> validateHostapBssSet(
-    const std::vector<std::pair<std::string, WirelessConfig>>& configs) {
+    const std::vector<std::pair<std::string, WirelessConfig>>& configs)
+  {
     // BSSs of one radio share the physical channel: two hostap
     // VAPs on one parent that configure different channels,
     // hw-modes or countries cannot both be honored, and the
@@ -3509,8 +3597,8 @@ namespace stelleri::kernel {
       for (std::size_t j = i + 1; j < configs.size(); ++j) {
         const auto& [nameA, a] = configs[i];
         const auto& [nameB, b] = configs[j];
-        if (a.mode != "hostap" || b.mode != "hostap" || !a.parentDevice
-          || !b.parentDevice || *a.parentDevice != *b.parentDevice) {
+        if (a.mode != "hostap" || b.mode != "hostap" || !a.parentDevice ||
+          !b.parentDevice || *a.parentDevice != *b.parentDevice) {
           continue;
         }
         const WirelessHostapConfig hostapA =
@@ -3524,14 +3612,14 @@ namespace stelleri::kernel {
               nameA, nameB, a.parentDevice.value_or(""), what),
             EINVAL);
         };
-        if (hostapA.channel && hostapB.channel
-          && *hostapA.channel != *hostapB.channel) {
+        if (hostapA.channel && hostapB.channel &&
+          *hostapA.channel != *hostapB.channel) {
           return conflict(
             std::format("configure different channels ({} vs {})",
               *hostapA.channel, *hostapB.channel));
         }
-        if (!hostapA.hwMode.empty() && !hostapB.hwMode.empty()
-          && hostapA.hwMode != hostapB.hwMode) {
+        if (!hostapA.hwMode.empty() && !hostapB.hwMode.empty() &&
+          hostapA.hwMode != hostapB.hwMode) {
           return conflict(
             std::format("configure different hw-modes ({} vs {})",
               hostapA.hwMode, hostapB.hwMode));
@@ -3545,10 +3633,10 @@ namespace stelleri::kernel {
         // two BSSIDs only if the security agrees; differing
         // security for one SSID is an operator error the
         // supplicant side would see as a flapping network.
-        if (!a.networks.empty() && !b.networks.empty()
-          && effectiveSsid(a.networks.front())
-            == effectiveSsid(b.networks.front())
-          && a.networks.front().security != b.networks.front().security) {
+        if (!a.networks.empty() && !b.networks.empty() &&
+          effectiveSsid(a.networks.front()) ==
+            effectiveSsid(b.networks.front()) &&
+          a.networks.front().security != b.networks.front().security) {
           return conflict(
             std::format("broadcast SSID '{}' with different security modes",
               a.networks.front().ssid));
@@ -3560,7 +3648,8 @@ namespace stelleri::kernel {
 
   Result<> applyWireless(const std::string& interface,
     const WirelessConfig& config,
-    const WirelessConfig& previous) {
+    const WirelessConfig& previous)
+  {
     if (config.hostap && config.mode != "hostap") {
       return fail(
         std::format(
@@ -3607,10 +3696,10 @@ namespace stelleri::kernel {
       }
       blobs = std::move(*credentialBlobs);
     }
-    if (config.country
-      && (config.country->size() != 2
-        || !std::isupper(static_cast<unsigned char>((*config.country)[0]))
-        || !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
+    if (config.country &&
+      (config.country->size() != 2 ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[0])) ||
+        !std::isupper(static_cast<unsigned char>((*config.country)[1])))) {
       return fail(std::format("invalid wireless country code '{}'",
                     config.country.value_or("")),
         EINVAL);
@@ -3623,8 +3712,8 @@ namespace stelleri::kernel {
     if (auto valid = validateWlanLongTail(config.longTail); !valid) {
       return valid;
     }
-    if (config.relativeRssi
-      && (*config.relativeRssi < -1 || *config.relativeRssi > 100)) {
+    if (config.relativeRssi &&
+      (*config.relativeRssi < -1 || *config.relativeRssi > 100)) {
       return fail("relative-rssi must be -1 (disable) or 0..100", EINVAL);
     }
     // Removing the whole wireless container for a VAP stelleri
@@ -3632,16 +3721,16 @@ namespace stelleri::kernel {
     // a pre-existing VAP (no parent in previous config) is left,
     // with its hostapd BSS disabled so a removed AP stops
     // beaconing instead of running the last SET fields forever.
-    if (config.empty() && !previous.parentDevice && previous.mode == "hostap"
-      && isWirelessInterface(interface)) {
+    if (config.empty() && !previous.parentDevice &&
+      previous.mode == "hostap" && isWirelessInterface(interface)) {
       if (auto control =
             WpaControl::connect(interface, hostapdControlDir(), "hostapd")) {
         [[maybe_unused]] auto disabled = control->command("DISABLE");
       }
       return {};
     }
-    if (config.empty() && previous.parentDevice
-      && isWirelessInterface(interface)) {
+    if (config.empty() && previous.parentDevice &&
+      isWirelessInterface(interface)) {
       if (hostapdAvailable(interface)) {
         if (auto control =
               WpaControl::connect(interface, hostapdControlDir(), "hostapd")) {
@@ -3659,11 +3748,11 @@ namespace stelleri::kernel {
     }
     if (!isWirelessInterface(interface)) {
       if (!config.parentDevice) {
-        return fail(
-          std::format("{} is not a wireless (net80211) interface and no "
-                      "parent-device is configured to clone a wlan VAP "
-                      "from",
-            interface));
+        return fail(std::format(
+          "{} is not a wireless (net80211) interface and no "
+          "parent-device is configured to clone a wlan VAP "
+          "from",
+          interface));
       }
       if (auto res = createWirelessVap(interface, *config.parentDevice,
             config.mode, config.macAddress, config.uniqueBssid,
@@ -3749,13 +3838,12 @@ namespace stelleri::kernel {
       return {};
     }
 
-    const bool stationLike = config.mode.empty() || config.mode == "station"
-      || config.mode == "adhoc" || config.mode == "ibss"
-      || config.mode == "mesh";
-    const bool needsWpa = stationLike
-      && (!config.networks.empty() || !previous.networks.empty()
-        || config.country.has_value() || config.scanIntervalSeconds
-        || config.relativeRssi || config.bgscanThresholdDb);
+    const bool stationLike = config.mode.empty() || config.mode == "station" ||
+      config.mode == "adhoc" || config.mode == "ibss" || config.mode == "mesh";
+    const bool needsWpa = stationLike &&
+      (!config.networks.empty() || !previous.networks.empty() ||
+        config.country.has_value() || config.scanIntervalSeconds ||
+        config.relativeRssi || config.bgscanThresholdDb);
     std::optional<WpaControl> control;
     if (needsWpa) {
       auto connected = WpaControl::connect(interface);
@@ -3911,7 +3999,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<WirelessState> readWirelessState(const std::string& interface) {
+  Result<WirelessState> readWirelessState(const std::string& interface)
+  {
     if (!isWirelessInterface(interface)) {
       return fail(
         std::format("{} is not a wireless (net80211) interface", interface),
@@ -3933,8 +4022,8 @@ namespace stelleri::kernel {
     if (auto request =
           net80211Request(interface, IEEE80211_IOC_REGDOMAIN, false, 0,
             &regdomain, static_cast<std::uint16_t>(sizeof(regdomain)))) {
-      if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z'
-        && regdomain.isocc[1] >= 'A' && regdomain.isocc[1] <= 'Z') {
+      if (regdomain.isocc[0] >= 'A' && regdomain.isocc[0] <= 'Z' &&
+        regdomain.isocc[1] >= 'A' && regdomain.isocc[1] <= 'Z') {
         state.country = std::string{regdomain.isocc[0], regdomain.isocc[1]};
       }
       state.regdomainSku = static_cast<std::uint32_t>(regdomain.regdomain);
@@ -3965,8 +4054,8 @@ namespace stelleri::kernel {
     const bool haveBssid =
       net80211Request(interface, IEEE80211_IOC_BSSID, false, 0, bssid.data(),
         static_cast<std::uint16_t>(bssid.size()))
-        .has_value()
-      && !isZeroMac(bssid);
+        .has_value() &&
+      !isZeroMac(bssid);
     if (haveBssid) {
       std::vector<std::uint8_t> buffer(sizeof(ieee80211req_sta_req) + 4096);
       std::memcpy(buffer.data(), bssid.data(), bssid.size());
@@ -3974,8 +4063,8 @@ namespace stelleri::kernel {
             net80211Request(interface, IEEE80211_IOC_STA_INFO, false, 0,
               buffer.data(), static_cast<std::uint16_t>(buffer.size()))) {
         const std::size_t infoOffset = offsetof(ieee80211req_sta_req, info);
-        if (request->i_len >= sizeof(ieee80211req_sta_info)
-          && infoOffset + sizeof(ieee80211req_sta_info) <= buffer.size()) {
+        if (request->i_len >= sizeof(ieee80211req_sta_info) &&
+          infoOffset + sizeof(ieee80211req_sta_info) <= buffer.size()) {
           ieee80211req_sta_info info{};
           std::memcpy(&info, buffer.data() + infoOffset, sizeof(info));
           state.bssid = formatMac(info.isi_macaddr);
@@ -4044,10 +4133,10 @@ namespace stelleri::kernel {
             state.channel = status->channel;
             state.operatingFrequency = status->operatingFrequency;
           }
-          if (!status->ssid && !status->bssid
-            && (state.wpaState == "DISCONNECTED"
-              || state.wpaState == "INACTIVE"
-              || state.wpaState == "INTERFACE_DISABLED")) {
+          if (!status->ssid && !status->bssid &&
+            (state.wpaState == "DISCONNECTED" ||
+              state.wpaState == "INACTIVE" ||
+              state.wpaState == "INTERFACE_DISABLED")) {
             // Not associated: kernel desired-SSID/BSSID must
             // not be reported as association state.
             state.ssid.reset();

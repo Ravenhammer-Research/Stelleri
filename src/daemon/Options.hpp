@@ -40,7 +40,8 @@ namespace stelleri::daemon {
   };
 
   inline std::optional<std::uint32_t> parseUnsigned(
-    const std::string& text, std::uint32_t max) {
+    const std::string& text, std::uint32_t max)
+  {
     if (text.empty()) {
       return std::nullopt;
     }
@@ -59,13 +60,14 @@ namespace stelleri::daemon {
 
   /// Parse ADDR:PORT or [IPv6]:PORT. Returns address and port.
   inline std::optional<std::pair<std::string, std::uint16_t>> parseSctpTarget(
-    const std::string& value) {
+    const std::string& value)
+  {
     std::string address;
     std::string portText;
     if (!value.empty() && value.front() == '[') {
       const auto close = value.find(']');
-      if (close == std::string::npos || close + 1 >= value.size()
-        || value[close + 1] != ':') {
+      if (close == std::string::npos || close + 1 >= value.size() ||
+        value[close + 1] != ':') {
         return std::nullopt;
       }
       address = value.substr(1, close - 1);
@@ -90,7 +92,8 @@ namespace stelleri::daemon {
   inline std::optional<Options> parseOptions(
     const std::vector<std::string>& args,
     std::filesystem::path yangDir,
-    std::string& error) {
+    std::string& error)
+  {
     Options options;
     options.yangDir = std::move(yangDir);
     // The daemon listens on a local UNIX socket; network transports

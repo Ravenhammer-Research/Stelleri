@@ -23,34 +23,38 @@ namespace stelleri::kernel {
     constexpr std::size_t kMaxLine = 64 * 1024;
     constexpr std::size_t kMaxReply = 1024 * 1024;
 
-    std::unexpected<Error> errnoFail(const std::string& what) {
+    std::unexpected<Error> errnoFail(const std::string& what)
+    {
       const int code = errno;
       return fail(std::format("{}: {}", what, std::strerror(code)), code);
     }
 
-    bool plainValueChar(unsigned char c) {
-      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-        || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '@'
-        || c == '-' || c == '/';
+    bool plainValueChar(unsigned char c)
+    {
+      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '@' ||
+        c == '-' || c == '/';
     }
 
-    bool validVerb(std::string_view verb) {
-      return !verb.empty()
-        && std::all_of(verb.begin(), verb.end(), [](unsigned char c) {
-             return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-               || c == '_';
-           });
+    bool validVerb(std::string_view verb)
+    {
+      return !verb.empty() &&
+        std::all_of(verb.begin(), verb.end(), [](unsigned char c) {
+          return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        });
     }
 
-    bool validKey(std::string_view key) {
-      return !key.empty()
-        && std::all_of(key.begin(), key.end(), [](unsigned char c) {
-             return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-               || c == '_' || c == '.' || c == '-';
-           });
+    bool validKey(std::string_view key)
+    {
+      return !key.empty() &&
+        std::all_of(key.begin(), key.end(), [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '.' || c == '-';
+        });
     }
 
-    std::string printableOnly(std::string_view text) {
+    std::string printableOnly(std::string_view text)
+    {
       std::string clean;
       for (const unsigned char c : text) {
         clean.push_back(c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '?');
@@ -60,8 +64,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::optional<std::string> SparveriusReply::field(
-    std::string_view key) const {
+  std::optional<std::string> SparveriusReply::field(std::string_view key) const
+  {
     const auto it = fields.find(std::string(key));
     if (it == fields.end()) {
       return std::nullopt;
@@ -69,7 +73,8 @@ namespace stelleri::kernel {
     return it->second;
   }
 
-  std::vector<std::string> SparveriusReply::list(std::string_view key) const {
+  std::vector<std::string> SparveriusReply::list(std::string_view key) const
+  {
     std::vector<std::string> result;
     for (const auto& [name, value] : repeated) {
       if (name == key) {
@@ -79,7 +84,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  std::string sparveriusEncodeValue(std::string_view value) {
+  std::string sparveriusEncodeValue(std::string_view value)
+  {
     static constexpr char kHex[] = "0123456789ABCDEF";
     std::string encoded;
     for (const unsigned char c : value) {
@@ -94,7 +100,8 @@ namespace stelleri::kernel {
     return encoded;
   }
 
-  std::optional<std::string> sparveriusDecodeValue(std::string_view value) {
+  std::optional<std::string> sparveriusDecodeValue(std::string_view value)
+  {
     const auto hexValue = [](char c) -> int {
       if (c >= '0' && c <= '9') {
         return c - '0';
@@ -127,8 +134,8 @@ namespace stelleri::kernel {
     return decoded;
   }
 
-  Result<std::string> encodeSparveriusRequest(
-    const SparveriusRequest& request) {
+  Result<std::string> encodeSparveriusRequest(const SparveriusRequest& request)
+  {
     if (!validVerb(request.verb)) {
       return fail(
         std::format("invalid sparverius IPC verb '{}'", request.verb));
@@ -150,7 +157,8 @@ namespace stelleri::kernel {
     return line;
   }
 
-  Result<SparveriusReply> parseSparveriusReply(std::string_view text) {
+  Result<SparveriusReply> parseSparveriusReply(std::string_view text)
+  {
     // Lines: first is OK [key=value ...] or ERR <code> [message];
     // status replies may add FIELD key=value lines and end with
     // END. A single OK/ERR line with no END is also complete
@@ -182,8 +190,8 @@ namespace stelleri::kernel {
         first.size() > 3 ? first.substr(4) : std::string_view{};
       const auto split = rest.find(' ');
       const std::string code(rest.substr(0, split));
-      const bool codeShape = !code.empty()
-        && std::all_of(code.begin(), code.end(),
+      const bool codeShape = !code.empty() &&
+        std::all_of(code.begin(), code.end(),
           [](unsigned char c) { return (c >= 'a' && c <= 'z') || c == '-'; });
       if (!codeShape) {
         return fail("malformed reply from the sparverius control socket");
@@ -202,14 +210,15 @@ namespace stelleri::kernel {
       while (!rest.empty()) {
         const auto split = rest.find(' ');
         const auto token = rest.substr(0, split);
-        rest = split == std::string_view::npos ? std::string_view{}
-                                               : rest.substr(split + 1);
+        rest = split == std::string_view::npos
+          ? std::string_view{}
+          : rest.substr(split + 1);
         if (token.empty()) {
           continue;
         }
         const auto equals = token.find('=');
-        if (equals == std::string_view::npos
-          || !validKey(token.substr(0, equals))) {
+        if (equals == std::string_view::npos ||
+          !validKey(token.substr(0, equals))) {
           return fail(std::format(
             "malformed field in sparverius reply: {}", printableOnly(token)));
         }
@@ -250,7 +259,8 @@ namespace stelleri::kernel {
   }
 
   bool sparveriusSocketPresent(
-    const std::optional<std::filesystem::path>& socketPath) {
+    const std::optional<std::filesystem::path>& socketPath)
+  {
     if (!socketPath || socketPath->empty()) {
       return false;
     }
@@ -261,7 +271,8 @@ namespace stelleri::kernel {
   Result<SparveriusReply> sparveriusRequest(
     const std::optional<std::filesystem::path>& socketPath,
     const SparveriusRequest& request,
-    int timeoutSeconds) {
+    int timeoutSeconds)
+  {
     if (!socketPath || socketPath->empty()) {
       return fail(std::format(
         "{} is not available: no sparverius control socket is configured (sparverius supervises jails, VMs and ZFS; stelleri does not emulate it locally)",
@@ -308,10 +319,9 @@ namespace stelleri::kernel {
     if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
       return errnoFail("fcntl sparverius control socket");
     }
-    if (::connect(
-          fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address))
-        < 0
-      && errno != EINPROGRESS) {
+    if (::connect(fd.get(), reinterpret_cast<sockaddr*>(&address),
+          sizeof(address)) < 0 &&
+      errno != EINPROGRESS) {
       return errnoFail(std::format(
         "connect to sparverius control socket {}", socketPath->string()));
     }
@@ -331,8 +341,7 @@ namespace stelleri::kernel {
     int socketError = 0;
     socklen_t errorLength = sizeof(socketError);
     if (::getsockopt(
-          fd.get(), SOL_SOCKET, SO_ERROR, &socketError, &errorLength)
-      < 0) {
+          fd.get(), SOL_SOCKET, SO_ERROR, &socketError, &errorLength) < 0) {
       return errnoFail("getsockopt sparverius control socket");
     }
     if (socketError != 0) {
@@ -346,11 +355,9 @@ namespace stelleri::kernel {
     timeval timeout{};
     timeout.tv_sec = timeoutSeconds;
     if (::setsockopt(
-          fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))
-        < 0
-      || ::setsockopt(
-           fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))
-        < 0) {
+          fd.get(), SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0 ||
+      ::setsockopt(
+        fd.get(), SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
       return errnoFail("setsockopt sparverius control socket");
     }
 

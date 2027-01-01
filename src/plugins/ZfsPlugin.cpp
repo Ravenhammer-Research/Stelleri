@@ -19,7 +19,8 @@ namespace stelleri {
     using Entries = std::map<std::string, libyang::DataNode>;
 
     std::map<std::string, libyang::DataNode> subEntries(
-      const libyang::DataNode& pool, const char* listName) {
+      const libyang::DataNode& pool, const char* listName)
+    {
       std::map<std::string, libyang::DataNode> result;
       for (auto entry : yang::children(pool, listName, kModule)) {
         if (auto name = yang::value(entry, "name", kModule)) {
@@ -29,14 +30,16 @@ namespace stelleri {
       return result;
     }
 
-    bool destroyOnRemove(const libyang::DataNode& entry) {
+    bool destroyOnRemove(const libyang::DataNode& entry)
+    {
       return yang::boolean(entry, "destroy-on-remove", kModule)
         .value_or(false);
     }
 
     Result<> validatePool(const std::string& name,
       const libyang::DataNode& pool,
-      const std::optional<libyang::DataNode>& previousPool) {
+      const std::optional<libyang::DataNode>& previousPool)
+    {
       const bool create =
         yang::boolean(pool, "create", kModule).value_or(false);
       const auto vdevs = yang::children(pool, "vdev", kModule);
@@ -80,16 +83,16 @@ namespace stelleri {
           }
           return fields;
         };
-        if (vdevSpec(pool) != vdevSpec(*previousPool)
-          && !vdevSpec(*previousPool).empty()) {
+        if (vdevSpec(pool) != vdevSpec(*previousPool) &&
+          !vdevSpec(*previousPool).empty()) {
           return fail(std::format(
             "zfs pool '{}': changing the vdev layout of an existing pool is not a configuration edit stelleri applies (pool topology changes are explicit zpool add/attach operations, not modeled); refusing rather than silently ignoring the new layout",
             name));
         }
       }
       for (const auto& [datasetName, dataset] : subEntries(pool, "dataset")) {
-        if (datasetName != name
-          && !datasetName.starts_with(std::format("{}/", name))) {
+        if (datasetName != name &&
+          !datasetName.starts_with(std::format("{}/", name))) {
           return fail(std::format(
             "zfs dataset '{}' is configured under pool '{}' but its name does not start with that pool",
             datasetName, name));
@@ -126,8 +129,8 @@ namespace stelleri {
       for (const auto& [snapshotName, snapshot] :
         subEntries(pool, "snapshot")) {
         [[maybe_unused]] const auto& snapshotEntry = snapshot;
-        if (!snapshotName.starts_with(std::format("{}/", name))
-          && !snapshotName.starts_with(std::format("{}@", name))) {
+        if (!snapshotName.starts_with(std::format("{}/", name)) &&
+          !snapshotName.starts_with(std::format("{}@", name))) {
           return fail(std::format(
             "zfs snapshot '{}' is configured under pool '{}' but its name does not start with that pool",
             snapshotName, name));
@@ -139,14 +142,18 @@ namespace stelleri {
   } // namespace
 
   ZfsPlugin::ZfsPlugin(Backend backend)
-    : m_backend(std::move(backend)) {}
+    : m_backend(std::move(backend))
+  {
+  }
 
-  std::vector<std::string> ZfsPlugin::roots() const {
+  std::vector<std::string> ZfsPlugin::roots() const
+  {
     return {kRootPath};
   }
 
   Result<> ZfsPlugin::apply(const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const Entries desired =
       sparverius_plugin::entriesByKey(candidate, kRootPath, "pool", kModule);
     const Entries previous =
@@ -228,8 +235,8 @@ namespace stelleri {
           spec.emplace_back(std::format("{}.snapshot", prefix), *rollback);
         }
       }
-      if (before != previous.end() && rollbackIndex == 0
-        && sparverius_plugin::flattenSpec(before->second) == spec) {
+      if (before != previous.end() && rollbackIndex == 0 &&
+        sparverius_plugin::flattenSpec(before->second) == spec) {
         continue;
       }
       operations.push_back(
@@ -246,12 +253,13 @@ namespace stelleri {
       return {};
     }
     if (!m_backend.socketPresent || !m_backend.socketPresent()) {
-      return fail("ZFS lifecycle needs sparverius: its control socket "
-                  "is absent, so stelleri cannot import, create or "
-                  "destroy pools, datasets or snapshots (sparverius "
-                  "owns pool import/mount sequencing; stelleri owns "
-                  "the configuration and does not link libzfs). "
-                  "Nothing was applied.");
+      return fail(
+        "ZFS lifecycle needs sparverius: its control socket "
+        "is absent, so stelleri cannot import, create or "
+        "destroy pools, datasets or snapshots (sparverius "
+        "owns pool import/mount sequencing; stelleri owns "
+        "the configuration and does not link libzfs). "
+        "Nothing was applied.");
     }
     for (const auto& operation : operations) {
       kernel::SparveriusRequest request;
@@ -267,7 +275,8 @@ namespace stelleri {
   }
 
   Result<> ZfsPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     const Entries desired =
       sparverius_plugin::entriesByKey(root, kRootPath, "pool", kModule);
     if (desired.empty()) {
@@ -323,35 +332,36 @@ namespace stelleri {
             "scrub-percent", "snapshot-count", "error"});
         // Indexed sub-state: dataset.<i>.name plus leaves,
         // snapshot.<i>.name plus leaves.
-        const auto fillIndexed = [&reply](libyang::DataNode& parent,
-                                   const char* listName,
-                                   const std::string& prefix,
-                                   const std::vector<std::string>& leaves) {
-          std::map<std::string, libyang::DataNode> byName;
-          for (auto entry : yang::children(parent, listName, kModule)) {
-            if (auto entryName = yang::value(entry, "name", kModule)) {
-              byName.emplace(*entryName, entry);
-            }
-          }
-          for (int i = 0;; ++i) {
-            const std::string base = std::format("{}.{}", prefix, i);
-            const auto entryName = reply->field(std::format("{}.name", base));
-            if (!entryName) {
-              break;
-            }
-            auto it = byName.find(*entryName);
-            if (it == byName.end()) {
-              continue; // unconfigured: count only, not adopted
-            }
-            for (const auto& leaf : leaves) {
-              if (auto value =
-                    reply->field(std::format("{}.{}", base, leaf))) {
-                it->second.newPath(std::format("state/{}", leaf), *value,
-                  libyang::CreationOptions::Update);
+        const auto fillIndexed =
+          [&reply](libyang::DataNode& parent, const char* listName,
+            const std::string& prefix,
+            const std::vector<std::string>& leaves) {
+            std::map<std::string, libyang::DataNode> byName;
+            for (auto entry : yang::children(parent, listName, kModule)) {
+              if (auto entryName = yang::value(entry, "name", kModule)) {
+                byName.emplace(*entryName, entry);
               }
             }
-          }
-        };
+            for (int i = 0;; ++i) {
+              const std::string base = std::format("{}.{}", prefix, i);
+              const auto entryName =
+                reply->field(std::format("{}.name", base));
+              if (!entryName) {
+                break;
+              }
+              auto it = byName.find(*entryName);
+              if (it == byName.end()) {
+                continue; // unconfigured: count only, not adopted
+              }
+              for (const auto& leaf : leaves) {
+                if (auto value =
+                      reply->field(std::format("{}.{}", base, leaf))) {
+                  it->second.newPath(std::format("state/{}", leaf), *value,
+                    libyang::CreationOptions::Update);
+                }
+              }
+            }
+          };
         fillIndexed(pool, "dataset", "dataset",
           {"present", "used-bytes", "available-bytes", "referenced-bytes",
             "mounted", "error"});

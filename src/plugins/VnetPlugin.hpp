@@ -88,7 +88,9 @@ namespace stelleri {
         })
         , applyInJail([](int jid, const kernel::JailNetworkOps& ops) {
           return kernel::applyInJail(jid, ops);
-        }) {}
+        })
+      {
+      }
     };
 
     explicit VnetPlugin(Backend backend = {});

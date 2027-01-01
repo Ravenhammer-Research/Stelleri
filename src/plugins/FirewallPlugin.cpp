@@ -36,7 +36,8 @@ namespace stelleri {
 
     void collectDirections(const libyang::DataNode& acls,
       std::map<std::string, Attachments>& result,
-      const std::string& scope = {}) {
+      const std::string& scope = {})
+    {
       auto attachment = yang::child(acls, "attachment-points");
       if (!attachment) {
         return;
@@ -82,7 +83,8 @@ namespace stelleri {
       std::vector<kernel::IpfwRule> rules; // planned rules, in order
     };
 
-    std::optional<kernel::Address> parseNetwork(const std::string& text) {
+    std::optional<kernel::Address> parseNetwork(const std::string& text)
+    {
       kernel::Address address;
       std::string host = text;
       if (auto slash = text.find('/'); slash != std::string::npos) {
@@ -114,13 +116,15 @@ namespace stelleri {
       return address;
     }
 
-    std::string identitySuffix(const std::string& value) {
+    std::string identitySuffix(const std::string& value)
+    {
       const auto colon = value.rfind(':');
       return colon == std::string::npos ? value : value.substr(colon + 1);
     }
 
     Result<std::optional<std::pair<std::uint16_t, std::uint16_t>>> portRange(
-      const libyang::DataNode& container) {
+      const libyang::DataNode& container)
+    {
       if (!container.child()) {
         // libyang materializes empty non-presence containers for every case.
         return std::optional<std::pair<std::uint16_t, std::uint16_t>>{};
@@ -143,7 +147,8 @@ namespace stelleri {
     // Every leaf below matches/actions must be one the encoder honours;
     // anything else is an explicit error, never silently ignored.
     Result<> checkSupportedLeaves(
-      const libyang::DataNode& node, const std::string& path) {
+      const libyang::DataNode& node, const std::string& path)
+    {
       static const std::set<std::string> kSupported = {
         "matches/ipv4/protocol",
         "matches/ipv4/source-ipv4-network",
@@ -189,9 +194,9 @@ namespace stelleri {
         const std::string childPath = std::format("{}/{}", path, name);
         if (!child->child()) {
           // Leaf (or empty materialized container).
-          if (name == "ipv4" || name == "ipv6" || name == "tcp"
-            || name == "udp" || name == "eth" || name == "icmp"
-            || name == "mpls") {
+          if (name == "ipv4" || name == "ipv6" || name == "tcp" ||
+            name == "udp" || name == "eth" || name == "icmp" ||
+            name == "mpls") {
             continue; // empty non-presence container
           }
           if (!kSupported.contains(childPath)) {
@@ -215,7 +220,8 @@ namespace stelleri {
       bool pureEth() const { return eth && !ipv4 && !ipv6; }
     };
 
-    Result<AclType> aclTypeOf(const libyang::DataNode& acl) {
+    Result<AclType> aclTypeOf(const libyang::DataNode& acl)
+    {
       auto type = yang::value(acl, "type");
       if (!type) {
         return fail("ACL has no type");
@@ -245,7 +251,8 @@ namespace stelleri {
     /// ietf-yang-types mac-address: six hex pairs, colon separated.
     /// libyang already validated the pattern; parse strictly anyway so a
     /// value that reaches here in another form fails loudly.
-    std::optional<kernel::MacAddress> parseMac(const std::string& text) {
+    std::optional<kernel::MacAddress> parseMac(const std::string& text)
+    {
       if (text.size() != 17) {
         return std::nullopt;
       }
@@ -265,8 +272,8 @@ namespace stelleri {
         };
         const auto high = digit(text[i * 3]);
         const auto low = digit(text[i * 3 + 1]);
-        if (!high || !low
-          || (i + 1 < mac.bytes.size() && text[i * 3 + 2] != ':')) {
+        if (!high || !low ||
+          (i + 1 < mac.bytes.size() && text[i * 3 + 2] != ':')) {
           return std::nullopt;
         }
         mac.bytes[i] = static_cast<std::uint8_t>((*high << 4) | *low);
@@ -277,7 +284,8 @@ namespace stelleri {
     /// ietf-ethertypes ethertype leaf: a uint16 or one of the module's
     /// enumeration names. The table is the bundled module's full enum
     /// set (ietf-ethertypes@2019-03-04); keep it in sync with that file.
-    std::optional<std::uint16_t> etherTypeValue(const std::string& text) {
+    std::optional<std::uint16_t> etherTypeValue(const std::string& text)
+    {
       static const std::map<std::string, std::uint16_t> kNamed = {
         {"ipv4", 2048},
         {"arp", 2054},
@@ -335,12 +343,14 @@ namespace stelleri {
         if (used == text.size() && number <= 0xffff) {
           return static_cast<std::uint16_t>(number);
         }
-      } catch (...) {}
+      } catch (...) {
+      }
       return std::nullopt;
     }
 
     Result<kernel::IpfwRule> encodeAce(
-      const libyang::DataNode& ace, std::uint8_t set, const AclType& aclType) {
+      const libyang::DataNode& ace, std::uint8_t set, const AclType& aclType)
+    {
       kernel::IpfwRule rule;
       rule.set = set;
       // Plain IPv4/IPv6 ACLs constrain every ACE to that family, as
@@ -472,9 +482,9 @@ namespace stelleri {
             return std::unexpected(source.error());
           }
           rule.source = *source;
-          auto destination =
-            parseField(fam == AF_INET ? "destination-ipv4-network"
-                                      : "destination-ipv6-network");
+          auto destination = parseField(fam == AF_INET
+              ? "destination-ipv4-network"
+              : "destination-ipv6-network");
           if (!destination) {
             return std::unexpected(destination.error());
           }
@@ -527,16 +537,16 @@ namespace stelleri {
         // Layer-4 matches in a single-family mixed ACL are that
         // family's; in mixed-eth-ipv4-ipv6 with no IP container they
         // stay family-less and match either at layer 2.
-        if ((sawTcp || sawUdp) && rule.family == 0
-          && aclType.ipv4 != aclType.ipv6) {
+        if ((sawTcp || sawUdp) && rule.family == 0 &&
+          aclType.ipv4 != aclType.ipv6) {
           rule.family = aclType.ipv4 ? AF_INET : AF_INET6;
         }
         // An ethertype that is not the family of the ACE's IP/L4
         // matches can never match them (ethertype arp + ipv4
         // source, ethertype ipv6 + tcp in a mixed-eth-ipv4 ACL).
         // Ethertype-only ACEs in a mixed ACL stay legal.
-        if (rule.etherType && rule.family != 0
-          && (sawIpv4 || sawIpv6 || sawTcp || sawUdp)) {
+        if (rule.etherType && rule.family != 0 &&
+          (sawIpv4 || sawIpv6 || sawTcp || sawUdp)) {
           const std::uint16_t want = rule.family == AF_INET ? 0x0800 : 0x86dd;
           if (*rule.etherType != want) {
             return fail("ACE ethertype does not match its IP matches");
@@ -587,7 +597,8 @@ namespace stelleri {
 
     Result<Plan> planAcl(const libyang::DataNode& acl,
       const Attachments& attachments,
-      std::uint16_t set) {
+      std::uint16_t set)
+    {
       if (set > 30) {
         return fail("ipfw set must be 0..30 (31 is the reserved set)");
       }
@@ -621,11 +632,11 @@ namespace stelleri {
           targets.push_back(Attachment{rule->direction, rule->interface});
         }
         for (const auto& attachment : targets) {
-          if (rule->direction != kernel::IpfwDirection::None
-            && !attachments.empty()
-            && (rule->direction != attachment.direction
-              || (!rule->interface.empty()
-                && rule->interface != attachment.interface))) {
+          if (rule->direction != kernel::IpfwDirection::None &&
+            !attachments.empty() &&
+            (rule->direction != attachment.direction ||
+              (!rule->interface.empty() &&
+                rule->interface != attachment.interface))) {
             return fail(std::format(
               "ACE {}: ingress/egress-interface match conflicts with its attachment point",
               aceName));
@@ -662,7 +673,8 @@ namespace stelleri {
     };
 
     Result<std::map<std::uint8_t, Plan>> plans(
-      const std::optional<libyang::DataNode>& tree, bool strict) {
+      const std::optional<libyang::DataNode>& tree, bool strict)
+    {
       std::map<std::string, Attachments> attachments;
       std::vector<AclDescriptor> descriptors;
 
@@ -828,7 +840,8 @@ namespace stelleri {
     };
 
     std::optional<std::uint64_t> u64Leaf(
-      const libyang::DataNode& node, const char* name) {
+      const libyang::DataNode& node, const char* name)
+    {
       auto text = localyang::value(node, name);
       if (!text) {
         return std::nullopt;
@@ -846,7 +859,8 @@ namespace stelleri {
     }
 
     Result<IpfwObjects> ipfwObjects(
-      const std::optional<libyang::DataNode>& tree, bool strict) {
+      const std::optional<libyang::DataNode>& tree, bool strict)
+    {
       IpfwObjects result;
       auto ipfw = yang::subtree(tree, "/stelleri-ipfw:ipfw");
       if (!ipfw) {
@@ -874,8 +888,8 @@ namespace stelleri {
             }
           }
           nat.interface = localyang::value(entry, "interface").value_or("");
-          if (nat.instance == 0 || nat.instance > 65534
-            || (nat.address.has_value() == !nat.interface.empty())) {
+          if (nat.instance == 0 || nat.instance > 65534 ||
+            (nat.address.has_value() == !nat.interface.empty())) {
             if (
               auto res = failOrSkip(std::format(
                 "NAT44 instance {}: needs a number 1..65534 and exactly one of address/interface",
@@ -960,7 +974,8 @@ namespace stelleri {
     /// back best-effort (previous value reconfigured, new one destroyed).
     Result<> configureObjects(kernel::IpfwSocket& socket,
       const IpfwObjects& desired,
-      const IpfwObjects& previous) {
+      const IpfwObjects& previous)
+    {
       auto rollback = [&socket, &desired, &previous]() {
         for (const auto& [number, nat] : desired.nat) {
           const auto old = previous.nat.find(number);
@@ -1033,7 +1048,8 @@ namespace stelleri {
     /// still references them.
     Result<> destroyRemovedObjects(kernel::IpfwSocket& socket,
       const IpfwObjects& desired,
-      const IpfwObjects& previous) {
+      const IpfwObjects& previous)
+    {
       for (const auto& [number, queue] : previous.queues) {
         [[maybe_unused]] const auto& unused = queue;
         if (!desired.queues.contains(number)) {
@@ -1064,12 +1080,13 @@ namespace stelleri {
     /// True when any planned rule matches on the Ethernet header
     /// (O_LAYER2): such rules only evaluate when net.link.ether.ipfw
     /// subjects frames to ipfw.
-    bool hasLayer2Rules(const std::map<std::uint8_t, Plan>& plans) {
+    bool hasLayer2Rules(const std::map<std::uint8_t, Plan>& plans)
+    {
       for (const auto& [set, plan] : plans) {
         [[maybe_unused]] const auto planSet = set;
         for (const auto& rule : plan.rules) {
-          if (rule.layer2 || rule.sourceMac || rule.destinationMac
-            || rule.etherType) {
+          if (rule.layer2 || rule.sourceMac || rule.destinationMac ||
+            rule.etherType) {
             return true;
           }
         }
@@ -1084,16 +1101,17 @@ namespace stelleri {
     bool firewallChanged(const std::map<std::uint8_t, Plan>& desired,
       const std::map<std::uint8_t, Plan>& previous,
       const IpfwObjects& desiredObjects,
-      const IpfwObjects& previousObjects) {
-      if (!(desiredObjects.nat == previousObjects.nat)
-        || !(desiredObjects.pipes == previousObjects.pipes)
-        || !(desiredObjects.queues == previousObjects.queues)) {
+      const IpfwObjects& previousObjects)
+    {
+      if (!(desiredObjects.nat == previousObjects.nat) ||
+        !(desiredObjects.pipes == previousObjects.pipes) ||
+        !(desiredObjects.queues == previousObjects.queues)) {
         return true;
       }
       for (const auto& [set, plan] : previous) {
         const auto it = desired.find(set);
-        if (it == desired.end()
-          || it->second.fingerprint != plan.fingerprint) {
+        if (it == desired.end() ||
+          it->second.fingerprint != plan.fingerprint) {
           return true;
         }
       }
@@ -1117,7 +1135,8 @@ namespace stelleri {
       const std::map<std::uint8_t, Plan>& desired,
       const std::map<std::uint8_t, Plan>& previous,
       const IpfwObjects& desiredObjects,
-      const IpfwObjects& previousObjects) {
+      const IpfwObjects& previousObjects)
+    {
       std::set<std::uint8_t> sets;
       for (const auto& [set, plan] : previous) {
         sets.insert(set);
@@ -1128,9 +1147,10 @@ namespace stelleri {
 
       // NAT44 instances and dummynet pipes/queues first, so the rules
       // added below can reference them.
-      const bool objectsChanged = !(desiredObjects.nat == previousObjects.nat)
-        || !(desiredObjects.pipes == previousObjects.pipes)
-        || !(desiredObjects.queues == previousObjects.queues);
+      const bool objectsChanged =
+        !(desiredObjects.nat == previousObjects.nat) ||
+        !(desiredObjects.pipes == previousObjects.pipes) ||
+        !(desiredObjects.queues == previousObjects.queues);
       if (objectsChanged) {
         if (auto res =
               configureObjects(socket, desiredObjects, previousObjects);
@@ -1142,8 +1162,9 @@ namespace stelleri {
       for (const auto set : sets) {
         const auto oldIt = previous.find(set);
         const auto newIt = desired.find(set);
-        const bool changed = newIt == desired.end() || oldIt == previous.end()
-          || oldIt->second.fingerprint != newIt->second.fingerprint;
+        const bool changed = newIt == desired.end() ||
+          oldIt == previous.end() ||
+          oldIt->second.fingerprint != newIt->second.fingerprint;
         if (!changed) {
           continue;
         }
@@ -1187,14 +1208,16 @@ namespace stelleri {
 
   } // namespace
 
-  std::vector<std::string> FirewallPlugin::roots() const {
+  std::vector<std::string> FirewallPlugin::roots() const
+  {
     return {"/ietf-access-control-list:acls",
       "/ietf-network-instance:network-instances", "/stelleri-ipfw:ipfw"};
   }
 
   Result<> FirewallPlugin::apply(
     const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     auto previous = plans(running, false);
     if (!previous) {
       return std::unexpected(previous.error());
@@ -1324,7 +1347,8 @@ namespace stelleri {
   }
 
   Result<> FirewallPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context&) {
+    std::optional<libyang::DataNode>& root, libyang::Context&)
+  {
     if (!root) {
       return {};
     }
@@ -1367,19 +1391,18 @@ namespace stelleri {
         }
         for (std::size_t i = 0; i < kernelRules->size(); ++i) {
           const auto& kernelRule = (*kernelRules)[i];
-          if (consumed[i] || kernelRule.set != plan.set
-            || kernelRule.number == 65535
-            || kernelRule.words != encoded->words) {
+          if (consumed[i] || kernelRule.set != plan.set ||
+            kernelRule.number == 65535 || kernelRule.words != encoded->words) {
             continue;
           }
           // Cross-check the decoded direction/interface and
           // port ranges (host order in the instruction words).
           auto decoded = kernel::decodeIpfwRule(kernelRule.words);
-          if (!decoded || decoded->direction != planned.attachment.direction
-            || decoded
-                 ->interface != planned.attachment.interface || decoded->sourcePort != planned.rule.sourcePort
-            || decoded->destinationPort != planned.rule.destinationPort
-            || decoded->action != kernel::IpfwAction::Count) {
+          if (!decoded || decoded->direction != planned.attachment.direction ||
+            decoded->interface != planned.attachment.interface ||
+            decoded->sourcePort != planned.rule.sourcePort ||
+            decoded->destinationPort != planned.rule.destinationPort ||
+            decoded->action != kernel::IpfwAction::Count) {
             continue;
           }
           consumed[i] = true;

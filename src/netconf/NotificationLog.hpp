@@ -31,7 +31,9 @@ namespace stelleri::netconf {
   class NotificationLog {
   public:
     explicit NotificationLog(std::size_t capacity = 1024)
-      : m_capacity(capacity) {}
+      : m_capacity(capacity)
+    {
+    }
 
     void record(std::time_t timestamp, const libyang::DataNode& notification);
     std::vector<LoggedNotification> replay(

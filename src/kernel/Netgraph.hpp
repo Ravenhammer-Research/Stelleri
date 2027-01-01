@@ -792,7 +792,9 @@ namespace stelleri::kernel {
 
   private:
     explicit NetgraphSocket(UniqueFd fd)
-      : m_fd(std::move(fd)) {}
+      : m_fd(std::move(fd))
+    {
+    }
 
     UniqueFd m_fd;
     std::uint32_t m_token = 0;

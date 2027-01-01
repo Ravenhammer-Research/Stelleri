@@ -74,31 +74,38 @@ namespace stelleri::kernel {
     // included from userland.
     constexpr std::uint32_t kInfiniteLifetime = 0xffffffffu;
 
-    Error errnoError(std::string_view what) {
+    Error errnoError(std::string_view what)
+    {
       return Error(std::format("{}: {}", what, std::strerror(errno)), errno);
     }
 
-    UniqueFd controlSocket(int family) {
+    UniqueFd controlSocket(int family)
+    {
       return UniqueFd(::socket(family, SOCK_DGRAM, 0));
     }
 
-    void fillName(ifreq& req, const std::string& name) {
+    void fillName(ifreq& req, const std::string& name)
+    {
       ::strlcpy(req.ifr_name, name.c_str(), IFNAMSIZ);
     }
 
-    void fillName(ifaliasreq& req, const std::string& name) {
+    void fillName(ifaliasreq& req, const std::string& name)
+    {
       ::strlcpy(req.ifra_name, name.c_str(), IFNAMSIZ);
     }
 
-    void fillName(in6_aliasreq& req, const std::string& name) {
+    void fillName(in6_aliasreq& req, const std::string& name)
+    {
       ::strlcpy(req.ifra_name, name.c_str(), IFNAMSIZ);
     }
 
-    void fillName(in6_ifreq& req, const std::string& name) {
+    void fillName(in6_ifreq& req, const std::string& name)
+    {
       ::strlcpy(req.ifr_name, name.c_str(), IFNAMSIZ);
     }
 
-    in_addr prefixToMask4(std::uint8_t prefix) {
+    in_addr prefixToMask4(std::uint8_t prefix)
+    {
       in_addr mask{};
       auto* bytes = reinterpret_cast<std::uint8_t*>(&mask);
       for (std::uint8_t i = 0; i < prefix && i < 32; ++i) {
@@ -107,7 +114,8 @@ namespace stelleri::kernel {
       return mask;
     }
 
-    in6_addr prefixToMask6(std::uint8_t prefix) {
+    in6_addr prefixToMask6(std::uint8_t prefix)
+    {
       in6_addr mask{};
       for (std::uint8_t i = 0; i < prefix && i < 128; ++i) {
         mask.s6_addr[i / 8] |= static_cast<std::uint8_t>(0x80u >> (i % 8));
@@ -115,7 +123,8 @@ namespace stelleri::kernel {
       return mask;
     }
 
-    std::uint8_t maskToPrefix(const std::uint8_t* bytes, std::size_t len) {
+    std::uint8_t maskToPrefix(const std::uint8_t* bytes, std::size_t len)
+    {
       std::uint8_t prefix = 0;
       for (std::size_t i = 0; i < len; ++i) {
         std::uint8_t value = bytes[i];
@@ -207,7 +216,8 @@ namespace stelleri::kernel {
 #endif
 
     const char* lookupName(
-      const ifmedia_description* table, std::size_t count, int word) {
+      const ifmedia_description* table, std::size_t count, int word)
+    {
       for (std::size_t i = 0; i < count; ++i) {
         if (table[i].ifmt_string && table[i].ifmt_word == word) {
           return table[i].ifmt_string;
@@ -218,10 +228,11 @@ namespace stelleri::kernel {
 
     std::optional<int> lookupWord(const ifmedia_description* table,
       std::size_t count,
-      const std::string& name) {
+      const std::string& name)
+    {
       for (std::size_t i = 0; i < count; ++i) {
-        if (table[i].ifmt_string
-          && ::strcasecmp(table[i].ifmt_string, name.c_str()) == 0) {
+        if (table[i].ifmt_string &&
+          ::strcasecmp(table[i].ifmt_string, name.c_str()) == 0) {
           return table[i].ifmt_word;
         }
       }
@@ -281,7 +292,8 @@ namespace stelleri::kernel {
       {"txtlsrtlmt", IFCAP_TXTLS_RTLMT}, // ifconfig(8) spelling
     };
 
-    Address addressFromSockaddr(const sockaddr* sa, const sockaddr* mask) {
+    Address addressFromSockaddr(const sockaddr* sa, const sockaddr* mask)
+    {
       Address result;
       if (!sa) {
         return result;
@@ -312,11 +324,13 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  bool InterfaceState::enabled() const {
+  bool InterfaceState::enabled() const
+  {
     return (flags & IFF_UP) != 0;
   }
 
-  std::string formatAddress(const Address& address) {
+  std::string formatAddress(const Address& address)
+  {
     char buffer[INET6_ADDRSTRLEN] = {};
     if (address.family == AF_INET) {
       ::inet_ntop(AF_INET, address.bytes.data(), buffer, sizeof(buffer));
@@ -326,7 +340,8 @@ namespace stelleri::kernel {
     return std::format("{}/{}", buffer, address.prefixLength);
   }
 
-  Result<std::vector<std::string>> linkLocalAddresses() {
+  Result<std::vector<std::string>> linkLocalAddresses()
+  {
     // Interface::get() deliberately omits link-local addresses, so they are
     // read from getifaddrs(3) directly here.
     ifaddrs* ifap = nullptr;
@@ -351,19 +366,23 @@ namespace stelleri::kernel {
     return result;
   }
 
-  std::uint64_t unicastPackets(std::uint64_t total, std::uint64_t multicast) {
+  std::uint64_t unicastPackets(std::uint64_t total, std::uint64_t multicast)
+  {
     return total >= multicast ? total - multicast : 0;
   }
 
-  bool MediaState::carrier() const {
+  bool MediaState::carrier() const
+  {
     return (status & IFM_AVALID) != 0;
   }
 
-  bool MediaState::activeNow() const {
+  bool MediaState::activeNow() const
+  {
     return (status & IFM_ACTIVE) != 0;
   }
 
-  std::string mediaName(std::uint32_t media) {
+  std::string mediaName(std::uint32_t media)
+  {
     const int type = static_cast<int>(IFM_TYPE(media));
     const int subtype = static_cast<int>(IFM_SUBTYPE(media));
 
@@ -377,9 +396,9 @@ namespace stelleri::kernel {
         result = name;
       }
     }
-#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS)                               \
-  || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS)                                   \
-  || defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
+#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) ||                            \
+  defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS) ||                                   \
+  defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
     if (result.empty() && type == IFM_IEEE80211) {
       if (const char* name = lookupName(
             kWifiSubtypeNames, std::size(kWifiSubtypeNames), subtype)) {
@@ -424,23 +443,23 @@ namespace stelleri::kernel {
     // Options are everything that is neither type nor subtype.
     const auto options = media & ~(IFM_NMASK | IFM_TMASK | IFM_ETH_XTYPE);
     std::uint32_t printed = 0;
-    auto appendOptions = [&](const ifmedia_description* table,
-                           std::size_t count) {
-      for (std::size_t i = 0; i < count; ++i) {
-        const auto& desc = table[i];
-        if (!desc.ifmt_string || !desc.ifmt_word) {
-          continue;
+    auto appendOptions =
+      [&](const ifmedia_description* table, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+          const auto& desc = table[i];
+          if (!desc.ifmt_string || !desc.ifmt_word) {
+            continue;
+          }
+          const auto bit = static_cast<std::uint32_t>(desc.ifmt_word);
+          // Tables overlap (shared vs per-type, mode vs option);
+          // print each option word once.
+          if ((options & bit) == bit && (printed & bit) != bit) {
+            printed |= bit;
+            result += ' ';
+            result += desc.ifmt_string;
+          }
         }
-        const auto bit = static_cast<std::uint32_t>(desc.ifmt_word);
-        // Tables overlap (shared vs per-type, mode vs option);
-        // print each option word once.
-        if ((options & bit) == bit && (printed & bit) != bit) {
-          printed |= bit;
-          result += ' ';
-          result += desc.ifmt_string;
-        }
-      }
-    };
+      };
     appendOptions(kSharedOptionNames, std::size(kSharedOptionNames));
     if (type == IFM_ETHER) {
       appendOptions(kEtherOptionNames, std::size(kEtherOptionNames));
@@ -473,7 +492,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  std::optional<std::uint32_t> parseMediaSubtype(const std::string& name) {
+  std::optional<std::uint32_t> parseMediaSubtype(const std::string& name)
+  {
     if (auto word = lookupWord(
           kSharedSubtypeNames, std::size(kSharedSubtypeNames), name)) {
       return static_cast<std::uint32_t>(*word);
@@ -482,9 +502,9 @@ namespace stelleri::kernel {
           kEtherSubtypeNames, std::size(kEtherSubtypeNames), name)) {
       return static_cast<std::uint32_t>(*word);
     }
-#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS)                               \
-  || defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS)                                   \
-  || defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
+#if defined(IFM_SUBTYPE_IEEE80211_DESCRIPTIONS) ||                            \
+  defined(IFM_SUBTYPE_WIFI_DESCRIPTIONS) ||                                   \
+  defined(IFM_SUBTYPE_80211_DESCRIPTIONS)
     if (auto word =
           lookupWord(kWifiSubtypeNames, std::size(kWifiSubtypeNames), name)) {
       return static_cast<std::uint32_t>(*word);
@@ -516,8 +536,8 @@ namespace stelleri::kernel {
       [](const ifmedia_description* table, std::size_t count,
         const std::string& aliasName) -> std::optional<std::uint32_t> {
       if (auto word = lookupWord(table, count, aliasName)) {
-        return static_cast<std::uint32_t>(*word)
-          & ~static_cast<std::uint32_t>(IFM_TMASK | IFM_IMASK);
+        return static_cast<std::uint32_t>(*word) &
+          ~static_cast<std::uint32_t>(IFM_TMASK | IFM_IMASK);
       }
       return std::nullopt;
     };
@@ -554,7 +574,8 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  std::optional<std::uint32_t> parseMediaOption(const std::string& name) {
+  std::optional<std::uint32_t> parseMediaOption(const std::string& name)
+  {
     if (auto word = lookupWord(
           kSharedOptionNames, std::size(kSharedOptionNames), name)) {
       return static_cast<std::uint32_t>(*word);
@@ -596,12 +617,14 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  std::uint8_t mediaInstance(std::uint32_t media) {
+  std::uint8_t mediaInstance(std::uint32_t media)
+  {
     return static_cast<std::uint8_t>((media & IFM_IMASK) >> IFM_ISHIFT);
   }
 
   Address eui64Address(
-    const Address& prefix, const std::array<std::uint8_t, 6>& mac) {
+    const Address& prefix, const std::array<std::uint8_t, 6>& mac)
+  {
     Address result = prefix;
     result.family = AF_INET6;
     // Modified EUI-64: MAC with FF:FE inserted and the
@@ -617,7 +640,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  bool isMulticastAddress(const Address& address) {
+  bool isMulticastAddress(const Address& address)
+  {
     if (address.family == AF_INET) {
       return (address.bytes[0] & 0xf0) == 0xe0;
     }
@@ -629,14 +653,16 @@ namespace stelleri::kernel {
 
   Result<std::uint32_t> composeMedia(std::uint32_t current,
     const std::optional<std::string>& subtype,
-    const std::vector<std::string>& options) {
+    const std::vector<std::string>& options)
+  {
     return composeMedia(current, subtype, options, std::nullopt);
   }
 
   Result<std::uint32_t> composeMedia(std::uint32_t current,
     const std::optional<std::string>& subtype,
     const std::vector<std::string>& options,
-    const std::optional<std::uint8_t>& instance) {
+    const std::optional<std::uint8_t>& instance)
+  {
     std::uint32_t media = current;
     if (subtype) {
       auto parsed = parseMediaSubtype(*subtype);
@@ -653,8 +679,8 @@ namespace stelleri::kernel {
         return fail(std::format(
           "media instance {} out of range (0..{})", *instance, IFM_INST_MAX));
       }
-      media = (media & ~static_cast<std::uint32_t>(IFM_IMASK))
-        | (static_cast<std::uint32_t>(*instance) << IFM_ISHIFT);
+      media = (media & ~static_cast<std::uint32_t>(IFM_IMASK)) |
+        (static_cast<std::uint32_t>(*instance) << IFM_ISHIFT);
     }
     for (const auto& option : options) {
       const bool clear = !option.empty() && option.front() == '-';
@@ -673,7 +699,8 @@ namespace stelleri::kernel {
   }
 
   Result<int> applyCapabilityChanges(
-    int enabled, int supported, const std::vector<std::string>& changes) {
+    int enabled, int supported, const std::vector<std::string>& changes)
+  {
     for (const auto& change : changes) {
       const bool clear = !change.empty() && change.front() == '-';
       const std::string name = clear ? change.substr(1) : change;
@@ -686,8 +713,8 @@ namespace stelleri::kernel {
         }
         return fail(std::format("unknown capability '{}'", name));
       }
-      if ((*bit & IFCAP_CANTCHANGE) != 0
-        && ((enabled & *bit) != 0) != !clear) {
+      if ((*bit & IFCAP_CANTCHANGE) != 0 &&
+        ((enabled & *bit) != 0) != !clear) {
         return fail(std::format(
           "capability '{}' cannot be changed (IFCAP_CANTCHANGE)", name));
       }
@@ -704,7 +731,8 @@ namespace stelleri::kernel {
     return enabled;
   }
 
-  std::vector<std::string> capabilityNames(int capabilities) {
+  std::vector<std::string> capabilityNames(int capabilities)
+  {
     std::vector<std::string> result;
     int reported = 0;
     for (const auto& entry : kCapabilityNames) {
@@ -749,10 +777,11 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::optional<std::string> cap2CanonicalName(const std::string& name) {
+  std::optional<std::string> cap2CanonicalName(const std::string& name)
+  {
     for (const auto& [canonical, kernel] : kCap2Names) {
-      if (::strcasecmp(canonical, name.c_str()) == 0
-        || ::strcasecmp(kernel, name.c_str()) == 0) {
+      if (::strcasecmp(canonical, name.c_str()) == 0 ||
+        ::strcasecmp(kernel, name.c_str()) == 0) {
         return canonical;
       }
     }
@@ -764,7 +793,8 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  std::optional<std::string> cap2KernelName(const std::string& canonical) {
+  std::optional<std::string> cap2KernelName(const std::string& canonical)
+  {
     for (const auto& [name, kernel] : kCap2Names) {
       if (::strcasecmp(name, canonical.c_str()) == 0) {
         return kernel;
@@ -773,14 +803,16 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  bool isCap2Name(const std::string& name) {
-    return ::strcasecmp("rxtls", name.c_str()) == 0
-      || cap2CanonicalName(name).has_value();
+  bool isCap2Name(const std::string& name)
+  {
+    return ::strcasecmp("rxtls", name.c_str()) == 0 ||
+      cap2CanonicalName(name).has_value();
   }
 
   Result<std::pair<std::vector<std::string>,
     std::vector<std::pair<std::string, bool>>>>
-  splitCapabilityChanges(const std::vector<std::string>& changes) {
+  splitCapabilityChanges(const std::vector<std::string>& changes)
+  {
     std::vector<std::string> low;
     std::vector<std::pair<std::string, bool>> cap2;
     for (const auto& change : changes) {
@@ -799,7 +831,8 @@ namespace stelleri::kernel {
     return std::pair{low, cap2};
   }
 
-  Result<GlobalIpForwarding> globalIpForwarding() {
+  Result<GlobalIpForwarding> globalIpForwarding()
+  {
     const auto read = [](const char* name) -> Result<bool> {
       int value = 0;
       std::size_t length = sizeof(value);
@@ -819,7 +852,8 @@ namespace stelleri::kernel {
     return GlobalIpForwarding{*ipv4, *ipv6};
   }
 
-  std::string base64Encode(const std::uint8_t* data, std::size_t length) {
+  std::string base64Encode(const std::uint8_t* data, std::size_t length)
+  {
     static constexpr char kAlphabet[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string result;
@@ -841,7 +875,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<std::vector<std::uint8_t>> base64Decode(const std::string& text) {
+  Result<std::vector<std::uint8_t>> base64Decode(const std::string& text)
+  {
     auto valueOf = [](char c) -> int {
       if (c >= 'A' && c <= 'Z') return c - 'A';
       if (c >= 'a' && c <= 'z') return c - 'a' + 26;
@@ -877,10 +912,10 @@ namespace stelleri::kernel {
         return fail("invalid base64 padding");
       }
       const std::uint32_t combined =
-        (static_cast<std::uint32_t>(values[0]) << 18)
-        | (static_cast<std::uint32_t>(values[1]) << 12)
-        | (static_cast<std::uint32_t>(values[2]) << 6)
-        | static_cast<std::uint32_t>(values[3]);
+        (static_cast<std::uint32_t>(values[0]) << 18) |
+        (static_cast<std::uint32_t>(values[1]) << 12) |
+        (static_cast<std::uint32_t>(values[2]) << 6) |
+        static_cast<std::uint32_t>(values[3]);
       result.push_back(static_cast<std::uint8_t>(combined >> 16));
       if (padding < 2) {
         result.push_back(static_cast<std::uint8_t>(combined >> 8));
@@ -892,7 +927,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  std::optional<int> parseCapabilityName(const std::string& name) {
+  std::optional<int> parseCapabilityName(const std::string& name)
+  {
     for (const auto& entry : kCapabilityNames) {
       if (::strcasecmp(entry.name, name.c_str()) == 0) {
         return entry.bit;
@@ -902,9 +938,12 @@ namespace stelleri::kernel {
   }
 
   Interface::Interface(std::string name)
-    : m_name(std::move(name)) {}
+    : m_name(std::move(name))
+  {
+  }
 
-  Result<> Interface::setEnabled(bool enabled) {
+  Result<> Interface::setEnabled(bool enabled)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -927,7 +966,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setMtu(std::uint32_t mtu) {
+  Result<> Interface::setMtu(std::uint32_t mtu)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -942,7 +982,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setDescription(std::string_view description) {
+  Result<> Interface::setDescription(std::string_view description)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -962,7 +1003,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setFib(std::uint32_t fib) {
+  Result<> Interface::setFib(std::uint32_t fib)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -977,7 +1019,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::uint32_t> Interface::getFib() const {
+  Result<std::uint32_t> Interface::getFib() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -990,7 +1033,8 @@ namespace stelleri::kernel {
     return ifr.ifr_fib;
   }
 
-  Result<MediaState> Interface::getMedia() const {
+  Result<MediaState> Interface::getMedia() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -1028,7 +1072,8 @@ namespace stelleri::kernel {
     return state;
   }
 
-  Result<> Interface::setMedia(std::uint32_t media) {
+  Result<> Interface::setMedia(std::uint32_t media)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -1050,12 +1095,14 @@ namespace stelleri::kernel {
     using UniqueNv = std::unique_ptr<nvlist_t, decltype(&nvlist_destroy)>;
     using UniquePacked = std::unique_ptr<void, decltype(&std::free)>;
 
-    UniqueNv makeNv() {
+    UniqueNv makeNv()
+    {
       return UniqueNv(nvlist_create(0), &nvlist_destroy);
     }
 
     Result<std::pair<UniquePacked, std::size_t>> packNv(
-      const nvlist_t* nvl, const std::string& what) {
+      const nvlist_t* nvl, const std::string& what)
+    {
       if (!nvl || nvlist_error(nvl) != 0) {
         return fail(std::format(
           "{}: nvlist error {}", what, nvl ? nvlist_error(nvl) : ENOMEM));
@@ -1069,7 +1116,8 @@ namespace stelleri::kernel {
     }
 
     Result<UniqueNv> unpackNv(
-      const void* buffer, std::size_t length, const std::string& what) {
+      const void* buffer, std::size_t length, const std::string& what)
+    {
       UniqueNv nvl(nvlist_unpack(buffer, length, 0), &nvlist_destroy);
       if (!nvl) {
         return fail(std::format("{}: nvlist_unpack failed", what), EINVAL);
@@ -1084,7 +1132,8 @@ namespace stelleri::kernel {
       const std::string& name,
       unsigned long command,
       const nvlist_t* request,
-      const std::string& what) {
+      const std::string& what)
+    {
       std::vector<std::uint8_t> buffer(IFR_CAP_NV_MAXBUFSIZE);
       std::size_t length = 0;
       if (request) {
@@ -1120,7 +1169,8 @@ namespace stelleri::kernel {
     }
 
     std::optional<std::uint64_t> nvNumber(
-      const nvlist_t* nvl, const char* name) {
+      const nvlist_t* nvl, const char* name)
+    {
       if (!nvlist_exists_number(nvl, name)) {
         return std::nullopt;
       }
@@ -1129,7 +1179,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<InterfaceCapabilities> Interface::getCapabilities() const {
+  Result<InterfaceCapabilities> Interface::getCapabilities() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -1175,7 +1226,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::setCap2Capabilities(
-    const std::vector<std::pair<std::string, bool>>& changes) {
+    const std::vector<std::pair<std::string, bool>>& changes)
+  {
     if (changes.empty()) {
       return {};
     }
@@ -1200,7 +1252,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setCapabilities(int enabled) {
+  Result<> Interface::setCapabilities(int enabled)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -1232,12 +1285,14 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::addAddress(const Address& address) {
+  Result<> Interface::addAddress(const Address& address)
+  {
     return addAddress(address, AddressOptions{});
   }
 
   Result<> Interface::addAddress(
-    const Address& address, const AddressOptions& options) {
+    const Address& address, const AddressOptions& options)
+  {
     if (options.vhid > 0) {
       // carp must be loaded before the vhid address add creates
       // the vhid softc setCarpVhid then configures.
@@ -1275,8 +1330,8 @@ namespace stelleri::kernel {
       }
       ifra.ifra_vhid = options.vhid;
       if (::ioctl(fd.get(), SIOCAIFADDR, &ifra) < 0) {
-        if (options.vhid > 0
-          && (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
+        if (options.vhid > 0 &&
+          (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
           // FreeBSD 16 netlink-first kernels may reject ifra_vhid on
           // SIOCAIFADDR; add the address without vhid and let the CARP
           // vhid configuration (setCarpVhid) apply the vhid.
@@ -1336,8 +1391,8 @@ namespace stelleri::kernel {
         options.preferredLifetime.value_or(kInfiniteLifetime);
       ifra6.ifra_vhid = options.vhid;
       if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &ifra6) < 0) {
-        if (options.vhid > 0
-          && (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
+        if (options.vhid > 0 &&
+          (errno == ENOPROTOOPT || errno == EPROTONOSUPPORT)) {
           in6_aliasreq plain = ifra6;
           plain.ifra_vhid = 0;
           if (::ioctl(fd.get(), SIOCAIFADDR_IN6, &plain) < 0) {
@@ -1358,7 +1413,8 @@ namespace stelleri::kernel {
     return fail("unsupported address family");
   }
 
-  Result<> Interface::removeAddress(const Address& address) {
+  Result<> Interface::removeAddress(const Address& address)
+  {
     if (address.family == AF_INET) {
       auto fd = controlSocket(AF_INET);
       if (!fd) {
@@ -1413,7 +1469,8 @@ namespace stelleri::kernel {
       std::array<std::uint8_t, 1024> buffer{};
       nlmsghdr* header = nullptr;
 
-      void init(std::uint16_t type, std::uint16_t flags, std::uint32_t seq) {
+      void init(std::uint16_t type, std::uint16_t flags, std::uint32_t seq)
+      {
         header = reinterpret_cast<nlmsghdr*>(buffer.data());
         header->nlmsg_len = NLMSG_LENGTH(sizeof(ifinfomsg));
         header->nlmsg_type = type;
@@ -1428,7 +1485,8 @@ namespace stelleri::kernel {
       void initGenl(std::uint16_t familyId,
         std::uint8_t cmd,
         std::uint16_t flags,
-        std::uint32_t seq) {
+        std::uint32_t seq)
+      {
         header = reinterpret_cast<nlmsghdr*>(buffer.data());
         header->nlmsg_len = NLMSG_LENGTH(sizeof(genlmsghdr));
         header->nlmsg_type = familyId;
@@ -1442,7 +1500,8 @@ namespace stelleri::kernel {
 
       // Append an attribute; returns its offset for nested fixup.
       std::size_t addAttr(
-        std::uint16_t type, const void* data, std::size_t length) {
+        std::uint16_t type, const void* data, std::size_t length)
+      {
         const std::size_t offset = header->nlmsg_len;
         auto* attr = reinterpret_cast<nlattr*>(buffer.data() + offset);
         attr->nla_type = type;
@@ -1454,62 +1513,72 @@ namespace stelleri::kernel {
         return offset;
       }
 
-      std::size_t addNested(std::uint16_t type) {
+      std::size_t addNested(std::uint16_t type)
+      {
         return addAttr(type | NLA_F_NESTED, nullptr, 0);
       }
 
-      void endNested(std::size_t offset) {
+      void endNested(std::size_t offset)
+      {
         auto* attr = reinterpret_cast<nlattr*>(buffer.data() + offset);
         attr->nla_len = static_cast<std::uint16_t>(header->nlmsg_len - offset);
       }
 
-      void addString(std::uint16_t type, const std::string& value) {
+      void addString(std::uint16_t type, const std::string& value)
+      {
         addAttr(type, value.c_str(), value.size() + 1);
       }
-      void addU8(std::uint16_t type, std::uint8_t value) {
+      void addU8(std::uint16_t type, std::uint8_t value)
+      {
         addAttr(type, &value, sizeof(value));
       }
-      void addBool(std::uint16_t type, bool value) {
+      void addBool(std::uint16_t type, bool value)
+      {
         // snl_add_msg_attr_bool encodes a u8.
         addU8(type, value ? 1 : 0);
       }
-      void addU16(std::uint16_t type, std::uint16_t value) {
+      void addU16(std::uint16_t type, std::uint16_t value)
+      {
         addAttr(type, &value, sizeof(value));
       }
-      void addU32(std::uint16_t type, std::uint32_t value) {
+      void addU32(std::uint16_t type, std::uint32_t value)
+      {
         addAttr(type, &value, sizeof(value));
       }
-      void addS32(std::uint16_t type, std::int32_t value) {
+      void addS32(std::uint16_t type, std::int32_t value)
+      {
         addAttr(type, &value, sizeof(value));
       }
-      void addIp(std::uint16_t type, const Address& address) {
+      void addIp(std::uint16_t type, const Address& address)
+      {
         // snl_add_msg_attr_ip: raw address bytes, family by length.
         addAttr(
           type, address.bytes.data(), address.family == AF_INET ? 4 : 16);
       }
     };
 
-    UniqueFd netlinkSocket() {
+    UniqueFd netlinkSocket()
+    {
       UniqueFd fd(::socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE));
       if (!fd) {
         return fd;
       }
       sockaddr_nl local{};
       local.nl_family = AF_NETLINK;
-      if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local), sizeof(local))
-        < 0) {
+      if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local),
+            sizeof(local)) < 0) {
         return UniqueFd{};
       }
       return fd;
     }
 
     Result<> netlinkSendAck(
-      UniqueFd& fd, const NetlinkMessage& message, const std::string& what) {
+      UniqueFd& fd, const NetlinkMessage& message, const std::string& what)
+    {
       sockaddr_nl kernel{};
       kernel.nl_family = AF_NETLINK;
       if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len,
-            0, reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
-        < 0) {
+            0, reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
         return fail(
           errnoError(std::format("netlink send {}", what)).message, errno);
       }
@@ -1543,7 +1612,8 @@ namespace stelleri::kernel {
       }
     }
 
-    Result<> createGeneve(const std::string& name, const std::string& mode) {
+    Result<> createGeneve(const std::string& name, const std::string& mode)
+    {
       std::uint16_t proto = 0;
       if (mode == "l2") {
         proto = GENEVE_PROTO_ETHER;
@@ -1576,13 +1646,14 @@ namespace stelleri::kernel {
     };
 
     std::vector<AttrView> parseAttrs(
-      const std::uint8_t* start, std::size_t length) {
+      const std::uint8_t* start, std::size_t length)
+    {
       std::vector<AttrView> result;
       std::size_t offset = 0;
       while (offset + sizeof(nlattr) <= length) {
         const auto* attr = reinterpret_cast<const nlattr*>(start + offset);
-        if (attr->nla_len < sizeof(nlattr)
-          || offset + attr->nla_len > length) {
+        if (attr->nla_len < sizeof(nlattr) ||
+          offset + attr->nla_len > length) {
           break;
         }
         result.push_back(
@@ -1595,7 +1666,8 @@ namespace stelleri::kernel {
     }
 
     template <typename T>
-    std::optional<T> attrValue(const AttrView& attr) {
+    std::optional<T> attrValue(const AttrView& attr)
+    {
       if (attr.length < sizeof(T)) {
         return std::nullopt;
       }
@@ -1604,7 +1676,8 @@ namespace stelleri::kernel {
       return value;
     }
 
-    std::optional<Address> attrIp(const AttrView& attr) {
+    std::optional<Address> attrIp(const AttrView& attr)
+    {
       if (attr.length != 4 && attr.length != 16) {
         return std::nullopt;
       }
@@ -1616,12 +1689,14 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<> Interface::create(const std::string& name) {
+  Result<> Interface::create(const std::string& name)
+  {
     return create(name, CreateParams{});
   }
 
   Result<> Interface::create(
-    const std::string& name, const CreateParams& params) {
+    const std::string& name, const CreateParams& params)
+  {
     if (auto ensured = ensureCloneType(stelleriIfType(name)); !ensured) {
       return ensured;
     }
@@ -1665,7 +1740,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::destroy() const {
+  Result<> Interface::destroy() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -1679,7 +1755,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::renameTo(const std::string& newName) const {
+  Result<> Interface::renameTo(const std::string& newName) const
+  {
     if (newName.empty() || newName.size() >= IFNAMSIZ) {
       return fail(
         std::format("rename {}: new name '{}' must be 1..{} characters",
@@ -1711,7 +1788,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::setVlan(
-    const std::string& parent, std::uint16_t tag, std::uint16_t proto) {
+    const std::string& parent, std::uint16_t tag, std::uint16_t proto)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -1732,11 +1810,13 @@ namespace stelleri::kernel {
     return {};
   }
 
-  bool Interface::exists(const std::string& name) {
+  bool Interface::exists(const std::string& name)
+  {
     return ::if_nametoindex(name.c_str()) != 0;
   }
 
-  Result<InterfaceState> Interface::get(const std::string& name) {
+  Result<InterfaceState> Interface::get(const std::string& name)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -1751,8 +1831,8 @@ namespace stelleri::kernel {
       return std::unexpected(errnoError(std::format("SIOCGIFFLAGS {}", name)));
     }
     state.flags =
-      static_cast<unsigned>(static_cast<std::uint16_t>(ifr.ifr_flags))
-      | (static_cast<unsigned>(static_cast<std::uint16_t>(ifr.ifr_flagshigh))
+      static_cast<unsigned>(static_cast<std::uint16_t>(ifr.ifr_flags)) |
+      (static_cast<unsigned>(static_cast<std::uint16_t>(ifr.ifr_flagshigh))
         << 16);
 
     ifr = {};
@@ -1821,12 +1901,12 @@ namespace stelleri::kernel {
           state.physAddress = buffer;
         }
       }
-      if (ifa->ifa_addr->sa_family == AF_INET
-        || ifa->ifa_addr->sa_family == AF_INET6) {
+      if (ifa->ifa_addr->sa_family == AF_INET ||
+        ifa->ifa_addr->sa_family == AF_INET6) {
         auto addr = addressFromSockaddr(ifa->ifa_addr, ifa->ifa_netmask);
-        if (addr.family != 0
-          && !(addr.family == AF_INET6
-            && IN6_IS_ADDR_MULTICAST(
+        if (addr.family != 0 &&
+          !(addr.family == AF_INET6 &&
+            IN6_IS_ADDR_MULTICAST(
               reinterpret_cast<in6_addr*>(addr.bytes.data())))) {
           state.addresses.push_back(addr);
           AddressInfo info;
@@ -1874,15 +1954,16 @@ namespace stelleri::kernel {
     return state;
   }
 
-  Result<std::vector<InterfaceState>> Interface::list() {
+  Result<std::vector<InterfaceState>> Interface::list()
+  {
     ifaddrs* ifap = nullptr;
     if (::getifaddrs(&ifap) != 0) {
       return std::unexpected(errnoError("getifaddrs"));
     }
     std::vector<std::string> names;
     for (auto* ifa = ifap; ifa; ifa = ifa->ifa_next) {
-      if (std::find(names.begin(), names.end(), ifa->ifa_name)
-        == names.end()) {
+      if (std::find(names.begin(), names.end(), ifa->ifa_name) ==
+        names.end()) {
         names.emplace_back(ifa->ifa_name);
       }
     }
@@ -1899,7 +1980,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<> Interface::clearVlan() {
+  Result<> Interface::clearVlan()
+  {
     return setVlan("", 0);
   }
 
@@ -1909,7 +1991,8 @@ namespace stelleri::kernel {
       unsigned long command,
       void* data,
       std::size_t length,
-      bool set) {
+      bool set)
+    {
       auto fd = controlSocket(AF_LOCAL);
       if (!fd) {
         return fail(errnoError("socket").message, errno);
@@ -1926,7 +2009,8 @@ namespace stelleri::kernel {
       return {};
     }
 
-    sockaddr_storage toSockaddr(const Address& address) {
+    sockaddr_storage toSockaddr(const Address& address)
+    {
       sockaddr_storage storage{};
       if (address.family == AF_INET) {
         auto* sin = reinterpret_cast<sockaddr_in*>(&storage);
@@ -1942,7 +2026,8 @@ namespace stelleri::kernel {
       return storage;
     }
 
-    std::optional<Address> fromSockaddr(const sockaddr_storage& storage) {
+    std::optional<Address> fromSockaddr(const sockaddr_storage& storage)
+    {
       Address address;
       if (storage.ss_family == AF_INET) {
         address.family = AF_INET;
@@ -1963,7 +2048,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::vector<std::string>> Interface::bridgeMembers() const {
+  Result<std::vector<std::string>> Interface::bridgeMembers() const
+  {
     std::vector<ifbreq> buffer(64);
     for (;;) {
       ifbifconf config{};
@@ -1987,19 +2073,22 @@ namespace stelleri::kernel {
     }
   }
 
-  Result<> Interface::addBridgeMember(const std::string& member) {
+  Result<> Interface::addBridgeMember(const std::string& member)
+  {
     ifbreq request{};
     ::strlcpy(request.ifbr_ifsname, member.c_str(), IFNAMSIZ);
     return bridgeRequest(m_name, BRDGADD, &request, sizeof(request), true);
   }
 
-  Result<> Interface::removeBridgeMember(const std::string& member) {
+  Result<> Interface::removeBridgeMember(const std::string& member)
+  {
     ifbreq request{};
     ::strlcpy(request.ifbr_ifsname, member.c_str(), IFNAMSIZ);
     return bridgeRequest(m_name, BRDGDEL, &request, sizeof(request), true);
   }
 
-  Result<std::vector<std::string>> Interface::laggPorts() const {
+  Result<std::vector<std::string>> Interface::laggPorts() const
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -2021,7 +2110,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<std::string> Interface::laggProtocol() const {
+  Result<std::string> Interface::laggProtocol() const
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -2041,7 +2131,8 @@ namespace stelleri::kernel {
       std::format("unknown lagg protocol {} on {}", request.ra_proto, m_name));
   }
 
-  Result<> Interface::addLaggPort(const std::string& port) {
+  Result<> Interface::addLaggPort(const std::string& port)
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2057,7 +2148,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::removeLaggPort(const std::string& port) {
+  Result<> Interface::removeLaggPort(const std::string& port)
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2074,7 +2166,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setLaggProtocol(const std::string& protocol) {
+  Result<> Interface::setLaggProtocol(const std::string& protocol)
+  {
     constexpr lagg_protos protos[] = LAGG_PROTOS;
     std::optional<int> value;
     for (const auto& proto : protos) {
@@ -2102,9 +2195,10 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::setTunnel(
-    const Address& source, const Address& destination) {
-    if (source.family != destination.family
-      || (source.family != AF_INET && source.family != AF_INET6)) {
+    const Address& source, const Address& destination)
+  {
+    if (source.family != destination.family ||
+      (source.family != AF_INET && source.family != AF_INET6)) {
       return fail("tunnel source and destination must share an IP family");
     }
     auto fd = controlSocket(source.family);
@@ -2140,7 +2234,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::clearTunnel() {
+  Result<> Interface::clearTunnel()
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2154,8 +2249,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::optional<std::pair<Address, Address>>>
-  Interface::tunnel() const {
+  Result<std::optional<std::pair<Address, Address>>> Interface::tunnel() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -2164,8 +2259,8 @@ namespace stelleri::kernel {
     fillName(srcReq, m_name);
     ifreq dstReq{};
     fillName(dstReq, m_name);
-    if (::ioctl(fd.get(), SIOCGIFPSRCADDR, &srcReq) == 0
-      && ::ioctl(fd.get(), SIOCGIFPDSTADDR, &dstReq) == 0) {
+    if (::ioctl(fd.get(), SIOCGIFPSRCADDR, &srcReq) == 0 &&
+      ::ioctl(fd.get(), SIOCGIFPDSTADDR, &dstReq) == 0) {
       sockaddr_storage src{};
       sockaddr_storage dst{};
       std::memcpy(&src, &srcReq.ifr_addr, sizeof(sockaddr_in));
@@ -2214,7 +2309,8 @@ namespace stelleri::kernel {
     return std::pair{source, destination};
   }
 
-  Result<Interface::Nd6Flags> Interface::nd6Flags() const {
+  Result<Interface::Nd6Flags> Interface::nd6Flags() const
+  {
     auto fd = controlSocket(AF_INET6);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -2249,7 +2345,8 @@ namespace stelleri::kernel {
     return flags;
   }
 
-  Result<> Interface::setNd6Flags(const Nd6Flags& wanted) {
+  Result<> Interface::setNd6Flags(const Nd6Flags& wanted)
+  {
     auto fd = controlSocket(AF_INET6);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2293,7 +2390,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::vector<std::string>> Interface::cloneTypes() {
+  Result<std::vector<std::string>> Interface::cloneTypes()
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return std::unexpected(errnoError("socket"));
@@ -2317,7 +2415,8 @@ namespace stelleri::kernel {
     }
   }
 
-  bool Interface::isCloneType(const std::string& name) {
+  bool Interface::isCloneType(const std::string& name)
+  {
     auto types = cloneTypes();
     if (!types) {
       return false;
@@ -2327,8 +2426,8 @@ namespace stelleri::kernel {
     }
     // FreeBSD 16 renamed the if_ovpn cloner to "openvpn".
     if (name == "ovpn") {
-      return std::find(types->begin(), types->end(), "openvpn")
-        != types->end();
+      return std::find(types->begin(), types->end(), "openvpn") !=
+        types->end();
     }
     if (name == "openvpn") {
       return std::find(types->begin(), types->end(), "ovpn") != types->end();
@@ -2336,7 +2435,8 @@ namespace stelleri::kernel {
     return false;
   }
 
-  Result<> Interface::ensureCloneType(const std::string& name) {
+  Result<> Interface::ensureCloneType(const std::string& name)
+  {
     if (isCloneType(name)) {
       return {};
     }
@@ -2352,7 +2452,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  std::string ianaIfType(std::uint8_t ifType) {
+  std::string ianaIfType(std::uint8_t ifType)
+  {
     switch (ifType) {
       case IFT_ETHER: return "ethernetCsmacd";
       case IFT_LOOP: return "softwareLoopback";
@@ -2411,7 +2512,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  bool isStelleriIfType(const std::string& identity) {
+  bool isStelleriIfType(const std::string& identity)
+  {
     for (const char* name : kStelleriIfTypes) {
       if (identity == name) {
         return true;
@@ -2421,7 +2523,8 @@ namespace stelleri::kernel {
   }
 
   std::optional<std::string> cloneDriverForIanaType(
-    const std::string& identity) {
+    const std::string& identity)
+  {
     if (identity == "l2vlan") return "vlan";
     if (identity == "bridge") return "bridge";
     if (identity == "ieee8023adLag") return "lagg";
@@ -2434,8 +2537,8 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  std::optional<std::string> ianaTypeForCloneDriver(
-    const std::string& driver) {
+  std::optional<std::string> ianaTypeForCloneDriver(const std::string& driver)
+  {
     if (driver == "vlan") return "l2vlan";
     if (driver == "bridge") return "bridge";
     if (driver == "lagg") return "ieee8023adLag";
@@ -2448,7 +2551,8 @@ namespace stelleri::kernel {
     return std::nullopt;
   }
 
-  std::optional<std::string> epairPeer(const std::string& name) {
+  std::optional<std::string> epairPeer(const std::string& name)
+  {
     if (!name.starts_with("epair") || name.size() < 7) {
       return std::nullopt;
     }
@@ -2466,7 +2570,8 @@ namespace stelleri::kernel {
     return peer;
   }
 
-  std::string stelleriIfType(const std::string& cloneDriverOrName) {
+  std::string stelleriIfType(const std::string& cloneDriverOrName)
+  {
     // Strip a trailing unit (and epair a/b suffix) to get the driver.
     std::string driver;
     for (const char c : cloneDriverOrName) {
@@ -2522,7 +2627,8 @@ namespace stelleri::kernel {
 #endif
     };
 
-    const FlagName* findFlag(const std::string& name) {
+    const FlagName* findFlag(const std::string& name)
+    {
       for (const auto& flag : kFlagNames) {
         if (name == flag.name) {
           return &flag;
@@ -2533,7 +2639,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::vector<std::string> interfaceFlagNames() {
+  std::vector<std::string> interfaceFlagNames()
+  {
     std::vector<std::string> names;
     for (const auto& flag : kFlagNames) {
       names.emplace_back(flag.name);
@@ -2541,7 +2648,8 @@ namespace stelleri::kernel {
     return names;
   }
 
-  std::vector<std::string> interfaceFlagsOn(unsigned flags) {
+  std::vector<std::string> interfaceFlagsOn(unsigned flags)
+  {
     std::vector<std::string> names;
     for (const auto& flag : kFlagNames) {
       const bool bitSet = (flags & flag.bit) != 0;
@@ -2552,7 +2660,8 @@ namespace stelleri::kernel {
     return names;
   }
 
-  Result<unsigned> Interface::flags() const {
+  Result<unsigned> Interface::flags() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2566,7 +2675,8 @@ namespace stelleri::kernel {
     return static_cast<unsigned>(ifr.ifr_flags) & 0xffffu;
   }
 
-  Result<> Interface::setFlag(const std::string& name, bool on) {
+  Result<> Interface::setFlag(const std::string& name, bool on)
+  {
     const FlagName* flag = findFlag(name);
     if (flag == nullptr) {
       return fail(std::format("unknown interface flag '{}'", name));
@@ -2595,7 +2705,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<int> Interface::metric() const {
+  Result<int> Interface::metric() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2609,7 +2720,8 @@ namespace stelleri::kernel {
     return ifr.ifr_metric;
   }
 
-  Result<> Interface::setMetric(int metric) {
+  Result<> Interface::setMetric(int metric)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2624,7 +2736,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::setEtherAddress(const std::array<std::uint8_t, 6>& mac) {
+  Result<> Interface::setEtherAddress(const std::array<std::uint8_t, 6>& mac)
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2641,7 +2754,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::array<std::uint8_t, 6>> Interface::setRandomEtherAddress() {
+  Result<std::array<std::uint8_t, 6>> Interface::setRandomEtherAddress()
+  {
     std::array<std::uint8_t, 6> mac{};
     ::arc4random_buf(mac.data(), mac.size());
     // Locally administered, unicast (ifconfig 'ether random').
@@ -2658,7 +2772,8 @@ namespace stelleri::kernel {
     // mac_prepare_*()/mac_from_text().
     struct MacLabel {
       mac_t label = nullptr;
-      ~MacLabel() {
+      ~MacLabel()
+      {
         if (label) {
           mac_free(label);
         }
@@ -2670,7 +2785,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::optional<std::string>> Interface::macLabel() const {
+  Result<std::optional<std::string>> Interface::macLabel() const
+  {
     MacLabel label;
     if (mac_prepare_ifnet_label(&label.label) < 0) {
       return fail(errnoError("mac_prepare_ifnet_label").message, errno);
@@ -2699,7 +2815,8 @@ namespace stelleri::kernel {
     return result;
   }
 
-  Result<> Interface::setMacLabel(const std::string& labelText) {
+  Result<> Interface::setMacLabel(const std::string& labelText)
+  {
     MacLabel label;
     if (mac_from_text(&label.label, labelText.c_str()) < 0) {
       return fail(std::format("maclabel '{}' on {}: {}", labelText, m_name,
@@ -2742,7 +2859,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::vector<std::string>> Interface::groups() const {
+  Result<std::vector<std::string>> Interface::groups() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2769,7 +2887,8 @@ namespace stelleri::kernel {
     return groups;
   }
 
-  Result<> Interface::addGroup(const std::string& group) {
+  Result<> Interface::addGroup(const std::string& group)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2785,7 +2904,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::removeGroup(const std::string& group) {
+  Result<> Interface::removeGroup(const std::string& group)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2801,7 +2921,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::uint32_t> Interface::tunnelFib() const {
+  Result<std::uint32_t> Interface::tunnelFib() const
+  {
 #ifdef SIOCGTUNFIB
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -2819,7 +2940,8 @@ namespace stelleri::kernel {
 #endif
   }
 
-  Result<> Interface::setTunnelFib(std::uint32_t fib) {
+  Result<> Interface::setTunnelFib(std::uint32_t fib)
+  {
     // ifr_fib is an int; a larger FIB would wrap negative and the
     // kernel would reject it as EINVAL without saying why.
     if (fib > static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
@@ -2844,7 +2966,8 @@ namespace stelleri::kernel {
 #endif
   }
 
-  Result<std::optional<std::uint8_t>> Interface::pcp() const {
+  Result<std::optional<std::uint8_t>> Interface::pcp() const
+  {
 #ifdef SIOCGLANPCP
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -2865,7 +2988,8 @@ namespace stelleri::kernel {
 #endif
   }
 
-  Result<> Interface::setPcp(std::optional<std::uint8_t> pcp) {
+  Result<> Interface::setPcp(std::optional<std::uint8_t> pcp)
+  {
 #ifdef SIOCSLANPCP
     auto fd = controlSocket(AF_INET);
     if (!fd) {
@@ -2885,7 +3009,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::tuple<std::string, std::uint16_t, std::uint16_t>>
-  Interface::vlan() const {
+  Interface::vlan() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -2924,7 +3049,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  std::vector<std::string> bridgeMemberFlagNames() {
+  std::vector<std::string> bridgeMemberFlagNames()
+  {
     std::vector<std::string> names;
     for (const auto& flag : kBridgeFlagNames) {
       names.emplace_back(flag.name);
@@ -2933,7 +3059,8 @@ namespace stelleri::kernel {
     return names;
   }
 
-  Result<std::vector<BridgeMember>> Interface::bridgeMemberState() const {
+  Result<std::vector<BridgeMember>> Interface::bridgeMemberState() const
+  {
     auto names = bridgeMembers();
     if (!names) {
       return fail(names.error().message, names.error().code);
@@ -2987,7 +3114,8 @@ namespace stelleri::kernel {
 
   Result<> Interface::configureBridgeMember(const BridgeMember& member,
     const std::vector<std::pair<std::string, bool>>& flagChanges,
-    bool applyTaggedVlans) {
+    bool applyTaggedVlans)
+  {
     for (const auto& [name, on] : flagChanges) {
       if (name == "span") {
         ifbreq request{};
@@ -3098,7 +3226,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<BridgeParams> Interface::bridgeParams() const {
+  Result<BridgeParams> Interface::bridgeParams() const
+  {
     BridgeParams params;
     ifbrparam param{};
     if (auto result =
@@ -3130,7 +3259,8 @@ namespace stelleri::kernel {
     return params;
   }
 
-  Result<> Interface::setBridgeParams(const BridgeParams& params) {
+  Result<> Interface::setBridgeParams(const BridgeParams& params)
+  {
     if (params.timeout) {
       ifbrparam param{};
       param.ifbrp_ctime = *params.timeout;
@@ -3226,8 +3356,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<> Interface::addBridgeStaticAddress(
-    const BridgeStaticAddress& entry) {
+  Result<> Interface::addBridgeStaticAddress(const BridgeStaticAddress& entry)
+  {
     ifbareq request{};
     ::strlcpy(request.ifba_ifsname, entry.member.c_str(), IFNAMSIZ);
     std::memcpy(request.ifba_dst, entry.mac.data(), entry.mac.size());
@@ -3237,7 +3367,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::removeBridgeStaticAddress(
-    const BridgeStaticAddress& entry) {
+    const BridgeStaticAddress& entry)
+  {
     ifbareq request{};
     ::strlcpy(request.ifba_ifsname, entry.member.c_str(), IFNAMSIZ);
     std::memcpy(request.ifba_dst, entry.mac.data(), entry.mac.size());
@@ -3245,7 +3376,8 @@ namespace stelleri::kernel {
     return bridgeRequest(m_name, BRDGDADDR, &request, sizeof(request), true);
   }
 
-  Result<std::vector<BridgeCacheEntry>> Interface::bridgeAddressCache() const {
+  Result<std::vector<BridgeCacheEntry>> Interface::bridgeAddressCache() const
+  {
     // BRDGRTS returns the whole address cache in an ifbaconf buffer;
     // grow until it fits, like ifconfig's bridge_addresses().
     std::vector<ifbareq> entries(256);
@@ -3281,7 +3413,8 @@ namespace stelleri::kernel {
   }
 
   Result<std::vector<BridgeStaticAddress>>
-  Interface::bridgeStaticAddresses() const {
+  Interface::bridgeStaticAddresses() const
+  {
     auto cache = bridgeAddressCache();
     if (!cache) {
       return fail(cache.error().message, cache.error().code);
@@ -3300,7 +3433,8 @@ namespace stelleri::kernel {
     return addresses;
   }
 
-  Result<LaggOptions> Interface::laggOptions() const {
+  Result<LaggOptions> Interface::laggOptions() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3338,7 +3472,8 @@ namespace stelleri::kernel {
     const std::vector<std::pair<std::string, bool>>& optionChanges,
     bool applyHash,
     bool applyFlowidShift,
-    bool applyRrLimit) {
+    bool applyRrLimit)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3426,7 +3561,8 @@ namespace stelleri::kernel {
   namespace {
 
     Result<int> gifGreOptionBits(
-      const std::string& name, unsigned long command) {
+      const std::string& name, unsigned long command)
+    {
       auto fd = controlSocket(AF_INET);
       if (!fd) {
         return fail(errnoError("socket").message, errno);
@@ -3446,7 +3582,8 @@ namespace stelleri::kernel {
       unsigned long getCommand,
       unsigned long setCommand,
       int bit,
-      bool on) {
+      bool on)
+    {
       auto current = gifGreOptionBits(name, getCommand);
       if (!current) {
         return fail(current.error().message, current.error().code);
@@ -3468,7 +3605,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::vector<std::string>> Interface::gifOptions() const {
+  Result<std::vector<std::string>> Interface::gifOptions() const
+  {
     auto bits = gifGreOptionBits(m_name, GIFGOPTS);
     if (!bits) {
       return fail(bits.error().message, bits.error().code);
@@ -3484,7 +3622,8 @@ namespace stelleri::kernel {
     return options;
   }
 
-  Result<> Interface::setGifOption(const std::string& name, bool on) {
+  Result<> Interface::setGifOption(const std::string& name, bool on)
+  {
 #ifdef GIF_NOCLAMP
     if (name == "noclamp") {
       return setGifGreOptionBits(m_name, GIFGOPTS, GIFSOPTS, GIF_NOCLAMP, on);
@@ -3500,7 +3639,8 @@ namespace stelleri::kernel {
       std::format("unknown gif option '{}' (noclamp, ignore-source)", name));
   }
 
-  Result<std::uint32_t> Interface::greKey() const {
+  Result<std::uint32_t> Interface::greKey() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3516,7 +3656,8 @@ namespace stelleri::kernel {
     return key;
   }
 
-  Result<> Interface::setGreKey(std::uint32_t key) {
+  Result<> Interface::setGreKey(std::uint32_t key)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3531,7 +3672,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<std::string> Interface::greProtocol() const {
+  Result<std::string> Interface::greProtocol() const
+  {
     auto state = get(m_name);
     if (!state) {
       return fail(state.error().message, state.error().code);
@@ -3539,7 +3681,8 @@ namespace stelleri::kernel {
     return (state->flags & IFF_LINK0) != 0 ? "gre" : "mobile";
   }
 
-  Result<> Interface::setGreProtocol(const std::string& protocol) {
+  Result<> Interface::setGreProtocol(const std::string& protocol)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3557,7 +3700,8 @@ namespace stelleri::kernel {
     return setFlag("link0", protocol == "gre");
   }
 
-  Result<std::vector<std::string>> Interface::greOptions() const {
+  Result<std::vector<std::string>> Interface::greOptions() const
+  {
     auto bits = gifGreOptionBits(m_name, GREGOPTS);
     if (!bits) {
       return fail(bits.error().message, bits.error().code);
@@ -3572,7 +3716,8 @@ namespace stelleri::kernel {
     return options;
   }
 
-  Result<> Interface::setGreOption(const std::string& name, bool on) {
+  Result<> Interface::setGreOption(const std::string& name, bool on)
+  {
 #ifdef GRE_ENABLE_CSUM
     if (name == "checksum") {
       return setGifGreOptionBits(
@@ -3592,7 +3737,8 @@ namespace stelleri::kernel {
   namespace {
 
     Result<> vxlanCommand(
-      const std::string& name, std::uint32_t cmd, ifvxlancmd& command) {
+      const std::string& name, std::uint32_t cmd, ifvxlancmd& command)
+    {
       auto fd = controlSocket(AF_LOCAL);
       if (!fd) {
         return fail(errnoError("socket").message, errno);
@@ -3610,7 +3756,8 @@ namespace stelleri::kernel {
       return {};
     }
 
-    void fillVxlanSockaddr(ifvxlancmd& command, const Address& address) {
+    void fillVxlanSockaddr(ifvxlancmd& command, const Address& address)
+    {
       if (address.family == AF_INET) {
         command.vxlcmd_sa.in4.sin_family = AF_INET;
         command.vxlcmd_sa.in4.sin_len = sizeof(sockaddr_in);
@@ -3623,7 +3770,8 @@ namespace stelleri::kernel {
       }
     }
 
-    std::optional<Address> vxlanSockaddr(const sockaddr& sa) {
+    std::optional<Address> vxlanSockaddr(const sockaddr& sa)
+    {
       Address address;
       if (sa.sa_family == AF_INET) {
         const auto& in = reinterpret_cast<const sockaddr_in&>(sa);
@@ -3647,7 +3795,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<VxlanConfig> Interface::vxlanConfig() const {
+  Result<VxlanConfig> Interface::vxlanConfig() const
+  {
     auto fd = controlSocket(AF_LOCAL);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -3686,7 +3835,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::setVxlanConfig(
-    const VxlanConfig& config, const std::vector<std::string>& fields) {
+    const VxlanConfig& config, const std::vector<std::string>& fields)
+  {
     for (const auto& field : fields) {
       ifvxlancmd command{};
       std::uint32_t cmd = 0;
@@ -3742,7 +3892,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::addVxlanFtableEntry(
-    const std::array<std::uint8_t, 6>& mac, const Address& remote) {
+    const std::array<std::uint8_t, 6>& mac, const Address& remote)
+  {
     ifvxlancmd command{};
     std::memcpy(command.vxlcmd_mac, mac.data(), mac.size());
     fillVxlanSockaddr(command, remote);
@@ -3750,14 +3901,16 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::removeVxlanFtableEntry(
-    const std::array<std::uint8_t, 6>& mac, const Address& remote) {
+    const std::array<std::uint8_t, 6>& mac, const Address& remote)
+  {
     ifvxlancmd command{};
     std::memcpy(command.vxlcmd_mac, mac.data(), mac.size());
     fillVxlanSockaddr(command, remote);
     return vxlanCommand(m_name, VXLAN_CMD_FTABLE_ENTRY_REM, command);
   }
 
-  Result<GeneveConfig> Interface::geneveConfig() const {
+  Result<GeneveConfig> Interface::geneveConfig() const
+  {
     auto fd = netlinkSocket();
     if (!fd) {
       return std::unexpected(errnoError("netlink socket"));
@@ -3774,8 +3927,7 @@ namespace stelleri::kernel {
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len, 0,
-          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
-      < 0) {
+          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
       return std::unexpected(
         errnoError(std::format("netlink send geneve {}", m_name)));
     }
@@ -3814,10 +3966,10 @@ namespace stelleri::kernel {
           continue;
         }
         const auto* info = reinterpret_cast<const ifinfomsg*>(NLMSG_DATA(msg));
-        const auto* attrsStart = reinterpret_cast<const std::uint8_t*>(info)
-          + NLA_ALIGN(sizeof(ifinfomsg));
-        const auto attrsLength = static_cast<std::size_t>(msg->nlmsg_len)
-          - NLMSG_HDRLEN - NLA_ALIGN(sizeof(ifinfomsg));
+        const auto* attrsStart = reinterpret_cast<const std::uint8_t*>(info) +
+          NLA_ALIGN(sizeof(ifinfomsg));
+        const auto attrsLength = static_cast<std::size_t>(msg->nlmsg_len) -
+          NLMSG_HDRLEN - NLA_ALIGN(sizeof(ifinfomsg));
         for (const auto& attr : parseAttrs(attrsStart, attrsLength)) {
           if (attr.type == IFLA_IFNAME) {
             const std::string name(reinterpret_cast<const char*>(attr.data),
@@ -3882,8 +4034,9 @@ namespace stelleri::kernel {
                 case IFLA_GENEVE_DF:
                   if (auto v = attrValue<std::uint8_t>(field)) {
                     config.df = *v == IFLA_GENEVE_DF_SET ? "set"
-                      : *v == IFLA_GENEVE_DF_UNSET       ? "unset"
-                                                         : "inherit";
+                      : *v == IFLA_GENEVE_DF_UNSET
+                      ? "unset"
+                      : "inherit";
                   }
                   break;
                 case IFLA_GENEVE_TTL:
@@ -3959,7 +4112,8 @@ namespace stelleri::kernel {
   }
 
   Result<> Interface::setGeneveConfig(
-    const GeneveConfig& config, const std::vector<std::string>& fields) {
+    const GeneveConfig& config, const std::vector<std::string>& fields)
+  {
     if (fields.empty()) {
       return {};
     }
@@ -4056,15 +4210,16 @@ namespace stelleri::kernel {
     // libifconfig_carp.c is the reference client. Raw AF_NETLINK like
     // the geneve code above; no libsnl dependency.
 
-    UniqueFd genlSocket() {
+    UniqueFd genlSocket()
+    {
       UniqueFd fd(::socket(AF_NETLINK, SOCK_DGRAM, NETLINK_GENERIC));
       if (!fd) {
         return fd;
       }
       sockaddr_nl local{};
       local.nl_family = AF_NETLINK;
-      if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local), sizeof(local))
-        < 0) {
+      if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local),
+            sizeof(local)) < 0) {
         return UniqueFd{};
       }
       // Never hang apply/operational on a missing reply.
@@ -4076,12 +4231,12 @@ namespace stelleri::kernel {
     }
 
     Result<> genlSend(
-      UniqueFd& fd, const NetlinkMessage& message, const std::string& what) {
+      UniqueFd& fd, const NetlinkMessage& message, const std::string& what)
+    {
       sockaddr_nl kernel{};
       kernel.nl_family = AF_NETLINK;
       if (::sendto(fd.get(), message.buffer.data(), message.header->nlmsg_len,
-            0, reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
-        < 0) {
+            0, reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
         return fail(
           errnoError(std::format("netlink send {}", what)).message, errno);
       }
@@ -4093,7 +4248,8 @@ namespace stelleri::kernel {
     // the kernel errno, except an ACK (error == 0) which is success.
     template <typename Visit>
     Result<> genlReadReplies(
-      UniqueFd& fd, const std::string& what, Visit&& visit) {
+      UniqueFd& fd, const std::string& what, Visit&& visit)
+    {
       std::array<std::uint8_t, 16384> reply{};
       for (;;) {
         const auto length = ::recv(fd.get(), reply.data(), reply.size(), 0);
@@ -4127,7 +4283,8 @@ namespace stelleri::kernel {
       }
     }
 
-    std::vector<AttrView> genlAttrs(const nlmsghdr* msg) {
+    std::vector<AttrView> genlAttrs(const nlmsghdr* msg)
+    {
       const auto* start =
         reinterpret_cast<const std::uint8_t*>(NLMSG_DATA(msg)) + GENL_HDRLEN;
       const auto length =
@@ -4135,7 +4292,8 @@ namespace stelleri::kernel {
       return parseAttrs(start, length);
     }
 
-    Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name) {
+    Result<std::uint16_t> genlResolveFamily(UniqueFd& fd, const char* name)
+    {
       NetlinkMessage message;
       message.initGenl(GENL_ID_CTRL, CTRL_CMD_GETFAMILY, 0, 1);
       message.addString(CTRL_ATTR_FAMILY_NAME, name);
@@ -4162,7 +4320,8 @@ namespace stelleri::kernel {
       return *familyId;
     }
 
-    std::string carpStateName(std::uint32_t state) {
+    std::string carpStateName(std::uint32_t state)
+    {
       switch (state) {
         case 2: return "master";
         case 1: return "backup";
@@ -4171,7 +4330,8 @@ namespace stelleri::kernel {
     }
 
     Result<std::vector<CarpVhid>> carpGenlGet(
-      UniqueFd& fd, std::uint16_t familyId, const std::string& name) {
+      UniqueFd& fd, std::uint16_t familyId, const std::string& name)
+    {
       NetlinkMessage message;
       // CARP_NL_CMD_GET is a single-shot command (the kernel's dump
       // iterator only serves CARP_NL_CMD_GETALL): the reply is exactly
@@ -4260,8 +4420,8 @@ namespace stelleri::kernel {
       if (!res) {
         // No vhids on the interface (or no such interface) is an
         // empty list for state reporting, like SIOCGVH's ENXIO.
-        if (res.error().code == ENOENT || res.error().code == ENXIO
-          || res.error().code == ENODEV) {
+        if (res.error().code == ENOENT || res.error().code == ENXIO ||
+          res.error().code == ENODEV) {
           return std::vector<CarpVhid>{};
         }
         return std::unexpected(res.error());
@@ -4269,7 +4429,8 @@ namespace stelleri::kernel {
       return vhids;
     }
 
-    Address carpMulticastPeer() {
+    Address carpMulticastPeer()
+    {
       Address peer;
       peer.family = AF_INET;
       peer.prefixLength = 32;
@@ -4277,7 +4438,8 @@ namespace stelleri::kernel {
       return peer;
     }
 
-    Address carpMulticastPeer6() {
+    Address carpMulticastPeer6()
+    {
       Address peer;
       peer.family = AF_INET6;
       peer.prefixLength = 128;
@@ -4297,7 +4459,8 @@ namespace stelleri::kernel {
     // loaded after the daemon starts.
     std::atomic<int> g_carpFamilyId{0};
 
-    std::optional<std::uint16_t> carpFamilyId(UniqueFd& fd) {
+    std::optional<std::uint16_t> carpFamilyId(UniqueFd& fd)
+    {
       const int cached = g_carpFamilyId.load();
       if (cached > 0) {
         return static_cast<std::uint16_t>(cached);
@@ -4311,7 +4474,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<std::vector<CarpVhid>> Interface::carpVhids() const {
+  Result<std::vector<CarpVhid>> Interface::carpVhids() const
+  {
     auto fd = genlSocket();
     if (fd) {
       if (auto familyId = carpFamilyId(fd)) {
@@ -4322,7 +4486,8 @@ namespace stelleri::kernel {
       std::format("carp {}: generic netlink carp family unavailable", m_name));
   }
 
-  Result<> Interface::setCarpVhid(const CarpVhid& vhid) {
+  Result<> Interface::setCarpVhid(const CarpVhid& vhid)
+  {
     if (auto ensured = ensureModule("carp"); !ensured) {
       return ensured;
     }
@@ -4348,8 +4513,8 @@ namespace stelleri::kernel {
       return fail(std::format(
         "carp {}: unknown version '{}' (carp, vrrpv3)", m_name, version));
     }
-    const bool netlinkOnly = vhid.peer || vhid.peer6 || vhid.version
-      || vhid.vrrpPriority || vhid.vrrpInterval;
+    const bool netlinkOnly = vhid.peer || vhid.peer6 || vhid.version ||
+      vhid.vrrpPriority || vhid.vrrpInterval;
 
     auto fd = genlSocket();
     std::optional<std::uint16_t> familyId;
@@ -4420,7 +4585,8 @@ namespace stelleri::kernel {
       [](const nlmsghdr*) { return true; });
   }
 
-  Result<PfsyncConfig> Interface::pfsyncConfig() const {
+  Result<PfsyncConfig> Interface::pfsyncConfig() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -4476,7 +4642,8 @@ namespace stelleri::kernel {
     return config;
   }
 
-  Result<> Interface::setPfsyncConfig(const PfsyncConfig& config) {
+  Result<> Interface::setPfsyncConfig(const PfsyncConfig& config)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -4532,7 +4699,8 @@ namespace stelleri::kernel {
   namespace {
 
     std::optional<std::array<std::uint8_t, 32>> nvKey(
-      const nvlist_t* nvl, const char* name) {
+      const nvlist_t* nvl, const char* name)
+    {
       if (!nvlist_exists_binary(nvl, name)) {
         return std::nullopt;
       }
@@ -4546,14 +4714,16 @@ namespace stelleri::kernel {
       return key;
     }
 
-    bool keyIsZero(const std::array<std::uint8_t, 32>& key) {
+    bool keyIsZero(const std::array<std::uint8_t, 32>& key)
+    {
       return std::all_of(
         key.begin(), key.end(), [](std::uint8_t byte) { return byte == 0; });
     }
 
   } // namespace
 
-  Result<WgConfig> Interface::wgConfig() const {
+  Result<WgConfig> Interface::wgConfig() const
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -4629,8 +4799,8 @@ namespace stelleri::kernel {
               std::memcpy(endpoint.bytes.data(), &sin.sin_addr, 4);
               peer.endpointAddress = endpoint;
               peer.endpointPort = ntohs(sin.sin_port);
-            } else if (storage.ss_family == AF_INET6
-              && size >= sizeof(sockaddr_in6)) {
+            } else if (storage.ss_family == AF_INET6 &&
+              size >= sizeof(sockaddr_in6)) {
               const auto& sin6 =
                 reinterpret_cast<const sockaddr_in6&>(storage);
               Address endpoint;
@@ -4673,7 +4843,8 @@ namespace stelleri::kernel {
     return config;
   }
 
-  Result<> Interface::setWgConfig(const WgConfig& config) {
+  Result<> Interface::setWgConfig(const WgConfig& config)
+  {
     auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
@@ -4784,7 +4955,8 @@ namespace stelleri::kernel {
     Result<UniqueNv> ovpnRequest(const std::string& name,
       unsigned long command,
       const nvlist_t* request,
-      const std::string& what) {
+      const std::string& what)
+    {
       auto fd = controlSocket(AF_INET);
       if (!fd) {
         return fail(errnoError("socket").message, errno);
@@ -4829,7 +5001,8 @@ namespace stelleri::kernel {
     }
 
     std::uint64_t ovpnCounterPair(
-      const nvlist_t* nvl, const char* name, const char* direction) {
+      const nvlist_t* nvl, const char* name, const char* direction)
+    {
       if (!nvlist_exists_nvlist(nvl, name)) {
         return 0;
       }
@@ -4838,7 +5011,8 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<> Interface::setOvpnIfmode(const std::string& mode) {
+  Result<> Interface::setOvpnIfmode(const std::string& mode)
+  {
     std::uint64_t ifmode = 0;
     if (mode == "pointopoint") {
       ifmode = IFF_POINTOPOINT | IFF_MULTICAST;
@@ -4864,7 +5038,8 @@ namespace stelleri::kernel {
     return {};
   }
 
-  Result<OvpnCounters> Interface::ovpnCounters() const {
+  Result<OvpnCounters> Interface::ovpnCounters() const
+  {
     auto nvl = ovpnRequest(m_name, OVPN_GET_STATS, nullptr, "OVPN_GET_STATS");
     if (!nvl) {
       return std::unexpected(nvl.error());
@@ -4887,7 +5062,8 @@ namespace stelleri::kernel {
     return counters;
   }
 
-  Result<std::vector<OvpnPeerStats>> Interface::ovpnPeerStats() const {
+  Result<std::vector<OvpnPeerStats>> Interface::ovpnPeerStats() const
+  {
     auto nvl =
       ovpnRequest(m_name, OVPN_GET_PEER_STATS, nullptr, "OVPN_GET_PEER_STATS");
     if (!nvl) {

@@ -63,9 +63,10 @@ namespace stelleri {
 
       HostnameBackend()
         : get([] { return kernel::hostname(); })
-        , set([](const std::string& name) {
-          return kernel::setHostname(name);
-        }) {}
+        , set(
+            [](const std::string& name) { return kernel::setHostname(name); })
+      {
+      }
     };
 
     /// Daemon-socket backend, injectable so unit tests never talk
@@ -94,10 +95,12 @@ namespace stelleri {
     /// Sparverius control socket for restart/shutdown requests.
     /// Unset (the default) refuses both RPCs; the daemon sets it
     /// from --sparverius-socket (see kernel::kDefaultSparveriusSocket).
-    void setSparveriusSocketPath(std::optional<std::string> path) {
+    void setSparveriusSocketPath(std::optional<std::string> path)
+    {
       m_sparveriusSocketPath = std::move(path);
     }
-    const std::optional<std::string>& sparveriusSocketPath() const {
+    const std::optional<std::string>& sparveriusSocketPath() const
+    {
       return m_sparveriusSocketPath;
     }
 

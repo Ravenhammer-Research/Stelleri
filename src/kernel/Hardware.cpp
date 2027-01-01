@@ -18,10 +18,11 @@
 namespace stelleri::kernel {
   namespace {
 
-    std::optional<std::string> sysctlString(const char* name) {
+    std::optional<std::string> sysctlString(const char* name)
+    {
       std::size_t length = 0;
-      if (::sysctlbyname(name, nullptr, &length, nullptr, 0) < 0
-        || length == 0) {
+      if (::sysctlbyname(name, nullptr, &length, nullptr, 0) < 0 ||
+        length == 0) {
         return std::nullopt;
       }
       std::string value(length, '\0');
@@ -38,17 +39,19 @@ namespace stelleri::kernel {
       return value;
     }
 
-    std::optional<int> sysctlInt(const char* name) {
+    std::optional<int> sysctlInt(const char* name)
+    {
       int value = 0;
       std::size_t length = sizeof(value);
-      if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0
-        || length != sizeof(value)) {
+      if (::sysctlbyname(name, &value, &length, nullptr, 0) < 0 ||
+        length != sizeof(value)) {
         return std::nullopt;
       }
       return value;
     }
 
-    std::optional<std::uint64_t> sysctlUint64(const char* name) {
+    std::optional<std::uint64_t> sysctlUint64(const char* name)
+    {
       // hw.physmem is a long: 8 bytes on 64-bit, 4 on 32-bit. Accept the
       // width the kernel reports instead of assuming one.
       std::uint64_t value = 0;
@@ -73,7 +76,8 @@ namespace stelleri::kernel {
     /// move-only and readHardwareFacts() holds exactly one at a time.
     class DevinfoSnapshot {
     public:
-      static Result<DevinfoSnapshot> open() {
+      static Result<DevinfoSnapshot> open()
+      {
         if (::devinfo_init() != 0) {
           const int code = errno;
           return fail(
@@ -83,18 +87,22 @@ namespace stelleri::kernel {
       }
 
       DevinfoSnapshot(DevinfoSnapshot&& other) noexcept
-        : m_active(std::exchange(other.m_active, false)) {}
+        : m_active(std::exchange(other.m_active, false))
+      {
+      }
       DevinfoSnapshot& operator=(DevinfoSnapshot&&) = delete;
       DevinfoSnapshot(const DevinfoSnapshot&) = delete;
       DevinfoSnapshot& operator=(const DevinfoSnapshot&) = delete;
 
-      ~DevinfoSnapshot() {
+      ~DevinfoSnapshot()
+      {
         if (m_active) {
           ::devinfo_free();
         }
       }
 
-      std::vector<DeviceInfo> devices() const {
+      std::vector<DeviceInfo> devices() const
+      {
         std::vector<DeviceInfo> result;
         if (auto* root = ::devinfo_handle_to_device(DEVINFO_ROOT_DEVICE)) {
           Walk walk{result, {}};
@@ -111,11 +119,13 @@ namespace stelleri::kernel {
         std::set<devinfo_handle_t> visited;
       };
 
-      static std::string text(const char* value) {
+      static std::string text(const char* value)
+      {
         return value != nullptr ? value : "";
       }
 
-      static int collectChild(struct devinfo_dev* child, void* arg) {
+      static int collectChild(struct devinfo_dev* child, void* arg)
+      {
         auto& walk = *static_cast<Walk*>(arg);
         // The kernel tree should be acyclic; the visited set keeps a
         // corrupt snapshot from recursing forever.
@@ -134,17 +144,19 @@ namespace stelleri::kernel {
         return 0;
       }
 
-      static void walkChildren(struct devinfo_dev* parent, Walk& walk) {
+      static void walkChildren(struct devinfo_dev* parent, Walk& walk)
+      {
         ::devinfo_foreach_device_child(parent, &collectChild, &walk);
       }
 
       bool m_active = true;
     };
 
-    bool endsWithNumber(const std::string& name, std::size_t& digitsBegin) {
+    bool endsWithNumber(const std::string& name, std::size_t& digitsBegin)
+    {
       digitsBegin = name.size();
-      while (digitsBegin > 0 && name[digitsBegin - 1] >= '0'
-        && name[digitsBegin - 1] <= '9') {
+      while (digitsBegin > 0 && name[digitsBegin - 1] >= '0' &&
+        name[digitsBegin - 1] <= '9') {
         --digitsBegin;
       }
       return digitsBegin < name.size();
@@ -152,13 +164,14 @@ namespace stelleri::kernel {
 
     /// Order cpu2 before cpu10: compare the non-numeric prefix, then the
     /// numeric suffix by value. Names without a suffix sort plainly.
-    bool naturalLess(const std::string& a, const std::string& b) {
+    bool naturalLess(const std::string& a, const std::string& b)
+    {
       std::size_t aDigits = 0;
       std::size_t bDigits = 0;
       const bool aNumbered = endsWithNumber(a, aDigits);
       const bool bNumbered = endsWithNumber(b, bDigits);
-      if (aNumbered && bNumbered
-        && a.compare(0, aDigits, b, 0, bDigits) == 0) {
+      if (aNumbered && bNumbered &&
+        a.compare(0, aDigits, b, 0, bDigits) == 0) {
         const auto aValue = std::stoull(a.substr(aDigits));
         const auto bValue = std::stoull(b.substr(bDigits));
         if (aValue != bValue) {
@@ -171,7 +184,8 @@ namespace stelleri::kernel {
   } // namespace
 
   std::vector<HardwareComponent> assembleHardwareInventory(
-    const HardwareFacts& facts) {
+    const HardwareFacts& facts)
+  {
     std::vector<HardwareComponent> components;
 
     HardwareComponent chassis;
@@ -284,7 +298,8 @@ namespace stelleri::kernel {
     return components;
   }
 
-  Result<HardwareFacts> readHardwareFacts() {
+  Result<HardwareFacts> readHardwareFacts()
+  {
     HardwareFacts facts;
     // A failed snapshot is not fatal: sysctls still yield chassis,
     // CPUs and memory. Ports need device descriptions to prove they
@@ -304,7 +319,8 @@ namespace stelleri::kernel {
     return facts;
   }
 
-  Result<std::vector<HardwareComponent>> hardwareInventory() {
+  Result<std::vector<HardwareComponent>> hardwareInventory()
+  {
     auto facts = readHardwareFacts();
     if (!facts) {
       return std::unexpected(facts.error());

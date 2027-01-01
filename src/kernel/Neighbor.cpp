@@ -14,15 +14,18 @@ namespace stelleri::kernel {
 
   namespace {
 
-    std::string errnoText(const char* what) {
+    std::string errnoText(const char* what)
+    {
       return std::format("{}: {}", what, std::strerror(errno));
     }
 
-    std::uint8_t familyOf(const Address& ip) {
+    std::uint8_t familyOf(const Address& ip)
+    {
       return ip.family == AF_INET ? AF_INET : AF_INET6;
     }
 
-    std::size_t addressLength(const Address& ip) {
+    std::size_t addressLength(const Address& ip)
+    {
       return ip.family == AF_INET ? 4 : 16;
     }
 
@@ -30,13 +33,15 @@ namespace stelleri::kernel {
       nlattr* current = nullptr;
       int remaining = 0;
 
-      bool valid() const {
-        return current && remaining >= static_cast<int>(sizeof(nlattr))
-          && current->nla_len >= sizeof(nlattr)
-          && current->nla_len <= static_cast<std::uint16_t>(remaining);
+      bool valid() const
+      {
+        return current && remaining >= static_cast<int>(sizeof(nlattr)) &&
+          current->nla_len >= sizeof(nlattr) &&
+          current->nla_len <= static_cast<std::uint16_t>(remaining);
       }
 
-      void next() {
+      void next()
+      {
         const auto step = NLA_ALIGN(current->nla_len);
         remaining -= static_cast<int>(step);
         current = reinterpret_cast<nlattr*>(
@@ -44,7 +49,8 @@ namespace stelleri::kernel {
       }
 
       std::uint16_t type() const { return current->nla_type & NLA_TYPE_MASK; }
-      const void* data() const {
+      const void* data() const
+      {
         return reinterpret_cast<const std::uint8_t*>(current) + NLA_HDRLEN;
       }
       std::size_t length() const { return current->nla_len - NLA_HDRLEN; }
@@ -52,15 +58,16 @@ namespace stelleri::kernel {
 
   } // namespace
 
-  Result<NeighborSocket> NeighborSocket::open() {
+  Result<NeighborSocket> NeighborSocket::open()
+  {
     UniqueFd fd(::socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE));
     if (!fd) {
       return fail(errnoText("netlink socket"), errno);
     }
     sockaddr_nl local{};
     local.nl_family = AF_NETLINK;
-    if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local), sizeof(local))
-      < 0) {
+    if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&local), sizeof(local)) <
+      0) {
       return fail(errnoText("netlink bind"), errno);
     }
     return NeighborSocket(std::move(fd));
@@ -70,7 +77,8 @@ namespace stelleri::kernel {
     std::uint16_t flags,
     const std::string& interface,
     const Address& ip,
-    const std::optional<std::array<std::uint8_t, 6>>& mac) {
+    const std::optional<std::array<std::uint8_t, 6>>& mac)
+  {
     const unsigned index = ::if_nametoindex(interface.c_str());
     if (index == 0) {
       return fail(std::format("unknown interface {}", interface));
@@ -88,16 +96,16 @@ namespace stelleri::kernel {
     neighbor->ndm_ifindex = static_cast<std::int32_t>(index);
     neighbor->ndm_state = NUD_PERMANENT;
 
-    auto addAttribute = [&](std::uint16_t attributeType, const void* data,
-                          std::size_t length) {
-      auto* attribute =
-        reinterpret_cast<nlattr*>(buffer.data() + header->nlmsg_len);
-      attribute->nla_type = attributeType;
-      attribute->nla_len = static_cast<std::uint16_t>(NLA_HDRLEN + length);
-      std::memcpy(
-        reinterpret_cast<std::uint8_t*>(attribute) + NLA_HDRLEN, data, length);
-      header->nlmsg_len += NLA_ALIGN(attribute->nla_len);
-    };
+    auto addAttribute =
+      [&](std::uint16_t attributeType, const void* data, std::size_t length) {
+        auto* attribute =
+          reinterpret_cast<nlattr*>(buffer.data() + header->nlmsg_len);
+        attribute->nla_type = attributeType;
+        attribute->nla_len = static_cast<std::uint16_t>(NLA_HDRLEN + length);
+        std::memcpy(reinterpret_cast<std::uint8_t*>(attribute) + NLA_HDRLEN,
+          data, length);
+        header->nlmsg_len += NLA_ALIGN(attribute->nla_len);
+      };
     addAttribute(NDA_DST, ip.bytes.data(), addressLength(ip));
     if (mac) {
       addAttribute(NDA_LLADDR, mac->data(), mac->size());
@@ -106,8 +114,7 @@ namespace stelleri::kernel {
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(m_fd.get(), buffer.data(), header->nlmsg_len, 0,
-          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
-      < 0) {
+          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
       return fail(errnoText("netlink send"), errno);
     }
 
@@ -135,17 +142,20 @@ namespace stelleri::kernel {
 
   Result<> NeighborSocket::add(const std::string& interface,
     const Address& ip,
-    const std::array<std::uint8_t, 6>& mac) {
+    const std::array<std::uint8_t, 6>& mac)
+  {
     return request(
       RTM_NEWNEIGH, NLM_F_CREATE | NLM_F_REPLACE, interface, ip, mac);
   }
 
   Result<> NeighborSocket::remove(
-    const std::string& interface, const Address& ip) {
+    const std::string& interface, const Address& ip)
+  {
     return request(RTM_DELNEIGH, 0, interface, ip, std::nullopt);
   }
 
-  Result<std::vector<NeighborEntry>> NeighborSocket::list() {
+  Result<std::vector<NeighborEntry>> NeighborSocket::list()
+  {
     std::array<std::uint8_t, 128> buffer{};
     auto* header = reinterpret_cast<nlmsghdr*>(buffer.data());
     header->nlmsg_len = NLMSG_LENGTH(sizeof(ndmsg));
@@ -158,8 +168,7 @@ namespace stelleri::kernel {
     sockaddr_nl kernel{};
     kernel.nl_family = AF_NETLINK;
     if (::sendto(m_fd.get(), buffer.data(), header->nlmsg_len, 0,
-          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel))
-      < 0) {
+          reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel)) < 0) {
       return fail(errnoText("netlink send"), errno);
     }
 
@@ -201,24 +210,24 @@ namespace stelleri::kernel {
         bool haveMac = false;
 
         auto* attributesStart =
-          reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry))
-          + NLA_ALIGN(sizeof(ndmsg));
-        const int attributesLength = static_cast<int>(message->nlmsg_len)
-          - static_cast<int>(NLMSG_HDRLEN)
-          - static_cast<int>(NLA_ALIGN(sizeof(ndmsg)));
+          reinterpret_cast<std::uint8_t*>(const_cast<ndmsg*>(entry)) +
+          NLA_ALIGN(sizeof(ndmsg));
+        const int attributesLength = static_cast<int>(message->nlmsg_len) -
+          static_cast<int>(NLMSG_HDRLEN) -
+          static_cast<int>(NLA_ALIGN(sizeof(ndmsg)));
         AttributeIterator attributes{
           .current = reinterpret_cast<nlattr*>(attributesStart),
           .remaining = attributesLength,
         };
         for (; attributes.valid(); attributes.next()) {
-          if (attributes.type() == NDA_DST
-            && (attributes.length() == 4 || attributes.length() == 16)) {
+          if (attributes.type() == NDA_DST &&
+            (attributes.length() == 4 || attributes.length() == 16)) {
             parsed.ip.family = attributes.length() == 4 ? AF_INET : AF_INET6;
             std::memcpy(
               parsed.ip.bytes.data(), attributes.data(), attributes.length());
             haveIp = true;
-          } else if (attributes.type() == NDA_LLADDR
-            && attributes.length() == 6) {
+          } else if (attributes.type() == NDA_LLADDR &&
+            attributes.length() == 6) {
             std::memcpy(
               parsed.mac.data(), attributes.data(), parsed.mac.size());
             haveMac = true;
@@ -233,13 +242,12 @@ namespace stelleri::kernel {
         parsed.state = entry->ndm_state;
         parsed.flags = entry->ndm_flags;
         parsed.isRouter = (entry->ndm_flags & NTF_ROUTER) != 0;
-        parsed.permanent = (entry->ndm_flags & NTF_STICKY) != 0
-          || entry->ndm_state == NUD_PERMANENT;
+        parsed.permanent = (entry->ndm_flags & NTF_STICKY) != 0 ||
+          entry->ndm_state == NUD_PERMANENT;
         parsed.ip.prefixLength = parsed.ip.family == AF_INET ? 32 : 128;
         char name[IFNAMSIZ] = {};
-        if (entry->ndm_ifindex > 0
-          && ::if_indextoname(
-            static_cast<unsigned>(entry->ndm_ifindex), name)) {
+        if (entry->ndm_ifindex > 0 &&
+          ::if_indextoname(static_cast<unsigned>(entry->ndm_ifindex), name)) {
           parsed.interface = name;
         }
         result.push_back(std::move(parsed));
@@ -248,7 +256,8 @@ namespace stelleri::kernel {
   }
 
   std::optional<std::string> neighborStateName(
-    std::uint16_t nudState, bool hasMac) {
+    std::uint16_t nudState, bool hasMac)
+  {
     switch (nudState) {
       case NUD_INCOMPLETE: return "incomplete";
       case NUD_REACHABLE: return "reachable";

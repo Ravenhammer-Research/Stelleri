@@ -24,11 +24,13 @@ namespace stelleri {
     constexpr const char* kWirelessRoot = "/stelleri-wireless:wireless";
 
     std::optional<std::string> leaf(
-      const libyang::DataNode& parent, const char* name) {
+      const libyang::DataNode& parent, const char* name)
+    {
       return yang::value(parent, name, kModule);
     }
 
-    std::optional<std::string> base64Decode(const std::string& text) {
+    std::optional<std::string> base64Decode(const std::string& text)
+    {
       static constexpr char table[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
       std::string out;
@@ -55,7 +57,8 @@ namespace stelleri {
       return out;
     }
 
-    std::string base64Encode(const std::string& bytes) {
+    std::string base64Encode(const std::string& bytes)
+    {
       static constexpr char table[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
       std::string out;
@@ -79,7 +82,8 @@ namespace stelleri {
     /// a SEQUENCE (an X.509 certificate), not a CMS ContentInfo
     /// (SEQUENCE of OID + [0]) -- cert-data may hold either, and only
     /// the certificate form can be PEM-materialized here.
-    bool derIsCertificate(const std::string& der) {
+    bool derIsCertificate(const std::string& der)
+    {
       if (der.size() < 4 || static_cast<unsigned char>(der[0]) != 0x30) {
         return false;
       }
@@ -88,8 +92,8 @@ namespace stelleri {
       if ((lengthByte & 0x80) != 0) {
         offset += lengthByte & 0x7f;
       }
-      return offset < der.size()
-        && static_cast<unsigned char>(der[offset]) == 0x30;
+      return offset < der.size() &&
+        static_cast<unsigned char>(der[offset]) == 0x30;
     }
 
     struct AsymmetricMaterial {
@@ -111,7 +115,8 @@ namespace stelleri {
     /// a silent secret failure -- an unresolved reference reaches the
     /// encoder, which fails naming it.
     KeystoreMaterial keystoreMaterial(
-      const std::optional<libyang::DataNode>& tree) {
+      const std::optional<libyang::DataNode>& tree)
+    {
       KeystoreMaterial material;
       auto& secrets = material.secrets;
       auto keystore = yang::subtree(tree, "/ietf-keystore:keystore");
@@ -128,8 +133,8 @@ namespace stelleri {
             // ietf-crypto-types; match by name within the list entry.
             auto cleartext = yang::value(key, "cleartext-symmetric-key");
             auto format = yang::value(key, "key-format");
-            if (!name || !cleartext || !format
-              || yang::identitySuffix(*format) != "octet-string-key-format") {
+            if (!name || !cleartext || !format ||
+              yang::identitySuffix(*format) != "octet-string-key-format") {
               continue;
             }
             if (auto decoded = base64Decode(*cleartext)) {
@@ -163,8 +168,9 @@ namespace stelleri {
                 label = "EC PRIVATE KEY";
               }
               if (label != nullptr) {
-                if (auto der = base64Decode(*cleartext); der && !der->empty()
-                  && static_cast<unsigned char>((*der)[0]) == 0x30) {
+                if (auto der = base64Decode(*cleartext); der &&
+                  !der->empty() &&
+                  static_cast<unsigned char>((*der)[0]) == 0x30) {
                   entry.privateKeyPem = kernel::pemEncode(label, *der);
                 }
               }
@@ -225,7 +231,8 @@ namespace stelleri {
     /// kernel struct. Pure translation like configFrom; validation
     /// is kernel::validateWlanLongTail (apply() and applyWireless
     /// both run it before touching the VAP).
-    kernel::WlanLongTailConfig longTailFrom(const libyang::DataNode& node) {
+    kernel::WlanLongTailConfig longTailFrom(const libyang::DataNode& node)
+    {
       kernel::WlanLongTailConfig config;
       config.ampduTx = yang::boolean(node, "ampdu-tx", kModule);
       config.ampduRx = yang::boolean(node, "ampdu-rx", kModule);
@@ -318,8 +325,8 @@ namespace stelleri {
         desired.channel = yang::u32(*channel, "channel", kModule).value_or(0);
         desired.widthMhz = yang::u32(*channel, "width", kModule).value_or(0);
         desired.mode = leaf(*channel, "mode").value_or("");
-        if (desired.frequencyMhz != 0 || desired.channel != 0
-          || desired.widthMhz != 0 || !desired.mode.empty()) {
+        if (desired.frequencyMhz != 0 || desired.channel != 0 ||
+          desired.widthMhz != 0 || !desired.mode.empty()) {
           config.desiredChannel = desired;
         }
       }
@@ -404,7 +411,8 @@ namespace stelleri {
     }
 
     kernel::WirelessConfig configFrom(
-      const libyang::DataNode& wireless, const KeystoreMaterial& material) {
+      const libyang::DataNode& wireless, const KeystoreMaterial& material)
+    {
       const auto& secrets = material.secrets;
       kernel::WirelessConfig config;
       config.mode = leaf(wireless, "mode").value_or("");
@@ -525,8 +533,8 @@ namespace stelleri {
           }
           network.privateKeyPassphraseKeystoreRef =
             leaf(*eap, "private-key-passphrase-keystore-ref");
-          if (network.privateKeyPassphraseKeystoreRef
-            && !network.privateKeyPassphrase) {
+          if (network.privateKeyPassphraseKeystoreRef &&
+            !network.privateKeyPassphrase) {
             if (auto it =
                   secrets.find(*network.privateKeyPassphraseKeystoreRef);
               it != secrets.end()) {
@@ -605,8 +613,8 @@ namespace stelleri {
         }
         ap.eapPrivateKeyPassphraseKeystoreRef =
           leaf(*hostap, "private-key-passphrase-keystore-ref");
-        if (ap.eapPrivateKeyPassphraseKeystoreRef
-          && !ap.eapPrivateKeyPassphrase) {
+        if (ap.eapPrivateKeyPassphraseKeystoreRef &&
+          !ap.eapPrivateKeyPassphrase) {
           if (auto it = secrets.find(*ap.eapPrivateKeyPassphraseKeystoreRef);
             it != secrets.end()) {
             ap.eapPrivateKeyPassphrase = it->second;
@@ -656,7 +664,8 @@ namespace stelleri {
     /// Values the YANG ranges cannot carry are skipped, never
     /// clamped or fabricated. WEP keys/app-IEs are not read back.
     void fillLongTailState(
-      libyang::DataNode node, const std::string& interface) {
+      libyang::DataNode node, const std::string& interface)
+    {
       auto read = kernel::readWlanLongTail(interface);
       if (!read) {
         return;
@@ -664,40 +673,40 @@ namespace stelleri {
       const auto& values = read->values;
       const std::string base =
         std::format("{}:wireless/long-tail/state/", kModule);
-      const auto add = [&node, &base](
-                         const std::string& path, const std::string& value) {
-        node.newPath(std::format("{}{}", base, path), value,
-          libyang::CreationOptions::Update);
-      };
-      const auto addList = [&node, &base](const std::string& path,
-                             const std::string& value) {
-        node.newPath(base + path, value);
-      };
-      const auto addBool = [&add](const char* name,
-                             const std::optional<bool>& value) {
-        if (value) {
-          add(name, *value ? "true" : "false");
-        }
-      };
-      const auto addU32 = [&add](const char* name,
-                            const std::optional<std::uint32_t>& value,
-                            std::uint32_t low, std::uint32_t high) {
-        if (value && *value >= low && *value <= high) {
-          add(name, std::to_string(*value));
-        }
-      };
-      const auto addString = [&add](const char* name,
-                               const std::optional<std::string>& value) {
-        // Length guards mirror the YANG string lengths
-        // (station-name/mesh-id 32, mesh-metric/mesh-path 11).
-        const std::size_t limit = (std::string(name) == "mesh-metric"
-                                    || std::string(name) == "mesh-path")
-          ? 11
-          : 32;
-        if (value && !value->empty() && value->size() <= limit) {
-          add(name, *value);
-        }
-      };
+      const auto add =
+        [&node, &base](const std::string& path, const std::string& value) {
+          node.newPath(std::format("{}{}", base, path), value,
+            libyang::CreationOptions::Update);
+        };
+      const auto addList =
+        [&node, &base](const std::string& path, const std::string& value) {
+          node.newPath(base + path, value);
+        };
+      const auto addBool =
+        [&add](const char* name, const std::optional<bool>& value) {
+          if (value) {
+            add(name, *value ? "true" : "false");
+          }
+        };
+      const auto addU32 =
+        [&add](const char* name, const std::optional<std::uint32_t>& value,
+          std::uint32_t low, std::uint32_t high) {
+          if (value && *value >= low && *value <= high) {
+            add(name, std::to_string(*value));
+          }
+        };
+      const auto addString =
+        [&add](const char* name, const std::optional<std::string>& value) {
+          // Length guards mirror the YANG string lengths
+          // (station-name/mesh-id 32, mesh-metric/mesh-path 11).
+          const std::size_t limit = (std::string(name) == "mesh-metric" ||
+                                      std::string(name) == "mesh-path")
+            ? 11
+            : 32;
+          if (value && !value->empty() && value->size() <= limit) {
+            add(name, *value);
+          }
+        };
       const auto decimal = [](double value, int digits) {
         char buffer[32] = {};
         std::snprintf(buffer, sizeof(buffer), "%.*f", digits, value);
@@ -877,19 +886,19 @@ namespace stelleri {
       for (const auto& ac : values.wmeAcs) {
         const std::string entry = std::format("wme-ac[ac='{}']", ac.ac);
         add(std::format("{}/ac", entry), ac.ac);
-        const auto acBool = [&add, &entry](
-                              const char* name, const std::optional<bool>& v) {
-          if (v) {
-            add(std::format("{}/", entry) + name, *v ? "true" : "false");
-          }
-        };
-        const auto acU32 = [&add, &entry](const char* name,
-                             const std::optional<std::uint32_t>& v,
-                             std::uint32_t high) {
-          if (v && *v <= high) {
-            add(std::format("{}/", entry) + name, std::to_string(*v));
-          }
-        };
+        const auto acBool =
+          [&add, &entry](const char* name, const std::optional<bool>& v) {
+            if (v) {
+              add(std::format("{}/", entry) + name, *v ? "true" : "false");
+            }
+          };
+        const auto acU32 =
+          [&add, &entry](const char* name,
+            const std::optional<std::uint32_t>& v, std::uint32_t high) {
+            if (v && *v <= high) {
+              add(std::format("{}/", entry) + name, std::to_string(*v));
+            }
+          };
         acBool("ack-policy", ac.ackPolicy);
         acBool("acm", ac.acm);
         acU32("aifs", ac.aifs, 255);
@@ -920,7 +929,8 @@ namespace stelleri {
     }
 
     bool configsEqual(
-      const kernel::WirelessConfig& a, const kernel::WirelessConfig& b) {
+      const kernel::WirelessConfig& a, const kernel::WirelessConfig& b)
+    {
       return a == b;
     }
 
@@ -933,20 +943,21 @@ namespace stelleri {
     /// conflicting definitions of one physical VAP/radio instead of
     /// silently keeping the first.
     std::vector<std::pair<std::string, kernel::WirelessConfig>>
-    allDesiredConfigs(const std::optional<libyang::DataNode>& tree) {
+    allDesiredConfigs(const std::optional<libyang::DataNode>& tree)
+    {
       std::vector<std::pair<std::string, kernel::WirelessConfig>> all;
       const auto material = keystoreMaterial(tree);
-      const auto collect = [&all, &material](
-                             const libyang::DataNode& container) {
-        for (auto iface :
-          yang::children(container, "interface", "ietf-interfaces")) {
-          auto name = yang::value(iface, "name", "ietf-interfaces");
-          auto wireless = yang::child(iface, "wireless", kModule);
-          if (name && wireless) {
-            all.emplace_back(*name, configFrom(*wireless, material));
+      const auto collect =
+        [&all, &material](const libyang::DataNode& container) {
+          for (auto iface :
+            yang::children(container, "interface", "ietf-interfaces")) {
+            auto name = yang::value(iface, "name", "ietf-interfaces");
+            auto wireless = yang::child(iface, "wireless", kModule);
+            if (name && wireless) {
+              all.emplace_back(*name, configFrom(*wireless, material));
+            }
           }
-        }
-      };
+        };
       if (auto interfaces = yang::subtree(tree, kInterfacesRoot)) {
         collect(*interfaces);
       }
@@ -968,8 +979,8 @@ namespace stelleri {
       return all;
     }
 
-    kernel::WirelessRadioConfig radioConfigFrom(
-      const libyang::DataNode& radio) {
+    kernel::WirelessRadioConfig radioConfigFrom(const libyang::DataNode& radio)
+    {
       kernel::WirelessRadioConfig config;
       config.country = leaf(radio, "country");
       config.regdomain = leaf(radio, "regdomain");
@@ -982,7 +993,8 @@ namespace stelleri {
     }
 
     std::vector<std::pair<std::string, kernel::WirelessRadioConfig>>
-    allDesiredRadioConfigs(const std::optional<libyang::DataNode>& tree) {
+    allDesiredRadioConfigs(const std::optional<libyang::DataNode>& tree)
+    {
       std::vector<std::pair<std::string, kernel::WirelessRadioConfig>> all;
       const auto collect = [&all](const libyang::DataNode& wireless) {
         for (auto radio : yang::children(wireless, "radio", kModule)) {
@@ -1019,8 +1031,8 @@ namespace stelleri {
 
     template <typename Config>
     std::optional<std::string> conflictError(
-      const std::vector<std::pair<std::string, Config>>& all,
-      const char* kind) {
+      const std::vector<std::pair<std::string, Config>>& all, const char* kind)
+    {
       std::map<std::string, Config> seen;
       for (const auto& [name, config] : all) {
         auto [it, inserted] = seen.emplace(name, config);
@@ -1037,7 +1049,8 @@ namespace stelleri {
 
   std::map<std::string, kernel::WirelessRadioConfig>
   WirelessPlugin::desiredRadioConfigs(
-    const std::optional<libyang::DataNode>& tree) {
+    const std::optional<libyang::DataNode>& tree)
+  {
     std::map<std::string, kernel::WirelessRadioConfig> configs;
     for (auto& [name, config] : allDesiredRadioConfigs(tree)) {
       configs.emplace(name, std::move(config));
@@ -1045,7 +1058,8 @@ namespace stelleri {
     return configs;
   }
 
-  std::vector<std::string> WirelessPlugin::roots() const {
+  std::vector<std::string> WirelessPlugin::roots() const
+  {
     // The augment lives below the interfaces list; any interface
     // change re-runs apply(), which skips interfaces whose wireless
     // configuration did not change (re-ENABLEing a wpa_supplicant
@@ -1060,7 +1074,8 @@ namespace stelleri {
   }
 
   std::map<std::string, kernel::WirelessConfig> WirelessPlugin::desiredConfigs(
-    const std::optional<libyang::DataNode>& tree) {
+    const std::optional<libyang::DataNode>& tree)
+  {
     std::map<std::string, kernel::WirelessConfig> configs;
     for (auto& [name, config] : allDesiredConfigs(tree)) {
       // One kernel VAP however many roots name it; identical
@@ -1074,7 +1089,8 @@ namespace stelleri {
 
   Result<> WirelessPlugin::apply(
     const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const auto desired = desiredConfigs(candidate);
     const auto previous = desiredConfigs(running);
     const auto desiredRadios = desiredRadioConfigs(candidate);
@@ -1193,8 +1209,8 @@ namespace stelleri {
     // unchanged radio config (regdomain/country/tx-power-max)
     // for every radio whose VAPs changed in this commit.
     for (const auto& [name, config] : desiredRadios) {
-      if (config.empty() || appliedRadios.contains(name)
-        || !changedVapParents.contains(name)) {
+      if (config.empty() || appliedRadios.contains(name) ||
+        !changedVapParents.contains(name)) {
         continue;
       }
       const kernel::WirelessRadioConfig empty;
@@ -1208,7 +1224,8 @@ namespace stelleri {
   }
 
   Result<> WirelessPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     if (!root) {
       return {};
     }
@@ -1224,11 +1241,11 @@ namespace stelleri {
     try {
       const auto fillState = [](libyang::DataNode node,
                                const kernel::WirelessState& state) {
-        const auto add = [&node](
-                           const std::string& path, const std::string& value) {
-          node.newPath(std::format("{}:wireless/state/", kModule) + path,
-            value, libyang::CreationOptions::Update);
-        };
+        const auto add =
+          [&node](const std::string& path, const std::string& value) {
+            node.newPath(std::format("{}:wireless/state/", kModule) + path,
+              value, libyang::CreationOptions::Update);
+          };
         add("wpa-supplicant-available",
           state.wpaSupplicantAvailable ? "true" : "false");
         add("hostapd-available", state.hostapdAvailable ? "true" : "false");
@@ -1428,15 +1445,15 @@ namespace stelleri {
           if (auto old = yang::child(entry, "state", kModule)) {
             old->unlink();
           }
-          const auto add = [&entry](const std::string& path,
-                             const std::string& value) {
-            entry.newPath(std::format("state/{}", path), value,
-              libyang::CreationOptions::Update);
-          };
-          const auto addList = [&entry](const std::string& path,
-                                 const std::string& value) {
-            entry.newPath(std::format("state/{}", path), value);
-          };
+          const auto add =
+            [&entry](const std::string& path, const std::string& value) {
+              entry.newPath(std::format("state/{}", path), value,
+                libyang::CreationOptions::Update);
+            };
+          const auto addList =
+            [&entry](const std::string& path, const std::string& value) {
+              entry.newPath(std::format("state/{}", path), value);
+            };
           add("present", state.present ? "true" : "false");
           if (!state.driver.empty()) {
             add("driver", state.driver);
@@ -1515,8 +1532,8 @@ namespace stelleri {
               }
               if (cfgTx) {
                 const double want = std::strtod(cfgTx->c_str(), nullptr);
-                if (!state.txPowerMaxDb
-                  || std::fabs(*state.txPowerMaxDb - want) > 0.01) {
+                if (!state.txPowerMaxDb ||
+                  std::fabs(*state.txPowerMaxDb - want) > 0.01) {
                   pending = true;
                 }
               }

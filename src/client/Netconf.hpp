@@ -855,16 +855,17 @@ namespace stelleri::client {
     std::vector<TruststorePublicKeyEdit> truststorePublicKeys;
     std::vector<LeafEdit> leaves;
 
-    bool empty() const {
-      return interfaces.empty() && addresses.empty() && neighbors.empty()
-        && staticRoutes.empty() && networkInstances.empty() && lldp.empty()
-        && acls.empty() && aclAttachments.empty() && wireless.empty()
-        && wirelessRadios.empty() && netgraph.empty() && vnetJails.empty()
-        && epairPairs.empty() && jails.empty() && virtualMachines.empty()
-        && zfsPools.empty() && system.empty() && nacm.empty() && ipfw.empty()
-        && symmetricKeys.empty() && asymmetricKeys.empty()
-        && truststoreCertificates.empty() && truststorePublicKeys.empty()
-        && leaves.empty();
+    bool empty() const
+    {
+      return interfaces.empty() && addresses.empty() && neighbors.empty() &&
+        staticRoutes.empty() && networkInstances.empty() && lldp.empty() &&
+        acls.empty() && aclAttachments.empty() && wireless.empty() &&
+        wirelessRadios.empty() && netgraph.empty() && vnetJails.empty() &&
+        epairPairs.empty() && jails.empty() && virtualMachines.empty() &&
+        zfsPools.empty() && system.empty() && nacm.empty() && ipfw.empty() &&
+        symmetricKeys.empty() && asymmetricKeys.empty() &&
+        truststoreCertificates.empty() && truststorePublicKeys.empty() &&
+        leaves.empty();
     }
   };
 
@@ -1362,8 +1363,11 @@ namespace stelleri::client {
     /// its own), so provisioned-instance records are discarded.
     struct MountScope {
       explicit MountScope(const std::optional<libyang::DataNode>& operational)
-        : scope(operational) {}
-      ~MountScope() {
+        : scope(operational)
+      {
+      }
+      ~MountScope()
+      {
         [[maybe_unused]] auto discarded = takeProvisionedMountInstances();
       }
       OperationalScope scope;

@@ -220,7 +220,9 @@ namespace stelleri::kernel {
 
   private:
     explicit IpfwSocket(UniqueFd fd)
-      : m_fd(std::move(fd)) {}
+      : m_fd(std::move(fd))
+    {
+    }
 
     UniqueFd m_fd;
   };
@@ -257,7 +259,8 @@ namespace stelleri::kernel {
 
     IpfwAllowGuard(IpfwAllowGuard&& other) noexcept
       : m_socket(other.m_socket)
-      , m_active(other.m_active) {
+      , m_active(other.m_active)
+    {
       other.m_active = false;
     }
     IpfwAllowGuard& operator=(IpfwAllowGuard&&) = delete;
@@ -277,7 +280,9 @@ namespace stelleri::kernel {
   private:
     IpfwAllowGuard(IpfwSocket* socket, bool active)
       : m_socket(socket)
-      , m_active(active) {}
+      , m_active(active)
+    {
+    }
 
     IpfwSocket* m_socket = nullptr;
     bool m_active = false;

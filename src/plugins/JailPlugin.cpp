@@ -18,7 +18,8 @@ namespace stelleri {
 
     using Entries = std::map<std::string, libyang::DataNode>;
 
-    Result<> validate(const Entries& jails) {
+    Result<> validate(const Entries& jails)
+    {
       std::map<std::string, std::vector<std::string>> dependsOf;
       for (const auto& [name, entry] : jails) {
         if (!kernel::validJailName(name)) {
@@ -37,9 +38,9 @@ namespace stelleri {
         }
         const std::string vnet =
           yang::value(entry, "vnet", kModule).value_or("inherit");
-        if (vnet == "new"
-          && (!yang::values(entry, "ip4-address", kModule).empty()
-            || !yang::values(entry, "ip6-address", kModule).empty())) {
+        if (vnet == "new" &&
+          (!yang::values(entry, "ip4-address", kModule).empty() ||
+            !yang::values(entry, "ip6-address", kModule).empty())) {
           return fail(std::format(
             "jail '{}': ip4-address/ip6-address are host-stack prison parameters and do not apply to a vnet=new jail; address its interfaces in the mounted vnet-root ietf-interfaces tree instead",
             name));
@@ -63,14 +64,18 @@ namespace stelleri {
   } // namespace
 
   JailPlugin::JailPlugin(Backend backend)
-    : m_backend(std::move(backend)) {}
+    : m_backend(std::move(backend))
+  {
+  }
 
-  std::vector<std::string> JailPlugin::roots() const {
+  std::vector<std::string> JailPlugin::roots() const
+  {
     return {kRootPath};
   }
 
   Result<> JailPlugin::apply(const std::optional<libyang::DataNode>& candidate,
-    const std::optional<libyang::DataNode>& running) {
+    const std::optional<libyang::DataNode>& running)
+  {
     const Entries desired =
       sparverius_plugin::entriesByKey(candidate, kRootPath, "jail", kModule);
     const Entries previous =
@@ -100,8 +105,8 @@ namespace stelleri {
     for (const auto& [name, entry] : desired) {
       auto spec = sparverius_plugin::flattenSpec(entry);
       const auto before = previous.find(name);
-      if (before != previous.end()
-        && sparverius_plugin::flattenSpec(before->second) == spec) {
+      if (before != previous.end() &&
+        sparverius_plugin::flattenSpec(before->second) == spec) {
         continue; // unchanged: sparverius already has this spec
       }
       operations.push_back(Operation{"JAIL_ENSURE", name, std::move(spec)});
@@ -109,8 +114,8 @@ namespace stelleri {
     if (operations.empty()) {
       return {};
     }
-    if (!m_backend.sparverius.socketPresent
-      || !m_backend.sparverius.socketPresent()) {
+    if (!m_backend.sparverius.socketPresent ||
+      !m_backend.sparverius.socketPresent()) {
       return fail("jail lifecycle needs sparverius: its control "
                   "socket is absent, so stelleri cannot create, "
                   "update or remove jails (sparverius supervises "
@@ -131,7 +136,8 @@ namespace stelleri {
   }
 
   Result<> JailPlugin::provideOperational(
-    std::optional<libyang::DataNode>& root, libyang::Context& ctx) {
+    std::optional<libyang::DataNode>& root, libyang::Context& ctx)
+  {
     const Entries desired =
       sparverius_plugin::entriesByKey(root, kRootPath, "jail", kModule);
     if (desired.empty()) {
