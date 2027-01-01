@@ -28,6 +28,7 @@ struct Options {
   std::string target;
   // PID 1 mode: no subreaper setup, and shutdown powers off/reboots.
   bool pid1{false};
+  std::vector<std::string> argv;
   LogLevel log_level{LogLevel::info};
 };
 
@@ -72,6 +73,7 @@ struct RuntimeUnit {
   bool timer_boot_done{false};
   bool timer_active_done{false};
   std::string last_error;
+  std::map<std::string, std::string, std::less<>> device_env;
 };
 
 class Manager {
@@ -106,6 +108,8 @@ private:
   void handle_socket_event(int fd);
   void handle_devd_event();
   void update_device_units(const DevdEvent& event);
+  void scan_devices();
+  void do_reexec();
   [[nodiscard]] VoidResult connect_devd();
   // Prints "[  OK  ] ..." style boot progress to the console (PID 1 only,
   // until a Console=yes service takes the console over).
@@ -119,6 +123,7 @@ private:
   [[nodiscard]] Result<Value> dispatch(const ipc::Request& request, uid_t peer_uid);
   // SPARVERIUS text protocol on the same control socket (one line, then close).
   [[nodiscard]] std::string dispatch_text(const text_protocol::Request& request, uid_t peer_uid);
+  [[nodiscard]] std::string dispatch_text_v2(const text_protocol::Request& request);
   [[nodiscard]] Result<Value> handle_start(std::string_view name);
   [[nodiscard]] Result<Value> handle_stop(std::string_view name);
   [[nodiscard]] Result<Value> handle_restart(std::string_view name);
@@ -174,6 +179,7 @@ private:
   std::filesystem::path pid_path_;
   bool running_{true};
   bool shutdown_requested_{false};
+  bool reexec_requested_{false};
   bool shutting_down_{false};
   bool pid1_{false};
   // A Console=yes service (getty) owns the console: stop printing status.

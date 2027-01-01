@@ -26,4 +26,9 @@ struct DevdEvent {
 [[nodiscard]] bool devd_event_matches(const std::vector<std::string>& patterns,
                                       const DevdEvent& event);
 
+// Detach matching: same patterns, but type=/event= patterns are ignored
+// (a unit matching type=CREATE must still see its device go away).
+[[nodiscard]] bool devd_detach_matches(const std::vector<std::string>& patterns,
+                                       const DevdEvent& event);
+
 } // namespace sparv

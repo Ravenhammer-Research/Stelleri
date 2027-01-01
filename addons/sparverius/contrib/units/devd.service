@@ -1,0 +1,15 @@
+# devd(8) with neutered config: sparverius consumes events for .device
+# units; stelleri owns network state, so stock devd.conf actions
+# (dhclient etc.) must not run. See contrib/devd.conf.
+[Unit]
+Description=Device state change daemon
+Before=default.target
+
+[Service]
+Type=simple
+ExecStart=/sbin/devd -n -f /usr/local/etc/sparverius/devd.conf
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target

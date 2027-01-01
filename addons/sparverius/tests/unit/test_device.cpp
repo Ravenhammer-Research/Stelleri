@@ -68,3 +68,11 @@ TEST(DevdMatch, UsbDetachAndLinkDownAreDetach) {
     EXPECT_TRUE(sparv::devd_event_matches({"event=detach"}, *event));
   }
 }
+
+TEST(Device, DetachMatchesDespiteCreatePattern) {
+  auto event = sparv::parse_devd_event("!system=DEVFS subsystem=CDEV type=DESTROY cdev=da0");
+  ASSERT_TRUE(event.has_value());
+  EXPECT_FALSE(sparv::devd_event_matches({"type=CREATE", "cdev=da*"}, *event));
+  EXPECT_TRUE(sparv::devd_detach_matches({"type=CREATE", "cdev=da*"}, *event));
+  EXPECT_FALSE(sparv::devd_detach_matches({"cdev=ada*"}, *event));
+}

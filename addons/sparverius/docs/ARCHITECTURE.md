@@ -160,13 +160,13 @@ guaranteed yet.
 ### Network targets
 
 Sparverius never configures network state itself; it supervises whoever
-does (stellerid by default, see `contrib/units/stellerid.service`). Two
+does (stellerid by default, see stelleri `etc/stellerid.service` (canonical; no duplicate in sparverius)). Two
 sync-point targets decouple the provider from consumers:
 
 - `network.target`: the network stack is configured. `stellerid.service`
   orders `Before=network.target`.
 - `network-online.target`: the network stack's owner is up. A wait-online
-  unit (`stelleri-wait-online.service`, `WantedBy=network-online.target`,
+  unit (stelleri `etc/stellerid-wait-online.service`,
   `Before=network-online.target`) holds the target until stellerid is
   serving NETCONF; Sparverius does not inspect interfaces, addresses or
   routes — that is entirely the provider's responsibility.

@@ -176,6 +176,7 @@ int main(int argc, char** argv) {
     logger.use_syslog("sparvd");
   }
 
+  for (int i = 0; i < argc; ++i) arguments.options.argv.emplace_back(argv[i]);
   sparv::daemon::Manager manager(std::move(arguments.options), logger);
   if (auto result = manager.initialize(); !result) {
     std::fprintf(stderr, "sparvd: %s\n", result.error().describe().c_str());

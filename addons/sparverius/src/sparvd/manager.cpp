@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -191,14 +192,23 @@ VoidResult Manager::initialize() {
   pid1_ = options_.pid1 || ::getpid() == 1;
   if (pid1_) {
     logger_.info("running in PID 1 mode");
+  } else if (::getenv("SPARV_REEXEC_LISTEN_FD") != nullptr) {
+    // Reexec: subreaper status survives exec, re-acquiring fails EBUSY.
   } else if (auto result = platform::set_subreaper(); !result) {
     return result;
   }
 
   socket_path_ = options_.runtime_dir / "control.sock";
   pid_path_ = options_.runtime_dir / "sparvd.pid";
+  const char* reexec_fd = ::getenv("SPARV_REEXEC_LISTEN_FD");
+  const bool reexec = reexec_fd != nullptr;
+  if (reexec) {
+    listen_fd_ = std::atoi(reexec_fd);
+    ::unsetenv("SPARV_REEXEC_LISTEN_FD");
+    logger_.info("daemon-reexec: inherited control socket");
+  }
 
-  if (std::filesystem::exists(socket_path_, error)) {
+  if (!reexec && std::filesystem::exists(socket_path_, error)) {
     auto probe = platform::connect_unix(socket_path_);
     if (probe) {
       ::close(*probe);
@@ -222,11 +232,13 @@ VoidResult Manager::initialize() {
     }
   }
 
-  auto listen_fd = platform::listen_unix(socket_path_, 0660);
-  if (!listen_fd) {
-    return std::unexpected(listen_fd.error());
+  if (!reexec) {
+    auto listen_fd = platform::listen_unix(socket_path_, 0660);
+    if (!listen_fd) {
+      return std::unexpected(listen_fd.error());
+    }
+    listen_fd_ = *listen_fd;
   }
-  listen_fd_ = *listen_fd;
 
   {
     std::ofstream pid_file(pid_path_);
@@ -240,10 +252,27 @@ VoidResult Manager::initialize() {
   if (auto result = load_config(); !result) {
     return result;
   }
+  if (reexec) {
+    std::ifstream state(options_.runtime_dir / "reexec.state");
+    std::string name;
+    long long pid = -1;
+    long long jid = -1;
+    int unit_state = 0;
+    while (state >> name >> pid >> jid >> unit_state) {
+      if (auto it = units_.find(name); it != units_.end()) {
+        it->second.pid = static_cast<pid_t>(pid);
+        it->second.jid = static_cast<int>(jid);
+        it->second.state = static_cast<UnitState>(unit_state);
+        if (pid > 0) pid_to_unit_[static_cast<pid_t>(pid)] = name;
+      }
+    }
+    std::error_code ec;
+    std::filesystem::remove(options_.runtime_dir / "reexec.state", ec);
+  }
   if (auto result = setup_event_loop(); !result) {
     return result;
   }
-  if (!options_.target.empty()) {
+  if (!reexec && !options_.target.empty()) {
     auto started = start_units(options_.target);
     if (!started) {
       logger_.error(std::format("failed to start target '{}': {}", options_.target,
@@ -374,6 +403,7 @@ VoidResult Manager::connect_devd() {
   }
   devd_fd_ = fd;
   logger_.info(std::format("watching devd events on '{}'", path));
+  scan_devices();
   return {};
 }
 
@@ -515,7 +545,7 @@ void Manager::handle_client_read(int fd) {
   }
 
   bool peer_closed = false;
-  std::array<char, 4096> buffer{};
+  std::array<char, 16384> buffer{};
   for (;;) {
     const ssize_t received = ::recv(fd, buffer.data(), buffer.size(), 0);
     if (received > 0) {
@@ -725,8 +755,226 @@ std::string Manager::dispatch_text(const text_protocol::Request& request, uid_t 
         "supervisor={} pid={} jid={} error={}", supervisor, unit.pid, unit.jid,
         unit.last_error));
   }
+  if (request.version == 2) {
+    return dispatch_text_v2(request);
+  }
   return text_protocol::error_reply(
       "unsupported", std::format("unknown or unimplemented verb '{}'", request.verb));
+}
+
+std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
+  const std::string name = request.field("name");
+  if (name.empty()) {
+    return text_protocol::error_reply("invalid", "name is required");
+  }
+  const bool jail = request.verb.starts_with("JAIL_");
+  const bool vm = request.verb.starts_with("VM_");
+  const bool zfs = request.verb.starts_with("ZFS_");
+  if (!jail && !vm && !zfs) {
+    return text_protocol::error_reply(
+        "unsupported", std::format("unknown or unimplemented verb '{}'", request.verb));
+  }
+  const std::string suffix = jail ? ".jail" : vm ? ".vm" : ".dataset";
+  const std::string unit_name = name + suffix;
+
+  if (request.verb.ends_with("_REMOVE")) {
+    // ZFS dataset/snapshot removal names are full dataset names; the
+    // tracked unit (if any) is keyed by that name. Destroy only on
+    // explicit destroy=true (committed-flag rule); held snapshots and
+    // pool destroy go through libzfs in ensure_dataset's sibling path
+    // and are refused here rather than emulated.
+    const bool destroy = request.field("destroy") == "true";
+    auto it = units_.find(unit_name);
+    if (it == units_.end() && zfs) {
+      it = units_.find(name + ".dataset");
+    }
+    if (destroy && zfs) {
+      return text_protocol::error_reply(
+          "unsupported", "destroy=true for ZFS is not implemented in sparvd yet");
+    }
+    if (it != units_.end()) {
+      stop_single(it->second);
+      units_.erase(it);
+    }
+    logger_.info(std::format("{} {} removed (destroy={})", request.verb, name, destroy));
+    return text_protocol::ok_reply("");
+  }
+  if (!request.verb.ends_with("_ENSURE")) {
+    return text_protocol::error_reply(
+        "unsupported", std::format("unknown or unimplemented verb '{}'", request.verb));
+  }
+
+  // ENSURE: build/update the tracked unit from the flattened spec.
+  // Unknown spec keys are ERR unsupported <key>: silently dropping a
+  // configured parameter would store config as if applied.
+  static const std::set<std::string> audit_keys{"source", "user", "session", "name"};
+  Unit unit;
+  unit.name = unit_name;
+  unit.kind = jail ? UnitKind::jail : vm ? UnitKind::vm : UnitKind::zfs;
+  unit.description = std::format("{} {} (from stelleri datastore)", request.verb, name);
+  bool enabled = true;
+  const auto unsupported = [](const std::string& key) {
+    return text_protocol::error_reply("unsupported", std::format("{} is not honored by sparvd yet", key));
+  };
+  for (const auto& [key, values] : request.fields) {
+    if (audit_keys.contains(key) || values.empty()) {
+      continue;
+    }
+    const std::string& value = values.front();
+    if (key == "enabled") {
+      enabled = value == "true";
+      continue;
+    }
+    if (key == "depends" || key.starts_with("depends.")) {
+      for (const auto& dep : values) {
+        unit.wants.push_back(dep + suffix);
+        unit.after.push_back(dep + suffix);
+      }
+      continue;
+    }
+    if (jail) {
+      // Map YANG leaves to jail(8) parameters.
+      static const std::map<std::string, std::string> params{
+          {"path", "path"}, {"hostname", "host.hostname"}, {"persist", "persist"},
+          {"vnet", "vnet"}, {"children-max", "children.max"},
+          {"enforce-statfs", "enforce_statfs"}, {"devfs-ruleset", "devfs_ruleset"},
+          {"allow-raw-sockets", "allow.raw_sockets"}, {"allow-sysvipc", "allow.sysvipc"},
+          {"allow-chflags", "allow.chflags"}, {"allow-mount", "allow.mount"},
+          {"allow-quotas", "allow.quotas"}, {"allow-socket-af", "allow.socket_af"},
+      };
+      if (key == "dataset") {
+        if (unit.jail.contains("path")) return unsupported(key);
+        unit.jail["path"] = std::format("/{}", value);
+        continue;
+      }
+      if (key == "ip4-address" || key == "ip6-address" ||
+          key.starts_with("ip4-address.") || key.starts_with("ip6-address.")) {
+        std::string joined;
+        for (const auto& v : values) joined += (joined.empty() ? "" : ",") + v;
+        unit.jail[key.starts_with("ip4") ? "ip4.addr" : "ip6.addr"] = joined;
+        continue;
+      }
+      if (key == "restart-policy" || key.starts_with("exec-start") ||
+          key.starts_with("exec-stop")) {
+        continue; // recorded in spec; exec runs via Jail= services
+      }
+      const auto it = params.find(key);
+      if (it == params.end()) return unsupported(key);
+      unit.jail[it->second] = (value == "true") ? "1" : (value == "false") ? "0" : value;
+      if (key == "vnet" && value == "inherit") unit.jail.erase(it->second);
+      continue;
+    }
+    if (vm) {
+      if (key == "cpus") { unit.vm["VCPUs"] = value; continue; }
+      if (key == "memory-mib") { unit.vm["Memory"] = value + "M"; continue; }
+      if (key == "firmware" || key == "bootrom") { unit.vm["Firmware"] = value; continue; }
+      if (key == "console") { unit.vm["Console"] = value; continue; }
+      if (key == "restart-policy" || key == "uuid") continue;
+      if (key.starts_with("disk.")) {
+        // First disk with a path/dataset becomes the virtio-blk disk;
+        // additional disks are not honored yet.
+        if (key.ends_with(".path") && !unit.vm.contains("Disk")) {
+          unit.vm["Disk"] = value; continue;
+        }
+        if (key.ends_with(".dataset") && !unit.vm.contains("Disk")) {
+          unit.vm["Disk"] = std::format("/dev/zvol/{}", value); continue;
+        }
+        if (key.ends_with(".name") || key.ends_with(".source") ||
+            key.ends_with(".format") || key.ends_with(".boot") ||
+            key.ends_with(".readonly")) continue;
+        return unsupported(key);
+      }
+      return unsupported(key);
+    }
+    // ZFS pool ensure: pool itself as dataset unit; configured
+    // datasets tracked as their own units below.
+    if (key == "create") { unit.dataset.create = value == "true"; continue; }
+    if (key == "destroy-on-remove" || key == "scrub") continue;
+    if (key.starts_with("dataset.") || key.starts_with("vdev.") ||
+        key.starts_with("snapshot.") || key.starts_with("rollback.")) {
+      continue; // handled after pool unit, or refused below
+    }
+    return unsupported(key);
+  }
+  if (zfs) {
+    unit.dataset.dataset = name;
+    unit.dataset.mount = enabled;
+    // Refuse snapshot/rollback/vdev-create specs we cannot honor.
+    for (const auto& [key, values] : request.fields) {
+      if (key.starts_with("snapshot.") || key.starts_with("rollback.")) {
+        return unsupported(key);
+      }
+      if (key.starts_with("vdev.") && unit.dataset.create) {
+        return unsupported(key);
+      }
+    }
+  }
+  if (jail) unit.jail["name"] = name;
+  if (vm) unit.vm["Name"] = name;
+
+  auto existing = units_.find(unit_name);
+  const bool was_active = existing != units_.end() &&
+      (existing->second.state == UnitState::active ||
+       existing->second.state == UnitState::activating);
+  if (existing != units_.end() && was_active && !enabled) {
+    stop_single(existing->second);
+  }
+  RuntimeUnit runtime;
+  if (existing != units_.end()) {
+    runtime = existing->second;
+  }
+  runtime.unit = unit;
+  units_.insert_or_assign(unit_name, runtime);
+  auto& tracked = units_.at(unit_name);
+
+  // ZFS configured datasets: track each as a dataset unit.
+  if (zfs) {
+    std::set<std::string> datasets;
+    for (const auto& [key, values] : request.fields) {
+      if (key.starts_with("dataset.") && key.ends_with(".name") && !values.empty()) {
+        datasets.insert(values.front());
+      }
+    }
+    for (const auto& dataset : datasets) {
+      Unit du;
+      du.name = dataset + ".dataset";
+      du.kind = UnitKind::zfs;
+      du.dataset.dataset = dataset;
+      du.dataset.create = true;
+      du.dataset.mount = enabled;
+      RuntimeUnit dr;
+      if (auto it = units_.find(du.name); it != units_.end()) dr = it->second;
+      dr.unit = du;
+      units_.insert_or_assign(du.name, dr);
+      if (enabled) {
+        if (auto started = start_single(units_.at(du.name)); !started) {
+          units_.at(du.name).state = UnitState::failed;
+          units_.at(du.name).last_error = started.error().message;
+          return text_protocol::error_reply("internal", started.error().message);
+        }
+      }
+    }
+  }
+
+  if (!enabled) {
+    if (tracked.state == UnitState::active) stop_single(tracked);
+    tracked.state = UnitState::inactive;
+    return text_protocol::ok_reply("");
+  }
+  if (tracked.state == UnitState::active && (jail || zfs)) {
+    return text_protocol::ok_reply(""); // idempotent ensure
+  }
+  if (tracked.state == UnitState::active && vm) {
+    return text_protocol::error_reply(
+        "busy", std::format("vm '{}' is running; hardware change requires stop", name));
+  }
+  if (auto started = start_single(tracked); !started) {
+    tracked.state = UnitState::failed;
+    tracked.last_error = started.error().message;
+    return text_protocol::error_reply("internal", started.error().message);
+  }
+  logger_.info(std::format("{} {} ensured", request.verb, name));
+  return text_protocol::ok_reply("");
 }
 
 Result<Value> Manager::dispatch(const ipc::Request& request, uid_t peer_uid) {
@@ -799,6 +1047,15 @@ Result<Value> Manager::dispatch(const ipc::Request& request, uid_t peer_uid) {
       return std::unexpected(name.error());
     }
     return handle_restart(*name);
+  }
+  if (method == "daemon-reexec") {
+    if (auto result = require_privilege(); !result) {
+      return std::unexpected(result.error());
+    }
+    reexec_requested_ = true;
+    Value result;
+    result.set("reexec", true);
+    return result;
   }
   if (method == "reload") {
     if (auto result = require_privilege(); !result) {
@@ -1142,6 +1399,14 @@ VoidResult Manager::start_single(RuntimeUnit& runtime) {
   }
 
   auto environment = service.environment;
+  for (const auto& [dev_name, dev_unit] : units_) {
+    if (dev_unit.unit.kind == UnitKind::device &&
+        dev_unit.state == UnitState::active) {
+      for (const auto& [key, value] : dev_unit.device_env) {
+        environment.try_emplace(key, value);
+      }
+    }
+  }
   if (service.type == ServiceType::notify) {
     auto notify_path = ensure_notify_socket(runtime);
     if (!notify_path) {
@@ -1658,7 +1923,7 @@ void Manager::handle_socket_event(int fd) {
 }
 
 void Manager::handle_devd_event() {
-  std::array<char, 4096> buffer{};
+  std::array<char, 16384> buffer{};
   for (;;) {
     const ssize_t received = ::recv(devd_fd_, buffer.data(), buffer.size(), 0);
     if (received < 0) {
@@ -1698,7 +1963,9 @@ void Manager::update_device_units(const DevdEvent& event) {
   logger_.debug(std::format("devd event: {}", event.raw));
   std::vector<std::string> matching;
   for (const auto& [name, unit] : units_) {
-    if (unit.unit.kind == UnitKind::device && devd_event_matches(unit.unit.device.match, event)) {
+    if (unit.unit.kind == UnitKind::device &&
+        (event.attach ? devd_event_matches(unit.unit.device.match, event)
+                      : devd_detach_matches(unit.unit.device.match, event))) {
       matching.push_back(name);
     }
   }
@@ -1717,6 +1984,19 @@ void Manager::update_device_units(const DevdEvent& event) {
       unit.state = UnitState::active;
       unit.state_since = now;
       unit.last_error.clear();
+      unit.device_env.clear();
+      for (const auto& [key, value] : event.fields) {
+        std::string env_key = "SPARV_DEVICE_";
+        for (char ch : key) {
+          env_key += (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 'a' + 'A')
+                     : (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ? ch : '_';
+        }
+        unit.device_env[env_key] = value;
+      }
+      if (auto cdev = event.fields.find("cdev"); cdev != event.fields.end()) {
+        unit.device_env["SPARV_DEVICE"] = "/dev/" + cdev->second;
+        unit.device_env["SPARV_DEVICE_NAME"] = cdev->second;
+      }
       logger_.info(std::format("{} is available", name));
       // Wants= (including <device>.wants/ links) start with the device.
       if (auto started = start_units(name); !started) {
@@ -1740,6 +2020,52 @@ void Manager::update_device_units(const DevdEvent& event) {
       }
     }
   }
+}
+
+void Manager::scan_devices() {
+  // devd does not replay: synthesize attach events for cdevs already
+  // present so .device units activate at boot/reconnect.
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator("/dev", error)) {
+    DevdEvent event;
+    event.attach = true;
+    event.fields["system"] = "DEVFS";
+    event.fields["subsystem"] = "CDEV";
+    event.fields["type"] = "CREATE";
+    event.fields["cdev"] = entry.path().filename().string();
+    event.raw = "scan cdev=" + event.fields["cdev"];
+    update_device_units(event);
+  }
+}
+
+void Manager::do_reexec() {
+  // daemon-reexec: exec new sparvd binary (same argv) without reboot.
+  // Preserve control listen fd + unit pid/state via runtime state file.
+  const auto state_path = options_.runtime_dir / "reexec.state";
+  {
+    std::ofstream out(state_path);
+    for (const auto& [name, unit] : units_) {
+      out << name << ' ' << unit.pid << ' ' << unit.jid << ' '
+          << static_cast<int>(unit.state) << '\n';
+    }
+  }
+  const int flags = ::fcntl(listen_fd_, F_GETFD);
+  if (flags >= 0) {
+    (void)::fcntl(listen_fd_, F_SETFD, flags & ~FD_CLOEXEC);
+  }
+  ::setenv("SPARV_REEXEC_LISTEN_FD", std::to_string(listen_fd_).c_str(), 1);
+  std::vector<char*> argv;
+  std::vector<std::string> storage = options_.argv;
+  if (storage.empty()) storage.push_back("sparvd");
+  for (auto& arg : storage) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+  char exe[4096]{};
+  const ssize_t len = ::readlink("/proc/curproc/file", exe, sizeof(exe) - 1);
+  const char* path = len > 0 ? exe : argv[0];
+  logger_.info(std::format("daemon-reexec: exec {}", path));
+  ::execv(path, argv.data());
+  logger_.error(std::format("daemon-reexec failed: {}", std::strerror(errno)));
+  reexec_requested_ = false;
 }
 
 void Manager::reap_children() {
@@ -2104,7 +2430,7 @@ void Manager::handle_notify(int fd) {
     return;
   }
   const std::string name = socket_it->second.unit;
-  std::array<char, 4096> buffer{};
+  std::array<char, 16384> buffer{};
   for (;;) {
     const ssize_t received = ::recv(fd, buffer.data(), buffer.size(), 0);
     if (received < 0) {
@@ -2157,6 +2483,9 @@ void Manager::schedule_restart(RuntimeUnit& unit) {
 }
 
 void Manager::tick() {
+  if (reexec_requested_) {
+    do_reexec();
+  }
   const auto now = std::chrono::steady_clock::now();
 
   // Reconnect to devd when it restarts (or was not running at startup).

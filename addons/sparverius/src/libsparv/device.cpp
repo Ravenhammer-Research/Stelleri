@@ -103,4 +103,15 @@ bool devd_event_matches(const std::vector<std::string>& patterns, const DevdEven
   return true;
 }
 
+bool devd_detach_matches(const std::vector<std::string>& patterns,
+                         const DevdEvent& event) {
+  std::vector<std::string> kept;
+  for (const auto& pattern : patterns) {
+    if (!pattern.starts_with("type=") && !pattern.starts_with("event=")) {
+      kept.push_back(pattern);
+    }
+  }
+  return devd_event_matches(kept, event);
+}
+
 } // namespace sparv

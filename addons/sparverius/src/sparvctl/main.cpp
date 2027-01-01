@@ -44,6 +44,7 @@ void print_usage(std::FILE* output) {
                "  stop UNIT                  stop a unit and its dependents\n"
                "  restart UNIT               restart a unit\n"
                "  reload                     reload unit files from disk\n"
+               "  daemon-reexec              exec new sparvd binary without reboot\n"
                "  enable UNIT                enable a unit ([Install] symlinks)\n"
                "  disable UNIT               disable a unit\n"
                "  validate [DIR]             validate unit files (daemon-side)\n"
@@ -270,6 +271,8 @@ int main(int argc, char** argv) {
     response = call(method, std::move(params));
   } else if (arguments.command == "reload") {
     response = call("reload");
+  } else if (arguments.command == "daemon-reexec") {
+    response = call("daemon-reexec");
   } else if (arguments.command == "enable" || arguments.command == "disable") {
     auto name = require_operand();
     if (!name) {
