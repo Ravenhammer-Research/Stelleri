@@ -537,6 +537,34 @@ struct ConfigEntry {
     std::string value;
 };
 
+/// One module from the server's ietf-yang-library (operational
+/// datastore), as enumerated over NETCONF.
+struct SchemaModuleInfo {
+    std::string name;
+    std::string revision;
+    std::string ns;
+    std::vector<std::string> features;
+    bool implemented{false};
+};
+
+/// One schema node of an implemented module, for schema-driven
+/// completion/typing in clients (shrike): the vocabulary comes
+/// from the server's enumerated YANG, not from hardcoded lists.
+/// `path` is the module-qualified schema path with choice/case
+/// flattened away; `values` carries the enumerable value set
+/// (enumeration items, boolean, identityref derived identities
+/// as module:name) when the type has one.
+struct SchemaNodeInfo {
+    std::string path;
+    std::string name;
+    std::string module;
+    std::string kind; // container, list, leaf, leaf-list, anydata, rpc, action, notification
+    bool config{true};
+    std::string type; // leaf/leaf-list base type name, empty otherwise
+    std::vector<std::string> values;
+    std::vector<std::string> keys; // list key leaf names
+};
+
 /// ietf-system edit (features timezone-name + ntp; authentication,
 /// radius and per-server ports are not advertised by the server).
 struct SystemEdit {
@@ -1246,6 +1274,16 @@ public:
     Result<std::string> getSchema(const std::string& identifier,
         const std::optional<std::string>& version = std::nullopt,
         const std::optional<std::string>& format = std::nullopt);
+    /// Enumerate the server's modules from its ietf-yang-library
+    /// over NETCONF (operational get-data). NETCONF only: no
+    /// local YANG directory is consulted for the enumeration.
+    Result<std::vector<SchemaModuleInfo>> schemaModules();
+    /// The server's schema tree for completion/typing: modules
+    /// enumerated from the server's yang-library, each confirmed
+    /// retrievable from the server via get-schema, then walked
+    /// in the client schema context (the same modules, loaded
+    /// from the client yang directory to parse replies).
+    Result<std::vector<SchemaNodeInfo>> schemaTree();
     /// ietf-system set-current-datetime (refused by the server
     /// while NTP is configured).
     Result<> setCurrentDatetime(const std::string& datetime);

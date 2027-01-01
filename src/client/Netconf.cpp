@@ -7,6 +7,9 @@
 #include <libyang-cpp/Context.hpp>
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
+#include <libyang-cpp/Module.hpp>
+#include <libyang-cpp/SchemaNode.hpp>
+#include <libyang-cpp/Type.hpp>
 #include <libyang/libyang.h>
 #include <libyang/log.h>
 #include <nc_client.h>
@@ -137,7 +140,7 @@ Result<> setLeaf(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             if (!target) {
                 return fail(std::format("cannot build the edit for {}", path));
             }
-            while (target->isTerm() && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
                 if (auto parent = target->parent()) {
                     target = *parent;
                 } else {
@@ -195,7 +198,7 @@ Result<> setNode(libyang::Context& ctx, std::vector<libyang::DataNode>& trees,
             return fail(std::format("cannot build the edit for {}", path));
         }
         if (operation == "delete" || operation == "remove") {
-            while (target->isTerm() && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
                 if (auto parent = target->parent()) {
                     target = *parent;
                 } else {
@@ -2233,12 +2236,20 @@ Result<> buildNetworkInstanceForest(libyang::Context& ctx, const std::vector<Net
         if (auto res = setLeaf(ctx, forest, std::format("{}/name", base), edit.name); !res) {
             return res;
         }
-        // The name leaf created the entry/tree; now create the (empty)
-        // root-case presence container below it.
+        // The name leaf created the entry/tree; now create the
+        // (empty) root-case mount container below it. It is a
+        // non-presence container, so libyang flags it
+        // LYD_DEFAULT; clear that or validation auto-deletes it
+        // as a leftover default case node and the mandatory
+        // root-type choice fails. Its presence here is the
+        // explicit case selection.
         bool created = false;
         for (auto& tree : forest) {
             if (topLevelOf(tree.path()) == topLevelOf(std::format("{}/name", base))) {
-                created = tree.newPath(container).has_value();
+                if (auto node = tree.newPath(container)) {
+                    getRawNode(*node)->flags &= ~LYD_DEFAULT;
+                    created = true;
+                }
                 break;
             }
         }
@@ -4235,16 +4246,306 @@ Result<std::string> NetconfSession::getSchema(const std::string& identifier,
         return std::unexpected(output.error());
     }
     if (*output) {
-        if (auto data = yang::value(**output, "data", "ietf-netconf-monitoring")) {
-            return *data;
+        // The output <data> leaf carries the schema text. It is a
+        // plain string leaf in ietf-netconf-monitoring, but the
+        // reply tree root is the RPC output container, so walk
+        // for the leaf instead of assuming a direct child.
+        std::vector<libyang::DataNode> nodes;
+        for (auto sibling : (*output)->siblings()) {
+            nodes.push_back(sibling);
+            for (auto child : sibling.childrenDfs()) {
+                nodes.push_back(child);
+            }
         }
-        for (const auto& entry : flattenEntries(**output)) {
-            if (entry.path.ends_with("/data")) {
-                return entry.value;
+        for (const auto& node : nodes) {
+            if (node.isOpaque() || node.schema().name() != "data"
+                || node.schema().module().name() != "ietf-netconf-monitoring") {
+                continue;
+            }
+            if (node.isTerm()) {
+                return node.asTerm().valueStr();
+            }
+            char* text = nullptr;
+            if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) == LY_SUCCESS
+                && text) {
+                std::string schema(text);
+                std::free(text);
+                return schema;
             }
         }
     }
     return fail("get-schema reply carried no schema data");
+}
+
+
+Result<std::vector<SchemaModuleInfo>> NetconfSession::schemaModules()
+{
+    auto scope = mountScope();
+    std::optional<libyang::DataNode> data;
+    try {
+        data = session_->getData(libnetconf::NmdaDatastore::Operational,
+            std::optional<std::string>("/ietf-yang-library:yang-library"));
+    } catch (const std::exception& exception) {
+        return std::unexpected(wrap("cannot read the server yang-library", exception));
+    }
+    if (!data) {
+        return fail("the server returned no yang-library");
+    }
+    auto library = findTopLevel(*data, "yang-library", "ietf-yang-library");
+    if (!library) {
+        return fail("the server yang-library is absent from operational data");
+    }
+    std::vector<SchemaModuleInfo> result;
+    for (auto moduleSet : yang::children(*library, "module-set", "ietf-yang-library")) {
+        for (const bool implemented : {true, false}) {
+            const char* listName = implemented ? "module" : "import-only-module";
+            for (auto module : yang::children(moduleSet, listName, "ietf-yang-library")) {
+                SchemaModuleInfo info;
+                info.name = leaf(module, "name", "ietf-yang-library");
+                info.revision = leaf(module, "revision", "ietf-yang-library");
+                info.ns = leaf(module, "namespace", "ietf-yang-library");
+                info.features = leafList(module, "feature", "ietf-yang-library");
+                info.implemented = implemented;
+                if (!info.name.empty()) {
+                    result.push_back(std::move(info));
+                }
+            }
+        }
+    }
+    if (result.empty()) {
+        return fail("the server yang-library enumerated no modules");
+    }
+    return result;
+}
+
+namespace {
+
+std::string schemaKind(libyang::NodeType type)
+{
+    switch (type) {
+    case libyang::NodeType::Container:
+        return "container";
+    case libyang::NodeType::List:
+        return "list";
+    case libyang::NodeType::Leaf:
+        return "leaf";
+    case libyang::NodeType::Leaflist:
+        return "leaf-list";
+    case libyang::NodeType::AnyData:
+    case libyang::NodeType::AnyXML:
+        return "anydata";
+    case libyang::NodeType::RPC:
+        return "rpc";
+    case libyang::NodeType::Action:
+        return "action";
+    case libyang::NodeType::Notification:
+        return "notification";
+    default:
+        return {};
+    }
+}
+
+// libyang-cpp type introspection requires a SetPrivParsed
+// context, which the client context is not, so enumerable leaf
+// values (boolean/enumeration/identityref, through unions and
+// leafrefs) are read from the compiled schema through the C API
+// here (see AGENTS.md).
+void collectDerivedIdentities(const lysc_ident* ident,
+    std::vector<std::string>& values)
+{
+    LYA_COUNT_T u;
+    LYA_FOR(ident->derived, u) {
+        const lysc_ident* derived = ident->derived[u];
+        if (!derived || !derived->name || !derived->module
+            || !derived->module->name) {
+            continue;
+        }
+        values.push_back(std::format("{}:{}", derived->module->name, derived->name));
+        collectDerivedIdentities(derived, values);
+    }
+}
+
+void collectSchemaValues(const lysc_type* type, std::vector<std::string>& values)
+{
+    if (!type) {
+        return;
+    }
+    LYA_COUNT_T u;
+    switch (type->basetype) {
+    case LY_TYPE_BOOL:
+        values.emplace_back("true");
+        values.emplace_back("false");
+        break;
+    case LY_TYPE_ENUM: {
+        const auto* enumType = reinterpret_cast<const lysc_type_enum*>(type);
+        LYA_FOR(enumType->enums, u) {
+            if (enumType->enums[u].name) {
+                values.emplace_back(enumType->enums[u].name);
+            }
+        }
+        break;
+    }
+    case LY_TYPE_BITS: {
+        const auto* bitsType = reinterpret_cast<const lysc_type_bits*>(type);
+        LYA_FOR(bitsType->bits, u) {
+            if (bitsType->bits[u].name) {
+                values.emplace_back(bitsType->bits[u].name);
+            }
+        }
+        break;
+    }
+    case LY_TYPE_IDENT: {
+        const auto* identType = reinterpret_cast<const lysc_type_identityref*>(type);
+        LYA_FOR(identType->bases, u) {
+            if (identType->bases[u]) {
+                collectDerivedIdentities(identType->bases[u], values);
+            }
+        }
+        break;
+    }
+    case LY_TYPE_UNION: {
+        const auto* unionType = reinterpret_cast<const lysc_type_union*>(type);
+        LYA_FOR(unionType->types, u) {
+            collectSchemaValues(unionType->types[u], values);
+        }
+        break;
+    }
+    case LY_TYPE_LEAFREF: {
+        const auto* leafrefType = reinterpret_cast<const lysc_type_leafref*>(type);
+        collectSchemaValues(leafrefType->realtype, values);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+std::string schemaTypeName(const lysc_type* type)
+{
+    if (!type) {
+        return {};
+    }
+    if (type->name) {
+        return type->name;
+    }
+    switch (type->basetype) {
+    case LY_TYPE_BINARY: return "binary";
+    case LY_TYPE_UINT8: return "uint8";
+    case LY_TYPE_UINT16: return "uint16";
+    case LY_TYPE_UINT32: return "uint32";
+    case LY_TYPE_UINT64: return "uint64";
+    case LY_TYPE_STRING: return "string";
+    case LY_TYPE_BITS: return "bits";
+    case LY_TYPE_BOOL: return "boolean";
+    case LY_TYPE_DEC64: return "decimal64";
+    case LY_TYPE_EMPTY: return "empty";
+    case LY_TYPE_ENUM: return "enumeration";
+    case LY_TYPE_IDENT: return "identityref";
+    case LY_TYPE_INST: return "instance-identifier";
+    case LY_TYPE_LEAFREF: return "leafref";
+    case LY_TYPE_UNION: return "union";
+    case LY_TYPE_INT8: return "int8";
+    case LY_TYPE_INT16: return "int16";
+    case LY_TYPE_INT32: return "int32";
+    case LY_TYPE_INT64: return "int64";
+    default: return {};
+    }
+}
+
+void walkSchema(const libyang::SchemaNode& node, const std::string& parentPath,
+    ly_ctx* rawContext, std::vector<SchemaNodeInfo>& result)
+{
+    const auto type = node.nodeType();
+    if (type == libyang::NodeType::Choice || type == libyang::NodeType::Case
+        || type == libyang::NodeType::Input || type == libyang::NodeType::Output) {
+        // Transparent for completion: children complete directly
+        // under the parent path.
+        for (auto child : node.immediateChildren()) {
+            walkSchema(child, parentPath, rawContext, result);
+        }
+        return;
+    }
+    const std::string kind = schemaKind(type);
+    if (kind.empty()) {
+        return;
+    }
+    SchemaNodeInfo info;
+    info.name = node.name();
+    info.module = node.module().name();
+    info.path = std::format("{}/{}:{}", parentPath, info.module, info.name);
+    info.kind = kind;
+    try {
+        info.config = node.config() == libyang::Config::True;
+    } catch (const std::exception&) {
+        // RPC/action/notification nodes have no config statement.
+        info.config = false;
+    }
+    if (type == libyang::NodeType::Leaf || type == libyang::NodeType::Leaflist) {
+        if (const lysc_node* schemaNode
+            = lys_find_path(rawContext, nullptr, info.path.c_str(), 0)) {
+            const lysc_type* valueType = type == libyang::NodeType::Leaf
+                ? reinterpret_cast<const lysc_node_leaf*>(schemaNode)->type
+                : reinterpret_cast<const lysc_node_leaflist*>(schemaNode)->type;
+            info.type = schemaTypeName(valueType);
+            collectSchemaValues(valueType, info.values);
+            std::sort(info.values.begin(), info.values.end());
+            info.values.erase(std::unique(info.values.begin(), info.values.end()),
+                info.values.end());
+        }
+    } else if (type == libyang::NodeType::List) {
+        for (const auto& key : node.asList().keys()) {
+            info.keys.push_back(key.name());
+        }
+    }
+    result.push_back(info);
+    for (auto child : node.immediateChildren()) {
+        walkSchema(child, info.path, rawContext, result);
+    }
+}
+
+} // namespace
+
+Result<std::vector<SchemaNodeInfo>> NetconfSession::schemaTree()
+{
+    auto modules = schemaModules();
+    if (!modules) {
+        return std::unexpected(modules.error());
+    }
+    if (!context_) {
+        return fail("the client has no schema context to walk");
+    }
+    std::vector<SchemaNodeInfo> result;
+    for (const auto& info : *modules) {
+        if (!info.implemented) {
+            continue;
+        }
+        // Confirm the server actually serves this module's schema
+        // over NETCONF; the enumeration is the server's, never a
+        // local directory listing.
+        auto module = context_->getModuleImplemented(info.name);
+        auto schema = getSchema(info.name,
+            info.revision.empty() ? std::nullopt
+                                  : std::optional(info.revision));
+        if (!schema && !module) {
+            // Neither servable by the server (e.g. a module that
+            // only exists inside a schema mount) nor known to
+            // the client: nothing to complete from. A module the
+            // client does know still completes; failing the
+            // whole tree for one unservable module would take
+            // completion down with it.
+            continue;
+        }
+        if (!module) {
+            continue; // server implements a module the client cannot parse replies for
+        }
+        for (auto child : module->immediateChildren()) {
+            walkSchema(child, {}, retrieveContext(*context_), result);
+        }
+        for (const auto& rpc : module->actionRpcs()) {
+            walkSchema(rpc, {}, retrieveContext(*context_), result);
+        }
+    }
+    return result;
 }
 
 Result<> NetconfSession::setCurrentDatetime(const std::string& datetime)

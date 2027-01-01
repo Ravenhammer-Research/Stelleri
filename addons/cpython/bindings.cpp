@@ -2538,6 +2538,47 @@ PYBIND11_MODULE(stelleri, module)
             },
             py::arg("identifier"), py::arg("version") = std::nullopt,
             py::arg("format") = std::nullopt, "ietf-netconf-monitoring get-schema.")
+        .def("schema_modules",
+            [](stelleri::client::NetconfSession& session) {
+                auto modules = session.schemaModules();
+                if (!modules) {
+                    throw std::runtime_error(modules.error().message);
+                }
+                py::list result;
+                for (const auto& module : *modules) {
+                    py::dict entry;
+                    entry["name"] = module.name;
+                    entry["revision"] = module.revision;
+                    entry["namespace"] = module.ns;
+                    entry["features"] = module.features;
+                    entry["implemented"] = module.implemented;
+                    result.append(entry);
+                }
+                return result;
+            },
+            "Server modules enumerated from ietf-yang-library over NETCONF.")
+        .def("schema_tree",
+            [](stelleri::client::NetconfSession& session) {
+                auto tree = session.schemaTree();
+                if (!tree) {
+                    throw std::runtime_error(tree.error().message);
+                }
+                py::list result;
+                for (const auto& node : *tree) {
+                    py::dict entry;
+                    entry["path"] = node.path;
+                    entry["name"] = node.name;
+                    entry["module"] = node.module;
+                    entry["kind"] = node.kind;
+                    entry["config"] = node.config;
+                    entry["type"] = node.type;
+                    entry["values"] = node.values;
+                    entry["keys"] = node.keys;
+                    result.append(entry);
+                }
+                return result;
+            },
+            "Server schema nodes for schema-driven completion/typing.")
         .def("set_current_datetime",
             [](stelleri::client::NetconfSession& session, const std::string& datetime) {
                 auto result = session.setCurrentDatetime(datetime);
