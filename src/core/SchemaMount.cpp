@@ -232,6 +232,12 @@ LY_ERR provisionMissingInstance(lyd_node** operational,
     if (!target) {
         return LY_EINT;
     }
+    // The instance root in the ext-data copy is explicit
+    // provisioning, not an implicit NP container: keep the
+    // schema-mount-module validation below from auto-deleting
+    // it (and the yang-library inserted under it) as a
+    // leftover default choice-case node.
+    target->flags &= ~LYD_DEFAULT;
     lyd_node* existing = nullptr;
     g_extDataStage = "provision-find-yang-library";
     rc = lyd_find_path(target, "ietf-yang-library:yang-library", 0, &existing);
@@ -446,6 +452,39 @@ OperationalScope::~OperationalScope()
 void setGlobalOperational(const std::optional<libyang::DataNode>* data)
 {
     g_globalOperational.store(data);
+}
+
+void markMountRootsExplicit(std::optional<libyang::DataNode>& tree)
+{
+    if (!tree) {
+        return;
+    }
+    for (auto sibling : tree->siblings()) {
+        std::vector<libyang::DataNode> nodes{sibling};
+        for (auto node : sibling.childrenDfs()) {
+            nodes.push_back(node);
+        }
+        for (auto& node : nodes) {
+            if (isMountRootName(node.schema().name().c_str())) {
+                getRawNode(node)->flags &= ~LYD_DEFAULT;
+            }
+        }
+    }
+}
+
+bool isMountRoot(const libyang::DataNode& node)
+{
+    return isMountRootName(node.schema().name().c_str());
+}
+
+std::optional<libyang::DataNode> mountRootAncestor(const libyang::DataNode& node)
+{
+    for (auto parent = node.parent(); parent; parent = parent->parent()) {
+        if (isMountRoot(*parent)) {
+            return parent;
+        }
+    }
+    return std::nullopt;
 }
 
 void installSchemaMountCallback(libyang::Context& context)

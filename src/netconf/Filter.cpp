@@ -119,8 +119,17 @@ void pruneChildren(libyang::DataNode& data, const libyang::DataNode& filter)
 /// value into opaque nodes so the matcher can walk it.
 std::optional<libyang::DataNode> opaqueFilterTree(const libyang::DataNode& filter, libyang::Context& ctx)
 {
+    // As in Server::anydataForest: lyd_any_value_str drops
+    // default-flagged empty non-presence containers, which in a
+    // subtree filter are the selection itself (<vrf-root/>).
+    // Print the child tree with LYD_PRINT_EMPTY_CONT.
     char* value = nullptr;
-    if (lyd_any_value_str(getRawNode(filter), LYD_XML, &value) != LY_SUCCESS || !value) {
+    const auto* any = reinterpret_cast<const lyd_node_any*>(getRawNode(filter));
+    const LY_ERR printed = any->child
+        ? lyd_print_mem(&value, any->child, LYD_XML,
+              LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
+        : lyd_any_value_str(getRawNode(filter), LYD_XML, &value);
+    if (printed != LY_SUCCESS || !value) {
         return std::nullopt;
     }
     std::string xml(value);

@@ -376,8 +376,14 @@ Result<> SystemPlugin::provideOperational(std::optional<libyang::DataNode>& root
             parent.newPath(path, value, libyang::CreationOptions::Update);
         };
 
-        if (auto current = m_hostname.get()) {
+        // An unset kernel hostname is empty, and ietf-system
+        // hostname is a length-constrained string: reporting ""
+        // fails creation and takes every operational read down
+        // with it. Absent is the honest value then.
+        if (auto current = m_hostname.get(); current && !current->empty()) {
             update(*system, "hostname", *current);
+        } else {
+            unlinkChild(*system, "hostname");
         }
 
         // Timezone: report the installed name, or drop a configured leaf

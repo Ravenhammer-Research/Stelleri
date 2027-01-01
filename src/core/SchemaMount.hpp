@@ -25,6 +25,35 @@ namespace stelleri {
 /// exactly as a sysrepo application populates it before use.
 void installSchemaMountCallback(libyang::Context& context);
 
+/// Mark every schema-mount root in `tree` explicit (clear
+/// LYD_DEFAULT). A mount root is a non-presence container, so
+/// libyang creates it with LYD_DEFAULT and only clears that when
+/// an explicit mounted child is inserted. An empty root is
+/// therefore indistinguishable from an implicit container:
+/// validation auto-deletes it as a leftover default case node
+/// (lyd_validate_autodel_case_dflt) and the mandatory root-type
+/// choice then fails, and printers drop it unless
+/// EmptyContainers is set. The root's presence in a tree
+/// stelleri built or parsed is explicit configuration (it
+/// selects the root-type case), so say so before validating,
+/// printing, duplicating or diffing the tree. No-op on empty.
+void markMountRootsExplicit(std::optional<libyang::DataNode>& tree);
+
+/// True when `node` is a schema-mount root (vrf-root/vsi-root/
+/// vv-root/vnet-root).
+bool isMountRoot(const libyang::DataNode& node);
+
+/// The mount-root ancestor of `node`, when `node` is below one.
+/// Notification targets (RFC 6470 edit target, yang-patch target)
+/// are instance-identifiers compiled in the parent context; a
+/// path crossing a mount point into the mounted context makes
+/// libyang resolve identity predicates against the mounted
+/// context's identities and abort on the context mismatch
+/// (lyplg_type_identity_isderived). Such changes are therefore
+/// reported at the mount root, whose path stays in the parent
+/// context.
+std::optional<libyang::DataNode> mountRootAncestor(const libyang::DataNode& node);
+
 /// Register the process-wide operational datastore the ext-data
 /// callback serves when no OperationalScope is active on the calling
 /// thread. libnetconf2 parses edit-config/get-data payloads on its

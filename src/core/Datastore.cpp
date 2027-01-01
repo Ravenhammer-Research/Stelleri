@@ -107,7 +107,7 @@ std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
                 if (j == index) {
                     continue;
                 }
-                if (children[j].isTerm()
+                if (children[j].schema().nodeType() == libyang::NodeType::Leaf
                     && children[j].schema().asLeaf().isKey()) {
                     continue;
                 }
@@ -175,7 +175,13 @@ std::string printTree(const std::optional<libyang::DataNode>& tree)
     // defaults. Persisting implicit defaults would turn them into explicit
     // configuration when the file is parsed back - e.g. the NACM defaults
     // would switch NACM from "not configured" to enforcing.
-    return tree->printStr(libyang::DataFormat::JSON, libyang::PrintFlags::Siblings)
+    // EmptyContainers: an empty mount root (vrf-root with no
+    // mounted config yet) is explicit configuration selecting
+    // the root-type case; without the flag the JSON printer
+    // drops the default-flagged NP container and the persisted
+    // tree no longer parses back (mandatory choice missing).
+    return tree->printStr(libyang::DataFormat::JSON,
+        libyang::PrintFlags::Siblings | libyang::PrintFlags::EmptyContainers)
         .value_or(std::string{});
 }
 
@@ -491,9 +497,16 @@ Result<> Datastore::loadStartup()
             const auto data = readFile(m_startupPath);
             if (!isBlank(data)) {
                 OperationalScope scope(m_operational);
+                // ParseOnly, then normalize + validate by hand:
+                // parser-internal validation auto-deletes an
+                // empty mount root before we can mark it
+                // explicit (see markMountRootsExplicit).
                 startup = m_schema.context().parseData(data,
                     libyang::DataFormat::JSON,
-                    libyang::ParseOptions::Strict,
+                    libyang::ParseOptions::ParseOnly,
+                    libyang::ValidationOptions::NoState);
+                markMountRootsExplicit(startup);
+                libyang::validateAll(startup,
                     libyang::ValidationOptions::NoState);
             }
         }
@@ -1190,6 +1203,7 @@ Result<> Datastore::applyEditForest(const libyang::DataNode& edit,
     }
 
     if (validate && target) {
+        markMountRootsExplicit(target);
         if (configOnly) {
             // Configuration edits validate without state.
             libyang::validateAll(target, validationOptions);
@@ -1229,7 +1243,7 @@ Result<> Datastore::applyEditNode(const libyang::DataNode& edit, std::optional<l
             }
             // Deleting a list key leaf would leave a keyless list entry; delete
             // the list instance instead.
-            while (target->isTerm() && target->schema().asLeaf().isKey()) {
+            while (target->schema().nodeType() == libyang::NodeType::Leaf && target->schema().asLeaf().isKey()) {
                 auto owner = target->parent();
                 if (!owner) {
                     break;
@@ -1663,6 +1677,7 @@ Result<> Datastore::commit(SessionId session, const CommitOptions& options)
         try {
             if (m_candidate) {
                 OperationalScope scope(m_operational);
+                markMountRootsExplicit(m_candidate);
                 libyang::validateAll(m_candidate, libyang::ValidationOptions::NoState);
             }
         } catch (const std::exception& e) {
@@ -1896,10 +1911,15 @@ Result<> Datastore::migratePendingLocked()
             if (json.empty()) {
                 return std::nullopt;
             }
-            return m_schema.context().parseData(json,
+            // ParseOnly + normalize + validate, as loadStartup.
+            auto parsed = m_schema.context().parseData(json,
                 libyang::DataFormat::JSON,
-                libyang::ParseOptions::Strict,
+                libyang::ParseOptions::ParseOnly,
                 libyang::ValidationOptions::NoState);
+            markMountRootsExplicit(parsed);
+            libyang::validateAll(parsed,
+                libyang::ValidationOptions::NoState);
+            return parsed;
         };
 
         auto running = parseConfig(pending.running);
@@ -2012,6 +2032,7 @@ Result<> Datastore::validate(DatastoreType type)
         auto& t = tree(type);
         if (t) {
             OperationalScope scope(m_operational);
+            markMountRootsExplicit(t);
             libyang::validateAll(t, type == DatastoreType::Operational
                     ? static_cast<libyang::ValidationOptions>(0)
                     : libyang::ValidationOptions::NoState);
@@ -2052,6 +2073,7 @@ Result<> Datastore::copyConfig(SessionId session, DatastoreType from, DatastoreT
         try {
             if (next) {
                 OperationalScope scope(to == DatastoreType::Operational ? next : m_operational);
+                markMountRootsExplicit(next);
                 libyang::validateAll(next, to == DatastoreType::Operational
                         ? static_cast<libyang::ValidationOptions>(0)
                         : libyang::ValidationOptions::NoState);

@@ -145,7 +145,7 @@ std::optional<libyang::DataNode> selectWithAncestors(libyang::Context&,
                 continue;
             }
             // Keep list keys: the entry is meaningless without them.
-            if (children[j].isTerm() && children[j].schema().asLeaf().isKey()) {
+            if (children[j].schema().nodeType() == libyang::NodeType::Leaf && children[j].schema().asLeaf().isKey()) {
                 continue;
             }
             children[j].unlink();

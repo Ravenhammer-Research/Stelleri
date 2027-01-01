@@ -2,6 +2,7 @@
 
 #include "core/SchemaMount.hpp"
 #include "core/YangUtils.hpp"
+#include "kernel/Module.hpp"
 #include "kernel/System.hpp"
 #include "kernel/Wireless.hpp"
 #include "netconf/ConfigChange.hpp"
@@ -293,6 +294,14 @@ Result<> NetconfServer::start()
         return fail("cannot initialize libnetconf2");
     }
 
+    if (!m_options.sctpEndpoints.empty()) {
+        // DTLS-over-SCTP needs the kernel SCTP stack; load it on
+        // demand like every other kernel facility stelleri uses,
+        // instead of failing (or tests skipping) when unloaded.
+        if (auto loaded = kernel::ensureModule("sctp"); !loaded) {
+            return loaded;
+        }
+    }
     for (const auto& endpoint : m_options.sctpEndpoints) {
         // Plain SCTP does not exist here: an endpoint without DTLS
         // certificate material is a configuration error, never a
@@ -1452,8 +1461,21 @@ std::optional<libyang::DataNode> anydataForest(libyang::Context& ctx,
     const std::optional<libyang::DataNode>& operational,
     bool allowState = false)
 {
+    // lyd_any_value_str prints the anydata child tree with
+    // LYD_PRINT_SIBLINGS only, which drops default-flagged empty
+    // non-presence containers -- an empty <vrf-root/> in an
+    // edit-config would vanish here and the mandatory root-type
+    // choice would then fail in the datastore. Print the child
+    // tree ourselves with LYD_PRINT_EMPTY_CONT so explicit empty
+    // containers survive; fall back to lyd_any_value_str for a
+    // string-valued anydata.
     char* text = nullptr;
-    if (lyd_any_value_str(getRawNode(node), LYD_XML, &text) != LY_SUCCESS || !text) {
+    const auto* any = reinterpret_cast<const lyd_node_any*>(getRawNode(node));
+    const LY_ERR printed = any->child
+        ? lyd_print_mem(&text, any->child, LYD_XML,
+              LYD_PRINT_SIBLINGS | LYD_PRINT_EMPTY_CONT)
+        : lyd_any_value_str(getRawNode(node), LYD_XML, &text);
+    if (printed != LY_SUCCESS || !text) {
         return std::nullopt;
     }
     std::string xml(text);

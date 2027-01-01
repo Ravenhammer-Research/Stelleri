@@ -994,11 +994,44 @@ bool hasLayer2Rules(const std::map<std::uint8_t, Plan>& plans)
     return false;
 }
 
+/// True when applyFirewall would touch the kernel: NAT/dummynet
+/// objects differ, or a rule set is added, removed or rebuilt.
+/// A no-change apply must not open the ipfw socket (or install
+/// the guard) at all, so it also succeeds with ipfw unloaded.
+bool firewallChanged(const std::map<std::uint8_t, Plan>& desired,
+    const std::map<std::uint8_t, Plan>& previous,
+    const IpfwObjects& desiredObjects,
+    const IpfwObjects& previousObjects)
+{
+    if (!(desiredObjects.nat == previousObjects.nat)
+        || !(desiredObjects.pipes == previousObjects.pipes)
+        || !(desiredObjects.queues == previousObjects.queues)) {
+        return true;
+    }
+    for (const auto& [set, plan] : previous) {
+        const auto it = desired.find(set);
+        if (it == desired.end() || it->second.fingerprint != plan.fingerprint) {
+            return true;
+        }
+    }
+    for (const auto& [set, plan] : desired) {
+        [[maybe_unused]] const auto& unused = plan;
+        if (!previous.contains(set)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Install the desired rule sets and NAT/dummynet objects,
-/// replacing the previous ones. Split from FirewallPlugin::apply
-/// so the net.link.ether.ipfw enablement there wraps every
-/// failure path here with an explicit restore.
-Result<> applyFirewall(const std::map<std::uint8_t, Plan>& desired,
+/// replacing the previous ones. The caller owns the socket and
+/// the IpfwAllowGuard: deleting a set before its replacement
+/// rules land leaves only the default rule, which on a
+/// default-deny kernel cuts all traffic (SSH included), so this
+/// must only run with the guard installed (or a default-accept
+/// kernel, where the guard is a no-op).
+Result<> applyFirewall(kernel::IpfwSocket& socket,
+    const std::map<std::uint8_t, Plan>& desired,
     const std::map<std::uint8_t, Plan>& previous,
     const IpfwObjects& desiredObjects,
     const IpfwObjects& previousObjects)
@@ -1011,29 +1044,13 @@ Result<> applyFirewall(const std::map<std::uint8_t, Plan>& desired,
         sets.insert(set);
     }
 
-    std::optional<kernel::IpfwSocket> socket;
-    auto ensureSocket = [&socket]() -> Result<> {
-        if (socket) {
-            return {};
-        }
-        auto opened = kernel::IpfwSocket::open();
-        if (!opened) {
-            return fail(opened.error().message);
-        }
-        socket.emplace(std::move(*opened));
-        return {};
-    };
-
     // NAT44 instances and dummynet pipes/queues first, so the rules
     // added below can reference them.
     const bool objectsChanged = !(desiredObjects.nat == previousObjects.nat)
         || !(desiredObjects.pipes == previousObjects.pipes)
         || !(desiredObjects.queues == previousObjects.queues);
     if (objectsChanged) {
-        if (auto res = ensureSocket(); !res) {
-            return res;
-        }
-        if (auto res = configureObjects(*socket, desiredObjects, previousObjects); !res) {
+        if (auto res = configureObjects(socket, desiredObjects, previousObjects); !res) {
             return res;
         }
     }
@@ -1047,28 +1064,25 @@ Result<> applyFirewall(const std::map<std::uint8_t, Plan>& desired,
         if (!changed) {
             continue;
         }
-        if (auto res = ensureSocket(); !res) {
-            return res;
-        }
-        if (auto res = socket->deleteSet(set); !res) {
+        if (auto res = socket.deleteSet(set); !res) {
             return res;
         }
         if (newIt != desired.end()) {
             for (const auto& rule : newIt->second.rules) {
-                if (auto res = socket->addRule(rule); !res) {
+                if (auto res = socket.addRule(rule); !res) {
                     // Best-effort rollback: restore the previous ruleset
                     // and the previous NAT/dummynet objects.
-                    [[maybe_unused]] auto cleared = socket->deleteSet(set);
+                    [[maybe_unused]] auto cleared = socket.deleteSet(set);
                     if (oldIt != previous.end()) {
                         for (const auto& oldRule : oldIt->second.rules) {
-                            [[maybe_unused]] auto restored = socket->addRule(oldRule);
+                            [[maybe_unused]] auto restored = socket.addRule(oldRule);
                         }
                     }
                     if (objectsChanged) {
                         [[maybe_unused]] auto objectsRestored = configureObjects(
-                            *socket, previousObjects, desiredObjects);
+                            socket, previousObjects, desiredObjects);
                         [[maybe_unused]] auto objectsDestroyed = destroyRemovedObjects(
-                            *socket, previousObjects, desiredObjects);
+                            socket, previousObjects, desiredObjects);
                     }
                     return res;
                 }
@@ -1079,7 +1093,7 @@ Result<> applyFirewall(const std::map<std::uint8_t, Plan>& desired,
     // Removed instances/pipes/queues are destroyed last, after the
     // rule sets no longer reference them.
     if (objectsChanged) {
-        if (auto res = destroyRemovedObjects(*socket, desiredObjects, previousObjects);
+        if (auto res = destroyRemovedObjects(socket, desiredObjects, previousObjects);
             !res) {
             return res;
         }
@@ -1116,31 +1130,26 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
     }
 
     // Layer-2 rules are inert unless net.link.ether.ipfw subjects
-    // Ethernet frames to ipfw, so enable it before installing
-    // them: a sysctl failure then aborts the commit with the
-    // kernel untouched, instead of silently committing rules
-    // that never match. Symmetrically, removing the last
-    // layer-2 rule restores 0, but only when this plugin turned
-    // it on (m_etherIpfwOwned); a value set by anyone else, or
-    // left on by a previous daemon run, is left alone.
+    // Ethernet frames to ipfw. Enabling it is itself a traffic
+    // hazard: with a default-deny default rule and no allow rules
+    // installed yet, every frame (SSH included) is dropped. The
+    // order below therefore is: install the accept-all guard,
+    // rebuild the rule sets, only then flip net.link.ether.ipfw,
+    // and remove the guard last, restoring the configured policy.
+    // Symmetrically, removing the last layer-2 rule restores 0,
+    // but only when this plugin turned it on (m_etherIpfwOwned);
+    // a value set by anyone else, or left on by a previous daemon
+    // run, is left alone.
     const bool desiredLayer2 = hasLayer2Rules(*desired);
-    bool sysctlChanged = false;
-    int restoreTo = 0;
+    bool enableEther = false;
+    bool disableEther = false;
     if (desiredLayer2) {
         auto current = kernel::etherIpfw();
         if (!current) {
             return fail(std::format("layer-2 ACL rules require net.link.ether.ipfw=1, but reading it failed: {}",
-                current.error().message));
+                current.error().message), current.error().code);
         }
-        if (*current == 0) {
-            if (auto res = kernel::setEtherIpfw(1); !res) {
-                return fail(std::format("layer-2 ACL rules require net.link.ether.ipfw=1, but setting it failed: {}",
-                    res.error().message));
-            }
-            sysctlChanged = true;
-            restoreTo = 0;
-            m_etherIpfwOwned = true;
-        }
+        enableEther = *current == 0;
     } else if (m_etherIpfwOwned) {
         auto current = kernel::etherIpfw();
         if (!current) {
@@ -1152,31 +1161,73 @@ Result<> FirewallPlugin::apply(const std::optional<libyang::DataNode>& candidate
         } else if (*current == 0) {
             m_etherIpfwOwned = false; // already restored externally
         } else {
-            if (auto res = kernel::setEtherIpfw(0); !res) {
-                return fail(std::format(
-                    "removing the last layer-2 ACL rule requires restoring net.link.ether.ipfw=0, but setting it failed: {}",
-                    res.error().message));
-            }
-            sysctlChanged = true;
-            restoreTo = 1;
+            disableEther = true;
+        }
+    }
+
+    const bool changed = firewallChanged(*desired, *previous,
+        *desiredObjects, *previousObjects);
+    if (!changed && !enableEther && !disableEther) {
+        return {};
+    }
+
+    auto socket = kernel::IpfwSocket::open();
+    if (!socket) {
+        return std::unexpected(socket.error());
+    }
+    // Guard first, before any set is deleted or ether ipfw is
+    // enabled. On a default-accept kernel this installs nothing.
+    // If the guard cannot be installed the commit aborts with
+    // the kernel untouched instead of opening a default-deny
+    // window that cuts all traffic.
+    auto guard = kernel::IpfwAllowGuard::install(*socket);
+    if (!guard) {
+        return std::unexpected(guard.error());
+    }
+
+    auto res = applyFirewall(*socket, *desired, *previous,
+        *desiredObjects, *previousObjects);
+
+    if (res && enableEther) {
+        if (auto set = kernel::setEtherIpfw(1); !set) {
+            // Rules are installed but layer-2 evaluation could
+            // not be enabled: roll the rule sets back under the
+            // guard rather than silently committing rules that
+            // never match.
+            [[maybe_unused]] auto rolledBack = applyFirewall(*socket,
+                *previous, *desired, *previousObjects, *desiredObjects);
+            res = fail(std::format(
+                "layer-2 ACL rules require net.link.ether.ipfw=1, but setting it failed: {}",
+                set.error().message), set.error().code);
+        } else {
+            m_etherIpfwOwned = true;
+        }
+    }
+    if (res && disableEther) {
+        if (auto set = kernel::setEtherIpfw(0); !set) {
+            // The layer-2 rules are gone but Ethernet frames are
+            // still subject to ipfw: with the guard removed that
+            // is a default-deny cut, so reinstall the previous
+            // rules under the guard and keep ownership for a
+            // later retry.
+            [[maybe_unused]] auto rolledBack = applyFirewall(*socket,
+                *previous, *desired, *previousObjects, *desiredObjects);
+            res = fail(std::format(
+                "removing the last layer-2 ACL rule requires restoring net.link.ether.ipfw=0, but setting it failed: {}",
+                set.error().message), set.error().code);
+        } else {
             m_etherIpfwOwned = false;
         }
     }
 
-    auto res = applyFirewall(*desired, *previous,
-        *desiredObjects, *previousObjects);
-    if (!res && sysctlChanged) {
-        if (auto restore = kernel::setEtherIpfw(restoreTo); !restore) {
-            // The sysctl remains at the value set above; ownership
-            // follows that value so a later apply retries the
-            // restore instead of forgetting it.
-            m_etherIpfwOwned = restoreTo == 0;
-            return fail(std::format(
-                "{}; also failed to restore net.link.ether.ipfw to {}: {} (it remains {})",
-                res.error().message, restoreTo, restore.error().message,
-                restoreTo == 0 ? 1 : 0));
-        }
-        m_etherIpfwOwned = restoreTo == 1;
+    // Guard last: only now is the configured policy restored.
+    if (auto removed = guard->remove(); !removed) {
+        return fail(std::format(
+            "{}; also failed to remove the ipfw accept-all guard "
+            "(set {} rule {} remains, traffic is not filtered): {}",
+            res ? std::string("firewall applied") : res.error().message,
+            kernel::kIpfwGuardSet, kernel::kIpfwGuardRuleNumber,
+            removed.error().message), removed.error().code);
     }
     return res;
 }

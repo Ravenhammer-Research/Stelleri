@@ -1,5 +1,7 @@
 #include "netconf/ConfigChange.hpp"
 
+#include "core/SchemaMount.hpp"
+
 #include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/DataNode.hpp>
 #include <libyang-cpp/Enum.hpp>
@@ -9,6 +11,7 @@
 
 #include <cstdlib>
 #include <format>
+#include <set>
 #include <utility>
 
 namespace stelleri::netconf {
@@ -64,6 +67,7 @@ std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
         return std::nullopt;
     }
 
+    std::set<std::pair<std::string, std::string>> reported;
     for (auto root : diff.siblings()) {
         for (auto node : root.childrenDfs()) {
             auto effective = effectiveOperation(node);
@@ -105,12 +109,22 @@ std::optional<libyang::DataNode> fromDiff(libyang::Context& ctx,
                 continue;
             }
 
+            // Changes below a mount point are reported at the
+            // mount root: the full path is an instance-identifier
+            // crossing into the mounted context, which libyang
+            // cannot compile in the parent context (identity
+            // predicates abort on the context mismatch).
+            const auto mountRoot = mountRootAncestor(node);
+            const auto path = mountRoot ? mountRoot->path() : node.path();
+            if (!reported.emplace(path, editOperation).second) {
+                continue;
+            }
+
             lyd_node* edit = nullptr;
             if (lyd_new_list2(notification, nullptr, "edit", nullptr, 0, &edit) != LY_SUCCESS) {
                 lyd_free_all(notification);
                 return std::nullopt;
             }
-            const auto path = node.path();
             if (lyd_new_term(edit, nullptr, "target", path.c_str(), 0, nullptr) != LY_SUCCESS
                 || lyd_new_term(edit, nullptr, "operation", editOperation.c_str(), 0, nullptr) != LY_SUCCESS) {
                 lyd_free_all(notification);

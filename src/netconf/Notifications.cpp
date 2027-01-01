@@ -1,5 +1,7 @@
 #include "netconf/Notifications.hpp"
 
+#include "core/SchemaMount.hpp"
+
 #include <libyang-cpp/Collection.hpp>
 #include <libyang-cpp/Enum.hpp>
 #include <libyang-cpp/SchemaNode.hpp>
@@ -40,6 +42,40 @@ void collectChanges(const libyang::DataNode& node,
     std::vector<PushChange>& changes)
 {
     const auto operation = operationMeta(node).value_or("none");
+    if (isMountRoot(node)) {
+        // Collapse everything below the mount point into one
+        // change at the mount root (see mountRootAncestor: a
+        // yang-patch target path crossing into the mounted
+        // context cannot be compiled in the parent context).
+        // The value is the whole mounted subtree as it stands in
+        // the diff, so a replace conveys the new content; a
+        // created or deleted mount root keeps its operation.
+        bool changed = operation != "none";
+        if (!changed) {
+            for (auto child : node.childrenDfs()) {
+                if (operationMeta(child).value_or("none") != "none") {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        if (operation == "create" || operation == "delete") {
+            if (!excluded(excludedChange, operation)) {
+                changes.push_back({operation, node.path(),
+                    operation == "create"
+                        ? std::optional(node.duplicate(
+                              libyang::DuplicationOptions::Recursive))
+                        : std::nullopt});
+            }
+        } else if (!excluded(excludedChange, "replace")) {
+            changes.push_back({"replace", node.path(),
+                node.duplicate(libyang::DuplicationOptions::Recursive)});
+        }
+        return;
+    }
     if (operation == "create") {
         if (!excluded(excludedChange, "create")) {
             changes.push_back({"create", node.path(),
@@ -181,8 +217,7 @@ std::optional<libyang::DataNode> pushChangeUpdate(libyang::Context& ctx,
                 return std::nullopt;
             }
         }
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "DBG pcu err: %s\n", e.what());
+    } catch (const std::exception&) {
         return std::nullopt;
     }
     if (incomplete) {
@@ -226,9 +261,15 @@ std::optional<libyang::DataNode> sessionStart(libyang::Context& ctx,
     auto notification = makeNotification(ctx, "/ietf-netconf-notifications:netconf-session-start");
     if (!notification
         || !setLeaf(*notification, "username", username)
-        || !setLeaf(*notification, "session-id", std::to_string(sessionId))
-        || !setLeaf(*notification, "source-host", sourceHost)) {
+        || !setLeaf(*notification, "session-id", std::to_string(sessionId))) {
         return std::nullopt;
+    }
+    // source-host is inet:ip-address. A UNIX-socket session's
+    // "host" is the socket path, which is not an address: omit
+    // the optional leaf instead of failing the whole
+    // notification (and logging a libyang error per session).
+    if (!sourceHost.empty() && sourceHost.find('/') == std::string::npos) {
+        [[maybe_unused]] auto set = setLeaf(*notification, "source-host", sourceHost);
     }
     return notification;
 }
