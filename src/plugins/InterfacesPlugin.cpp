@@ -878,6 +878,15 @@ namespace stelleri {
         return hasPrev ? localyang::child(prevEntry->second, leaf)
                        : std::optional<libyang::DataNode>{};
       };
+      // Per-type containers carry default leaves, so validation
+      // materializes them on every interface; only an explicitly
+      // configured container counts as present. Treating the
+      // defaults as configured rejected every commit touching a
+      // non-bridge interface.
+      auto explicitChild = [&](const char* leaf) {
+        auto node = localyang::child(iface, leaf);
+        return node.has_value() && !yang::isDefault(*node);
+      };
       auto requireDriver = [&](bool present, const std::string& what,
                              const std::string& want) -> Result<> {
         if (present && driver != want) {
@@ -888,44 +897,39 @@ namespace stelleri {
         return {};
       };
 
-      if (auto res =
-            requireDriver(localyang::child(iface, "bridge").has_value(),
-              "bridge container", "bridge");
-        !res)
-        return res;
-      if (auto res = requireDriver(localyang::child(iface, "lagg").has_value(),
-            "lagg container", "lagg");
-        !res)
-        return res;
-      if (auto res = requireDriver(localyang::child(iface, "gif").has_value(),
-            "gif container", "gif");
-        !res)
-        return res;
-      if (auto res = requireDriver(localyang::child(iface, "gre").has_value(),
-            "gre container", "gre");
+      if (auto res = requireDriver(
+            explicitChild("bridge"), "bridge container", "bridge");
         !res)
         return res;
       if (auto res =
-            requireDriver(localyang::child(iface, "vxlan").has_value(),
-              "vxlan container", "vxlan");
+            requireDriver(explicitChild("lagg"), "lagg container", "lagg");
         !res)
         return res;
       if (auto res =
-            requireDriver(localyang::child(iface, "geneve").has_value(),
-              "geneve container", "geneve");
+            requireDriver(explicitChild("gif"), "gif container", "gif");
         !res)
         return res;
       if (auto res =
-            requireDriver(localyang::child(iface, "pfsync").has_value(),
-              "pfsync container", "pfsync");
+            requireDriver(explicitChild("gre"), "gre container", "gre");
+        !res)
+        return res;
+      if (auto res =
+            requireDriver(explicitChild("vxlan"), "vxlan container", "vxlan");
         !res)
         return res;
       if (auto res = requireDriver(
-            localyang::child(iface, "wg").has_value(), "wg container", "wg");
+            explicitChild("geneve"), "geneve container", "geneve");
         !res)
         return res;
-      if (auto res = requireDriver(localyang::child(iface, "ovpn").has_value(),
-            "ovpn container", "ovpn");
+      if (auto res = requireDriver(
+            explicitChild("pfsync"), "pfsync container", "pfsync");
+        !res)
+        return res;
+      if (auto res = requireDriver(explicitChild("wg"), "wg container", "wg");
+        !res)
+        return res;
+      if (auto res =
+            requireDriver(explicitChild("ovpn"), "ovpn container", "ovpn");
         !res)
         return res;
       if (localyang::value(iface, "lagg-protocol") && driver != "lagg") {

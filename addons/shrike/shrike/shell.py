@@ -92,6 +92,19 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         if tokens[0] == "help":
             self.show_help(tokens[1:])
             return
+        if any(token.endswith("?") for token in tokens):
+            # Cisco-style help request: '?' alone lists commands,
+            # 'show ?' lists the show commands. The '?' may be glued
+            # to the last word ('show?').
+            words = []
+            for token in tokens:
+                if token == "?":
+                    break
+                words.append(token.rstrip("?"))
+                if token.endswith("?"):
+                    break
+            self.show_help(words)
+            return
         match = command_module.parse(tokens, self.commands, self.mode)
         if match is not None:
             try:
@@ -114,7 +127,7 @@ class Shell(ConfigMixin, InterfacesMixin, WirelessMixin,
         if modes.is_config(self.mode):
             self.configure_line(tokens)
             return
-        output.print_error(f"unknown command: {tokens[0]}")
+        output.print_error(f"unknown command: {' '.join(tokens)}")
 
     # -- mode / settings handlers -----------------------------------------
     def do_enable(self, params: dict[str, str]) -> None:

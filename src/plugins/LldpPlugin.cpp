@@ -198,6 +198,17 @@ namespace stelleri {
     const std::optional<libyang::DataNode>& running)
   {
     auto lldp = yang::subtree(candidate, kRootPath);
+    // No explicit LLDP configuration in either tree (a subtree
+    // holding only materialized defaults does not count) means
+    // lldpd is not ours to configure: an unrelated commit must
+    // not demand a running lldpd.
+    auto explicitConfig = [](const std::optional<libyang::DataNode>& tree) {
+      auto root = yang::subtree(tree, kRootPath);
+      return root.has_value() && !yang::isDefault(*root);
+    };
+    if (!explicitConfig(candidate) && !explicitConfig(running)) {
+      return {};
+    }
     if (!lldp) {
       if (yang::subtree(running, kRootPath)) {
         // Deleting the whole /lldp subtree pauses lldpd instead of

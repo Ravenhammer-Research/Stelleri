@@ -1826,11 +1826,25 @@ namespace stelleri {
             // Rebuild a top-level tree for the changed node. The
             // change may be a detached deep fragment (no data parent,
             // but deep schema path), which cannot be merged directly.
-            libyang::DataNode dup = node->schema().parent()
-              ? m_schema.context().newPath(change.target)
-              : node->duplicateWithSiblings(
-                  libyang::DuplicationOptions::Recursive);
-            auto top = dup;
+            // A typed leaf needs its value: newPath without one is
+            // an empty value and throws (found by setting fib to its
+            // default 0 and committing, which killed the daemon).
+            std::optional<libyang::DataNode> dup;
+            try {
+              dup = !node->schema().parent()
+                ? node->duplicateWithSiblings(
+                    libyang::DuplicationOptions::Recursive)
+                : node->isTerm()
+                ? m_schema.context().newPath(
+                    change.target, node->asTerm().valueStr())
+                : m_schema.context().newPath(change.target);
+            } catch (const std::exception& e) {
+              return errorReply(ctx,
+                std::format("cannot evaluate commit access for {}: {}",
+                  change.target, e.what()),
+                NC_ERR_INVALID_VALUE);
+            }
+            auto top = *dup;
             while (auto p = top.parent()) {
               top = std::move(*p);
             }

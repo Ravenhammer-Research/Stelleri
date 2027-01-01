@@ -130,7 +130,7 @@ class ShellTest(unittest.TestCase):
         shell.mode = "exec"
         with mock.patch("shrike.shell.output.print_error") as print_error:
             shell.execute("echo hi")
-        print_error.assert_called_once_with("unknown command: echo")
+        print_error.assert_called_once_with("unknown command: echo hi")
 
     def test_incomplete_command_shows_help(self):
         shell = Shell()

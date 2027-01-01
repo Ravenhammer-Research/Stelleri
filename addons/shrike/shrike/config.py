@@ -1024,12 +1024,15 @@ class ConfigMixin:
                 return rec(base) if delete else rec(base + ("root-type",), "vrf-root")
             if len(rest) >= 5 and rest[3] == "description":
                 return rec(base + ("description",), " ".join(rest[4:]))
-            if len(rest) == 5 and rest[3] in (
+            # Completion offers the schema-qualified augment spelling
+            # (stelleri-fib:fib); accept it as well as the bare leaf.
+            leaf = rest[3].rsplit(":", 1)[-1] if len(rest) > 3 else ""
+            if len(rest) == 5 and leaf in (
                     "fib", "firewall-set", "enabled", "root-type"):
-                return rec(base + (rest[3],), rest[4])
-            if delete and len(rest) == 4 and rest[3] in (
+                return rec(base + (leaf,), rest[4])
+            if delete and len(rest) == 4 and leaf in (
                     "fib", "firewall-set", "enabled", "description"):
-                return rec(base + (rest[3],))
+                return rec(base + (leaf,))
             return False
 
         if rest[:2] == ["firewall", "acl"] and len(rest) >= 3:

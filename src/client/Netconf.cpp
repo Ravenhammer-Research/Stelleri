@@ -1671,28 +1671,10 @@ namespace stelleri::client {
 
   Result<std::vector<ConfigEntry>> NetconfSession::runningConfig()
   {
-    auto scope = mountScope();
-    try {
-      auto data = session_->get();
-      std::vector<ConfigEntry> result;
-      if (!data) {
-        return result;
-      }
-      // childrenDfs() walks one subtree only (it stops before following
-      // top-level siblings), so iterate every top-level tree explicitly.
-      for (auto top : data->siblings()) {
-        for (auto node : top.childrenDfs()) {
-          if (!node.isTerm()) {
-            continue;
-          }
-          result.push_back(ConfigEntry{node.path(), node.asTerm().valueStr()});
-        }
-      }
-      return result;
-    } catch (const std::exception& exception) {
-      return std::unexpected(
-        wrap("cannot read the running configuration", exception));
-    }
+    // <get-config> on running, not <get>: <get> merges state data
+    // (hardware, yang-library, interface statistics) into what is
+    // supposed to be the running configuration alone.
+    return getConfig("running");
   }
 
   Result<SystemConfig> NetconfSession::systemConfig()
@@ -4610,11 +4592,51 @@ namespace stelleri::client {
       }
       // The output is the <data> anydata/anyxml node (or the RPC output
       // container); flatten every term leaf below it. Anydata children
-      // keep their real data paths.
-      for (const auto& entry : flattenEntries(*output)) {
+      // keep their real data paths. childrenDfs() does not descend
+      // into an anydata value, so unwrap it explicitly: the value is
+      // a sibling forest of real data trees.
+      std::vector<libyang::DataNode> roots;
+      if (output->schema().nodeType() == libyang::NodeType::AnyData ||
+        output->schema().nodeType() == libyang::NodeType::AnyXML) {
+        if (auto inner = output->asAny().node()) {
+          for (auto sibling : inner->siblings()) {
+            roots.push_back(sibling);
+          }
+        }
+      } else {
+        for (auto child : output->immediateChildren()) {
+          if (!child.isOpaque() &&
+            (child.schema().nodeType() == libyang::NodeType::AnyData ||
+              child.schema().nodeType() == libyang::NodeType::AnyXML)) {
+            if (auto inner = child.asAny().node()) {
+              for (auto sibling : inner->siblings()) {
+                roots.push_back(sibling);
+              }
+            }
+          }
+        }
+        if (roots.empty()) {
+          roots.push_back(*output);
+        }
+      }
+      std::vector<ConfigEntry> flattened;
+      for (const auto& root : roots) {
+        for (const auto& entry : flattenEntries(root)) {
+          flattened.push_back(entry);
+        }
+      }
+      for (auto entry : flattened) {
         if (entry.path.find(":data") != std::string::npos &&
           entry.path.ends_with(":data")) {
           continue;
+        }
+        // Anydata leaves keep the RPC output prefix in their path
+        // (/ietf-netconf-nmda:get-data/data/ietf-...); the data
+        // path proper starts after the <data> node.
+        const auto dataPos = entry.path.find("/data/");
+        if (dataPos != std::string::npos &&
+          entry.path.starts_with("/ietf-netconf")) {
+          entry.path = entry.path.substr(dataPos + 5);
         }
         result.push_back(entry);
       }
@@ -5024,8 +5046,6 @@ namespace stelleri::client {
         case libyang::NodeType::List: return "list";
         case libyang::NodeType::Leaf: return "leaf";
         case libyang::NodeType::Leaflist: return "leaf-list";
-        case libyang::NodeType::AnyData:
-        case libyang::NodeType::AnyXML: return "anydata";
         case libyang::NodeType::RPC: return "rpc";
         case libyang::NodeType::Action: return "action";
         case libyang::NodeType::Notification: return "notification";
@@ -5305,6 +5325,13 @@ namespace stelleri::client {
       std::vector<SchemaNodeInfo>& result)
     {
       const auto type = node.nodeType();
+      // All YANG or nothing: anyxml/anydata are opaque payload
+      // nodes, not schema to enumerate, complete, or expose to
+      // CPython/shrike. Excluded here, subtree and all.
+      if (type == libyang::NodeType::AnyData ||
+        type == libyang::NodeType::AnyXML) {
+        return;
+      }
       if (type == libyang::NodeType::Choice ||
         type == libyang::NodeType::Case || type == libyang::NodeType::Input ||
         type == libyang::NodeType::Output) {

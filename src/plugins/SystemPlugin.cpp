@@ -165,14 +165,30 @@ namespace stelleri {
         }
       }
       if (auto options = yang::child(*dns, "options", kModule)) {
-        if (auto timeout = yang::u32(*options, "timeout", kModule)) {
-          config.timeoutSeconds = static_cast<int>(*timeout);
+        // timeout/attempts carry YANG defaults (5/2); validation
+        // materializes them into every candidate tree, so only an
+        // explicitly configured value counts here. Treating the
+        // defaults as configured rejected every commit.
+        if (auto node = yang::child(*options, "timeout", kModule);
+          node && !yang::isDefault(*node)) {
+          if (auto timeout = yang::u32(*options, "timeout", kModule)) {
+            config.timeoutSeconds = static_cast<int>(*timeout);
+          }
         }
-        if (auto attempts = yang::u32(*options, "attempts", kModule)) {
-          config.attempts = static_cast<int>(*attempts);
+        if (auto node = yang::child(*options, "attempts", kModule);
+          node && !yang::isDefault(*node)) {
+          if (auto attempts = yang::u32(*options, "attempts", kModule)) {
+            config.attempts = static_cast<int>(*attempts);
+          }
         }
       }
-      settings.dns = std::move(config);
+      // A dns-resolver container holding only materialized
+      // defaults is not configuration: reconciling it would
+      // demand a running unbound on every unrelated commit.
+      if (!config.servers.empty() || !config.search.empty() ||
+        config.timeoutSeconds || config.attempts) {
+        settings.dns = std::move(config);
+      }
     }
 
     if (auto ntp = yang::child(*system, "ntp", kModule)) {
@@ -193,7 +209,13 @@ namespace stelleri {
           yang::boolean(entry, "prefer", kModule).value_or(false);
         servers.push_back(std::move(server));
       }
-      settings.ntpServers = std::move(servers);
+      // Defaults-only ntp container (enabled=true, no servers)
+      // is not configuration; reconciling it would demand a
+      // running chronyd on every unrelated commit. Explicit
+      // enabled=false still counts.
+      if (!servers.empty() || !settings.ntpEnabled) {
+        settings.ntpServers = std::move(servers);
+      }
     }
 
     if (auto gps = yang::child(*system, "gps", "stelleri-system")) {
@@ -203,7 +225,9 @@ namespace stelleri {
           devices.push_back(*path);
         }
       }
-      settings.gpsDevices = std::move(devices);
+      if (!devices.empty()) {
+        settings.gpsDevices = std::move(devices);
+      }
     }
     return settings;
   }

@@ -6,6 +6,10 @@
 #include <libyang-cpp/Module.hpp>
 #include <libyang-cpp/SchemaNode.hpp>
 
+// libyang-cpp exposes no default-node flag accessor; LYD_DEFAULT is
+// read through the C API here, isolated in yang::isDefault().
+#include <libyang/libyang.h>
+
 #include <cstdint>
 #include <optional>
 #include <format>
@@ -77,6 +81,13 @@ namespace stelleri::yang {
       }
     }
     return result;
+  }
+
+  /// True when the node exists only because validation materialized
+  /// its YANG default, not because anyone configured it.
+  inline bool isDefault(const libyang::DataNode& node)
+  {
+    return (libyang::getRawNode(node)->flags & LYD_DEFAULT) != 0;
   }
 
   inline std::optional<std::string> metaValue(

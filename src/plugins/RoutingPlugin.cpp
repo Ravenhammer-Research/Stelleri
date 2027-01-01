@@ -606,12 +606,40 @@ namespace stelleri {
           }
           // newPath() returns the first created (topmost) node, so
           // resolve the actual rib entry by path.
-          auto ribNodeOpt = rib->findPath(parent
-              ? std::format(
-                  "ietf-routing:routing/ribs/rib[name='{}']", ribName)
-              : ribPath);
-          auto ribNode =
-            ribNodeOpt ? *ribNodeOpt : (rib->parent() ? *rib->parent() : *rib);
+          // findPath on a schema-mounted tree can throw LY_EVALID
+          // when the mounted context resolves the path differently;
+          // fall back to the created node's parent below.
+          std::optional<libyang::DataNode> ribNodeOpt;
+          try {
+            ribNodeOpt = rib->findPath(parent
+                ? std::format(
+                    "ietf-routing:routing/ribs/rib[name='{}']", ribName)
+                : ribPath);
+          } catch (const std::exception&) {
+            ribNodeOpt = std::nullopt;
+          }
+          auto ribNode = ribNodeOpt ? *ribNodeOpt : *rib;
+          if (!ribNodeOpt) {
+            // findPath failed on the mounted tree: walk the created
+            // subtree for the rib entry with this name instead of
+            // guessing a parent (the parent is the network-instance,
+            // and routes below it are schema-invalid).
+            auto top = *rib;
+            while (top.parent()) {
+              top = *top.parent();
+            }
+            for (auto node : top.childrenDfs()) {
+              if (node.schema().name() != "rib") {
+                continue;
+              }
+              for (auto child : node.immediateChildren()) {
+                if (child.schema().name() == "name" && child.isTerm() &&
+                  child.asTerm().valueStr() == ribName) {
+                  ribNode = node;
+                }
+              }
+            }
+          }
           localyang::add(ribNode, "fib", std::to_string(fib), true);
           if (const auto& info = algorithmInfo(fib, family)) {
             localyang::add(
