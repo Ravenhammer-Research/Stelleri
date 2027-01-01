@@ -44,9 +44,10 @@ namespace stelleri {
 
     std::string mountPointEntryPath(const SchemaMountPoint& point)
     {
-      return std::string(
-               "/ietf-yang-schema-mount:schema-mounts/mount-point[module='") +
-        point.module + "'][label='" + point.label + "']";
+      return std::format(
+        "/ietf-yang-schema-mount:schema-mounts/mount-point[module='{}']"
+        "[label='{}']",
+        point.module, point.label);
     }
 
     bool isMountRootName(const char* name)
@@ -542,7 +543,8 @@ namespace stelleri {
           // CreationOptions::Update would replace the first.
           if (lyd_new_path(getRawNode(*operational), retrieveContext(context),
                 path.c_str(), value->c_str(), 0, nullptr) != LY_SUCCESS) {
-            throw std::runtime_error("cannot add parent-reference " + *value);
+            throw std::runtime_error(
+              std::format("cannot add parent-reference {}", *value));
           }
         } else if (value) {
           operational->newPath(path, *value, libyang::CreationOptions::Update);
@@ -567,13 +569,14 @@ namespace stelleri {
         if (operational && operational->findPath(entry)) {
           continue; // existing entry (shared or inline) stands
         }
-        ensurePath(entry + "/shared-schema", std::nullopt);
+        ensurePath(std::format("{}/shared-schema", entry), std::nullopt);
         for (const char* reference : point.parentReferences) {
           // Leaf-list: existence is per value, not per path.
           const std::string leafList =
-            entry + "/shared-schema/parent-reference";
+            std::format("{}/shared-schema/parent-reference", entry);
           if (operational &&
-            operational->findPath(leafList + "[.='" + reference + "']")) {
+            operational->findPath(
+              std::format("{}[.='{}']", leafList, reference))) {
             continue;
           }
           ensurePath(leafList, reference);
@@ -668,9 +671,8 @@ namespace stelleri {
       }
       return changed;
     } catch (const std::exception& e) {
-      return fail(
-        std::string("cannot provision schema-mount operational data: ") +
-        e.what());
+      return fail(std::format(
+        "cannot provision schema-mount operational data: {}", e.what()));
     }
   }
 
@@ -704,7 +706,7 @@ namespace stelleri {
       }
     } catch (const std::exception& e) {
       return fail(
-        std::string("cannot validate yang-library content-id: ") + e.what());
+        std::format("cannot validate yang-library content-id: {}", e.what()));
     }
 
     OperationalScope scope(operational);
@@ -901,7 +903,8 @@ namespace stelleri {
     }
     auto mountedTop = tree->findPath(head);
     if (!mountedTop) {
-      throw std::runtime_error("cannot create mounted node " + head);
+      throw std::runtime_error(
+        std::format("cannot create mounted node {}", head));
     }
     auto created = mountedTop->newPath(
       tail, value, options.value_or(libyang::CreationOptions::Update));

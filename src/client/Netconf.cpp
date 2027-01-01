@@ -21,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string_view>
 #include <tuple>
@@ -2771,8 +2772,9 @@ namespace stelleri::client {
         };
         for (const auto& [value, leafName] : globalText) {
           if (value) {
-            if (auto res = setLeaf(
-                  ctx, forest, globalBase + leafName, *value, edit.remove);
+            if (auto res = setLeaf(ctx, forest,
+                  std::format("{}{}", globalBase, leafName), *value,
+                  edit.remove);
               !res) {
               return res;
             }
@@ -5765,8 +5767,8 @@ namespace stelleri::client {
             }
             for (const auto& entry : flattenEntries(*node)) {
               if (entry.path.find("rpc-error") != std::string::npos) {
-                detail += (detail.empty() ? "" : "; ") +
-                  std::format("{}={}", entry.path, entry.value);
+                std::format_to(std::back_inserter(detail), "{}{}={}",
+                  detail.empty() ? "" : "; ", entry.path, entry.value);
               }
             }
           };
@@ -5795,8 +5797,8 @@ namespace stelleri::client {
         auto envelopeNode = libyang::wrapRawNode(envelope);
         for (const auto& entry : flattenEntries(envelopeNode)) {
           if (entry.path.find("rpc-error") != std::string::npos) {
-            detail += (detail.empty() ? "" : "; ") +
-              std::format("{}={}", entry.path, entry.value);
+            std::format_to(std::back_inserter(detail), "{}{}={}",
+              detail.empty() ? "" : "; ", entry.path, entry.value);
           }
         }
       }
@@ -5822,8 +5824,8 @@ namespace stelleri::client {
           child.schema().name().find("error") != std::string::npos) {
           std::string detail;
           for (const auto& entry : flattenEntries(child)) {
-            detail += (detail.empty() ? "" : "; ") +
-              std::format("{}={}", entry.path, entry.value);
+            std::format_to(std::back_inserter(detail), "{}{}={}",
+              detail.empty() ? "" : "; ", entry.path, entry.value);
           }
           return std::format("{} rejected by the server{}", rpcName,
             (detail.empty() ? std::string{} : std::format(": {}", detail)));
@@ -6010,7 +6012,7 @@ namespace stelleri::client {
       return parseNotification(libyang::wrapRawNode(notification), eventTime);
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot parse the notification: ") + exception.what());
+        std::format("cannot parse the notification: {}", exception.what()));
     }
   }
 

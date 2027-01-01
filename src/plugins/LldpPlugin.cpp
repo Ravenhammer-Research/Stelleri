@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -180,8 +181,11 @@ namespace stelleri {
           pattern = "*";
           any = true;
         }
-        pattern +=
-          enabled ? std::format(",!!{}", *name) : std::format(",!{}", *name);
+        if (enabled) {
+          std::format_to(std::back_inserter(pattern), ",!!{}", *name);
+        } else {
+          std::format_to(std::back_inserter(pattern), ",!{}", *name);
+        }
       }
       if (any) {
         settings.ifacePattern = pattern;

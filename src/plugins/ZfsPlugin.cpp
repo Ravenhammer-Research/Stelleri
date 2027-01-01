@@ -370,7 +370,7 @@ namespace stelleri {
       }
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("cannot add stelleri-zfs state: ") + e.what());
+      return fail(std::format("cannot add stelleri-zfs state: {}", e.what()));
     }
   }
 

@@ -3685,7 +3685,7 @@ namespace stelleri::kernel {
 
   Result<> Interface::setGreProtocol(const std::string& protocol)
   {
-    auto fd = controlSocket(AF_INET);
+    [[maybe_unused]] auto fd = controlSocket(AF_INET);
     if (!fd) {
       return fail(errnoError("socket").message, errno);
     }
@@ -3698,7 +3698,6 @@ namespace stelleri::kernel {
       return fail(
         std::format("unknown gre protocol '{}' (gre, mobile)", protocol));
     }
-    (void)fd;
     return setFlag("link0", protocol == "gre");
   }
 
@@ -4304,7 +4303,7 @@ namespace stelleri::kernel {
       }
       std::optional<std::uint16_t> familyId;
       auto res = genlReadReplies(
-        fd, std::string("genl resolve ") + name, [&](const nlmsghdr* msg) {
+        fd, std::format("genl resolve {}", name), [&](const nlmsghdr* msg) {
           for (const auto& attr : genlAttrs(msg)) {
             if (attr.type == CTRL_ATTR_FAMILY_ID) {
               familyId = attrValue<std::uint16_t>(attr);

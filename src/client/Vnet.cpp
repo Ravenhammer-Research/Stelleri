@@ -154,7 +154,7 @@ namespace stelleri::client {
       }
       return parseVnetJails(*data);
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot read vnet jails: ") + exception.what());
+      return fail(std::format("cannot read vnet jails: {}", exception.what()));
     }
   }
 

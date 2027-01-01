@@ -6,6 +6,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdlib>
+#include <format>
 
 namespace stelleri::client {
   namespace {
@@ -108,7 +109,7 @@ namespace stelleri::client {
       }
       return parseZfsPools(*data);
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot read zfs pools: ") + exception.what());
+      return fail(std::format("cannot read zfs pools: {}", exception.what()));
     }
   }
 

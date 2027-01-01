@@ -3011,15 +3011,15 @@ namespace stelleri::kernel {
     for (std::size_t i = 0; i < config.networks.size(); ++i) {
       const auto& network = config.networks[i];
       const std::string prefix = wpaBlobPrefix(interface, i);
-      const auto add =
-        [&blobs, &prefix](const std::optional<std::string>& pem,
-          const std::optional<std::string>& path, const char* suffix) {
-          // An explicit path wins over resolved PEM, matching
-          // wpaNetworkFields; no blob is installed then.
-          if (pem && !path) {
-            blobs.push_back(WpaBlob{prefix + suffix, *pem});
-          }
-        };
+      const auto add = [&blobs, &prefix](const std::optional<std::string>& pem,
+                         const std::optional<std::string>& path,
+                         const char* suffix) {
+        // An explicit path wins over resolved PEM, matching
+        // wpaNetworkFields; no blob is installed then.
+        if (pem && !path) {
+          blobs.push_back(WpaBlob{std::format("{}{}", prefix, suffix), *pem});
+        }
+      };
       add(network.caCertificatePem, network.caCertificate, "-ca");
       add(network.clientCertificatePem, network.clientCertificate,
         "-client-cert");

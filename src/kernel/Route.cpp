@@ -264,7 +264,7 @@ namespace stelleri::kernel {
     }
     if (!fd) {
       return fail(
-        std::string("AF_ROUTE socket: ") + std::strerror(errno), errno);
+        std::format("AF_ROUTE socket: {}", std::strerror(errno)), errno);
     }
     return RouteSocket(std::move(fd), fib);
   }
@@ -306,7 +306,7 @@ namespace stelleri::kernel {
 
       return exchange(message.data(), message.size(), m_seq);
     } catch (const std::exception& e) {
-      return fail(std::string("route message: ") + e.what());
+      return fail(std::format("route message: {}", e.what()));
     }
   }
 
@@ -314,7 +314,7 @@ namespace stelleri::kernel {
     const char* data, std::size_t size, int sequence)
   {
     if (::write(m_fd.get(), data, size) < 0) {
-      return fail(std::string("route write: ") + std::strerror(errno), errno);
+      return fail(std::format("route write: {}", std::strerror(errno)), errno);
     }
 
     for (;;) {
@@ -324,7 +324,8 @@ namespace stelleri::kernel {
         if (errno == EINTR) {
           continue;
         }
-        return fail(std::string("route read: ") + std::strerror(errno), errno);
+        return fail(
+          std::format("route read: {}", std::strerror(errno)), errno);
       }
       if (len < static_cast<ssize_t>(sizeof(rt_msghdr))) {
         continue;
@@ -335,8 +336,8 @@ namespace stelleri::kernel {
         continue;
       }
       if (replyHeader->rtm_errno) {
-        return fail(std::string("route operation: ") +
-            std::strerror(replyHeader->rtm_errno),
+        return fail(std::format("route operation: {}",
+                      std::strerror(replyHeader->rtm_errno)),
           replyHeader->rtm_errno);
       }
       return {};
@@ -349,7 +350,7 @@ namespace stelleri::kernel {
     std::size_t needed = 0;
     if (::sysctl(mib, 7, nullptr, &needed, nullptr, 0) < 0) {
       return fail(
-        std::string("route sysctl estimate: ") + std::strerror(errno), errno);
+        std::format("route sysctl estimate: {}", std::strerror(errno)), errno);
     }
     if (needed == 0) {
       return std::vector<RouteEntry>{};
@@ -358,7 +359,7 @@ namespace stelleri::kernel {
     std::vector<char> buffer(needed);
     if (::sysctl(mib, 7, buffer.data(), &needed, nullptr, 0) < 0) {
       return fail(
-        std::string("route sysctl dump: ") + std::strerror(errno), errno);
+        std::format("route sysctl dump: {}", std::strerror(errno)), errno);
     }
 
     std::vector<RouteEntry> result;
@@ -413,12 +414,12 @@ namespace stelleri::kernel {
     }
     if (!fd) {
       return fail(
-        std::string("route monitor socket: ") + std::strerror(errno), errno);
+        std::format("route monitor socket: {}", std::strerror(errno)), errno);
     }
     const int flags = ::fcntl(fd.get(), F_GETFL, 0);
     if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags | O_NONBLOCK) < 0) {
       return fail(
-        std::string("route monitor nonblocking: ") + std::strerror(errno),
+        std::format("route monitor nonblocking: {}", std::strerror(errno)),
         errno);
     }
     return RouteMonitor(std::move(fd), fib);
@@ -438,7 +439,7 @@ namespace stelleri::kernel {
           continue;
         }
         return fail(
-          std::string("route monitor read: ") + std::strerror(errno), errno);
+          std::format("route monitor read: {}", std::strerror(errno)), errno);
       }
       if (length == 0) {
         break;
@@ -613,7 +614,7 @@ namespace stelleri::kernel {
     if (::sysctlbyname("net.route.multipath", &value, &length, nullptr, 0) <
       0) {
       return fail(
-        std::string("sysctl net.route.multipath: ") + std::strerror(errno),
+        std::format("sysctl net.route.multipath: {}", std::strerror(errno)),
         errno);
     }
     if (length != sizeof(value)) {
@@ -628,7 +629,7 @@ namespace stelleri::kernel {
     if (::sysctlbyname("net.route.multipath", nullptr, nullptr, &value,
           sizeof(value)) < 0) {
       return fail(
-        std::string("sysctl net.route.multipath: ") + std::strerror(errno),
+        std::format("sysctl net.route.multipath: {}", std::strerror(errno)),
         errno);
     }
     auto actual = routeMultipath();

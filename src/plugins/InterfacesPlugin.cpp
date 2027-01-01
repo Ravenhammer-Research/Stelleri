@@ -495,7 +495,7 @@ namespace stelleri {
            std::pair{"::1", std::uint8_t{128}}}) {
       auto address = parseAddress(text, prefix);
       if (!address) {
-        return fail(std::string("cannot parse loopback address ") + text);
+        return fail(std::format("cannot parse loopback address {}", text));
       }
       if (!contains(state->addresses, *address)) {
         if (auto res = handle.addAddress(*address); !res) {
@@ -682,8 +682,8 @@ namespace stelleri {
       }
       if (cloneType && driverFromType && *cloneType != *driverFromType) {
         return fail(
-          std::format("interface {}: type '{}", *name, *typeIdentity) +
-          std::format("' conflicts with clone-type '{}'", *cloneType));
+          std::format("interface {}: type '{}' conflicts with clone-type '{}'",
+            *name, *typeIdentity, *cloneType));
       }
       const std::optional<std::string> effectiveClone =
         cloneType ? cloneType : driverFromType;
@@ -694,33 +694,39 @@ namespace stelleri {
       }
       if (effectiveClone) {
         if (*effectiveClone == "faith") {
-          return fail(std::format("interface {}", *name) +
-            ": faith was removed from FreeBSD in 2014 and is "
-            "not a clone type on this system");
+          return fail(std::format(
+            "interface {}: faith was removed from FreeBSD in 2014 and is "
+            "not a clone type on this system",
+            *name));
         }
         if (*effectiveClone == "carp") {
-          return fail(std::format("interface {}", *name) +
-            ": carp is not a clone interface; configure vhids "
-            "with the carp list on an existing interface");
+          return fail(std::format(
+            "interface {}: carp is not a clone interface; configure vhids "
+            "with the carp list on an existing interface",
+            *name));
         }
         if (*effectiveClone == "wlan") {
-          return fail(std::format("interface {}", *name) +
-            ": wlan VAPs are cloned from a parent radio by the "
-            "wireless plugin (stelleri-wireless), not here");
+          return fail(std::format(
+            "interface {}: wlan VAPs are cloned from a parent radio by the "
+            "wireless plugin (stelleri-wireless), not here",
+            *name));
         }
         if (*effectiveClone == "ppp" || *effectiveClone == "sppp" ||
           *effectiveClone == "pppoe") {
-          return fail(std::format("interface {}: {}", *name, *effectiveClone) +
-            " has no if_clone cloner on FreeBSD; model it in "
+          return fail(std::format(
+            "interface {}: {} has no if_clone cloner on FreeBSD; model it in "
             "stelleri-netgraph (ng_ppp/ng_pppoe nodes, the "
             "ng_iface interface referenced from the node) with "
             "the PPP session under ppp/session, negotiated by "
             "the bypass daemon stelleri configures over its "
-            "control socket");
+            "control socket",
+            *name, *effectiveClone));
         }
         if (*effectiveClone == "bridge" && rootName == "vrf-root") {
-          return fail(std::format("interface {}", *name) +
-            ": bridge clone below a vrf-root (L3) network instance");
+          return fail(std::format(
+            "interface {}: bridge clone below a vrf-root (L3) network "
+            "instance",
+            *name));
         }
         if (auto ensured = kernel::Interface::ensureCloneType(*effectiveClone);
           !ensured) {
@@ -762,9 +768,11 @@ namespace stelleri {
       }
       if (!state) {
         if (!effectiveClone) {
-          return fail(std::format("interface {}", *name) +
-            " does not exist and has no clone-type or mappable type "
-            "(physical and tunnel/other/propVirtual types need clone-type)");
+          return fail(std::format(
+            "interface {} does not exist and has no clone-type or mappable "
+            "type (physical and tunnel/other/propVirtual types need "
+            "clone-type)",
+            *name));
         }
         const auto createName =
           cloneCreateName(*effectiveClone, renameFrom.value_or(*name));
@@ -799,9 +807,9 @@ namespace stelleri {
         }
         state = kernel::Interface::get(*name);
         if (!state) {
-          return fail(std::format("created clone interface {} but {}",
-                        createName, *name) +
-            " did not appear");
+          return fail(
+            std::format("created clone interface {} but {} did not appear",
+              createName, *name));
         }
       } else if (typeIdentity) {
         // Existing interface: the configured type must match the kernel.
@@ -811,9 +819,9 @@ namespace stelleri {
           kernel::stelleriIfType(renameFrom.value_or(*name));
         const bool stelleriIdentity = kernel::isStelleriIfType(*typeIdentity);
         if (stelleriIdentity && driver != *typeIdentity) {
-          return fail(
-            std::format("interface {}: type '{}", *name, *typeIdentity) +
-            "' does not match the existing interface");
+          return fail(std::format(
+            "interface {}: type '{}' does not match the existing interface",
+            *name, *typeIdentity));
         }
         if (!stelleriIdentity && !effectiveClone &&
           kernel::ianaIfType(state->ifType) != *typeIdentity) {
@@ -873,8 +881,9 @@ namespace stelleri {
       auto requireDriver = [&](bool present, const std::string& what,
                              const std::string& want) -> Result<> {
         if (present && driver != want) {
-          return fail(std::format("interface {}: {}", *name, what) +
-            std::format(" is only valid for {} interfaces", want));
+          return fail(
+            std::format("interface {}: {} is only valid for {} interfaces",
+              *name, what, want));
         }
         return {};
       };
@@ -926,9 +935,10 @@ namespace stelleri {
       if ((localyang::value(iface, "tunnel-source") ||
             localyang::value(iface, "tunnel-destination")) &&
         driver != "gif" && driver != "gre") {
-        return fail(std::format("interface {}", *name) +
-          ": tunnel endpoints are only valid for gif/gre "
-          "(vxlan endpoints are in the vxlan container)");
+        return fail(std::format(
+          "interface {}: tunnel endpoints are only valid for gif/gre "
+          "(vxlan endpoints are in the vxlan container)",
+          *name));
       }
       if (!members.empty() && driver != "bridge" && driver != "lagg") {
         return fail(
@@ -938,17 +948,18 @@ namespace stelleri {
       }
       if (localyang::value(iface, "bind-tunnel-ni-name") && driver != "gif" &&
         driver != "gre" && driver != "vxlan" && driver != "wg") {
-        return fail(std::format("interface {}", *name) +
-          ": bind-tunnel-ni-name is only valid for "
-          "gif/gre/vxlan/wg");
+        return fail(
+          std::format("interface {}: bind-tunnel-ni-name is only valid for "
+                      "gif/gre/vxlan/wg",
+            *name));
       }
 
       if (driver == "vlan" && clone == "vlan") {
         const auto parent = localyang::value(iface, "parent-interface");
         const auto tag = localyang::u16(iface, "vlan-id");
         if (!parent || !tag) {
-          return fail(std::format("VLAN interface {}", *name) +
-            " needs parent-interface and vlan-id");
+          return fail(std::format(
+            "VLAN interface {} needs parent-interface and vlan-id", *name));
         }
         std::uint16_t proto = 0;
         if (auto protoLeaf = localyang::value(iface, "vlan-protocol")) {
@@ -959,8 +970,8 @@ namespace stelleri {
         }
         if (auto pcp = localyang::u32(iface, "vlan-pcp")) {
           if (localyang::value(iface, "pcp")) {
-            return fail(std::format("interface {}", *name) +
-              ": set at most one of pcp and vlan-pcp");
+            return fail(std::format(
+              "interface {}: set at most one of pcp and vlan-pcp", *name));
           }
           if (auto res = handle.setPcp(static_cast<std::uint8_t>(*pcp));
             !res) {
@@ -1197,8 +1208,10 @@ namespace stelleri {
         const auto destination = localyang::value(iface, "tunnel-destination");
         if (source || destination) {
           if (!source || !destination) {
-            return fail(std::format("interface {}", *name) +
-              ": tunnel-source and tunnel-destination must be set together");
+            return fail(std::format(
+              "interface {}: tunnel-source and tunnel-destination must be "
+              "set together",
+              *name));
           }
           auto src = parseAddress(*source, 0);
           auto dst = parseAddress(*destination, 0);
@@ -1759,10 +1772,11 @@ namespace stelleri {
           }
           if (wasUp) {
             if (auto res = handle.setEnabled(true); !res) {
-              return fail(std::format("interface {}", *name) +
-                std::format(
-                  "interface {} came up after a media change but its address family no longer has a link-local: {} (SLAAC/DAD may not recover until manually toggled)",
-                  *name, res.error().message));
+              return fail(std::format(
+                "interface {}interface {} came up after a media change but "
+                "its address family no longer has a link-local: {} "
+                "(SLAAC/DAD may not recover until manually toggled)",
+                *name, *name, res.error().message));
             }
           }
           state = kernel::Interface::get(*name);
@@ -1996,9 +2010,9 @@ namespace stelleri {
                    iface, "bind-ni-name", "ietf-network-instance")) {
         const auto it = fibs.find(*networkInstance);
         if (it == fibs.end()) {
-          return fail(std::format("interface {}", *name) +
-            std::format(" references unknown or disabled network instance {}",
-              *networkInstance));
+          return fail(std::format(
+            "interface {} references unknown or disabled network instance {}",
+            *name, *networkInstance));
         }
         if (auto res = handle.setFib(it->second); !res) {
           return res;
@@ -2573,7 +2587,7 @@ namespace stelleri {
         if (auto params = handle.bridgeParams()) {
           auto addParam = [&](const char* leaf, const auto& value) {
             if (value) {
-              localyang::add(iface, std::string("bridge-state/") + leaf,
+              localyang::add(iface, std::format("bridge-state/{}", leaf),
                 std::to_string(*value), true);
             }
           };
@@ -2671,7 +2685,7 @@ namespace stelleri {
             localyang::add(iface, "lagg-state/hash", layer);
           }
           auto addBool = [&](const char* leaf, bool value) {
-            localyang::add(iface, std::string("lagg-state/") + leaf,
+            localyang::add(iface, std::format("lagg-state/{}", leaf),
               value ? "true" : "false", true);
           };
           addBool("use-flowid", options->useFlowid);
@@ -2733,7 +2747,7 @@ namespace stelleri {
               ::inet_ntop(
                 address->family, address->bytes.data(), text, sizeof(text));
               localyang::add(
-                iface, std::string("vxlan-state/") + leaf, text, true);
+                iface, std::format("vxlan-state/{}", leaf), text, true);
             }
           };
           addAddress("local", config->local);
@@ -2778,14 +2792,14 @@ namespace stelleri {
               ::inet_ntop(
                 address->family, address->bytes.data(), text, sizeof(text));
               localyang::add(
-                iface, std::string("geneve-state/") + leaf, text, true);
+                iface, std::format("geneve-state/{}", leaf), text, true);
             }
           };
           addAddress("local", config->local);
           addAddress(
             config->remoteIsGroup ? "group" : "remote", config->remote);
           auto addNumber = [&](const char* leaf, std::uint64_t value) {
-            localyang::add(iface, std::string("geneve-state/") + leaf,
+            localyang::add(iface, std::format("geneve-state/{}", leaf),
               std::to_string(value), true);
           };
           addNumber("local-port", config->localPort);
@@ -2811,7 +2825,7 @@ namespace stelleri {
             localyang::add(iface, "geneve-state/df", config->df, true);
           }
           auto addBool = [&](const char* leaf, bool value) {
-            localyang::add(iface, std::string("geneve-state/") + leaf,
+            localyang::add(iface, std::format("geneve-state/{}", leaf),
               value ? "true" : "false", true);
           };
           addBool("ttl-inherit", config->ttlInherit);
@@ -2949,7 +2963,7 @@ namespace stelleri {
         localyang::add(iface, "ovpn-state/ifmode",
           (state.flags & IFF_POINTOPOINT) ? "pointopoint" : "broadcast", true);
         auto addCounter = [&](const char* leaf, std::uint64_t value) {
-          localyang::add(iface, std::string("ovpn-state/counters/") + leaf,
+          localyang::add(iface, std::format("ovpn-state/counters/{}", leaf),
             std::to_string(value), true);
         };
         addCounter("lost-ctrl-in", counters->lostCtrlIn);

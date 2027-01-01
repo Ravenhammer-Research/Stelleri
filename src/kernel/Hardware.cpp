@@ -81,7 +81,7 @@ namespace stelleri::kernel {
         if (::devinfo_init() != 0) {
           const int code = errno;
           return fail(
-            std::string("devinfo_init: ") + std::strerror(code), code);
+            std::format("devinfo_init: {}", std::strerror(code)), code);
         }
         return DevinfoSnapshot{};
       }

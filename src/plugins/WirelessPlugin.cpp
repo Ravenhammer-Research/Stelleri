@@ -682,7 +682,7 @@ namespace stelleri {
         };
       const auto addList =
         [&node, &base](const std::string& path, const std::string& value) {
-          node.newPath(base + path, value);
+          node.newPath(std::format("{}{}", base, path), value);
         };
       const auto addBool =
         [&add](const char* name, const std::optional<bool>& value) {
@@ -891,14 +891,14 @@ namespace stelleri {
         const auto acBool =
           [&add, &entry](const char* name, const std::optional<bool>& v) {
             if (v) {
-              add(std::format("{}/", entry) + name, *v ? "true" : "false");
+              add(std::format("{}/{}", entry, name), *v ? "true" : "false");
             }
           };
         const auto acU32 =
           [&add, &entry](const char* name,
             const std::optional<std::uint32_t>& v, std::uint32_t high) {
             if (v && *v <= high) {
-              add(std::format("{}/", entry) + name, std::to_string(*v));
+              add(std::format("{}/{}", entry, name), std::to_string(*v));
             }
           };
         acBool("ack-policy", ac.ackPolicy);
@@ -1246,7 +1246,7 @@ namespace stelleri {
                                const kernel::WirelessState& state) {
         const auto add =
           [&node](const std::string& path, const std::string& value) {
-            node.newPath(std::format("{}:wireless/state/", kModule) + path,
+            node.newPath(std::format("{}:wireless/state/{}", kModule, path),
               value, libyang::CreationOptions::Update);
           };
         add("wpa-supplicant-available",
@@ -1677,7 +1677,7 @@ namespace stelleri {
       [[maybe_unused]] auto& context = ctx;
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("cannot add wireless state: ") + e.what());
+      return fail(std::format("cannot add wireless state: {}", e.what()));
     }
   }
 

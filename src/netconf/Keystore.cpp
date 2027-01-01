@@ -729,11 +729,11 @@ namespace stelleri::netconf {
             "{}: tls-server-parameters are configured but no DTLS material directory is configured (--dtls-material-dir); the endpoint cannot serve",
             what));
         }
-        auto resolved = resolveDtlsMaterial(config, *tlsParams, name);
+        [[maybe_unused]] auto resolved =
+          resolveDtlsMaterial(config, *tlsParams, name);
         if (!resolved) {
           return std::unexpected(resolved.error());
         }
-        (void)resolved;
       } else {
         // Migration path: bootstrap --dtls-* material of the
         // same-named (or sole) bootstrap endpoint. Without a

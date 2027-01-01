@@ -132,7 +132,7 @@ namespace stelleri::kernel {
       const auto* error =
         reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(message));
       if (error->error != 0) {
-        return fail(std::string("netlink: ") + std::strerror(-error->error),
+        return fail(std::format("netlink: {}", std::strerror(-error->error)),
           -error->error);
       }
       return {};
@@ -194,7 +194,7 @@ namespace stelleri::kernel {
             reinterpret_cast<const nlmsgerr*>(NLMSG_DATA(message));
           if (error->error != 0) {
             return fail(
-              std::string("netlink: ") + std::strerror(-error->error),
+              std::format("netlink: {}", std::strerror(-error->error)),
               -error->error);
           }
           continue;

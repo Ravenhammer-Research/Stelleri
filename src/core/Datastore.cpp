@@ -419,9 +419,8 @@ namespace stelleri {
       return applied;
     } catch (const std::exception& e) {
       recordProvisionedMountInstances(instances);
-      return fail(
-        std::string("cannot persist auto-provisioned yang-library: ") +
-        e.what());
+      return fail(std::format(
+        "cannot persist auto-provisioned yang-library: {}", e.what()));
     }
   }
 
@@ -536,7 +535,7 @@ namespace stelleri {
       refreshMigrationSnapshotLocked();
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("cannot load startup datastore: ") + e.what());
+      return fail(std::format("cannot load startup datastore: {}", e.what()));
     }
   }
 
@@ -678,7 +677,8 @@ namespace stelleri {
           }
         };
       auto parseFile = [&parseText](const std::filesystem::path& path) {
-        return parseText(readFile(path), "operational file " + path.string());
+        return parseText(
+          readFile(path), std::format("operational file {}", path.string()));
       };
 
       // Load order (sysrepo-faithful): the schema-mounts file
@@ -725,8 +725,8 @@ namespace stelleri {
           absorb(parseFile(path));
         }
         if (singleFile) {
-          absorb(parseText(
-            *singleFile, "operational file " + m_operationalPath.string()));
+          absorb(parseText(*singleFile,
+            std::format("operational file {}", m_operationalPath.string())));
         }
       }
 
@@ -772,7 +772,7 @@ namespace stelleri {
       return {};
     } catch (const std::exception& e) {
       return fail(
-        std::string("cannot load operational datastore: ") + e.what());
+        std::format("cannot load operational datastore: {}", e.what()));
     }
   }
 
@@ -979,7 +979,7 @@ namespace stelleri {
       try {
         res = entry.callback(event, info);
       } catch (const std::exception& e) {
-        return fail(std::string("change subscriber failed: ") + e.what());
+        return fail(std::format("change subscriber failed: {}", e.what()));
       }
       if (!res) {
         return res;
@@ -999,7 +999,8 @@ namespace stelleri {
     try {
       return prepareChangeChecked(type, before, next);
     } catch (const std::exception& e) {
-      return fail(std::string("cannot prepare datastore change: ") + e.what());
+      return fail(
+        std::format("cannot prepare datastore change: {}", e.what()));
     }
   }
 
@@ -1101,7 +1102,7 @@ namespace stelleri {
             outcome = applyLocked();
           } catch (const std::exception& e) {
             outcome =
-              fail(std::string("datastore operation failed: ") + e.what());
+              fail(std::format("datastore operation failed: {}", e.what()));
           }
         }
       }
@@ -1197,7 +1198,8 @@ namespace stelleri {
       }
       return selectWithAncestors(m_schema.context(), *selected);
     } catch (const std::exception& e) {
-      return fail(std::string("cannot collect operational data: ") + e.what());
+      return fail(
+        std::format("cannot collect operational data: {}", e.what()));
     }
   }
 
@@ -1230,7 +1232,8 @@ namespace stelleri {
       }
       return selectWithAncestors(m_schema.context(), *selected);
     } catch (const std::exception& e) {
-      return fail(std::string("cannot collect operational data: ") + e.what());
+      return fail(
+        std::format("cannot collect operational data: {}", e.what()));
     }
   }
 
@@ -1381,7 +1384,7 @@ namespace stelleri {
           return res;
         }
       } catch (const std::exception& e) {
-        return fail(std::string("edit-config failed: ") + e.what());
+        return fail(std::format("edit-config failed: {}", e.what()));
       }
       if (auto provisioned = persistProvisionedLocked(); !provisioned) {
         return std::unexpected(provisioned.error());
@@ -1436,7 +1439,7 @@ namespace stelleri {
           return res;
         }
       } catch (const std::exception& e) {
-        return fail(std::string("edit-data failed: ") + e.what());
+        return fail(std::format("edit-data failed: {}", e.what()));
       }
       // Auto-provisioned yang-library belongs in the new operational tree
       // so it is persisted (or discarded) with this edit.
@@ -1769,7 +1772,7 @@ namespace stelleri {
             m_candidate, libyang::ValidationOptions::NoState);
         }
       } catch (const std::exception& e) {
-        return fail(std::string("commit failed: ") + e.what());
+        return fail(std::format("commit failed: {}", e.what()));
       }
       candidateSnapshot = duplicateTree(m_candidate);
       previousRunning = duplicateTree(m_running);
@@ -2154,7 +2157,7 @@ namespace stelleri {
       }
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("validation failed: ") + e.what());
+      return fail(std::format("validation failed: {}", e.what()));
     }
   }
 
@@ -2198,7 +2201,7 @@ namespace stelleri {
               : libyang::ValidationOptions::NoState);
         }
       } catch (const std::exception& e) {
-        return fail(std::string("copy-config failed: ") + e.what());
+        return fail(std::format("copy-config failed: {}", e.what()));
       }
       std::vector<PreparedChange> changes;
       auto change = prepareChangeLocked(to, before, next);
@@ -2275,8 +2278,9 @@ namespace stelleri {
                 !created) {
                 m_pendingMigration = captureMigrationLocked();
                 m_migrationFailed = true;
-                return fail(created.error().message +
-                  "; migration pending, retry with Datastore::tick()");
+                return fail(std::format(
+                  "{}; migration pending, retry with Datastore::tick()",
+                  created.error().message));
               }
               m_mountProvisioned = true;
             }

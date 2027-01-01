@@ -316,7 +316,7 @@ namespace stelleri::client {
       }
       return result;
     } catch (const std::exception& e) {
-      return fail(std::string("netgraph state: ") + e.what());
+      return fail(std::format("netgraph state: {}", e.what()));
     }
   }
 

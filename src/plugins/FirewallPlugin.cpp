@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -612,8 +613,8 @@ namespace stelleri {
       plan.aclName = yang::value(acl, "name").value_or("");
       plan.fingerprint = std::format("{}/set={}", yang::canonical(acl), set);
       for (const auto& attachment : attachments) {
-        plan.fingerprint.append(std::format("/{}:{}",
-          static_cast<int>(attachment.direction), attachment.interface));
+        std::format_to(std::back_inserter(plan.fingerprint), "/{}:{}",
+          static_cast<int>(attachment.direction), attachment.interface);
       }
 
       auto aces = yang::child(acl, "aces");

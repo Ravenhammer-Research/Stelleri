@@ -93,7 +93,7 @@ namespace stelleri {
         const lys_module* module = ly_ctx_get_module(ctx, name->c_str(),
           revision && !revision->empty() ? revision->c_str() : nullptr);
         const std::string location = module && module->filepath
-          ? std::string("file://") + module->filepath
+          ? std::format("file://{}", module->filepath)
           : "file://@internal";
         // Replace whatever location list generation produced with the
         // single real location.
@@ -210,8 +210,9 @@ namespace stelleri {
         const std::string fibPath = fib->filepath;
         const auto slash = fibPath.rfind('/');
         if (slash != std::string::npos) {
-          location = "file://" + fibPath.substr(0, slash) +
-            "/stelleri-mounted-deviations@2026-12-31.yang";
+          location = std::format(
+            "file://{}/stelleri-mounted-deviations@2026-12-31.yang",
+            fibPath.substr(0, slash));
         }
       }
       const std::string entry = "module-set[name='complete']"
@@ -226,7 +227,7 @@ namespace stelleri {
         {"location", location},
       };
       for (const auto& [leaf, value] : leaves) {
-        const std::string path = entry + "/" + leaf;
+        const std::string path = std::format("{}/{}", entry, leaf);
         if (lyd_new_path2(data, nullptr, path.c_str(), value.c_str(),
               value.size() * 8, 0, 0, nullptr, nullptr) != LY_SUCCESS) {
           lyd_free_all(data);

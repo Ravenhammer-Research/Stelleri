@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -444,10 +445,8 @@ namespace stelleri {
         std::string availableList;
         for (const auto& name : info->available) {
           available = available || name == desired.name;
-          if (!availableList.empty()) {
-            availableList.append(", ");
-          }
-          availableList.append(name);
+          std::format_to(std::back_inserter(availableList), "{}{}",
+            availableList.empty() ? "" : ", ", name);
         }
         if (!available) {
           return fail(std::format(

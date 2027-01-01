@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <map>
 #include <set>
 #include <utility>
@@ -769,8 +770,8 @@ namespace stelleri {
         addBool("ccp_enabled", yang::boolean(*ccp, "enabled", kModule), false);
         std::string protocols;
         for (const auto& protocol : yang::values(*ccp, "protocol", kModule)) {
-          if (!protocols.empty()) protocols += ",";
-          protocols += protocol;
+          std::format_to(std::back_inserter(protocols), "{}{}",
+            protocols.empty() ? "" : ",", protocol);
         }
         if (!protocols.empty()) add("ccp_protocols", protocols);
         addBool(
@@ -1145,9 +1146,8 @@ namespace stelleri {
         std::string failures;
         for (auto it = inverses.rbegin(); it != inverses.rend(); ++it) {
           if (auto result = it->second(); !result) {
-            if (!failures.empty()) failures += "; ";
-            failures +=
-              std::format("{}: {}", it->first, result.error().message);
+            std::format_to(std::back_inserter(failures), "{}{}: {}",
+              failures.empty() ? "" : "; ", it->first, result.error().message);
           }
         }
         inverses.clear();
@@ -3212,7 +3212,7 @@ namespace stelleri {
                   };
                   for (const auto& [field, leaf] : stateLeaves) {
                     if (auto value = reply->field(field))
-                      update(entry, std::string("ppp/session/state/") + leaf,
+                      update(entry, std::format("ppp/session/state/{}", leaf),
                         *value);
                   }
                 }
@@ -3241,7 +3241,7 @@ namespace stelleri {
                 {"recv-reorder-timeouts", stats->recvReorderTimeouts},
               };
               for (const auto& [leaf, value] : leaves)
-                update(entry, std::string("pptpgre/statistics/") + leaf,
+                update(entry, std::format("pptpgre/statistics/{}", leaf),
                   std::to_string(value));
             }
           } else if (type == "l2tp") {
@@ -3269,7 +3269,7 @@ namespace stelleri {
                 {"memory-failures", stats->memoryFailures},
               };
               for (const auto& [leaf, value] : leaves)
-                update(entry, std::string("l2tp/statistics/") + leaf,
+                update(entry, std::format("l2tp/statistics/{}", leaf),
                   std::to_string(value));
             }
             if (auto l2tp = yang::child(entry, "l2tp", kModule)) {
@@ -3358,7 +3358,7 @@ namespace stelleri {
               };
               for (const auto& [direction, hookStats] : perDirection) {
                 const std::string base =
-                  std::string("pipe/statistics/") + direction;
+                  std::format("pipe/statistics/{}", direction);
                 update(entry, std::format("{}/fwd-octets", base),
                   std::to_string(hookStats.fwdOctets));
                 update(entry, std::format("{}/fwd-frames", base),
@@ -3401,7 +3401,7 @@ namespace stelleri {
       return {};
     } catch (const std::exception& e) {
       return fail(
-        std::string("cannot add stelleri-netgraph state: ") + e.what());
+        std::format("cannot add stelleri-netgraph state: {}", e.what()));
     }
   }
 

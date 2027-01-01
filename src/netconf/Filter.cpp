@@ -221,7 +221,7 @@ namespace stelleri::netconf {
       }
       return result;
     } catch (const std::exception& e) {
-      return fail(std::string("XPath filter evaluation failed: ") + e.what());
+      return fail(std::format("XPath filter evaluation failed: {}", e.what()));
     }
   }
 
@@ -310,7 +310,7 @@ namespace stelleri::netconf {
         return !notification.findXPath(filter.xpath).empty();
       } catch (const std::exception& e) {
         return fail(
-          std::string("XPath filter evaluation failed: ") + e.what());
+          std::format("XPath filter evaluation failed: {}", e.what()));
       }
     }
     return true;

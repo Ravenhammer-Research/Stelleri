@@ -6,6 +6,7 @@
 #include <libnetconf2-cpp/netconf-client.hpp>
 
 #include <cstdlib>
+#include <format>
 
 namespace stelleri::client {
   namespace {
@@ -73,7 +74,7 @@ namespace stelleri::client {
       return parseVirtualMachines(*data);
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot read virtual machines: ") + exception.what());
+        std::format("cannot read virtual machines: {}", exception.what()));
     }
   }
 

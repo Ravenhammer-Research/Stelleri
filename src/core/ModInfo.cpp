@@ -347,7 +347,7 @@ namespace stelleri {
       m_dsDiff = diffSiblings(previous, m_data, true);
       m_notifyDiff = diffSiblings(previous, m_data, false);
     } catch (const std::exception& e) {
-      return fail(std::string("cannot create data diff: ") + e.what());
+      return fail(std::format("cannot create data diff: {}", e.what()));
     }
 
     for (auto& mod : m_mods) {
@@ -451,7 +451,7 @@ namespace stelleri {
     try {
       return consolidateChecked(ctx);
     } catch (const std::exception& e) {
-      return fail(std::string("cannot consolidate module info: ") + e.what());
+      return fail(std::format("cannot consolidate module info: {}", e.what()));
     }
   }
 

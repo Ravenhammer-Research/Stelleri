@@ -7,6 +7,7 @@
 #include <libyang-cpp/Enum.hpp>
 
 #include <format>
+#include <iterator>
 #include <map>
 #include <set>
 #include <utility>
@@ -96,18 +97,12 @@ namespace stelleri {
     {
       std::string result;
       for (const auto& component : inventory) {
-        result += component.name;
-        result += '\x1f';
-        result += classIdentity(component.hardwareClass);
-        result += '\x1f';
-        result += component.description.value_or("");
-        result += '\x1f';
-        result += component.parent.value_or("");
-        result += '\x1f';
-        result += component.parentRelPos
-          ? std::to_string(*component.parentRelPos)
-          : "";
-        result += '\x1e';
+        std::format_to(std::back_inserter(result),
+          "{}\x1f{}\x1f{}\x1f{}\x1f{}\x1e", component.name,
+          classIdentity(component.hardwareClass),
+          component.description.value_or(""), component.parent.value_or(""),
+          component.parentRelPos ? std::to_string(*component.parentRelPos)
+                                 : "");
       }
       return result;
     }
@@ -289,7 +284,7 @@ namespace stelleri {
       }
       return {};
     } catch (const std::exception& e) {
-      return fail(std::string("cannot add ietf-hardware state: ") + e.what());
+      return fail(std::format("cannot add ietf-hardware state: {}", e.what()));
     }
   }
 

@@ -308,8 +308,8 @@ namespace stelleri {
         }
       }
     } catch (const std::exception& e) {
-      return fail(std::string("cannot load subscription/SCTP YANG modules: ") +
-        e.what());
+      return fail(std::format(
+        "cannot load subscription/SCTP YANG modules: {}", e.what()));
     }
     if (nc_server_init() != 0) {
       return fail("cannot initialize libnetconf2");
@@ -1491,14 +1491,14 @@ namespace stelleri {
             }
           } else {
             entry->newPath("ietf-yang-push:datastore",
-              std::string("ietf-datastores:") +
+              std::format("ietf-datastores:{}",
                 (subscription.datastore == DatastoreType::Operational
                     ? "operational"
                     : subscription.datastore == DatastoreType::Running
                     ? "running"
                     : subscription.datastore == DatastoreType::Candidate
                     ? "candidate"
-                    : "startup"),
+                    : "startup")),
               libyang::CreationOptions::Update);
             if (!subscription.filter.xpath.empty()) {
               entry->newPath("ietf-yang-push:datastore-xpath-filter",
@@ -2319,13 +2319,13 @@ namespace stelleri {
         }
       } else {
         notification.newPath("ietf-yang-push:datastore",
-          std::string("ietf-datastores:") +
+          std::format("ietf-datastores:{}",
             (subscription.datastore == DatastoreType::Operational
                 ? "operational"
                 : subscription.datastore == DatastoreType::Running ? "running"
                 : subscription.datastore == DatastoreType::Candidate
                 ? "candidate"
-                : "startup"),
+                : "startup")),
           libyang::CreationOptions::Update);
         if (!subscription.filter.xpath.empty()) {
           notification.newPath("ietf-yang-push:datastore-xpath-filter",

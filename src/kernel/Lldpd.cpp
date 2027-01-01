@@ -67,7 +67,7 @@ namespace stelleri::kernel {
       }
       return {};
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot configure lldpd: ") + exception.what());
+      return fail(std::format("cannot configure lldpd: {}", exception.what()));
     }
   }
 
@@ -101,8 +101,8 @@ namespace stelleri::kernel {
       settings.advertiseCapabilities = !advertiseCap || *advertiseCap != 0;
       return settings;
     } catch (const std::exception& exception) {
-      return fail(std::string("cannot read the lldpd configuration: ") +
-        exception.what());
+      return fail(std::format(
+        "cannot read the lldpd configuration: {}", exception.what()));
     }
   }
 
@@ -191,7 +191,7 @@ namespace stelleri::kernel {
       return result;
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot read LLDP neighbors: ") + exception.what());
+        std::format("cannot read LLDP neighbors: {}", exception.what()));
     }
   }
 

@@ -180,7 +180,7 @@ namespace stelleri::client {
       return result;
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot read wireless state: ") + exception.what());
+        std::format("cannot read wireless state: {}", exception.what()));
     }
   }
 
@@ -234,7 +234,7 @@ namespace stelleri::client {
       return result;
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot read wireless networks: ") + exception.what());
+        std::format("cannot read wireless networks: {}", exception.what()));
     }
   }
 
@@ -685,7 +685,7 @@ namespace stelleri::client {
       return result;
     } catch (const std::exception& exception) {
       return fail(
-        std::string("cannot read wireless radios: ") + exception.what());
+        std::format("cannot read wireless radios: {}", exception.what()));
     }
   }
 
