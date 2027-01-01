@@ -52,6 +52,7 @@ target_compile_options(stelleri-core PRIVATE -Wall -Wextra -Wpedantic)
 add_library(stelleri-kernel STATIC
     kernel/Hardware.cpp
     kernel/Interface.cpp
+    kernel/Module.cpp
     kernel/Ipfw.cpp
     kernel/Lldpd.cpp
     kernel/Neighbor.cpp
