@@ -1,18 +1,20 @@
-# stelleri style, matched to the existing src/ code (2026-12-31).
-# There was no root .clang-format before this; the sparverius one
-# (2-space LLVM) does not describe this tree.
+# stelleri style (2026-12-31): Paige's preference is 2-space indent
+# with everything inside a namespace indented and opening braces on
+# the same line as the method/class/namespace. Other settings match
+# the existing src/ code.
 Language: Cpp
 Standard: Latest
 BasedOnStyle: LLVM
-IndentWidth: 4
-TabWidth: 4
+IndentWidth: 2
+TabWidth: 2
 UseTab: Never
 ColumnLimit: 100
-ContinuationIndentWidth: 4
-AccessModifierOffset: -4
-NamespaceIndentation: None
-IndentCaseLabels: false
-IndentCaseBlocks: false
+ContinuationIndentWidth: 2
+AccessModifierOffset: -2
+NamespaceIndentation: All
+IndentCaseLabels: true
+IndentCaseBlocks: true
+IndentGotoLabels: true
 PointerAlignment: Left
 ReferenceAlignment: Left
 DerivePointerAlignment: false
@@ -23,7 +25,7 @@ BraceWrapping:
   AfterControlStatement: Never
   AfterEnum: false
   AfterExternBlock: false
-  AfterFunction: true
+  AfterFunction: false
   AfterNamespace: false
   AfterStruct: false
   AfterUnion: false
@@ -49,7 +51,7 @@ AlignOperands: DontAlign
 BinPackArguments: true
 BinPackParameters: false
 BreakConstructorInitializers: BeforeComma
-ConstructorInitializerIndentWidth: 4
+ConstructorInitializerIndentWidth: 2
 PackConstructorInitializers: Never
 BreakInheritanceList: BeforeComma
 # FreeBSD headers are order-dependent (sys/param.h and sys/types.h
