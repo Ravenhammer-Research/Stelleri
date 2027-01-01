@@ -69,3 +69,30 @@ TEST(JailSpec, RejectsExecKeysForNow) {
   ASSERT_FALSE(spec.has_value());
   EXPECT_EQ(spec.error().code, sparv::ErrorCode::not_supported);
 }
+
+TEST(JailSpec, ParsesMountsAndRctl) {
+  auto unit = make_jail_unit("www.jail");
+  unit.jail["path"] = "/usr/jails/www";
+  unit.jail["mount.0.destination"] = "/dev";
+  unit.jail["mount.0.source"] = "devfs";
+  unit.jail["mount.0.fstype"] = "devfs";
+  unit.jail["mount.1.destination"] = "/data";
+  unit.jail["mount.1.source"] = "/tank/data";
+  unit.jail["mount.1.option.0"] = "ro";
+  unit.jail["rctl.0.resource"] = "maxproc";
+  unit.jail["rctl.0.limit"] = "100";
+  unit.jail["rctl.1.resource"] = "memoryuse";
+  unit.jail["rctl.1.limit"] = "1G";
+  auto spec = sparv::jail_spec_from_unit(unit);
+  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
+  ASSERT_EQ(spec->mounts.size(), 2U);
+  EXPECT_EQ(spec->mounts[0].fstype, "devfs");
+  EXPECT_EQ(spec->mounts[1].options, (std::vector<std::string>{"ro"}));
+  ASSERT_EQ(spec->rctl.size(), 2U);
+  EXPECT_EQ(spec->rctl[1].limit, "1G");
+  // Mount/rctl keys are not jail parameters.
+  for (const auto& [key, value] : spec->parameters) {
+    EXPECT_FALSE(key.starts_with("mount.")) << key;
+    EXPECT_FALSE(key.starts_with("rctl.")) << key;
+  }
+}

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -465,6 +466,10 @@ void Manager::handle_event(std::int16_t filter, std::uintptr_t ident, std::intpt
       handle_notify(fd);
       return;
     }
+    if (workers_.contains(fd)) {
+      handle_worker_read(fd);
+      return;
+    }
     handle_client_read(fd);
     return;
   }
@@ -588,6 +593,81 @@ void Manager::handle_client_read(int fd) {
         const bool unsupported = request.error().code == ErrorCode::not_supported;
         reply = text_protocol::error_reply(unsupported ? "unsupported" : "invalid",
                                            request.error().message);
+      } else if (request->version == 2 &&
+                 (request->verb.ends_with("_ENSURE") || request->verb.ends_with("_REMOVE")) &&
+                 (it->second.uid == ::getuid() || it->second.uid == 0)) {
+        // Blocking kernel work runs in a forked worker; the reply is
+        // sent when it completes (stelleri waits, never retries).
+        const std::string suffix = request->verb.starts_with("JAIL_") ? ".jail"
+                                   : request->verb.starts_with("VM_") ? ".vm" : ".dataset";
+        const std::string unit_name = request->field("name") + suffix;
+        bool busy = false;
+        for (const auto& [pipe_fd, worker] : workers_) {
+          if (worker.unit_name == unit_name) busy = true;
+        }
+        if (busy) {
+          reply = text_protocol::error_reply(
+              "busy", std::format("another operation on '{}' is in progress", unit_name));
+        } else {
+          int pipe_fds[2] = {-1, -1};
+          if (::pipe2(pipe_fds, O_CLOEXEC) != 0) {
+            reply = text_protocol::error_reply("internal", "cannot create worker pipe");
+          } else {
+            const pid_t pid = ::fork();
+            if (pid == 0) {
+              // Worker child: no event loop, no listening sockets.
+              ::close(pipe_fds[0]);
+              if (kqueue_fd_ >= 0) ::close(kqueue_fd_);
+              if (listen_fd_ >= 0) ::close(listen_fd_);
+              if (devd_fd_ >= 0) ::close(devd_fd_);
+              for (const auto& [client_fd, client] : clients_) ::close(client_fd);
+              for (const auto& [socket_fd, owner] : listen_fds_) ::close(socket_fd);
+              for (const auto& [notify_fd, notify] : notify_sockets_) ::close(notify_fd);
+              for (const auto& [worker_fd, worker] : workers_) ::close(worker_fd);
+              std::string result = dispatch_text(*request, it->second.uid);
+              if (!result.ends_with('\n')) result += '\n';
+              for (const auto& [name, runtime] : units_) {
+                if (name != unit_name && !name.ends_with(".dataset")) continue;
+                std::string error = runtime.last_error;
+                std::replace(error.begin(), error.end(), '\t', ' ');
+                std::replace(error.begin(), error.end(), '\n', ' ');
+                result += std::format("U\t{}\t{}\t{}\t{}\t{}\n", name,
+                                      to_string(runtime.state), runtime.pid, runtime.jid,
+                                      error);
+              }
+              const char* data = result.data();
+              std::size_t remaining = result.size();
+              while (remaining > 0) {
+                const ssize_t written = ::write(pipe_fds[1], data, remaining);
+                if (written <= 0) break;
+                data += written;
+                remaining -= static_cast<std::size_t>(written);
+              }
+              ::close(pipe_fds[1]);
+              ::_exit(0);
+            }
+            ::close(pipe_fds[1]);
+            if (pid < 0) {
+              ::close(pipe_fds[0]);
+              reply = text_protocol::error_reply("internal", "cannot fork worker");
+            } else {
+              const int flags = ::fcntl(pipe_fds[0], F_GETFL, 0);
+              (void)::fcntl(pipe_fds[0], F_SETFL, flags | O_NONBLOCK);
+              Worker worker;
+              worker.client_fd = fd;
+              worker.pid = pid;
+              worker.unit_name = unit_name;
+              worker.request = *request;
+              workers_.insert_or_assign(pipe_fds[0], std::move(worker));
+              (void)set_event(pipe_fds[0], EVFILT_READ, EV_ADD | EV_ENABLE);
+              // Client half-closed after sending; stop reading it or
+              // the EOF event closes it before the worker replies.
+              (void)set_event(fd, EVFILT_READ, EV_DELETE);
+              it->second.input.clear();
+              return; // reply deferred to handle_worker_read
+            }
+          }
+        }
       } else {
         reply = dispatch_text(*request, it->second.uid);
       }
@@ -659,6 +739,90 @@ void Manager::handle_client_read(int fd) {
     } else {
       client.close_after_write = true;
     }
+  }
+}
+
+void Manager::watch_pid(pid_t pid, const std::string& unit_name) {
+  struct kevent event{};
+  EV_SET(&event, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
+  if (::kevent(kqueue_fd_, &event, 1, nullptr, 0, nullptr) != 0) {
+    logger_.warning(std::format("cannot watch pid {} with kqueue ({}); polling instead", pid,
+                                std::strerror(errno)));
+    if (auto it = units_.find(unit_name); it != units_.end()) {
+      it->second.pid_polled = true;
+    }
+    return;
+  }
+  tracked_pids_.insert_or_assign(pid, unit_name);
+}
+
+void Manager::handle_worker_read(int fd) {
+  auto it = workers_.find(fd);
+  if (it == workers_.end()) return;
+  std::array<char, 8192> buffer{};
+  for (;;) {
+    const ssize_t received = ::read(fd, buffer.data(), buffer.size());
+    if (received > 0) {
+      it->second.buffer.append(buffer.data(), static_cast<std::size_t>(received));
+      continue;
+    }
+    if (received < 0 && errno == EINTR) continue;
+    if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+    break; // EOF: worker finished
+  }
+  Worker worker = std::move(it->second);
+  workers_.erase(it);
+  (void)set_event(fd, EVFILT_READ, EV_DELETE);
+  ::close(fd);
+
+  // First line is the reply; U lines carry unit state to adopt.
+  std::string reply = text_protocol::error_reply("internal", "worker died without a reply");
+  adopt_states_.clear();
+  std::size_t pos = 0;
+  bool first = true;
+  while (pos < worker.buffer.size()) {
+    const std::size_t newline = worker.buffer.find('\n', pos);
+    const std::string line = worker.buffer.substr(
+        pos, newline == std::string::npos ? std::string::npos : newline - pos);
+    pos = newline == std::string::npos ? worker.buffer.size() : newline + 1;
+    if (first) {
+      if (!line.empty()) reply = line + "\n";
+      first = false;
+      continue;
+    }
+    // U\tname\tstate\tpid\tjid\terror
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (true) {
+      const std::size_t tab = line.find('\t', start);
+      parts.push_back(line.substr(start, tab == std::string::npos ? std::string::npos
+                                                                   : tab - start));
+      if (tab == std::string::npos) break;
+      start = tab + 1;
+    }
+    if (parts.size() >= 6 && parts[0] == "U") {
+      AdoptState state;
+      state.state = parts[2] == "active" ? UnitState::active
+                    : parts[2] == "failed" ? UnitState::failed
+                    : parts[2] == "activating" ? UnitState::activating
+                                               : UnitState::inactive;
+      state.pid = static_cast<pid_t>(std::stoi(parts[3]));
+      state.jid = std::stoi(parts[4]);
+      state.error = parts[5];
+      adopt_states_[parts[1]] = state;
+    }
+  }
+  if (reply.starts_with("OK") || worker.request.verb.ends_with("_ENSURE")) {
+    adopt_mode_ = true;
+    (void)dispatch_text_v2(worker.request);
+    adopt_mode_ = false;
+    adopt_states_.clear();
+  }
+  auto client_it = clients_.find(worker.client_fd);
+  if (client_it != clients_.end()) {
+    client_it->second.output += reply;
+    client_it->second.close_after_write = true;
+    flush_client(worker.client_fd);
   }
 }
 
@@ -788,12 +952,31 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
     if (it == units_.end() && zfs) {
       it = units_.find(name + ".dataset");
     }
-    if (destroy && zfs) {
-      return text_protocol::error_reply(
-          "unsupported", "destroy=true for ZFS is not implemented in sparvd yet");
+    if (destroy && zfs && !adopt_mode_) {
+      // Unmount children before the pool root covering them.
+      std::vector<RuntimeUnit*> stopping;
+      for (auto& [unit_key, runtime] : units_) {
+        if (runtime.unit.kind == UnitKind::zfs &&
+            (runtime.unit.dataset.dataset == name ||
+             runtime.unit.dataset.dataset.starts_with(name + "/"))) {
+          stopping.push_back(&runtime);
+        }
+      }
+      std::sort(stopping.begin(), stopping.end(), [](const RuntimeUnit* a, const RuntimeUnit* b) {
+        return a->unit.dataset.dataset.size() > b->unit.dataset.dataset.size();
+      });
+      for (RuntimeUnit* runtime : stopping) stop_single(*runtime);
+      // Committed-flag rule: stelleri sends destroy=true only when
+      // destroy-on-remove was committed in the removed entry.
+      logger_.info(std::format("{} {} destroy=true (audit)", request.verb, name));
+      auto destroyed = request.verb == "ZFS_POOL_REMOVE" ? destroy_pool(name)
+                                                         : destroy_dataset(name);
+      if (!destroyed) {
+        return text_protocol::error_reply("internal", destroyed.error().message);
+      }
     }
     if (it != units_.end()) {
-      stop_single(it->second);
+      if (!adopt_mode_) stop_single(it->second);
       units_.erase(it);
     }
     logger_.info(std::format("{} {} removed (destroy={})", request.verb, name, destroy));
@@ -813,6 +996,8 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
   unit.kind = jail ? UnitKind::jail : vm ? UnitKind::vm : UnitKind::zfs;
   unit.description = std::format("{} {} (from stelleri datastore)", request.verb, name);
   bool enabled = true;
+  std::string zfs_altroot;
+  bool zfs_scrub = false;
   const auto unsupported = [](const std::string& key) {
     return text_protocol::error_reply("unsupported", std::format("{} is not honored by sparvd yet", key));
   };
@@ -858,6 +1043,20 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
           key.starts_with("exec-stop")) {
         continue; // recorded in spec; exec runs via Jail= services
       }
+      if (key.starts_with("mount.") || key.starts_with("rctl.")) {
+        // Repeated option values get sub-indexes so none are dropped.
+        std::string stored = key;
+        if (unit.jail.contains(stored)) {
+          unsigned n = 0;
+          while (unit.jail.contains(stored + "." + std::to_string(n))) ++n;
+          stored += "." + std::to_string(n);
+        }
+        unit.jail[stored] = value;
+        for (std::size_t i = 1; i < values.size(); ++i) {
+          unit.jail[key + "." + std::to_string(i)] = values[i];
+        }
+        continue;
+      }
       const auto it = params.find(key);
       if (it == params.end()) return unsupported(key);
       unit.jail[it->second] = (value == "true") ? "1" : (value == "false") ? "0" : value;
@@ -869,27 +1068,49 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
       if (key == "memory-mib") { unit.vm["Memory"] = value + "M"; continue; }
       if (key == "firmware" || key == "bootrom") { unit.vm["Firmware"] = value; continue; }
       if (key == "console") { unit.vm["Console"] = value; continue; }
-      if (key == "restart-policy" || key == "uuid") continue;
+      if (key == "restart-policy") continue;
+      if (key == "uuid") { unit.vm["Uuid"] = value; continue; }
+      if (key == "framebuffer") { unit.vm["Framebuffer"] = value; continue; }
+      if (key == "framebuffer-resolution") continue; // folded into framebuffer by client
+      if (key.starts_with("passthrough")) {
+        for (std::size_t i = 0; i < values.size(); ++i) {
+          unit.vm[std::format("Passthrough.{}", i)] = values[i];
+        }
+        continue;
+      }
       if (key.starts_with("disk.")) {
-        // First disk with a path/dataset becomes the virtio-blk disk;
-        // additional disks are not honored yet.
-        if (key.ends_with(".path") && !unit.vm.contains("Disk")) {
-          unit.vm["Disk"] = value; continue;
-        }
-        if (key.ends_with(".dataset") && !unit.vm.contains("Disk")) {
-          unit.vm["Disk"] = std::format("/dev/zvol/{}", value); continue;
-        }
-        if (key.ends_with(".name") || key.ends_with(".source") ||
-            key.ends_with(".format") || key.ends_with(".boot") ||
-            key.ends_with(".readonly")) continue;
-        return unsupported(key);
+        // disk.<i>.path|dataset|readonly|boot -> Disk.<i>.*
+        const std::size_t dot = key.find('.', 5);
+        if (dot == std::string::npos) return unsupported(key);
+        const std::string index = key.substr(5, dot - 5);
+        const std::string leaf = key.substr(dot + 1);
+        if (leaf == "path") unit.vm["Disk." + index + ".path"] = value;
+        else if (leaf == "dataset") unit.vm["Disk." + index + ".path"] = "/dev/zvol/" + value;
+        else if (leaf == "readonly" || leaf == "boot") unit.vm["Disk." + index + "." + leaf] = value;
+        else if (leaf == "name" || leaf == "source" || leaf == "format") {
+          if (leaf == "format" && value != "raw") return unsupported(key);
+        } else return unsupported(key);
+        continue;
+      }
+      if (key.starts_with("network.")) {
+        const std::size_t dot = key.find('.', 8);
+        if (dot == std::string::npos) return unsupported(key);
+        const std::string index = key.substr(8, dot - 8);
+        const std::string leaf = key.substr(dot + 1);
+        if (leaf == "model" || leaf == "host-interface" || leaf == "mac-address") {
+          unit.vm["Network." + index + "." + leaf] = value;
+        } else if (leaf != "name") return unsupported(key);
+        continue;
       }
       return unsupported(key);
     }
     // ZFS pool ensure: pool itself as dataset unit; configured
     // datasets tracked as their own units below.
     if (key == "create") { unit.dataset.create = value == "true"; continue; }
-    if (key == "destroy-on-remove" || key == "scrub") continue;
+    if (key == "altroot") { zfs_altroot = value; continue; }
+    if (key == "cachefile") { continue; } // pool prop, applied below via altroot path
+    if (key == "scrub") { zfs_scrub = value == "true"; continue; }
+    if (key == "destroy-on-remove") continue;
     if (key.starts_with("dataset.") || key.starts_with("vdev.") ||
         key.starts_with("snapshot.") || key.starts_with("rollback.")) {
       continue; // handled after pool unit, or refused below
@@ -899,15 +1120,7 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
   if (zfs) {
     unit.dataset.dataset = name;
     unit.dataset.mount = enabled;
-    // Refuse snapshot/rollback/vdev-create specs we cannot honor.
-    for (const auto& [key, values] : request.fields) {
-      if (key.starts_with("snapshot.") || key.starts_with("rollback.")) {
-        return unsupported(key);
-      }
-      if (key.starts_with("vdev.") && unit.dataset.create) {
-        return unsupported(key);
-      }
-    }
+    unit.dataset.create = false; // pool creation is create_pool, not dataset create
   }
   if (jail) unit.jail["name"] = name;
   if (vm) unit.vm["Name"] = name;
@@ -927,30 +1140,155 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
   units_.insert_or_assign(unit_name, runtime);
   auto& tracked = units_.at(unit_name);
 
-  // ZFS configured datasets: track each as a dataset unit.
+  // ZFS: pool create/import/export, datasets+properties, snapshots,
+  // one-shot rollback, scrub. In adopt mode the worker already did
+  // the kernel work; the parent only records tracked units.
   if (zfs) {
-    std::set<std::string> datasets;
+    const auto field = [&request](const std::string& key) {
+      return request.field(key);
+    };
+    // Parse indexed sublists: vdev/dataset/snapshot/rollback.<i>.<leaf>
+    std::map<unsigned, VdevSpec> vdevs;
+    std::map<unsigned, std::map<std::string, std::string>> datasets;
+    std::map<unsigned, std::map<std::string, std::string>> snapshots;
+    std::map<unsigned, std::map<std::string, std::string>> rollbacks;
     for (const auto& [key, values] : request.fields) {
-      if (key.starts_with("dataset.") && key.ends_with(".name") && !values.empty()) {
-        datasets.insert(values.front());
+      if (values.empty()) continue;
+      const std::size_t first = key.find('.');
+      if (first == std::string::npos) continue;
+      const std::size_t second = key.find('.', first + 1);
+      if (second == std::string::npos) continue;
+      unsigned index = 0;
+      const std::string number = key.substr(first + 1, second - first - 1);
+      const auto [ptr, err] =
+          std::from_chars(number.data(), number.data() + number.size(), index);
+      if (err != std::errc{} || ptr != number.data() + number.size()) continue;
+      const std::string head = key.substr(0, first);
+      const std::string leaf = key.substr(second + 1);
+      if (head == "vdev") {
+        if (leaf == "type") vdevs[index].type = values.front();
+        else if (leaf == "device" || leaf.starts_with("device."))
+          for (const auto& v : values) vdevs[index].devices.push_back(v);
+      } else if (head == "dataset") {
+        datasets[index][leaf] = values.front();
+      } else if (head == "snapshot") {
+        snapshots[index][leaf] = values.front();
+      } else if (head == "rollback") {
+        rollbacks[index][leaf] = values.front();
       }
     }
-    for (const auto& dataset : datasets) {
+    const bool create = field("create") == "true";
+    if (!adopt_mode_ && enabled) {
+      auto exists = pool_exists(name);
+      if (!exists) return text_protocol::error_reply("internal", exists.error().message);
+      if (!*exists) {
+        if (!create) {
+          return text_protocol::error_reply(
+              "internal", std::format("pool '{}' is absent and create is not set", name));
+        }
+        std::vector<VdevSpec> layout;
+        for (auto& [index, vdev] : vdevs) layout.push_back(std::move(vdev));
+        logger_.info(std::format("ZFS_POOL_ENSURE {} creating pool (audit)", name));
+        if (auto made = create_pool(name, layout, zfs_altroot); !made) {
+          return text_protocol::error_reply("internal", made.error().message);
+        }
+      }
+    }
+    if (!adopt_mode_ && !enabled) {
+      if (auto exported = export_pool(name); !exported) {
+        return text_protocol::error_reply("internal", exported.error().message);
+      }
+    }
+    // Pool root mounts before child datasets, or the root mount
+    // covers their mountpoints.
+    if (enabled && !adopt_mode_ && tracked.state != UnitState::active) {
+      if (auto started = start_single(tracked); !started) {
+        tracked.state = UnitState::failed;
+        tracked.last_error = started.error().message;
+        return text_protocol::error_reply("internal", started.error().message);
+      }
+    }
+    // Configured datasets as tracked units, with properties applied.
+    static const std::map<std::string, std::string> prop_names{
+        {"mountpoint", "mountpoint"}, {"compression", "compression"},
+        {"atime", "atime"}, {"readonly", "readonly"}, {"exec", "exec"},
+        {"setuid", "setuid"}, {"snapdir", "snapdir"}};
+    for (const auto& [index, entry] : datasets) {
+      const auto name_it = entry.find("name");
+      if (name_it == entry.end()) continue;
+      const std::string dataset = name_it->second;
       Unit du;
       du.name = dataset + ".dataset";
       du.kind = UnitKind::zfs;
       du.dataset.dataset = dataset;
       du.dataset.create = true;
-      du.dataset.mount = enabled;
+      du.dataset.mount = enabled && entry.count("type") == 0 ||
+                         (enabled && entry.at("type") != "volume");
       RuntimeUnit dr;
       if (auto it = units_.find(du.name); it != units_.end()) dr = it->second;
       dr.unit = du;
       units_.insert_or_assign(du.name, dr);
-      if (enabled) {
-        if (auto started = start_single(units_.at(du.name)); !started) {
-          units_.at(du.name).state = UnitState::failed;
-          units_.at(du.name).last_error = started.error().message;
-          return text_protocol::error_reply("internal", started.error().message);
+      if (!enabled || adopt_mode_) continue;
+      const bool volume = entry.count("type") && entry.at("type") == "volume";
+      if (volume) {
+        std::uint64_t volsize = 0;
+        if (auto it = entry.find("volsize-mib"); it != entry.end()) {
+          volsize = std::stoull(it->second);
+        }
+        if (auto made = create_volume(dataset, volsize); !made) {
+          return text_protocol::error_reply("internal", made.error().message);
+        }
+        units_.at(du.name).state = UnitState::active;
+      } else if (auto started = start_single(units_.at(du.name)); !started) {
+        units_.at(du.name).state = UnitState::failed;
+        units_.at(du.name).last_error = started.error().message;
+        return text_protocol::error_reply("internal", started.error().message);
+      }
+      std::map<std::string, std::string, std::less<>> props;
+      for (const auto& [leaf, value] : entry) {
+        if (auto it = prop_names.find(leaf); it != prop_names.end()) {
+          props[it->second] = (value == "true") ? "on" : (value == "false") ? "off" : value;
+          if (leaf == "snapdir") props[it->second] = value == "true" ? "visible" : "hidden";
+        } else if (leaf == "quota-mib") props["quota"] = value + "M";
+        else if (leaf == "reservation-mib") props["reservation"] = value + "M";
+        else if (leaf == "refreservation-mib") props["refreservation"] = value + "M";
+        else if (leaf == "recordsize-kib") props["recordsize"] = value + "K";
+        else if (leaf == "volsize-mib" && volume) props["volsize"] = value + "M";
+        else if (leaf == "name" || leaf == "type" || leaf == "destroy-on-remove" ||
+                 leaf == "rollback-snapshot" || leaf == "volsize-mib") continue;
+        else return unsupported("dataset." + std::to_string(index) + "." + leaf);
+      }
+      if (auto set = set_dataset_properties(dataset, props); !set) {
+        return text_protocol::error_reply("internal", set.error().message);
+      }
+    }
+    if (!adopt_mode_ && enabled) {
+      for (const auto& [index, entry] : snapshots) {
+        const auto name_it = entry.find("name");
+        if (name_it == entry.end()) continue;
+        const bool recursive = entry.count("recursive") && entry.at("recursive") == "true";
+        const bool hold = entry.count("hold") && entry.at("hold") == "true";
+        if (auto made = create_snapshot(name_it->second, recursive, hold); !made) {
+          return text_protocol::error_reply("internal", made.error().message);
+        }
+        if (!hold) {
+          if (auto released = set_snapshot_hold(name_it->second, false); !released) {
+            return text_protocol::error_reply("internal", released.error().message);
+          }
+        }
+      }
+      for (const auto& [index, entry] : rollbacks) {
+        if (!entry.count("dataset") || !entry.count("snapshot")) continue;
+        logger_.info(std::format("ZFS rollback {} to {} (audit)", entry.at("dataset"),
+                                 entry.at("snapshot")));
+        if (auto rolled = rollback_dataset(entry.at("dataset"), entry.at("snapshot"));
+            !rolled) {
+          return text_protocol::error_reply("internal", rolled.error().message);
+        }
+      }
+      if (zfs_scrub) {
+        if (auto scrubbed = scrub_pool(name); !scrubbed) {
+          return text_protocol::error_reply("internal", scrubbed.error().message);
         }
       }
     }
@@ -959,6 +1297,19 @@ std::string Manager::dispatch_text_v2(const text_protocol::Request& request) {
   if (!enabled) {
     if (tracked.state == UnitState::active) stop_single(tracked);
     tracked.state = UnitState::inactive;
+    return text_protocol::ok_reply("");
+  }
+  if (adopt_mode_) {
+    const auto it = adopt_states_.find(unit_name);
+    if (it != adopt_states_.end()) {
+      tracked.state = it->second.state;
+      tracked.pid = it->second.pid;
+      tracked.jid = it->second.jid;
+      tracked.last_error = it->second.error;
+      if (tracked.pid > 0) {
+        watch_pid(tracked.pid, unit_name);
+      }
+    }
     return text_protocol::ok_reply("");
   }
   if (tracked.state == UnitState::active && (jail || zfs)) {
@@ -1814,6 +2165,20 @@ VoidResult Manager::start_jail(RuntimeUnit& unit) {
     return std::unexpected(jid.error());
   }
   unit.jid = *jid;
+  const auto rollback = [&]() {
+    (void)remove_jail_mounts(*spec);
+    (void)remove_jail_rctl(*spec);
+    (void)remove_jail(*jid);
+    unit.jid = -1;
+  };
+  if (auto mounted = apply_jail_mounts(*spec); !mounted) {
+    rollback();
+    return mounted;
+  }
+  if (auto limited = apply_jail_rctl(*spec); !limited) {
+    rollback();
+    return limited;
+  }
   unit.state = UnitState::active;
   unit.state_since = std::chrono::steady_clock::now();
   unit.last_error.clear();
@@ -1834,6 +2199,14 @@ void Manager::stop_jail(RuntimeUnit& unit) {
     }
   }
 
+  if (auto spec = jail_spec_from_unit(unit.unit); spec) {
+    if (auto unmounted = remove_jail_mounts(*spec); !unmounted) {
+      logger_.warning(std::format("{}: {}", unit.unit.name, unmounted.error().describe()));
+    }
+    if (auto unlimited = remove_jail_rctl(*spec); !unlimited) {
+      logger_.warning(std::format("{}: {}", unit.unit.name, unlimited.error().describe()));
+    }
+  }
   if (unit.jid >= 0) {
     if (auto removed = remove_jail(unit.jid); !removed) {
       unit.state = UnitState::failed;

@@ -77,3 +77,32 @@ TEST(VmSpec, BuildsBhyvectlDestroyCommand) {
   ASSERT_TRUE(argv.has_value()) << argv.error().describe();
   EXPECT_EQ(*argv, (std::vector<std::string>{"/usr/sbin/bhyvectl", "--destroy", "--vm=testvm"}));
 }
+
+TEST(VmSpec, MultiDiskNetworkPassthrough) {
+  auto unit = make_vm_unit("web.vm");
+  unit.vm["Disk.0.path"] = "/dev/zvol/tank/web0";
+  unit.vm["Disk.1.path"] = "/img/data.img";
+  unit.vm["Disk.1.readonly"] = "true";
+  unit.vm["Disk.1.boot"] = "true";
+  unit.vm["Network.0.model"] = "virtio-net";
+  unit.vm["Network.0.host-interface"] = "tap0";
+  unit.vm["Network.0.mac-address"] = "52:54:00:12:34:56";
+  unit.vm["Network.1.model"] = "e1000";
+  unit.vm["Network.1.host-interface"] = "tap1";
+  unit.vm["Passthrough.0"] = "5/0/0";
+  auto spec = sparv::vm_spec_from_unit(unit);
+  ASSERT_TRUE(spec.has_value()) << spec.error().describe();
+  EXPECT_EQ(spec->disks.size(), 2U);
+  EXPECT_EQ(spec->networks.size(), 2U);
+  auto argv = sparv::bhyve_argv(*spec);
+  ASSERT_TRUE(argv.has_value());
+  const auto contains = [&argv](std::string_view needle) {
+    for (const auto& a : *argv) if (a == needle) return true;
+    return false;
+  };
+  EXPECT_TRUE(contains("3:0,virtio-blk,/img/data.img,ro")); // boot disk first
+  EXPECT_TRUE(contains("4:0,virtio-blk,/dev/zvol/tank/web0"));
+  EXPECT_TRUE(contains("5:0,virtio-net,tap0,mac=52:54:00:12:34:56"));
+  EXPECT_TRUE(contains("6:0,e1000,tap1"));
+  EXPECT_TRUE(contains("7:0,passthru,5/0/0"));
+}

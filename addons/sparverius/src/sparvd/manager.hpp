@@ -102,6 +102,8 @@ private:
   void handle_signal(int signal_number);
   void handle_accept();
   void handle_client_read(int fd);
+  void handle_worker_read(int fd);
+  void watch_pid(pid_t pid, const std::string& unit_name);
   void handle_client_write(int fd);
   void handle_notify(int fd);
   void handle_proc_event(pid_t pid, int status);
@@ -211,6 +213,27 @@ private:
     bool close_after_write{false};
   };
   std::map<int, Client> clients_;
+
+  // ENSURE/REMOVE worker children: blocking kernel work (pool import,
+  // jail create, dataset destroy) must not stall PID 1's event loop.
+  struct Worker {
+    int client_fd{-1};
+    pid_t pid{-1};
+    std::string unit_name;
+    text_protocol::Request request;
+    std::string buffer;
+  };
+  std::map<int, Worker> workers_; // pipe read fd -> worker
+  // Parent-side adopt pass after a worker completes: record the
+  // unit definitions/state the worker produced, no kernel work.
+  bool adopt_mode_{false};
+  struct AdoptState {
+    UnitState state{UnitState::inactive};
+    pid_t pid{-1};
+    int jid{-1};
+    std::string error;
+  };
+  std::map<std::string, AdoptState, std::less<>> adopt_states_;
 };
 
 } // namespace sparv::daemon

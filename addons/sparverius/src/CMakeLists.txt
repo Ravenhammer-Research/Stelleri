@@ -37,7 +37,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
   # the base install does not ship; compat/ vendors them from the source tree.
   target_include_directories(sparv PRIVATE ${PROJECT_SOURCE_DIR}/compat/include)
   find_library(ZFS_LIBRARY zfs REQUIRED)
-  target_link_libraries(sparv PUBLIC ${ZFS_LIBRARY})
+  find_library(NVPAIR_LIBRARY nvpair REQUIRED)
+  target_link_libraries(sparv PUBLIC ${ZFS_LIBRARY} ${NVPAIR_LIBRARY})
 endif()
 
 add_executable(sparvd

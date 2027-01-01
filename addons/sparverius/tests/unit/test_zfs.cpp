@@ -43,3 +43,8 @@ TEST(DatasetSpec, RejectsMalformedDatasetNames) {
     EXPECT_FALSE(sparv::dataset_spec_from_unit(unit).has_value()) << name;
   }
 }
+
+TEST(PoolCreate, RequiresVdevLayout) {
+  auto result = sparv::create_pool("nosuchpool", {});
+  ASSERT_FALSE(result.has_value());
+}
